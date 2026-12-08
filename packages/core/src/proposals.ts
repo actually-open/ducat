@@ -3,6 +3,7 @@ import { audit, emit } from './audit';
 import { type Ctx, fail, requirePost, requirePropose, requireRead } from './ctx';
 import type { Db } from './db';
 import { ensureContact, getEntry, postEntryIn, reverseEntryIn, validateLines, type LineInput } from './entries';
+import { recategorizeWaiting } from './categorizer';
 import { assertDate } from './money';
 import { createRuleIn, type RuleActions, type RuleConditions } from './rules';
 import {
@@ -408,7 +409,12 @@ export async function approveProposal(ctx: Ctx, id: string, opts: { comment?: st
       reviewer: ctx.actor.label,
     });
   });
-  return getProposal(ctx, id);
+  const approved = await getProposal(ctx, id);
+  // a new rule goes to work on what is already waiting, not only on what arrives next
+  if (approved.kind === 'rule') {
+    await recategorizeWaiting(ctx, { matching: (approved.payload as ProposalPayloads['rule']).conditions });
+  }
+  return approved;
 }
 
 export async function rejectProposal(ctx: Ctx, id: string, opts: { comment?: string } = {}): Promise<Proposal> {

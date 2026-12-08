@@ -63,6 +63,13 @@
   margin-top: 6px;
   font-size: 13px;
 }
+.cash-note {
+  max-width: 46ch;
+  margin-top: 8px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
 .cash-accounts {
   display: flex;
   flex-direction: column;
@@ -182,6 +189,33 @@ a.activity-item:hover {
 }
 .start-card .muted {
   flex: 1;
+}
+.start-more {
+  margin-top: 16px;
+}
+.start-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.start-list li {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.start-list li > .icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--text);
+}
+.start-list strong {
+  color: var(--text);
+  font-weight: 600;
 }
 .start-icon {
   width: 40px;
@@ -332,6 +366,20 @@ a.activity-item:hover {
   flex-direction: column;
   gap: 10px;
   margin-bottom: 16px;
+}
+.transfer-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 2px 4px;
+  font-weight: 550;
+}
+.transfer-summary > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
 }
 .transfer-card {
   padding: 14px 20px 16px;
@@ -854,6 +902,27 @@ a.activity-item:hover {
 }
 .changeset-title .muted {
   font-weight: 400;
+}
+.changeset-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 12px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface-2);
+}
+.changeset-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12.5px;
+}
+.changeset-chip-name {
+  font-weight: 550;
 }
 .comments {
   display: flex;

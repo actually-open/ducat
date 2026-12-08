@@ -42,6 +42,9 @@ function lineSummary(entry: Entry): string {
   return `${short(debits)}  ←  ${short(credits)}`;
 }
 
+/** Who proposed an entry that a person then approved, read from the entry's own explanation. */
+const proposer = (e: { explanation: string | null }): string | null => /^Proposed by (.+?) via /.exec(e.explanation ?? '')?.[1] ?? null;
+
 export function Ledger() {
   useDocumentTitle('Ledger');
   const { api, accounts, versions, currency, canPost, path } = useCompany();
@@ -166,8 +169,9 @@ export function Ledger() {
                     <td className="col-source muted nowrap">{sourceTypeLabel(e.sourceType)}</td>
                     <td className="nowrap">
                       <span className="actor">
-                        <Icon name={e.actorKind === 'agent' ? 'sparkle' : e.actorKind === 'rule' ? 'rules' : e.actorKind === 'user' ? 'check' : 'refresh'} size={13} />
+                        <Icon name={e.actorKind === 'agent' || proposer(e) ? 'sparkle' : e.actorKind === 'rule' ? 'rules' : e.actorKind === 'user' ? 'check' : 'refresh'} size={13} />
                         {e.actorLabel}
+                        {proposer(e) && <span className="muted">, proposed by {proposer(e)}</span>}
                       </span>
                     </td>
                     <td className="num col-amount">

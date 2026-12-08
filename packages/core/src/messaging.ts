@@ -10,9 +10,11 @@ import type { Db } from './db';
 
 export interface LinkSettings {
   paused?: boolean;
-  /** Hours in the company's local day during which nothing is sent, e.g. 22 and 7. */
+  /** Hours in the phone owner's local day during which nothing is sent, e.g. 22 and 7. */
   quietStart?: number;
   quietEnd?: number;
+  /** IANA zone the quiet hours are in, e.g. "America/Los_Angeles". Without it they follow the server's clock. */
+  timeZone?: string;
   /** Only text about movements at or above this amount, in minor units. */
   minAmount?: number;
   mutedMerchants?: string[];
@@ -43,6 +45,32 @@ const toLink = (r: Record<string, any>): MessagingLink => ({
   settings: r.settings ?? {},
   linkedAt: r.linked_at ? new Date(r.linked_at).toISOString() : null,
 });
+
+/** True when `zone` is a time zone this runtime knows. */
+export function isTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The hour of the day (0 to 23) at `now` in a time zone, or on the server's clock when none is given. */
+export function hourIn(timeZone: string | undefined, now: Date = new Date()): number {
+  if (!timeZone || !isTimeZone(timeZone)) return now.getHours();
+  const hour = new Intl.DateTimeFormat('en-US', { timeZone, hour: 'numeric', hourCycle: 'h23' }).format(now);
+  return Number(hour) % 24;
+}
+
+/** Whether alerts to a phone are held back right now: paused, or inside its quiet hours. */
+export function isQuiet(settings: LinkSettings, now: Date = new Date()): boolean {
+  if (settings.paused) return true;
+  const { quietStart, quietEnd } = settings;
+  if (quietStart === undefined || quietEnd === undefined || quietStart === quietEnd) return false;
+  const hour = hourIn(settings.timeZone, now);
+  return quietStart < quietEnd ? hour >= quietStart && hour < quietEnd : hour >= quietStart || hour < quietEnd;
+}
 
 const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 

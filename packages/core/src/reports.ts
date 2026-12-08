@@ -372,8 +372,16 @@ export async function generalLedger(
 
 export interface CashSummary {
   asOf: string;
+  /**
+   * Cash across bank accounts as the bank would report it: what the ledger holds plus
+   * bank activity that has arrived but is still waiting in review.
+   */
   totalCash: number;
-  accounts: { accountId: string; code: string; name: string; balance: number }[];
+  /** The part of totalCash that is still in review, so not in the ledger yet (net; can be negative). */
+  cashNotYetPosted: number;
+  /** How many bank transactions that is. */
+  cashTransactionsInReview: number;
+  accounts: { accountId: string; code: string; name: string; balance: number; notYetPosted: number }[];
   /** Owed across credit cards: the ledger balance plus card activity received but not yet posted. */
   creditCardsOwed: number;
   /** The part of creditCardsOwed that is still waiting in review, so not in the ledger yet. */
@@ -405,10 +413,55 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
       group by a.id order by a.code`,
     [ctx.companyId, asOf],
   );
-  // the "Cash and Bank" parent only shows if something was posted to it directly
-  const banks = cashAccounts.filter((a) => a.subtype === 'bank' && !(a.is_parent && a.balance === 0));
+  // Bank activity that has arrived but nobody has categorized yet. The money has moved all the
+  // same, so it counts toward cash here; leaving it out makes a new company look overdrawn until
+  // every deposit is reviewed.
+  const waitingBank = await ctx.db.query<Record<string, any>>(
+    `select t.posted_date as day, sa.ledger_account_id as account_id,
+            -- the other half is in one of our own bank accounts: a movement, not money in or out
+            coalesce(t.suggestion->>'method' = 'transfer' and exists (
+              select 1 from source_transactions o
+                join source_accounts osa on osa.id = o.source_account_id
+                join accounts oa on oa.id = osa.ledger_account_id
+               where o.id::text = t.suggestion->>'counterpartTransactionId' and oa.subtype = 'bank'), false) as internal,
+            -- suggested as money raised or borrowed: it is cash, but it is not what the company earns
+            coalesce((select fa.type = 'equity' or fa.subtype = 'long_term_liability' from accounts fa
+                       where fa.id::text = t.suggestion->>'accountId'), false) as financing,
+            coalesce(sum(t.amount) filter (where t.amount > 0), 0) as money_in,
+            coalesce(-sum(t.amount) filter (where t.amount < 0), 0) as money_out,
+            count(*) as n
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+       join accounts a on a.id = sa.ledger_account_id
+      where t.company_id = $1 and a.subtype = 'bank'
+        and t.status in ('needs_review', 'proposed') and t.posted_date <= $2::date
+      group by 1, 2, 3, 4`,
+    [ctx.companyId, asOf],
+  );
+  const waitingByAccount = new Map<string, number>();
+  let cashNotYetPosted = 0;
+  let cashTransactionsInReview = 0;
+  for (const w of waitingBank) {
+    const net = Number(w.money_in) - Number(w.money_out);
+    waitingByAccount.set(w.account_id, (waitingByAccount.get(w.account_id) ?? 0) + net);
+    cashNotYetPosted += net;
+    cashTransactionsInReview += Number(w.n);
+  }
+
+  const banks = cashAccounts
+    .filter((a) => a.subtype === 'bank')
+    .map((a) => ({
+      id: a.id as string,
+      code: a.code as string,
+      name: a.name as string,
+      is_parent: !!a.is_parent,
+      balance: Number(a.balance),
+      notYetPosted: waitingByAccount.get(a.id) ?? 0,
+    }))
+    // the "Cash and Bank" parent only shows if something was posted to it directly
+    .filter((a) => !(a.is_parent && a.balance === 0 && a.notYetPosted === 0));
   const cards = cashAccounts.filter((a) => a.subtype === 'credit_card');
-  const totalCash = banks.reduce((s, a) => s + a.balance, 0);
+  const totalCash = banks.reduce((s, a) => s + a.balance + a.notYetPosted, 0);
 
   // card charges that have arrived but are still in review are owed all the same
   const waiting = await ctx.db.query<{ amount: number }>(
@@ -444,29 +497,53 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
       group by e.entry_date order by e.entry_date`,
     [ctx.companyId, flowStart < start ? flowStart : start, asOf],
   );
-  const net = new Map(daily.map((d) => [d.day, d.money_in - d.money_out]));
+  const windowStart = flowStart < start ? flowStart : start;
+  /** Each day's cash movement, posted or still in review. */
+  const days = new Map<string, { moneyIn: number; moneyOut: number; financing: number; net: number }>();
+  const onDay = (day: string) => {
+    let d = days.get(day);
+    if (!d) days.set(day, (d = { moneyIn: 0, moneyOut: 0, financing: 0, net: 0 }));
+    return d;
+  };
+  for (const d of daily) {
+    const on = onDay(d.day);
+    on.moneyIn += Number(d.money_in);
+    on.moneyOut += Number(d.money_out);
+    on.financing += Number(d.financing);
+    on.net += Number(d.money_in) - Number(d.money_out);
+  }
+  for (const w of waitingBank) {
+    if (w.day < windowStart) continue;
+    const on = onDay(w.day);
+    on.net += Number(w.money_in) - Number(w.money_out);
+    if (w.internal) continue;
+    on.moneyIn += Number(w.money_in);
+    on.moneyOut += Number(w.money_out);
+    if (w.financing) on.financing += Number(w.money_in) - Number(w.money_out);
+  }
 
   const trend: { date: string; cash: number }[] = [];
   let running = totalCash;
   for (let i = 0; i < 90; i++) {
     const day = isoDate(new Date(Date.parse(asOf) - i * 86400000));
     trend.push({ date: day, cash: running });
-    running -= net.get(day) ?? 0;
+    running -= days.get(day)?.net ?? 0;
   }
   trend.reverse();
 
   const monthStart = startOfMonth(asOf);
-  const inMonth = daily.filter((d) => d.day >= monthStart);
-  const moneyIn = inMonth.reduce((s, d) => s + d.money_in, 0);
-  const moneyOut = inMonth.reduce((s, d) => s + d.money_out, 0);
+  const flows = [...days.entries()].map(([day, d]) => ({ day, ...d }));
+  const inMonth = flows.filter((d) => d.day >= monthStart);
+  const moneyIn = inMonth.reduce((s, d) => s + d.moneyIn, 0);
+  const moneyOut = inMonth.reduce((s, d) => s + d.moneyOut, 0);
 
   const priorMonths = [1, 2, 3].map((n) => addMonths(monthStart, -n));
   const monthNet = priorMonths.map((m) =>
-    daily
+    flows
       .filter((d) => d.day >= m && d.day <= endOfMonth(m))
-      .reduce((s, d) => s + d.money_in - d.money_out - d.financing, 0),
+      .reduce((s, d) => s + d.moneyIn - d.moneyOut - d.financing, 0),
   );
-  const active = monthNet.filter((_, i) => daily.some((d) => d.day >= priorMonths[i]! && d.day <= endOfMonth(priorMonths[i]!)));
+  const active = monthNet.filter((_, i) => flows.some((d) => d.day >= priorMonths[i]! && d.day <= endOfMonth(priorMonths[i]!)));
   const averageMonthlyNet = active.length ? Math.round(active.reduce((s, n) => s + n, 0) / active.length) : 0;
   const runwayMonths =
     averageMonthlyNet < 0 && totalCash > 0 ? Math.round((totalCash / -averageMonthlyNet) * 10) / 10 : null;
@@ -474,7 +551,15 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
   return {
     asOf,
     totalCash,
-    accounts: banks.map((a) => ({ accountId: a.id, code: a.code, name: a.name, balance: a.balance })),
+    cashNotYetPosted,
+    cashTransactionsInReview,
+    accounts: banks.map((a) => ({
+      accountId: a.id,
+      code: a.code,
+      name: a.name,
+      balance: a.balance + a.notYetPosted,
+      notYetPosted: a.notYetPosted,
+    })),
     creditCardsOwed: cards.reduce((s, a) => s - a.balance, 0) + cardsNotYetPosted,
     cardsNotYetPosted,
     thisMonth: { moneyIn, moneyOut, net: moneyIn - moneyOut },

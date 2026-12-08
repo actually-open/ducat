@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Proposal, ProposalStatus } from '@florin/shared';
 import { errorMessage, isNotFound } from '../lib/api';
-import { ACCOUNT_TYPE_SINGULAR, actorKindLabel, channelLabel, dateTime, day, describeConditions, fullDay, plural, proposalKindLabel, timeAgo } from '../lib/format';
+import { ACCOUNT_TYPE_SINGULAR, actorKindLabel, channelLabel, dateTime, day, describeConditions, fullDay, humanize, plural, proposalKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
@@ -49,7 +49,22 @@ function Proposer({ proposal }: { proposal: Proposal }) {
 
 export function Proposals() {
   useDocumentTitle('Proposals');
-  const { api, company, versions, invalidate, canPost, currency, path } = useCompany();
+  const { api, company, versions, invalidate, canPost, currency, path, accountById, money } = useCompany();
+
+  /** What a batch of categorizations adds up to, by category, so it can be judged without reading every row. */
+  const byCategory = (items: Proposal[]): { name: string; count: number; total: number }[] => {
+    const totals = new Map<string, { name: string; count: number; total: number }>();
+    for (const p of items) {
+      const accountId = p.kind === 'categorize' || p.kind === 'recategorize' ? (p.payload?.accountId as string | undefined) : undefined;
+      if (!accountId) continue;
+      const line = p.preview.find((l) => l.accountId === accountId);
+      const entry = totals.get(accountId) ?? { name: accountById.get(accountId)?.name ?? line?.accountName ?? 'Unknown', count: 0, total: 0 };
+      entry.count++;
+      entry.total += line ? Math.abs(line.debit - line.credit) : 0;
+      totals.set(accountId, entry);
+    }
+    return [...totals.values()].sort((a, b) => b.total - a.total);
+  };
   const toast = useToast();
   const confirm = useConfirm();
   const navigate = useNavigate();
@@ -236,8 +251,10 @@ export function Proposals() {
                 title={
                   <span className="changeset-title">
                     <Icon name="proposals" size={15} />
-                    {group.changeSet}
-                    <span className="muted">· {plural(group.items.length, 'proposal')}</span>
+                    {humanize(group.changeSet)}
+                    <span className="muted">
+                      · {plural(group.items.length, 'proposal')} from {group.items[0]!.actorLabel}
+                    </span>
                   </span>
                 }
                 actions={
@@ -250,6 +267,18 @@ export function Proposals() {
                   )
                 }
               >
+                {group.items.length >= 4 && byCategory(group.items).length > 0 && (
+                  <div className="changeset-summary">
+                    {byCategory(group.items).map((c) => (
+                      <span key={c.name} className="changeset-chip">
+                        <span className="changeset-chip-name">{c.name}</span>
+                        <span className="muted">
+                          {c.count} · {money(c.total)}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                )}
                 <ul className="proposal-list">{group.items.map(row)}</ul>
               </Card>
             ) : (

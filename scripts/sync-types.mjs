@@ -19,7 +19,7 @@ const WANTED = {
   'reports.ts': ['ReportRow', 'ReportSection', 'TrialBalance', 'ProfitAndLoss', 'BalanceSheet', 'LedgerLine', 'LedgerAccount', 'CashSummary'],
   'periods.ts': ['PeriodStatus', 'Period', 'CloseStep'],
   'connections.ts': ['ProviderId', 'SourceKind', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
-  'categorizer.ts': ['CategorizeResult'],
+  'categorizer.ts': ['CategorizeResult', 'SimilarWaiting'],
   'auth.ts': ['User', 'CompanySummary', 'CompanySettings'],
   'messaging.ts': ['LinkSettings', 'MessagingLink'],
   'audit.ts': ['AuditEvent', 'EventType', 'FlorinEvent'],

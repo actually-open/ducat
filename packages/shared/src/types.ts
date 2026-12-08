@@ -77,7 +77,8 @@ export interface Entry {
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
 
 export interface Suggestion {
-  method: 'rule' | 'history' | 'model' | 'transfer';
+  /** How it was arrived at. 'merchant' is Ducat's built-in list of common vendors. */
+  method: 'rule' | 'history' | 'merchant' | 'model' | 'transfer';
   accountId?: string;
   accountName?: string;
   contactName?: string;
@@ -269,8 +270,16 @@ export interface LedgerAccount {
 
 export interface CashSummary {
   asOf: string;
+  /**
+   * Cash across bank accounts as the bank would report it: what the ledger holds plus
+   * bank activity that has arrived but is still waiting in review.
+   */
   totalCash: number;
-  accounts: { accountId: string; code: string; name: string; balance: number }[];
+  /** The part of totalCash that is still in review, so not in the ledger yet (net; can be negative). */
+  cashNotYetPosted: number;
+  /** How many bank transactions that is. */
+  cashTransactionsInReview: number;
+  accounts: { accountId: string; code: string; name: string; balance: number; notYetPosted: number }[];
   /** Owed across credit cards: the ledger balance plus card activity received but not yet posted. */
   creditCardsOwed: number;
   /** The part of creditCardsOwed that is still waiting in review, so not in the ledger yet. */
@@ -366,6 +375,14 @@ export interface CategorizeResult {
   needsInput: string[];
 }
 
+export interface SimilarWaiting {
+  /** Waiting transactions from the same merchant that now carry this suggestion. */
+  ids: string[];
+  merchant: string;
+  accountId: string;
+  accountName: string;
+}
+
 // ---- from core/auth.ts
 
 export interface User {
@@ -400,9 +417,11 @@ export interface CompanySettings {
 
 export interface LinkSettings {
   paused?: boolean;
-  /** Hours in the company's local day during which nothing is sent, e.g. 22 and 7. */
+  /** Hours in the phone owner's local day during which nothing is sent, e.g. 22 and 7. */
   quietStart?: number;
   quietEnd?: number;
+  /** IANA zone the quiet hours are in, e.g. "America/Los_Angeles". Without it they follow the server's clock. */
+  timeZone?: string;
   /** Only text about movements at or above this amount, in minor units. */
   minAmount?: number;
   mutedMerchants?: string[];

@@ -436,7 +436,8 @@ export const TOOLS: ToolDef<any>[] = [
   tool({
     name: 'get_cash_summary',
     title: 'Cash, burn and runway',
-    description: 'Cash by account, money in and out this month, average monthly net over the last three months, and runway.',
+    description:
+      'Cash by account, money in and out this month, average monthly net over the last three months, and runway. Cash counts bank activity still waiting in review, so it matches what the bank reports; in_review says how much of it is not in the ledger yet.',
     scope: 'read',
     input: {},
     run: async (ctx, _i, env) => {
@@ -444,7 +445,12 @@ export const TOOLS: ToolDef<any>[] = [
       return {
         as_of: c.asOf,
         total_cash: money(c.totalCash),
-        accounts: c.accounts.map((a) => ({ account: `${a.code} ${a.name}`, balance: money(a.balance) })),
+        in_review: { transactions: c.cashTransactionsInReview, net: money(c.cashNotYetPosted) },
+        accounts: c.accounts.map((a) => ({
+          account: `${a.code} ${a.name}`,
+          balance: money(a.balance),
+          not_yet_posted: money(a.notYetPosted),
+        })),
         credit_cards_owed: money(c.creditCardsOwed),
         of_which_not_yet_posted: money(c.cardsNotYetPosted),
         this_month: { money_in: money(c.thisMonth.moneyIn), money_out: money(c.thisMonth.moneyOut), net: money(c.thisMonth.net) },

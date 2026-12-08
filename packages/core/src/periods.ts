@@ -121,9 +121,9 @@ export async function closeStatus(ctx: Ctx, month: string): Promise<{ month: str
       done: (broken?.n ?? 0) === 0 && (stale?.n ?? 0) === 0,
       detail:
         (broken?.n ?? 0) > 0
-          ? `${broken!.n} connection(s) need re-linking.`
+          ? `${broken!.n} ${broken!.n === 1 ? 'connection needs' : 'connections need'} re-linking.`
           : (stale?.n ?? 0) > 0
-            ? `${stale!.n} connection(s) have not synced past ${end}.`
+            ? `${stale!.n} ${stale!.n === 1 ? 'connection has' : 'connections have'} not synced past ${end}.`
             : 'Every connection is healthy and current.',
       owner: 'person',
     },
@@ -131,14 +131,14 @@ export async function closeStatus(ctx: Ctx, month: string): Promise<{ month: str
       key: 'review_queue',
       title: 'Review queue empty for the month',
       done: (queue?.n ?? 0) === 0,
-      detail: (queue?.n ?? 0) === 0 ? 'Nothing waiting.' : `${queue!.n} transaction(s) still need a category.`,
+      detail: (queue?.n ?? 0) === 0 ? 'Nothing waiting.' : `${queue!.n} ${queue!.n === 1 ? 'transaction still needs' : 'transactions still need'} a category.`,
       owner: 'agent',
     },
     {
       key: 'proposals',
       title: 'No open proposals',
       done: (proposals?.n ?? 0) === 0,
-      detail: (proposals?.n ?? 0) === 0 ? 'Nothing waiting.' : `${proposals!.n} proposal(s) await a decision.`,
+      detail: (proposals?.n ?? 0) === 0 ? 'Nothing waiting.' : `${proposals!.n} ${proposals!.n === 1 ? 'proposal awaits' : 'proposals await'} a decision.`,
       owner: 'person',
     },
     {

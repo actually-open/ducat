@@ -65,7 +65,13 @@ export function companyRoutes(deps: Deps): Router {
   const companyView = async (ctx: core.Ctx) => {
     const [company, counts] = await Promise.all([core.getCompany(ctx), core.reviewCounts(ctx)]);
     const openProposals = (await core.listProposals(ctx, { status: 'open', limit: 300 })).length;
-    return { ...company, role: ctx.role, counts: { ...counts, openProposals } };
+    return {
+      ...company,
+      role: ctx.role,
+      counts: { ...counts, openProposals },
+      // what this server is set up to do, so the apps can say so before someone tries
+      features: { claude: !!deps.model, ask: !!deps.ask, messaging: deps.messaging.configured },
+    };
   };
   r.get('/company', async (req, res) => {
     res.json(await companyView(ctxOf(req)));
@@ -146,12 +152,29 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.post('/transactions/:id/categorize', async (req, res) => {
     const ctx = ctxOf(req);
-    res.json(
-      await core.categorizeTransaction(ctx, id(req), {
-        ...body(req, categorize),
-        explanation: `Categorized by ${ctx.actor.label}`,
-      }),
-    );
+    const txn = await core.categorizeTransaction(ctx, id(req), {
+      ...body(req, categorize),
+      explanation: `Categorized by ${ctx.actor.label}`,
+    });
+    // the same merchant is probably waiting elsewhere in the inbox: offer the same answer there
+    res.json({ ...txn, similar: await core.suggestForSimilar(ctx, txn.id) });
+  });
+  /** Put many waiting transactions in one category. */
+  r.post('/transactions/categorize-many', async (req, res) => {
+    const ctx = ctxOf(req);
+    const { ids, accountId } = body(req, z.object({ ids: z.array(uuid).min(1).max(500), accountId: uuid }));
+    const posted: string[] = [];
+    const skipped: { id: string; reason: string }[] = [];
+    for (const txnId of ids) {
+      try {
+        await core.categorizeTransaction(ctx, txnId, { accountId, explanation: `Categorized by ${ctx.actor.label}` });
+        posted.push(txnId);
+      } catch (err) {
+        if (!(err instanceof core.FlorinError)) throw err;
+        skipped.push({ id: txnId, reason: err.message });
+      }
+    }
+    res.json({ posted, skipped });
   });
   r.post('/transactions/:id/recategorize', async (req, res) => {
     const ctx = ctxOf(req);
@@ -175,6 +198,8 @@ export function companyRoutes(deps: Deps): Router {
     const { ids } = body(req, z.object({ ids: z.array(uuid).min(1).max(500) }));
     const accepted: string[] = [];
     const skipped: { id: string; reason: string }[] = [];
+    /** Set when one category suggestion was accepted, so the caller can offer an undo. */
+    let entryId: string | null = null;
     for (const txnId of ids) {
       try {
         const txn = await core.getTransaction(ctx, txnId);
@@ -185,11 +210,12 @@ export function companyRoutes(deps: Deps): Router {
           await core.matchTransfer(ctx, txnId, s.counterpartTransactionId);
           accepted.push(txnId, s.counterpartTransactionId);
         } else if (s.accountId) {
-          await core.categorizeTransaction(ctx, txnId, {
+          const posted = await core.categorizeTransaction(ctx, txnId, {
             accountId: s.accountId,
             contactName: s.contactName ?? null,
             explanation: `Suggested by ${s.method} (${s.reason}), accepted by ${ctx.actor.label}`,
           });
+          entryId = posted.entryId ?? null;
           accepted.push(txnId);
         } else skipped.push({ id: txnId, reason: 'No suggestion to accept.' });
       } catch (err) {
@@ -198,7 +224,14 @@ export function companyRoutes(deps: Deps): Router {
         if (!accepted.includes(txnId)) skipped.push({ id: txnId, reason: err.message });
       }
     }
-    res.json({ accepted: [...new Set(accepted)], skipped });
+    // one decision by hand: say what else is waiting from the same merchant, as categorizing does
+    const single = ids.length === 1 && entryId !== null;
+    res.json({
+      accepted: [...new Set(accepted)],
+      skipped,
+      entryId: single ? entryId : null,
+      similar: single ? await core.suggestForSimilar(ctx, ids[0]!) : null,
+    });
   });
   r.get('/transfers/candidates', async (req, res) => {
     res.json(await core.findTransferCandidates(ctxOf(req)));
@@ -301,15 +334,23 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/rules', async (req, res) => {
     res.json(await core.listRules(ctxOf(req)));
   });
+  /** A rule goes to work on what is already waiting, and says how much that was. */
+  const applyRule = async (ctx: core.Ctx, rule: core.Rule) => {
+    if (!rule.isActive) return { ...rule, applied: { suggested: 0, posted: 0 } };
+    const result = await core.recategorizeWaiting(ctx, { matching: rule.conditions });
+    return { ...rule, applied: { suggested: result.queued.length, posted: result.posted.length } };
+  };
   r.post('/rules', async (req, res) => {
-    res.status(201).json(await core.createRule(ctxOf(req), body(req, ruleInput)));
+    const ctx = ctxOf(req);
+    res.status(201).json(await applyRule(ctx, await core.createRule(ctx, body(req, ruleInput))));
   });
   r.post('/rules/preview', async (req, res) => {
     res.json(await core.previewRule(ctxOf(req), body(req, ruleInput.shape.conditions)));
   });
   r.patch('/rules/:id', async (req, res) => {
     const patch = body(req, ruleInput.partial().extend({ isActive: z.boolean().optional() }));
-    res.json(await core.updateRule(ctxOf(req), id(req), patch));
+    const ctx = ctxOf(req);
+    res.json(await applyRule(ctx, await core.updateRule(ctx, id(req), patch)));
   });
   r.delete('/rules/:id', async (req, res) => {
     await core.deleteRule(ctxOf(req), id(req));
@@ -421,15 +462,13 @@ export function companyRoutes(deps: Deps): Router {
   /** Re-run the categorizer over whatever is still waiting. */
   r.post('/categorize', async (req, res) => {
     const ctx = ctxOf(req);
-    core.requirePost(ctx);
-    const { transactions } = await core.listTransactions(ctx, { status: 'needs_review', limit: 500 });
-    res.json(
-      await core.categorizeTransactions(
-        ctx,
-        transactions.map((t) => t.id),
-        { model: deps.model },
-      ),
+    const result = await core.recategorizeWaiting(ctx, { model: deps.model });
+    const [withSuggestion] = await ctx.db.query<{ n: number }>(
+      `select count(*) as n from source_transactions
+        where company_id = $1 and status = 'needs_review' and suggestion is not null`,
+      [ctx.companyId],
     );
+    res.json({ ...result, suggested: Number(withSuggestion?.n ?? 0), modelConfigured: !!deps.model });
   });
 
   // ------------------------------------------------------------ live events
@@ -534,6 +573,8 @@ export function companyRoutes(deps: Deps): Router {
         paused: z.boolean().optional(),
         quietStart: z.number().int().min(0).max(23).optional(),
         quietEnd: z.number().int().min(0).max(23).optional(),
+        // the zone the quiet hours are in; the browser sends its own
+        timeZone: z.string().max(64).refine(core.isTimeZone, 'Unknown time zone.').optional(),
         minAmount: cents.nonnegative().optional(),
         mutedMerchants: z.array(z.string()).optional(),
       }),

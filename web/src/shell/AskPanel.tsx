@@ -1,4 +1,5 @@
 import { type Dispatch, type SetStateAction, useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { errorMessage } from '../lib/api';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
@@ -33,7 +34,7 @@ export function AskPanel({
   onSeedUsed: () => void;
   onClose: () => void;
 }) {
-  const { api, company } = useCompany();
+  const { api, company, path } = useCompany();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const end = useRef<HTMLDivElement>(null);
@@ -137,7 +138,17 @@ export function AskPanel({
       }
     >
       <div className="ask-thread">
-        {messages.length === 0 && !busy && (
+        {messages.length === 0 && !busy && !company.features.ask && (
+          <Notice tone="warn" title="Ask Ducat is not connected yet">
+            It needs Claude. Whoever runs this server sets <code>ANTHROPIC_API_KEY</code> in its environment and restarts it. Until then,
+            Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
+            <Link to={path('settings/agents')} className="link">
+              Claude and agents
+            </Link>
+            .
+          </Notice>
+        )}
+        {messages.length === 0 && !busy && company.features.ask && (
           <div className="ask-empty">
             <p className="muted">Try one of these, or ask in your own words.</p>
             <div className="ask-starters">

@@ -218,6 +218,68 @@ describe('books over HTTP', () => {
     expect(entry.json.transactions[0].id).toBe(txn.id);
   });
 
+  it('clears an inbox in a few decisions: same merchant, many at once, and a rule that applies straight away', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const company = await call('GET', `${a.c}/company`, { cookie: a.cookie });
+    expect(company.json.features).toMatchObject({ messaging: true });
+    const accounts = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json;
+    const code = (c: string) => accounts.find((x: any) => x.code === c).id as string;
+    const waiting = async (text: string) =>
+      (await call('GET', `${a.c}/transactions?status=needs_review&limit=200&text=${text}`, { cookie: a.cookie })).json.transactions as any[];
+
+    // categorizing one DoorDash order offers the same answer for the others, and one call accepts them
+    const orders = await waiting('doordash');
+    expect(orders.length).toBeGreaterThan(2);
+    const first = await call('POST', `${a.c}/transactions/${orders[0].id}/categorize`, {
+      cookie: a.cookie,
+      body: { accountId: code('6410') },
+    });
+    expect(first.json.similar.ids).toHaveLength(orders.length - 1);
+    expect(first.json.similar.accountId).toBe(code('6410'));
+    const rest = await call('POST', `${a.c}/transactions/accept-suggestions`, { cookie: a.cookie, body: { ids: first.json.similar.ids } });
+    expect(rest.json.accepted).toHaveLength(orders.length - 1);
+    expect(await waiting('doordash')).toHaveLength(0);
+
+    // accepting one suggestion makes the same offer, and says which entry to undo
+    const rides = await waiting('uber');
+    expect(rides.length).toBeGreaterThan(1);
+    const one = await call('POST', `${a.c}/transactions/accept-suggestions`, { cookie: a.cookie, body: { ids: [rides[0].id] } });
+    expect(one.json.accepted).toEqual([rides[0].id]);
+    expect(one.json.entryId).toBeTruthy();
+    expect(one.json.similar.ids).toHaveLength(rides.length - 1);
+    expect(rest.json.similar).toBeNull();
+
+    // several picked by hand go to one category in one call
+    const coffee = await waiting('blue%20bottle');
+    const many = await call('POST', `${a.c}/transactions/categorize-many`, {
+      cookie: a.cookie,
+      body: { ids: [...coffee.map((t) => t.id), orders[0].id], accountId: code('6410') },
+    });
+    expect(many.json.posted).toHaveLength(coffee.length);
+    expect(many.json.skipped).toHaveLength(1); // the one already posted
+
+    // a new rule says what it did to the inbox
+    const rule = await call('POST', `${a.c}/rules`, {
+      cookie: a.cookie,
+      body: { name: 'Ads', conditions: { textContains: 'ads' }, actions: { accountId: code('6300') } },
+    });
+    expect(rule.status).toBe(201);
+    expect(rule.json.applied.suggested).toBeGreaterThan(0);
+    const ads = await waiting('ads');
+    expect(ads.every((t) => t.suggestion?.method === 'rule')).toBe(true);
+
+    // running the categorizer again says how much of the inbox has a suggestion, and whether Claude helped
+    const run = await call('POST', `${a.c}/categorize`, { cookie: a.cookie });
+    expect(run.json.suggested).toBeGreaterThan(0);
+    expect(typeof run.json.modelConfigured).toBe('boolean');
+
+    // and cash on Home is what the banks hold, with the unreviewed part named
+    const cash = await call('GET', `${a.c}/reports/cash`, { cookie: a.cookie });
+    expect(cash.json.totalCash).toBeGreaterThan(0);
+    expect(cash.json.cashTransactionsInReview).toBeGreaterThan(0);
+  });
+
   it('rejects an unbalanced journal entry and accepts a balanced one', async () => {
     const a = await newOwner();
     const accounts = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json;

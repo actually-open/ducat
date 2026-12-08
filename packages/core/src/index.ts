@@ -9,6 +9,7 @@ export * from './transactions';
 export * from './rules';
 export * from './proposals';
 export * from './categorizer';
+export * from './merchants';
 export * from './reports';
 export * from './periods';
 export * from './auth';

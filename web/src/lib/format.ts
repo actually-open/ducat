@@ -127,7 +127,7 @@ const TXN_STATUS: Record<string, string> = {
 };
 export const txnStatusLabel = (status: string): string => TXN_STATUS[status] ?? humanize(status);
 
-const METHODS: Record<string, string> = { rule: 'Rule', history: 'History', model: 'AI', transfer: 'Transfer' };
+const METHODS: Record<string, string> = { rule: 'Rule', history: 'History', merchant: 'Common vendor', model: 'Claude', transfer: 'Transfer' };
 export const methodLabel = (method: string): string => METHODS[method] ?? humanize(method);
 
 const PROPOSAL_KINDS: Record<string, string> = {
