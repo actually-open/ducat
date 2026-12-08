@@ -140,6 +140,8 @@ export const radius = { sm: 8, md: 14, lg: 20, pill: 999 } as const;
 export const hairlineWidth = Math.max(StyleSheet.hairlineWidth, 0.5);
 /** Minimum comfortable touch target. */
 export const touch = 48;
+/** Lists and forms stop growing here, so on the foldable's inner screen a row is not a metre wide. */
+export const readable = { width: '100%', maxWidth: 720 } as const;
 
 /**
  * Two typefaces carry everything. A custom font has one family name per weight

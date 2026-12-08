@@ -3,13 +3,14 @@ import { useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { CompanyList } from '@/components/CompanyList';
+import { useTabBarSpace } from '@/components/TabBar';
 import { Button, Card, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { describeError, useSession } from '@/lib/session';
-import { space, themed, type, useTheme } from '@/lib/theme';
+import { readable, space, themed, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.xl },
+  content: { paddingHorizontal: space.lg, gap: space.xl, ...readable },
   version: { ...type.captionRegular, color: t.textTertiary, textAlign: 'center' },
 }));
 
@@ -21,6 +22,7 @@ export default function Settings() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const bottom = useTabBarSpace();
 
   const refresh = async () => {
     setRefreshing(true);
@@ -43,7 +45,7 @@ export default function Settings() {
     <Screen>
       <ScreenHeader title="Settings" />
       <ScrollView
-        contentContainerStyle={s.content}
+        contentContainerStyle={[s.content, { paddingBottom: bottom }]}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
       >
         {error ? <Note tone="error">{error}</Note> : null}

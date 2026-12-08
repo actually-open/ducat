@@ -1,9 +1,10 @@
 import { formatDate, formatMoney, type CashSummary } from '@florin/shared';
 import { useRouter } from 'expo-router';
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import { RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { Sparkline } from '@/components/Sparkline';
+import { useTabBarSpace } from '@/components/TabBar';
 import { Card, CountPill, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useApi, useSession } from '@/lib/session';
@@ -11,10 +12,18 @@ import { font, hairlineWidth, space, tabular, themed, type, useTheme } from '@/l
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.xl },
+  content: { paddingHorizontal: space.lg, gap: space.xl },
+  // on a wide screen (the foldable, opened) the page is two columns: the money on the left, what to do on the right
+  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xl },
+  main: { flex: 3, gap: space.xl },
+  aside: { flex: 2, gap: space.xl },
   hero: { padding: space.xl, paddingBottom: space.lg },
   heroLabel: { ...type.overline, color: t.textSecondary },
   heroFigure: { ...font('semibold', 38, 46), ...tabular, color: t.text, marginTop: 4 },
+  heroHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: space.lg, marginBottom: space.md },
+  heroChange: { alignItems: 'flex-end', paddingBottom: 6 },
+  heroChangeFigure: { ...type.bodyStrong, ...tabular },
+  heroChangeLabel: { ...type.caption, color: t.textSecondary },
   heroDelta: { ...type.small, ...tabular, color: t.textSecondary, marginTop: 2, marginBottom: space.md },
   axis: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.xs },
   axisLabel: { ...type.caption, color: t.textTertiary },
@@ -25,6 +34,9 @@ const useStyles = themed((t) => ({
   cellFigure: { ...type.title, ...tabular, color: t.text, marginTop: 2 },
   figure: { ...type.bodyStrong },
 }));
+
+/** From this width the page has room for two columns. */
+const WIDE = 640;
 
 function monthName(iso: string): string {
   const [y, m] = iso.split('-').map(Number);
@@ -44,6 +56,9 @@ export default function Home() {
   };
   const currency = live.currency;
   const data = cash.data;
+  const bottom = useTabBarSpace();
+  const [width, setWidth] = useState(0);
+  const wide = width >= WIDE;
 
   return (
     <Screen>
@@ -52,7 +67,8 @@ export default function Home() {
         <Loading />
       ) : (
         <ScrollView
-          contentContainerStyle={s.content}
+          onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+          contentContainerStyle={[s.content, { paddingBottom: bottom }]}
           refreshControl={<RefreshControl refreshing={cash.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
         >
           {cash.error ? (
@@ -63,83 +79,109 @@ export default function Home() {
             <Note>Live updates are paused: the server is not answering. Pull down to try again.</Note>
           ) : null}
 
-          {data ? <CashHero data={data} currency={currency} /> : null}
-
-          {/* what to do comes before the month's figures: on a phone it should not need a scroll */}
-          <NeedsAttention />
-
-          {data ? (
-            <View>
-              <SectionLabel>{monthName(data.asOf)}</SectionLabel>
-              <Card>
-                <View style={s.flow}>
-                  <View style={s.flowCell}>
-                    <Text style={s.cellLabel}>Money in</Text>
-                    <Text style={[s.cellFigure, data.thisMonth.moneyIn > 0 && { color: t.positive }]} numberOfLines={1} adjustsFontSizeToFit>
-                      {formatMoney(data.thisMonth.moneyIn, currency)}
-                    </Text>
-                  </View>
-                  <View style={s.flowDivider} />
-                  <View style={s.flowCell}>
-                    <Text style={s.cellLabel}>Money out</Text>
-                    <Text style={s.cellFigure} numberOfLines={1} adjustsFontSizeToFit>
-                      {formatMoney(data.thisMonth.moneyOut, currency)}
-                    </Text>
-                  </View>
-                </View>
-                <Hairline />
-                <Row title="Net" right={<Money amount={data.thisMonth.net} currency={currency} signed style={s.figure} />} />
-                <Hairline inset={16} />
-                <Row
-                  title="Cards owed"
-                  subtitle={
-                    data.creditCardsOwed < 0
-                      ? 'In credit: payments are ahead of the charges'
-                      : data.cardsNotYetPosted > 0
-                        ? `${formatMoney(data.cardsNotYetPosted, currency)} of it is still in review`
-                        : null
-                  }
-                  right={<Money amount={data.creditCardsOwed} currency={currency} style={s.figure} />}
-                />
-                {data.runwayMonths !== null ? (
-                  <>
-                    <Hairline inset={16} />
-                    <Row
-                      title="Runway"
-                      subtitle={`At ${formatMoney(Math.abs(data.averageMonthlyNet), currency)} a month, the three-month average`}
-                      right={
-                        <Text style={[s.figure, tabular, { color: t.text }]}>
-                          {data.runwayMonths} {data.runwayMonths === 1 ? 'month' : 'months'}
-                        </Text>
-                      }
-                    />
-                  </>
-                ) : null}
-              </Card>
+          {data && wide ? (
+            <View style={s.columns}>
+              <View style={s.main}>
+                <CashHero data={data} currency={currency} wide />
+                <Month data={data} currency={currency} />
+              </View>
+              <View style={s.aside}>
+                {/* no heading here: the card's top lines up with the cash card beside it, and its rows say what they are */}
+                <NeedsAttention heading={false} />
+                <Accounts data={data} currency={currency} />
+              </View>
             </View>
-          ) : null}
-
-          {data && data.accounts.length > 0 ? (
-            <View>
-              <SectionLabel>Cash accounts</SectionLabel>
-              <Card>
-                {data.accounts.map((account, i) => (
-                  <Fragment key={account.accountId}>
-                    {i > 0 ? <Hairline inset={16} /> : null}
-                    <Row title={account.name} right={<Money amount={account.balance} currency={currency} style={s.figure} />} />
-                  </Fragment>
-                ))}
-              </Card>
-            </View>
-          ) : null}
+          ) : (
+            <>
+              {data ? <CashHero data={data} currency={currency} /> : null}
+              {/* what to do comes before the month's figures: on a phone it should not need a scroll */}
+              <NeedsAttention />
+              {data ? <Month data={data} currency={currency} /> : null}
+              {data ? <Accounts data={data} currency={currency} /> : null}
+            </>
+          )}
         </ScrollView>
       )}
     </Screen>
   );
 }
 
+/** This month so far: in, out, the net, and what it means for the cards and the runway. */
+function Month({ data, currency }: { data: CashSummary; currency: string }) {
+  const s = useStyles();
+  const t = useTheme();
+  return (
+    <View>
+      <SectionLabel>{monthName(data.asOf)}</SectionLabel>
+      <Card>
+        <View style={s.flow}>
+          <View style={s.flowCell}>
+            <Text style={s.cellLabel}>Money in</Text>
+            <Text style={[s.cellFigure, data.thisMonth.moneyIn > 0 && { color: t.positive }]} numberOfLines={1} adjustsFontSizeToFit>
+              {formatMoney(data.thisMonth.moneyIn, currency)}
+            </Text>
+          </View>
+          <View style={s.flowDivider} />
+          <View style={s.flowCell}>
+            <Text style={s.cellLabel}>Money out</Text>
+            <Text style={s.cellFigure} numberOfLines={1} adjustsFontSizeToFit>
+              {formatMoney(data.thisMonth.moneyOut, currency)}
+            </Text>
+          </View>
+        </View>
+        <Hairline />
+        <Row title="Net" right={<Money amount={data.thisMonth.net} currency={currency} signed style={s.figure} />} />
+        <Hairline inset={16} />
+        <Row
+          title="Cards owed"
+          subtitle={
+            data.creditCardsOwed < 0
+              ? 'In credit: payments are ahead of the charges'
+              : data.cardsNotYetPosted > 0
+                ? `${formatMoney(data.cardsNotYetPosted, currency)} of it is still in review`
+                : null
+          }
+          right={<Money amount={data.creditCardsOwed} currency={currency} style={s.figure} />}
+        />
+        {data.runwayMonths !== null ? (
+          <>
+            <Hairline inset={16} />
+            <Row
+              title="Runway"
+              subtitle={`At ${formatMoney(Math.abs(data.averageMonthlyNet), currency)} a month, the three-month average`}
+              right={
+                <Text style={[s.figure, tabular, { color: t.text }]}>
+                  {data.runwayMonths} {data.runwayMonths === 1 ? 'month' : 'months'}
+                </Text>
+              }
+            />
+          </>
+        ) : null}
+      </Card>
+    </View>
+  );
+}
+
+function Accounts({ data, currency }: { data: CashSummary; currency: string }) {
+  const s = useStyles();
+  if (data.accounts.length === 0) return null;
+  return (
+    <View>
+      <SectionLabel>Cash accounts</SectionLabel>
+      <Card>
+        {data.accounts.map((account, i) => (
+          <Fragment key={account.accountId}>
+            {i > 0 ? <Hairline inset={16} /> : null}
+            <Row title={account.name} right={<Money amount={account.balance} currency={currency} style={s.figure} />} />
+          </Fragment>
+        ))}
+      </Card>
+    </View>
+  );
+}
+
 /** What is waiting on the owner, with a way to get there. */
-function NeedsAttention() {
+function NeedsAttention({ heading = true }: { heading?: boolean }) {
   const t = useTheme();
   const router = useRouter();
   const live = useLive();
@@ -148,7 +190,7 @@ function NeedsAttention() {
   const { reviewCount, proposalCount } = live;
   return (
     <View>
-      <SectionLabel>Needs attention</SectionLabel>
+      {heading ? <SectionLabel>Needs attention</SectionLabel> : null}
       <Card>
         {reviewCount === 0 && proposalCount === 0 ? (
           <Row
@@ -160,7 +202,7 @@ function NeedsAttention() {
           <Row
             title={reviewCount === 1 ? 'Transaction to review' : 'Transactions to review'}
             right={<CountPill value={reviewCount} />}
-            onPress={() => router.navigate('/review')}
+            onPress={() => router.navigate({ pathname: '/review', params: { show: 'transactions' } })}
             accessibilityLabel={`${reviewCount} ${reviewCount === 1 ? 'transaction' : 'transactions'} to review`}
           />
         ) : null}
@@ -169,7 +211,7 @@ function NeedsAttention() {
           <Row
             title={proposalCount === 1 ? 'Proposal to approve' : 'Proposals to approve'}
             right={<CountPill value={proposalCount} />}
-            onPress={() => router.navigate('/proposals')}
+            onPress={() => router.navigate({ pathname: '/review', params: { show: 'proposals' } })}
             accessibilityLabel={`${proposalCount} ${proposalCount === 1 ? 'proposal' : 'proposals'} to approve`}
           />
         ) : null}
@@ -178,29 +220,48 @@ function NeedsAttention() {
   );
 }
 
-function CashHero({ data, currency }: { data: CashSummary; currency: string }) {
+function CashHero({ data, currency, wide = false }: { data: CashSummary; currency: string; wide?: boolean }) {
   const s = useStyles();
   const t = useTheme();
   const first = data.trend[0];
   const change = first ? data.totalCash - first.cash : 0;
   const days = data.trend.length;
+  const changeColor = change > 0 ? t.positive : change < 0 ? t.negative : t.text;
+  const changeText = change === 0 ? 'No change' : formatMoney(change, currency, { sign: true });
+  const figure = (
+    <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit accessibilityLabel={`Total cash ${formatMoney(data.totalCash, currency)}`}>
+      {formatMoney(data.totalCash, currency)}
+    </Text>
+  );
   return (
     <Card style={s.hero}>
       <Text style={s.heroLabel}>Total cash</Text>
-      <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit accessibilityLabel={`Total cash ${formatMoney(data.totalCash, currency)}`}>
-        {formatMoney(data.totalCash, currency)}
-      </Text>
-      {first ? (
-        <Text style={s.heroDelta}>
-          <Text style={[font('semibold'), { color: change > 0 ? t.positive : change < 0 ? t.negative : t.text }]}>
-            {change === 0 ? 'No change' : formatMoney(change, currency, { sign: true })}
-          </Text>
-          {` over ${days} days`}
-        </Text>
-      ) : null}
+      {wide ? (
+        // with the width to spare, the change sits beside the figure and the chart gets the height
+        <View style={s.heroHead}>
+          <View style={{ flexShrink: 1 }}>{figure}</View>
+          {first ? (
+            <View style={s.heroChange}>
+              <Text style={[s.heroChangeFigure, { color: changeColor }]}>{changeText}</Text>
+              <Text style={s.heroChangeLabel}>over {days} days</Text>
+            </View>
+          ) : null}
+        </View>
+      ) : (
+        <>
+          {figure}
+          {first ? (
+            <Text style={s.heroDelta}>
+              <Text style={[font('semibold'), { color: changeColor }]}>{changeText}</Text>
+              {` over ${days} days`}
+            </Text>
+          ) : null}
+        </>
+      )}
       {days > 1 ? (
         <>
           <Sparkline
+            height={wide ? 128 : 72}
             values={data.trend.map((p) => p.cash)}
             accessibilityLabel={`Cash over the last ${days} days, from ${formatMoney(first!.cash, currency)} to ${formatMoney(data.totalCash, currency)}`}
           />
