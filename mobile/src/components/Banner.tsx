@@ -33,6 +33,14 @@ const useStyles = themed((t) => ({
   mark: { width: 8, height: 8, borderRadius: 4 },
   title: { ...type.smallStrong, color: t.onPrimary },
   body: { ...type.small, color: t.onPrimary, opacity: 0.72, marginTop: 1 },
+  action: {
+    minHeight: 36,
+    justifyContent: 'center',
+    paddingHorizontal: space.md,
+    borderRadius: radius.pill,
+    backgroundColor: t.onPrimary,
+  },
+  actionLabel: { ...type.smallStrong, color: t.primary },
 }));
 
 /** The one in-app banner: live events, confirmations and errors. Tap to follow it, or to dismiss. */
@@ -73,7 +81,23 @@ export function Banner() {
             </Text>
           ) : null}
         </View>
-        {notice.href ? <ChevronRight size={18} color={t.onPrimary} /> : null}
+        {notice.action ? (
+          <Pressable
+            onPress={() => {
+              const run = notice.action!.onPress;
+              dismiss();
+              run();
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={notice.action.label}
+            hitSlop={8}
+            style={({ pressed }) => [s.action, pressed && { opacity: 0.8 }]}
+          >
+            <Text style={s.actionLabel}>{notice.action.label}</Text>
+          </Pressable>
+        ) : notice.href ? (
+          <ChevronRight size={18} color={t.onPrimary} />
+        ) : null}
       </Pressable>
     </View>
   );
