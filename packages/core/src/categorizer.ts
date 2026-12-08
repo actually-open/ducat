@@ -402,7 +402,11 @@ export async function suggestForSimilar(ctx: Ctx, txnId: string): Promise<Simila
     if (merchantKey({ merchantName: w.merchant_name, description: w.description }) !== key) continue;
     // a rule or a matched transfer says more than one earlier choice does
     const method = w.suggestion?.method;
-    if (method === 'rule' || method === 'transfer') continue;
+    if (method === 'rule' || method === 'transfer') {
+      // a rule that already says the same thing is part of the offer as it stands
+      if (method === 'rule' && w.suggestion.accountId === past.accountId) ids.push(w.id);
+      continue;
+    }
     await setSuggestion(ctx.db, w.id, past);
     ids.push(w.id);
   }

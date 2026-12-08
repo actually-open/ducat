@@ -1,4 +1,4 @@
-import { formatMoney, type Account, type SourceTransaction } from '@florin/shared';
+import { formatMoney, type Account, type SimilarWaiting, type SourceTransaction } from '@florin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useLive } from './live';
@@ -48,7 +48,7 @@ function byNewest(a: SourceTransaction, b: SourceTransaction): number {
 
 export function ReviewProvider({ children }: { children: ReactNode }) {
   const api = useApi();
-  const live = useLive();
+  const { adjustCounts, refreshCounts, transactionsVersion } = useLive();
   const { notify } = useNotify();
 
   const [items, setItems] = useState<SourceTransaction[]>([]);
@@ -80,13 +80,13 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
   const refresh = useCallback(async () => {
     setRefreshing(true);
     try {
-      await Promise.all([reload(), live.refreshCounts()]);
+      await Promise.all([reload(), refreshCounts()]);
     } catch (err) {
       setError(describeError(err));
     } finally {
       setRefreshing(false);
     }
-  }, [reload, live.refreshCounts]);
+  }, [reload, refreshCounts]);
 
   // first load, then a quiet re-read whenever events say transactions changed
   useEffect(() => {
@@ -101,7 +101,7 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [reload, live.transactionsVersion]);
+  }, [reload, transactionsVersion]);
 
   const hasMore = items.length < total;
 
@@ -129,44 +129,91 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
       });
   }, [api, total]);
 
+  /** Post everything else waiting from the same merchant to the category just chosen. */
+  const postRest = useCallback(
+    (similar: SimilarWaiting) => {
+      const ids = similar.ids.filter((id) => !inFlight.current.has(id));
+      if (ids.length === 0) return;
+      for (const id of ids) inFlight.current.add(id);
+      const gone = new Set(ids);
+      setItems((cur) => cur.filter((t) => !gone.has(t.id)));
+      setTotal((n) => Math.max(0, n - ids.length));
+      adjustCounts({ review: -ids.length });
+      const settle = () => {
+        for (const id of ids) inFlight.current.delete(id);
+      };
+      api
+        .acceptSuggestions(ids)
+        .then((result) => {
+          settle();
+          const n = result.accepted.length;
+          notify({
+            tone: n ? 'success' : 'error',
+            title: n ? `Posted ${n} to ${similar.accountName}` : 'Nothing was posted',
+            body: result.skipped.length ? `${result.skipped.length} skipped: ${result.skipped[0]!.reason}` : similar.merchant,
+          });
+          // whatever was skipped is still waiting: read the inbox again rather than guess
+          if (result.skipped.length) void refresh();
+        })
+        .catch((err) => {
+          settle();
+          notify({ tone: 'error', title: `Not saved: ${similar.merchant}`, body: describeError(err) });
+          void refresh();
+        });
+    },
+    [api, adjustCounts, notify, refresh],
+  );
+
   const resolve = useCallback<ReviewValue['resolve']>(
     (txn, resolution) => {
       if (inFlight.current.has(txn.id)) return;
       inFlight.current.add(txn.id);
       setItems((cur) => cur.filter((t) => t.id !== txn.id));
       setTotal((n) => Math.max(0, n - 1));
-      live.adjustCounts({ review: -1 });
+      adjustCounts({ review: -1 });
 
       const name = txn.merchantName ?? txn.description;
       const what = `${name} · ${formatMoney(txn.amount, txn.currency, { sign: true })}`;
 
-      const request: Promise<string> =
+      const request: Promise<{ done: string; similar?: SimilarWaiting | null }> =
         resolution.kind === 'exclude'
-          ? api.exclude(txn.id).then(() => 'Excluded from the books')
+          ? api.exclude(txn.id).then(() => ({ done: 'Excluded from the books' }))
           : resolution.kind === 'categorize'
-            ? api.categorize(txn.id, { accountId: resolution.account.id }).then(() => `Categorized as ${resolution.account.name}`)
+            ? api
+                .categorize(txn.id, { accountId: resolution.account.id })
+                .then((posted) => ({ done: `Categorized as ${resolution.account.name}`, similar: posted.similar }))
             : api.acceptSuggestions([txn.id]).then((result) => {
                 if (!result.accepted.includes(txn.id)) {
                   throw new Error(result.skipped.find((s) => s.id === txn.id)?.reason ?? 'The suggestion could not be accepted.');
                 }
-                return txn.suggestion?.accountName ? `Categorized as ${txn.suggestion.accountName}` : 'Suggestion accepted';
+                return {
+                  done: txn.suggestion?.accountName ? `Categorized as ${txn.suggestion.accountName}` : 'Suggestion accepted',
+                  similar: result.similar,
+                };
               });
 
       request
-        .then((done) => {
+        .then(({ done, similar }) => {
           inFlight.current.delete(txn.id);
-          notify({ tone: 'success', title: done, body: what });
+          const more = similar?.ids.length ?? 0;
+          notify({
+            tone: 'success',
+            title: done,
+            // one decision can clear the rest from that merchant
+            body: similar ? `${more} more from ${similar.merchant} ${more === 1 ? 'is' : 'are'} waiting` : what,
+            action: similar ? { label: more === 1 ? 'Post it too' : `Post all ${more}`, onPress: () => postRest(similar) } : undefined,
+          });
         })
         .catch((err) => {
           inFlight.current.delete(txn.id);
           // back where it was, so nothing looks handled that is not
           setItems((cur) => (cur.some((t) => t.id === txn.id) ? cur : [...cur, txn].sort(byNewest)));
           setTotal((n) => n + 1);
-          live.adjustCounts({ review: 1 });
+          adjustCounts({ review: 1 });
           notify({ tone: 'error', title: `Not saved: ${name}`, body: describeError(err), href: `/transaction/${txn.id}` });
         });
     },
-    [api, live.adjustCounts, notify],
+    [api, adjustCounts, notify, postRest],
   );
 
   const loadAccounts = useCallback(() => {

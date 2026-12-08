@@ -8,6 +8,8 @@ export interface Notice {
   body?: string;
   /** Where tapping the banner goes. */
   href?: Href;
+  /** One thing to do about it, shown as a button on the banner. */
+  action?: { label: string; onPress: () => void };
 }
 
 interface NotifyValue {
@@ -40,7 +42,7 @@ export function NotifyProvider({ children }: { children: ReactNode }) {
     if (timer.current) clearTimeout(timer.current);
     setNotice({ ...input, id: nextId.current++ });
     // confirmations pass quickly; errors and anything that leads somewhere stay long enough to read and tap
-    timer.current = setTimeout(() => setNotice(null), input.tone === 'error' || input.href ? 8000 : 4000);
+    timer.current = setTimeout(() => setNotice(null), input.tone === 'error' || input.href || input.action ? 8000 : 4000);
   }, []);
 
   useEffect(
