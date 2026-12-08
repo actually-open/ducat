@@ -1,0 +1,22 @@
+# Ducat for local development: one image that the API and the web app both run from (see compose.yaml).
+# It is not what production runs; Render builds from render.yaml.
+FROM node:24-slim
+
+RUN corepack enable
+WORKDIR /app
+
+# Install first, from the manifests alone, so editing source does not reinstall everything.
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml tsconfig.base.json ./
+COPY server/package.json server/
+COPY web/package.json web/
+COPY mobile/package.json mobile/
+COPY packages/core/package.json packages/core/
+COPY packages/shared/package.json packages/shared/
+RUN pnpm install --frozen-lockfile --filter "@florin/server..." --filter "@florin/web..."
+
+# compose.yaml mounts the source folders over these copies, so edits on your machine reload in the container.
+COPY server server
+COPY web web
+COPY packages packages
+
+EXPOSE 4000 5173

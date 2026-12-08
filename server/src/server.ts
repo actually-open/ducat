@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { connect, demoProvider, migrate, registerProvider } from '@florin/core';
 import { createApp } from './app';
 import { DEMO_USER, seedDemo } from './demo';
@@ -41,22 +43,27 @@ if (!env.production && process.env.FLORIN_SEED_DEMO !== 'off') {
   }
 }
 
+// In production one process serves the web app as well, when it has been built (`pnpm --filter @florin/web build`).
+const webDir = env.production && existsSync(join(env.webDir, 'index.html')) ? env.webDir : undefined;
+
 const app = createApp(deps, {
   root: [oauthRouter(deps), mcpRouter(deps), photon.router, providerWebhooks(deps), socialRouter(deps, env.social)],
   api: [oauthConsentRouter(deps)],
+  webDir,
 });
 
 photon.start();
 const stopSync = startSyncLoop(db, model, { everyMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) });
 
 const server = app.listen(env.port, () => {
-  console.log(`Florin API on ${env.apiUrl}`);
+  console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
   console.log(`  model:    ${client ? config.model : 'not configured (rules and history only)'}`);
   console.log(`  iMessage: ${photon.configured ? 'Photon configured' : 'not configured'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
   console.log(`  MCP:      ${env.apiUrl}/mcp`);
+  if (env.production) console.log(`  web app:  ${webDir ? `served from ${webDir}` : 'not built, so not served here'}`);
 });
 
 const shutdown = async (): Promise<void> => {

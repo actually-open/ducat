@@ -1,4 +1,4 @@
-# Florin
+# Ducat
 
 An accounting product with a real double-entry ledger at the centre, built so that people and AI agents can both work the books: a web app, a phone app, an MCP server for Claude, and an iMessage agent that texts you when money moves.
 
@@ -6,7 +6,7 @@ The product spec is the PRD: https://claude.ai/artifact/DWF6jK38LGJqsFaMXnjVqy
 
 ## Run it
 
-Needs Node 22+ and pnpm. Nothing else: with no `DATABASE_URL`, Florin runs on an embedded Postgres (PGlite) stored in `./.data`.
+Needs Node 22+ and pnpm. Nothing else: with no `DATABASE_URL`, Ducat runs on an embedded Postgres (PGlite) stored in `./.data`.
 
 ```bash
 pnpm install
@@ -30,6 +30,16 @@ pnpm dev:mobile
 
 Press `i` for the iOS simulator; that opens the app in Expo Go. To build and install it as its own app instead (no Expo Go needed, takes a few minutes the first time), run `npx expo run:ios` inside `mobile/`. The app talks to `http://localhost:4000` unless `EXPO_PUBLIC_API_URL` is set when it is built or started; on a real phone, set it to your computer's LAN address (for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:4000 pnpm dev:mobile`).
 
+### Or with Docker
+
+To start the API, the web app and a Postgres database together, without installing Node or pnpm:
+
+```bash
+docker compose up --build
+```
+
+Open http://localhost:5173, with the same demo sign-in. The API is on http://localhost:4000 and Postgres on port 5433 (user, password and database are all `ducat`). Edits to the source reload inside the containers, and keys in `.env` are passed to the API. The data lives in a Docker volume; `docker compose down -v` throws it away, and the next start seeds a fresh demo company. Stop `pnpm dev` and `pnpm dev:web` first, since both ways use the same ports. See [compose.yaml](compose.yaml).
+
 Copy [.env.example](.env.example) to `.env` to configure anything below. Set `FLORIN_SECRET_KEY` before connecting a real bank: it encrypts provider credentials at rest.
 
 ## Signing in
@@ -39,7 +49,7 @@ The sign-in and sign-up pages offer "Continue with Google", "Continue with Apple
 - **Google:** in Google Cloud, create an OAuth client of type "Web application" and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Add two redirect URIs: `PUBLIC_WEB_URL/api/auth/google/callback` for the web app and `PUBLIC_API_URL/api/auth/google/callback` for the phone app. Locally those are `http://localhost:5173/...` and `http://localhost:4000/...`.
 - **Apple:** create a Services ID with Sign in with Apple, add the same two return URLs ending `/api/auth/apple/callback`, create a key for it, and set `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`. Apple only returns to HTTPS addresses, so this cannot be tried on localhost.
 
-The first sign-in with a provider creates the account. If an account with that email already exists, the provider is joined to it only when the provider confirms the address is verified, and at that moment the account's password is removed and its other sessions end: Florin does not verify email addresses itself, so a password on the account may have been set by someone who does not own the address. The phone app signs in through a browser sheet and receives a one-time code that only it can redeem (the code is bound to a secret the app made before opening the sheet).
+The first sign-in with a provider creates the account. If an account with that email already exists, the provider is joined to it only when the provider confirms the address is verified, and at that moment the account's password is removed and its other sessions end: Ducat does not verify email addresses itself, so a password on the account may have been set by someone who does not own the address. The phone app signs in through a browser sheet and receives a one-time code that only it can redeem (the code is bound to a secret the app made before opening the sheet).
 
 ## What is where
 
@@ -75,13 +85,13 @@ With an API token: in the web app go to Settings, then Claude and agents, create
 claude mcp add --transport http florin http://localhost:4000/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
-With OAuth: the server implements OAuth 2.1 with dynamic client registration and PKCE, so in Claude you add a custom connector with the MCP URL and approve it on Florin's consent screen, where you pick the company and the scopes. claude.ai reaches connectors from Anthropic's servers, so this needs Florin deployed at a public HTTPS URL (set `PUBLIC_API_URL` and `PUBLIC_WEB_URL`); localhost only works with clients on your own machine.
+With OAuth: the server implements OAuth 2.1 with dynamic client registration and PKCE, so in Claude you add a custom connector with the MCP URL and approve it on Ducat's consent screen, where you pick the company and the scopes. claude.ai reaches connectors from Anthropic's servers, so this needs Ducat deployed at a public HTTPS URL (set `PUBLIC_API_URL` and `PUBLIC_WEB_URL`); localhost only works with clients on your own machine.
 
 ## iMessage (Photon)
 
-Create a project at https://photon.codes, add a webhook pointing at `https://YOUR_API/webhooks/photon`, and set `PHOTON_API_KEY`, `PHOTON_PROJECT_ID` and `PHOTON_WEBHOOK_SECRET`. Then in Settings, iMessage, enter your number; Florin shows a code to text to the line. After that:
+Create a project at https://photon.codes, add a webhook pointing at `https://YOUR_API/webhooks/photon`, and set `PHOTON_API_KEY`, `PHOTON_PROJECT_ID` and `PHOTON_WEBHOOK_SECRET`. Then in Settings, iMessage, enter your number; Ducat shows a code to text to the line. After that:
 
-- Florin texts you when a transaction needs explaining, when a large amount moves, when an agent proposes something, when a balance runs low, or when a bank connection breaks.
+- Ducat texts you when a transaction needs explaining, when a large amount moves, when an agent proposes something, when a balance runs low, or when a bank connection breaks.
 - You can ask anything about the books, and reply to an alert to have the category proposed.
 - Replying "approve" approves a proposal, up to the company's limit for approving by text. That check and the "did they actually say yes" check are in code, not left to the model.
 - `STOP` pauses alerts, `START` resumes, `UNLINK` disconnects the phone.
@@ -107,13 +117,23 @@ These use `DATABASE_URL` if set, otherwise the embedded database in `./.data`. T
 
 ## PlanetScale
 
-Florin uses PlanetScale Postgres (not Vitess), because the ledger's guarantees are Postgres constraints and triggers.
+Ducat uses PlanetScale Postgres (not Vitess), because the ledger's guarantees are Postgres constraints and triggers.
 
 1. Create a Postgres database and a role in PlanetScale.
 2. Run the migrations over the direct port: `DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full pnpm migrate`
 3. Run the API with the PgBouncer port: `DATABASE_URL=postgres://USER:PASSWORD@HOST:6432/DB?sslmode=verify-full`
 
 No statement in the codebase runs an `UPDATE` or `DELETE` without a `WHERE`, so PlanetScale's strict mode can stay on.
+
+## Deploy on Render
+
+[render.yaml](render.yaml) describes one web service that runs everything: the API, the MCP endpoint, OAuth, the webhooks, the sync loop, and the built web app, all on one address (the web app's sign-in cookie and live updates need the app and its API on the same origin).
+
+1. Push this repository to GitHub.
+2. In Render, choose New > Blueprint and pick the repository.
+3. Render asks for `DATABASE_URL` (PlanetScale, the PgBouncer port) and `ANTHROPIC_API_KEY`, and makes `FLORIN_SECRET_KEY` itself.
+
+Migrations run when the service starts. Without `DATABASE_URL` the service falls back to the embedded database on its own disk, which Render wipes on every deploy, so set it before putting real books in.
 
 ## Tests
 

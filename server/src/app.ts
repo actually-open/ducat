@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import express, { type Express, type Request, type RequestHandler, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
@@ -20,6 +21,11 @@ export interface Mounts {
   root?: Router[];
   /** Mounted under /api, after authentication. */
   api?: Router[];
+  /**
+   * A built web app (web/dist) to serve from the same origin. Anything that is not the API, a webhook or
+   * a file gets index.html, because the app routes in the browser.
+   */
+  webDir?: string;
 }
 
 /** A small fixed-window limiter for sign-in and sign-up. In-memory: one process. */
@@ -156,6 +162,22 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   });
 
   app.use('/api', api);
+
+  if (mounts.webDir) {
+    const index = join(mounts.webDir, 'index.html');
+    // Vite names built assets by their content, so they never change; the page that names them must stay fresh
+    app.use('/assets', express.static(join(mounts.webDir, 'assets'), { immutable: true, maxAge: '1y' }), (_req, res) => {
+      // an asset from an older build: say so, rather than answer with the page
+      res.status(404).end();
+    });
+    app.use(express.static(mounts.webDir, { index: false }));
+    app.use((req, res, next) => {
+      if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.accepts('html')) return next();
+      res.setHeader('Cache-Control', 'no-cache');
+      res.sendFile(index);
+    });
+  }
+
   app.use(errorHandler(deps.production));
   return app;
 }

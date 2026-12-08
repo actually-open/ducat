@@ -1,0 +1,74 @@
+# Ducat for local development, in one command:
+#
+#   docker compose up --build
+#
+# Then open http://localhost:5173 (the web app). The API is on http://localhost:4000, and the
+# phone app's default API address points there too. Sign in with the demo account (see README,
+# "Signing in"). Edits to the source on your machine reload inside the containers.
+#
+# Keys in a .env file beside this one (ANTHROPIC_API_KEY, GOOGLE_*, PLAID_* and the rest, see
+# .env.example) are passed to the API. The database is always the Postgres below, and its data
+# is kept in a volume: `docker compose down -v` throws it away and the next start seeds it again.
+
+name: ducat
+
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: ducat
+      POSTGRES_PASSWORD: ducat
+      POSTGRES_DB: ducat
+    ports:
+      # on 5433 so it does not collide with a Postgres already running on this machine
+      - "5433:5432"
+    volumes:
+      - db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ducat -d ducat"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+    image: ducat-dev
+    command: pnpm --filter @florin/server dev
+    depends_on:
+      db:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "4000"
+      DATABASE_URL: postgres://ducat:ducat@db:5432/ducat
+      PUBLIC_API_URL: http://localhost:4000
+      PUBLIC_WEB_URL: http://localhost:5173
+    ports:
+      - "4000:4000"
+    volumes:
+      - ./server/src:/app/server/src
+      - ./packages/core/src:/app/packages/core/src
+      - ./packages/shared/src:/app/packages/shared/src
+
+  web:
+    image: ducat-dev
+    command: pnpm --filter @florin/web exec vite --host 0.0.0.0
+    depends_on:
+      - api
+    environment:
+      # the web app's dev server forwards /api to the API container
+      FLORIN_API_URL: http://api:4000
+    ports:
+      - "5173:5173"
+    volumes:
+      - ./web/src:/app/web/src
+      - ./web/public:/app/web/public
+      - ./web/index.html:/app/web/index.html
+      - ./packages/shared/src:/app/packages/shared/src
+
+volumes:
+  db:

@@ -19,6 +19,8 @@ function loadDotEnv(): void {
 loadDotEnv();
 
 const port = Number(process.env.PORT ?? 4000);
+/** On Render, the service's own public address. It stands in for both URLs until a custom domain is set. */
+const hosted = process.env.RENDER_EXTERNAL_URL || undefined;
 
 export const env = {
   root,
@@ -27,8 +29,10 @@ export const env = {
   databaseUrl: process.env.DATABASE_URL || undefined,
   /** Where the embedded development database lives when DATABASE_URL is unset. */
   dataDir: process.env.FLORIN_DATA_DIR ?? join(root, '.data', 'pglite'),
-  apiUrl: (process.env.PUBLIC_API_URL ?? `http://localhost:${port}`).replace(/\/$/, ''),
-  webUrl: (process.env.PUBLIC_WEB_URL ?? 'http://localhost:5173').replace(/\/$/, ''),
+  apiUrl: (process.env.PUBLIC_API_URL ?? hosted ?? `http://localhost:${port}`).replace(/\/$/, ''),
+  webUrl: (process.env.PUBLIC_WEB_URL ?? hosted ?? 'http://localhost:5173').replace(/\/$/, ''),
+  /** The built web app. In production the API serves it, so the app and its API share one origin. */
+  webDir: join(root, 'web', 'dist'),
   anthropicApiKey: process.env.ANTHROPIC_API_KEY || undefined,
   /** Sign-in with Google or Apple. A provider is offered only when all of its values are set. */
   social: {
