@@ -1,0 +1,279 @@
+import {
+  createContext,
+  type ReactNode,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+import { useOverlayLock } from '../lib/hooks';
+import { Icon } from './Icon';
+import { Button, cx, IconButton } from './primitives';
+
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+/** Shared behaviour for modals and drawers: escape to close, focus kept inside, focus restored after. */
+function useDialog(onClose: () => void, busy = false) {
+  const ref = useRef<HTMLDivElement>(null);
+  const close = useRef(onClose);
+  close.current = onClose;
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  useOverlayLock();
+
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    const node = ref.current;
+    const first = node?.querySelector<HTMLElement>('[data-autofocus]') ?? node?.querySelector<HTMLElement>(FOCUSABLE);
+    (first ?? node)?.focus({ preventScroll: true });
+    return () => previous?.focus?.({ preventScroll: true });
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const node = ref.current;
+      if (!node) return;
+      // only the topmost dialog answers
+      const dialogs = document.querySelectorAll('[data-dialog]');
+      if (dialogs[dialogs.length - 1] !== node) return;
+      if (e.key === 'Escape' && !e.defaultPrevented && !busyRef.current) {
+        e.preventDefault();
+        close.current();
+        return;
+      }
+      if (e.key !== 'Tab') return;
+      if (document.activeElement?.closest('[data-popover]')) return;
+      const items = [...node.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null);
+      if (items.length === 0) return;
+      const first = items[0]!;
+      const last = items[items.length - 1]!;
+      if (e.shiftKey && (document.activeElement === first || !node.contains(document.activeElement))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (document.activeElement === last || !node.contains(document.activeElement))) {
+        e.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, []);
+
+  return ref;
+}
+
+export function Modal({
+  title,
+  description,
+  onClose,
+  children,
+  footer,
+  width = 480,
+  busy = false,
+}: {
+  title: string;
+  description?: ReactNode;
+  onClose: () => void;
+  children?: ReactNode;
+  footer?: ReactNode;
+  width?: number;
+  busy?: boolean;
+}) {
+  const ref = useDialog(onClose, busy);
+  return createPortal(
+    <div
+      className="overlay"
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget && !busy) onClose();
+      }}
+    >
+      <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title} data-dialog tabIndex={-1} style={{ width }}>
+        <div className="modal-head">
+          <div>
+            <h2 className="modal-title">{title}</h2>
+            {description && <p className="modal-description">{description}</p>}
+          </div>
+          <IconButton icon="x" label="Close" onClick={onClose} disabled={busy} />
+        </div>
+        {children && <div className="modal-body">{children}</div>}
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>,
+    document.body,
+  );
+}
+
+export function Drawer({
+  title,
+  subtitle,
+  onClose,
+  children,
+  footer,
+  width = 460,
+  modal = true,
+}: {
+  title: ReactNode;
+  subtitle?: ReactNode;
+  onClose: () => void;
+  children: ReactNode;
+  footer?: ReactNode;
+  width?: number;
+  /** A modal drawer dims the page; a non-modal one sits beside it. */
+  modal?: boolean;
+}) {
+  const ref = useDialog(onClose);
+  return createPortal(
+    <div
+      className={cx('overlay', 'overlay-drawer', !modal && 'overlay-clear')}
+      onMouseDown={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
+    >
+      <aside ref={ref} className="drawer" role="dialog" aria-modal="true" data-dialog tabIndex={-1} style={{ width }}>
+        <div className="drawer-head">
+          <div className="drawer-head-text">
+            <h2 className="drawer-title">{title}</h2>
+            {subtitle && <p className="drawer-subtitle">{subtitle}</p>}
+          </div>
+          <IconButton icon="x" label="Close" onClick={onClose} />
+        </div>
+        <div className="drawer-body">{children}</div>
+        {footer && <div className="drawer-foot">{footer}</div>}
+      </aside>
+    </div>,
+    document.body,
+  );
+}
+
+// ------------------------------------------------------------------ confirm
+
+interface ConfirmOptions {
+  title: string;
+  body?: ReactNode;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+}
+
+const ConfirmContext = createContext<(options: ConfirmOptions) => Promise<boolean>>(async () => false);
+
+/** `await confirm({...})` resolves true only when the person presses the confirm button. */
+export const useConfirm = () => useContext(ConfirmContext);
+
+export function ConfirmProvider({ children }: { children: ReactNode }) {
+  const [pending, setPending] = useState<(ConfirmOptions & { resolve: (ok: boolean) => void }) | null>(null);
+  const confirm = useCallback(
+    (options: ConfirmOptions) => new Promise<boolean>((resolve) => setPending({ ...options, resolve })),
+    [],
+  );
+  const settle = (ok: boolean) => {
+    pending?.resolve(ok);
+    setPending(null);
+  };
+  return (
+    <ConfirmContext.Provider value={confirm}>
+      {children}
+      {pending && (
+        <Modal
+          title={pending.title}
+          onClose={() => settle(false)}
+          width={420}
+          footer={
+            <>
+              <Button onClick={() => settle(false)}>{pending.cancelLabel ?? 'Cancel'}</Button>
+              <Button variant={pending.danger ? 'danger' : 'primary'} onClick={() => settle(true)} data-autofocus>
+                {pending.confirmLabel ?? 'Confirm'}
+              </Button>
+            </>
+          }
+        >
+          {pending.body && <div className="confirm-body">{pending.body}</div>}
+        </Modal>
+      )}
+    </ConfirmContext.Provider>
+  );
+}
+
+// ------------------------------------------------------------------ toasts
+
+export interface ToastOptions {
+  title: string;
+  body?: string;
+  tone?: 'neutral' | 'success' | 'error';
+  action?: { label: string; to: string };
+  /** A later toast with the same key replaces this one instead of stacking. */
+  key?: string;
+}
+
+interface ToastItem extends ToastOptions {
+  id: number;
+}
+
+const ToastContext = createContext<(options: ToastOptions) => void>(() => {});
+export const useToast = () => useContext(ToastContext);
+
+export function ToastProvider({ children }: { children: ReactNode }) {
+  const [items, setItems] = useState<ToastItem[]>([]);
+  const nextId = useRef(1);
+  const timers = useRef(new Map<number, ReturnType<typeof setTimeout>>());
+
+  const dismiss = useCallback((id: number) => {
+    const timer = timers.current.get(id);
+    if (timer) clearTimeout(timer);
+    timers.current.delete(id);
+    setItems((list) => list.filter((t) => t.id !== id));
+  }, []);
+
+  const toast = useCallback(
+    (options: ToastOptions) => {
+      const id = nextId.current++;
+      setItems((list) => [...list.filter((t) => !options.key || t.key !== options.key), { ...options, id }].slice(-4));
+      timers.current.set(
+        id,
+        setTimeout(() => dismiss(id), options.tone === 'error' ? 9000 : 5500),
+      );
+    },
+    [dismiss],
+  );
+
+  useEffect(() => {
+    const all = timers.current;
+    return () => {
+      for (const timer of all.values()) clearTimeout(timer);
+    };
+  }, []);
+
+  const value = useMemo(() => toast, [toast]);
+
+  return (
+    <ToastContext.Provider value={value}>
+      {children}
+      {createPortal(
+        <div className="toasts" aria-live="polite">
+          {items.map((t) => (
+            <div key={t.id} className={cx('toast', t.tone === 'error' && 'toast-error', t.tone === 'success' && 'toast-success')} role="status">
+              <span className="toast-icon">
+                <Icon name={t.tone === 'error' ? 'alert' : t.tone === 'success' ? 'check' : 'dot'} size={t.tone ? 15 : 18} />
+              </span>
+              <div className="toast-text">
+                <p className="toast-title">{t.title}</p>
+                {t.body && <p className="toast-body">{t.body}</p>}
+              </div>
+              {t.action && (
+                <Link to={t.action.to} className="toast-action" onClick={() => dismiss(t.id)}>
+                  {t.action.label}
+                </Link>
+              )}
+              <IconButton icon="x" label="Dismiss" size={14} onClick={() => dismiss(t.id)} />
+            </div>
+          ))}
+        </div>,
+        document.body,
+      )}
+    </ToastContext.Provider>
+  );
+}

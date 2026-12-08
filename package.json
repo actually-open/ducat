@@ -1,0 +1,26 @@
+{
+  "name": "florin",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.16.1",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "dev": "pnpm --filter @florin/server dev",
+    "dev:web": "pnpm --filter @florin/web dev",
+    "dev:mobile": "pnpm --filter @florin/mobile start",
+    "sync-types": "node scripts/sync-types.mjs",
+    "seed": "pnpm --filter @florin/server seed",
+    "migrate": "pnpm --filter @florin/core migration:run",
+    "migrate:revert": "pnpm --filter @florin/core migration:revert",
+    "migrate:status": "pnpm --filter @florin/core migration:show",
+    "migrate:create": "pnpm --filter @florin/core migration:create",
+    "test": "pnpm -r --if-present test",
+    "typecheck": "pnpm -r --if-present typecheck"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.0"
+  }
+}

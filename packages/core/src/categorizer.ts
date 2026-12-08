@@ -1,0 +1,296 @@
+import { audit, emit } from './audit';
+import { type Actor, type Ctx } from './ctx';
+import { listRules, matchingRules, bumpRuleMatch } from './rules';
+import {
+  categorizeIn,
+  findTransferCandidates,
+  getTransaction,
+  matchTransferIn,
+  setSuggestion,
+  type SourceTransaction,
+  type Suggestion,
+} from './transactions';
+
+/** At or above this, a suggestion may post on its own under the auto_confident policy. */
+export const AUTO_POST_CONFIDENCE = 0.9;
+/** Below this, Florin asks the owner rather than guessing. */
+export const ASK_BELOW_CONFIDENCE = 0.6;
+
+export interface ModelRequest {
+  companyName: string;
+  accounts: { id: string; code: string; name: string; type: string }[];
+  transactions: {
+    id: string;
+    date: string;
+    amount: string;
+    direction: 'money in' | 'money out';
+    description: string;
+    merchantName: string | null;
+    account: string;
+  }[];
+  examples: { description: string; accountName: string }[];
+}
+
+export interface ModelSuggestion {
+  transactionId: string;
+  accountId: string;
+  confidence: number;
+  reason: string;
+  contactName?: string | null;
+}
+
+/** The model step, injected so the ledger never depends on a provider being configured. */
+export interface ModelSuggester {
+  suggest(request: ModelRequest): Promise<ModelSuggestion[]>;
+}
+
+/** "AMZN Mktp US*2K4AB1" and "AMZN Mktp US*9ZZ0Q2" should count as the same merchant. */
+export function merchantKey(t: { merchantName: string | null; description: string }): string {
+  const base = (t.merchantName ?? t.description).toLowerCase();
+  return base
+    .replace(/[*#].*$/, ' ')
+    .replace(/\d+/g, ' ')
+    .replace(/[^a-z ]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 3)
+    .join(' ');
+}
+
+interface History {
+  accountId: string;
+  accountName: string;
+}
+
+async function loadHistory(ctx: Ctx): Promise<Map<string, History[]>> {
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select t.merchant_name, t.description, a.id as account_id, a.name as account_name
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+       join entry_lines l on l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id
+       join accounts a on a.id = l.account_id
+      where t.company_id = $1 and t.status = 'posted'
+        -- a movement between our own accounts is a transfer, not a category to learn
+        and coalesce(a.subtype, '') not in ('bank', 'credit_card', 'clearing', 'processor')
+        and (select count(*) from entry_lines x where x.entry_id = t.entry_id) = 2
+      order by t.posted_date desc, t.created_at desc
+      limit 3000`,
+    [ctx.companyId],
+  );
+  const map = new Map<string, History[]>();
+  for (const r of rows) {
+    const key = merchantKey({ merchantName: r.merchant_name, description: r.description });
+    if (!key) continue;
+    const list = map.get(key) ?? [];
+    if (list.length < 5) list.push({ accountId: r.account_id, accountName: r.account_name });
+    map.set(key, list);
+  }
+  return map;
+}
+
+function fromHistory(history: History[] | undefined): Suggestion | null {
+  if (!history || history.length < 2) return null;
+  const first = history[0]!;
+  const same = history.filter((h) => h.accountId === first.accountId).length;
+  if (same !== history.length) return null;
+  return {
+    method: 'history',
+    accountId: first.accountId,
+    accountName: first.accountName,
+    confidence: history.length >= 3 ? 0.93 : 0.8,
+    reason: `Categorized as ${first.accountName} the last ${history.length} times.`,
+  };
+}
+
+const actorFor = (s: Suggestion): Actor => {
+  if (s.method === 'rule') return { kind: 'rule', id: s.ruleId, label: `Rule: ${s.reason}`, channel: 'system' };
+  if (s.method === 'model') return { kind: 'agent', label: 'Claude categorizer', channel: 'system' };
+  return { kind: 'system', label: 'Florin', channel: 'system' };
+};
+
+export interface CategorizeResult {
+  posted: string[];
+  queued: string[];
+  /** Queued with no usable suggestion; worth asking a person about. */
+  needsInput: string[];
+}
+
+/**
+ * Categorize newly arrived transactions by the cheapest method that is
+ * confident: rules, then history, then the model. What happens to each
+ * suggestion depends on the company's posting policy.
+ */
+export async function categorizeTransactions(
+  ctx: Ctx,
+  txnIds: string[],
+  opts: { model?: ModelSuggester | null } = {},
+): Promise<CategorizeResult> {
+  const result: CategorizeResult = { posted: [], queued: [], needsInput: [] };
+  if (txnIds.length === 0) return result;
+
+  const [company] = await ctx.db.query<{ name: string; posting_policy: string }>(
+    `select name, posting_policy from companies where id = $1`,
+    [ctx.companyId],
+  );
+  const policy = company?.posting_policy ?? 'review_all';
+  const wanted = new Set(txnIds);
+
+  // 1. Transfers between the company's own accounts are one entry, not two.
+  const transferred = new Set<string>();
+  for (const pair of await findTransferCandidates(ctx)) {
+    if (!wanted.has(pair.out.id) && !wanted.has(pair.in.id)) continue;
+    const reason = `Matches an equal and opposite movement in ${pair.out.sourceAccountName} and ${pair.in.sourceAccountName}.`;
+    if (policy !== 'review_all' && pair.daysApart <= 3) {
+      await ctx.db.tx((tx) =>
+        matchTransferIn({ ...ctx, actor: { kind: 'system', label: 'Florin transfer detection', channel: 'system' } }, tx, pair.out.id, pair.in.id, reason),
+      );
+      result.posted.push(pair.out.id, pair.in.id);
+    } else {
+      await setSuggestion(ctx.db, pair.out.id, {
+        method: 'transfer',
+        confidence: 0.95,
+        reason,
+        counterpartTransactionId: pair.in.id,
+      });
+      await setSuggestion(ctx.db, pair.in.id, {
+        method: 'transfer',
+        confidence: 0.95,
+        reason,
+        counterpartTransactionId: pair.out.id,
+      });
+      result.queued.push(pair.out.id, pair.in.id);
+    }
+    transferred.add(pair.out.id);
+    transferred.add(pair.in.id);
+  }
+
+  const rules = await listRules(ctx);
+  const history = await loadHistory(ctx);
+  const suggestions = new Map<string, Suggestion>();
+  const forModel: SourceTransaction[] = [];
+  const txns: SourceTransaction[] = [];
+
+  for (const id of txnIds) {
+    if (transferred.has(id)) continue;
+    const txn = await getTransaction(ctx, id);
+    if (txn.status !== 'needs_review') continue;
+    txns.push(txn);
+
+    // 2. Rules: explicit and user-visible. Conflicting rules are flagged, not resolved by order.
+    const matches = matchingRules(rules, txn);
+    if (matches.length > 0) {
+      const top = matches[0]!;
+      const conflict = matches.some((m) => m.actions.accountId !== top.actions.accountId);
+      suggestions.set(id, {
+        method: 'rule',
+        ruleId: top.id,
+        accountId: top.actions.accountId,
+        contactName: top.actions.contactName,
+        confidence: conflict ? 0.5 : 1,
+        reason: conflict
+          ? `${top.name} (conflicts with ${matches.length - 1} other rule${matches.length > 2 ? 's' : ''})`
+          : top.name,
+      });
+      continue;
+    }
+    // 3. History: the same merchant, categorized the same way before.
+    const past = fromHistory(history.get(merchantKey(txn)));
+    if (past) {
+      suggestions.set(id, past);
+      continue;
+    }
+    forModel.push(txn);
+  }
+
+  // 4. The model, for whatever is left.
+  if (opts.model && forModel.length > 0) {
+    const accounts = await ctx.db.query<{ id: string; code: string; name: string; type: string; subtype: string | null }>(
+      `select id, code, name, type, subtype from accounts
+        where company_id = $1 and is_active and coalesce(subtype, '') not in ('bank', 'clearing')
+        order by code`,
+      [ctx.companyId],
+    );
+    const accountById = new Map(accounts.map((a) => [a.id, a]));
+    const examples = [...history.entries()].slice(0, 40).map(([key, h]) => ({
+      description: key,
+      accountName: h[0]!.accountName,
+    }));
+    for (let i = 0; i < forModel.length; i += 40) {
+      const batch = forModel.slice(i, i + 40);
+      try {
+        const answers = await opts.model.suggest({
+          companyName: company?.name ?? 'the company',
+          accounts,
+          examples,
+          transactions: batch.map((t) => ({
+            id: t.id,
+            date: t.date,
+            amount: (Math.abs(t.amount) / 100).toFixed(2),
+            direction: t.amount > 0 ? 'money in' : 'money out',
+            description: t.description,
+            merchantName: t.merchantName,
+            account: `${t.sourceAccountName} (${t.sourceAccountKind})`,
+          })),
+        });
+        for (const a of answers) {
+          const account = accountById.get(a.accountId);
+          if (!account || !batch.some((t) => t.id === a.transactionId)) continue;
+          suggestions.set(a.transactionId, {
+            method: 'model',
+            accountId: account.id,
+            accountName: account.name,
+            contactName: a.contactName ?? undefined,
+            confidence: Math.max(0, Math.min(1, a.confidence)),
+            reason: a.reason,
+          });
+        }
+      } catch (err) {
+        // the model is optional: a failure leaves these in the review queue
+        await audit(ctx, 'categorizer.model_failed', 'company', ctx.companyId, { error: String(err) });
+      }
+    }
+  }
+
+  for (const txn of txns) {
+    const s = suggestions.get(txn.id) ?? null;
+    if (s && !s.accountName && s.accountId) {
+      const [a] = await ctx.db.query<{ name: string }>(`select name from accounts where id = $1`, [s.accountId]);
+      s.accountName = a?.name;
+    }
+    const autoPost =
+      !!s?.accountId &&
+      ((policy === 'auto_confident' && s.confidence >= AUTO_POST_CONFIDENCE) || policy === 'auto_all');
+    if (s && autoPost) {
+      const explanation =
+        s.method === 'rule'
+          ? `Rule: ${s.reason}`
+          : s.method === 'history'
+            ? `History: ${s.reason}`
+            : `Claude (${Math.round(s.confidence * 100)}% confident): ${s.reason}`;
+      await ctx.db.tx(async (tx) => {
+        await categorizeIn({ ...ctx, actor: actorFor(s) }, tx, txn.id, {
+          accountId: s.accountId,
+          contactName: s.contactName ?? null,
+          explanation,
+        });
+        if (s.ruleId) await bumpRuleMatch(tx, s.ruleId);
+      });
+      result.posted.push(txn.id);
+      continue;
+    }
+    await setSuggestion(ctx.db, txn.id, s);
+    result.queued.push(txn.id);
+    if (!s || s.confidence < ASK_BELOW_CONFIDENCE) {
+      result.needsInput.push(txn.id);
+      await emit(ctx.db, ctx.companyId, 'transaction.needs_input', {
+        transactionId: txn.id,
+        amount: txn.amount,
+        date: txn.date,
+        description: txn.merchantName ?? txn.description,
+        sourceAccountName: txn.sourceAccountName,
+        suggestion: s,
+      });
+    }
+  }
+  return result;
+}

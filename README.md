@@ -1,0 +1,128 @@
+# Florin
+
+An accounting product with a real double-entry ledger at the centre, built so that people and AI agents can both work the books: a web app, a phone app, an MCP server for Claude, and an iMessage agent that texts you when money moves.
+
+The product spec is the PRD: https://claude.ai/artifact/DWF6jK38LGJqsFaMXnjVqy
+
+## Run it
+
+Needs Node 22+ and pnpm. Nothing else: with no `DATABASE_URL`, Florin runs on an embedded Postgres (PGlite) stored in `./.data`.
+
+```bash
+pnpm install
+```
+
+```bash
+pnpm dev
+```
+
+```bash
+pnpm dev:web
+```
+
+Open http://localhost:5173. A fresh database is seeded with a demo company (three months of bank and card activity); the sign-in is `demo@florin.test` and the password is in [server/src/demo.ts](server/src/demo.ts).
+
+For the phone app:
+
+```bash
+pnpm dev:mobile
+```
+
+Press `i` for the iOS simulator; that opens the app in Expo Go. To build and install it as its own app instead (no Expo Go needed, takes a few minutes the first time), run `npx expo run:ios` inside `mobile/`. The app talks to `http://localhost:4000` unless `EXPO_PUBLIC_API_URL` is set when it is built or started; on a real phone, set it to your computer's LAN address (for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:4000 pnpm dev:mobile`).
+
+Copy [.env.example](.env.example) to `.env` to configure anything below. Set `FLORIN_SECRET_KEY` before connecting a real bank: it encrypts provider credentials at rest.
+
+## Signing in
+
+The sign-in and sign-up pages offer "Continue with Google", "Continue with Apple", or an email and password. Email works with no setup. Each provider starts working once its values are in `.env` (see [.env.example](.env.example)); until then its button is shown only while developing, and says what is missing.
+
+- **Google:** in Google Cloud, create an OAuth client of type "Web application" and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Add two redirect URIs: `PUBLIC_WEB_URL/api/auth/google/callback` for the web app and `PUBLIC_API_URL/api/auth/google/callback` for the phone app. Locally those are `http://localhost:5173/...` and `http://localhost:4000/...`.
+- **Apple:** create a Services ID with Sign in with Apple, add the same two return URLs ending `/api/auth/apple/callback`, create a key for it, and set `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`. Apple only returns to HTTPS addresses, so this cannot be tried on localhost.
+
+The first sign-in with a provider creates the account. If an account with that email already exists, the provider is joined to it only when the provider confirms the address is verified, and at that moment the account's password is removed and its other sessions end: Florin does not verify email addresses itself, so a password on the account may have been set by someone who does not own the address. The phone app signs in through a browser sheet and receives a one-time code that only it can redeem (the code is bound to a secret the app made before opening the sheet).
+
+## What is where
+
+| Path | What it is |
+| --- | --- |
+| [server](server) | Node + Express: REST API, MCP server, OAuth, Photon webhook and alert dispatcher, bank adapters, Claude categorizer and assistant. |
+| [web](web) | React + Vite web app. |
+| [mobile](mobile) | React Native (Expo) app. |
+| [packages/core](packages/core) | The ledger: schema, posting, reversals, period locks, categorization, proposals, reports, auth, and the tool registry agents use. No HTTP. |
+| [packages/core/src/migrations](packages/core/src/migrations) | The Postgres schema, as TypeORM migrations. Balanced entries, immutability and period locks are enforced here by triggers, not only in code. |
+| [packages/shared](packages/shared) | Typed API client used by both apps. `types.ts` is generated from core by `pnpm sync-types`. |
+
+## Brand
+
+Colours, type and tone follow the brand guidelines in Figma: a beige ground, off-white surfaces, near-black text and buttons, and gold as the only highlight; a serif set in capitals for the headline on the screens before sign-in, and Inter for everything inside the product. The web tokens are at the top of [web/src/styles/base.css](web/src/styles/base.css) with the typesetting in [web/src/styles/brand.css](web/src/styles/brand.css); the phone app's are in [mobile/src/lib/theme.ts](mobile/src/lib/theme.ts). The headline face in the guidelines is Ashcroft, which is licensed and not in this repo, so both apps fall back to Libre Baskerville as the guidelines allow; adding Ashcroft's files and an `@font-face` named `Ashcroft` switches the web app over. Logo files are in [brand](brand).
+
+## How the ledger behaves
+
+- Money is integer minor units everywhere. Every entry balances, checked in the service layer and again by a deferred constraint trigger in the database.
+- Posted entries and their lines cannot be updated or deleted (a trigger refuses). A correction is a reversal plus a new entry.
+- A locked period refuses new entries, in the database.
+- Bank transactions arrive from connections, are categorized by rules, then history, then Claude, and either post or wait in the review inbox depending on the company's posting policy.
+- Agents propose, people approve. A token created for Claude gets read and propose scopes; its proposals show what they would post and why, and nothing reaches the ledger until a person approves in the app or by text.
+- Every change records who did it and through which channel (web, mobile, mcp, imessage, api, system).
+
+## Connect Claude (MCP)
+
+The MCP server is at `http://localhost:4000/mcp` (streamable HTTP).
+
+With an API token: in the web app go to Settings, then Claude and agents, create a token, then:
+
+```bash
+claude mcp add --transport http florin http://localhost:4000/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+With OAuth: the server implements OAuth 2.1 with dynamic client registration and PKCE, so in Claude you add a custom connector with the MCP URL and approve it on Florin's consent screen, where you pick the company and the scopes. claude.ai reaches connectors from Anthropic's servers, so this needs Florin deployed at a public HTTPS URL (set `PUBLIC_API_URL` and `PUBLIC_WEB_URL`); localhost only works with clients on your own machine.
+
+## iMessage (Photon)
+
+Create a project at https://photon.codes, add a webhook pointing at `https://YOUR_API/webhooks/photon`, and set `PHOTON_API_KEY`, `PHOTON_PROJECT_ID` and `PHOTON_WEBHOOK_SECRET`. Then in Settings, iMessage, enter your number; Florin shows a code to text to the line. After that:
+
+- Florin texts you when a transaction needs explaining, when a large amount moves, when an agent proposes something, when a balance runs low, or when a bank connection breaks.
+- You can ask anything about the books, and reply to an alert to have the category proposed.
+- Replying "approve" approves a proposal, up to the company's limit for approving by text. That check and the "did they actually say yes" check are in code, not left to the model.
+- `STOP` pauses alerts, `START` resumes, `UNLINK` disconnects the phone.
+
+A shared Photon line can only text someone who has texted it first, which is why linking starts with you sending the code.
+
+## Bank and payment feeds
+
+Mercury, Brex and Stripe connect with an API token or key entered in Settings, Connections. Other banks go through Plaid (`PLAID_CLIENT_ID`, `PLAID_SECRET`). CSV import works for anything else. Connections are polled every five minutes and synced immediately when a provider webhook arrives.
+
+## Migrations
+
+The schema is changed only by TypeORM migrations: classes in [packages/core/src/migrations](packages/core/src/migrations), recorded in the `migrations` table. TypeORM is used for migrations only; the application runs plain SQL. The server applies anything pending when it starts, and the same thing is available from the command line:
+
+| Command | What it does |
+| --- | --- |
+| `pnpm migrate` | Apply pending migrations (`typeorm migration:run`). |
+| `pnpm migrate:status` | List migrations and whether each has run. |
+| `pnpm migrate:revert` | Undo the most recent one. Reverting the first migration drops every table. |
+| `pnpm migrate:create AddInvoices` | Scaffold a new migration and register it in `index.ts`. |
+
+These use `DATABASE_URL` if set, otherwise the embedded database in `./.data`. The embedded database takes one process at a time, so stop the server before running them against it. Each migration runs in its own transaction and a failed one leaves nothing behind.
+
+## PlanetScale
+
+Florin uses PlanetScale Postgres (not Vitess), because the ledger's guarantees are Postgres constraints and triggers.
+
+1. Create a Postgres database and a role in PlanetScale.
+2. Run the migrations over the direct port: `DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full pnpm migrate`
+3. Run the API with the PgBouncer port: `DATABASE_URL=postgres://USER:PASSWORD@HOST:6432/DB?sslmode=verify-full`
+
+No statement in the codebase runs an `UPDATE` or `DELETE` without a `WHERE`, so PlanetScale's strict mode can stay on.
+
+## Tests
+
+```bash
+pnpm test
+```
+
+```bash
+pnpm typecheck
+```
+
+To run the ledger and API suites against a real Postgres instead of the embedded one, set `TEST_DATABASE_URL` to an empty database. The migration tests revert the schema, so they take their own empty database in `TEST_MIGRATIONS_DATABASE_URL`.

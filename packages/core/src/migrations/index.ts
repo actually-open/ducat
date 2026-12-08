@@ -1,0 +1,9 @@
+import type { MigrationInterface } from 'typeorm';
+import { Init1796688000000 } from './1796688000000-Init';
+import { AddSocialSignIn1796708961607 } from './1796708961607-AddSocialSignIn';
+
+/**
+ * Every migration, oldest first. The list is explicit so nothing depends on
+ * scanning the disk; `pnpm migrate:create Name` adds the new class here.
+ */
+export const migrations: (new () => MigrationInterface)[] = [Init1796688000000, AddSocialSignIn1796708961607];

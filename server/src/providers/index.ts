@@ -1,0 +1,119 @@
+import * as core from '@florin/core';
+import type { Router } from 'express';
+import type { Deps } from '../http';
+import { brexProvider } from './brex';
+import { mercuryProvider } from './mercury';
+import { createLinkToken, plaidConfig, plaidProvider } from './plaid';
+import { stripeProvider } from './stripe';
+import { providerWebhooks as webhookRouter } from './webhooks';
+
+/**
+ * Bank and payment adapters. Each one implements core's Provider interface;
+ * this file registers them, describes how each is connected, and receives the
+ * webhooks that make a sync happen right away.
+ */
+
+export interface ProviderInfo {
+  id: core.ProviderId;
+  name: string;
+  description: string;
+  flow: 'instant' | 'credentials' | 'plaid_link';
+  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string }[];
+  available: boolean;
+  note?: string;
+}
+
+const INFO: Omit<ProviderInfo, 'available'>[] = [
+  {
+    id: 'mercury',
+    name: 'Mercury',
+    description: 'Checking, savings and treasury accounts.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'apiToken',
+        label: 'API token',
+        secret: true,
+        help: 'In Mercury: Settings, then API Tokens. A read-only token is enough.',
+      },
+    ],
+  },
+  {
+    id: 'brex',
+    name: 'Brex',
+    description: 'Cards and cash accounts.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'apiToken',
+        label: 'User token',
+        secret: true,
+        help: 'In Brex: Developer, then Settings. Grant read access to accounts and transactions.',
+      },
+    ],
+  },
+  {
+    id: 'stripe',
+    name: 'Stripe',
+    description: 'Charges, fees, refunds and payouts from your Stripe balance.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'apiKey',
+        label: 'Restricted API key',
+        secret: true,
+        placeholder: 'rk_live_...',
+        help: 'Create a restricted key with read access to Balance and Balance transactions.',
+      },
+    ],
+  },
+  {
+    id: 'plaid',
+    name: 'Other banks',
+    description: 'Thousands of banks and cards through Plaid.',
+    flow: 'plaid_link',
+    fields: [],
+  },
+  {
+    id: 'demo',
+    name: 'Demo Bank',
+    description: 'A made-up company with three months of activity.',
+    flow: 'instant',
+    fields: [],
+  },
+];
+
+export function providerInfo(): ProviderInfo[] {
+  const registered = new Set(core.availableProviders());
+  return INFO.map((info) => ({
+    ...info,
+    available: registered.has(info.id),
+    ...(registered.has(info.id) ? {} : { note: 'Not set up on this server.' }),
+  }));
+}
+
+/**
+ * Register the adapters whose requirements are met. Mercury, Brex and Stripe
+ * need nothing from the server (each connection brings its own token); Plaid
+ * needs PLAID_CLIENT_ID and PLAID_SECRET.
+ */
+export function registerProviders(): void {
+  core.registerProvider(mercuryProvider);
+  core.registerProvider(brexProvider);
+  core.registerProvider(stripeProvider);
+  if (plaidConfig()) core.registerProvider(plaidProvider);
+}
+
+/** A token that opens Plaid Link in the browser for this person. */
+export async function plaidLinkToken(userId: string): Promise<string> {
+  if (!plaidConfig()) return core.fail('validation', 'Plaid is not set up on this server.');
+  return createLinkToken(userId);
+}
+
+/**
+ * Webhooks that tell us a provider has new data, so a sync runs right away:
+ * POST /webhooks/stripe, /webhooks/plaid and /webhooks/mercury (see webhooks.ts).
+ */
+export function providerWebhooks(deps: Deps): Router {
+  return webhookRouter(deps);
+}

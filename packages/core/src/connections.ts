@@ -1,0 +1,515 @@
+import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
+import { accountByCode, nextChildCode, SYSTEM } from './accounts';
+import { audit, emit } from './audit';
+import { categorizeTransactions, type CategorizeResult, type ModelSuggester } from './categorizer';
+import { type Ctx, fail, requireHumanAdmin, requirePropose, requireRead } from './ctx';
+import type { Db } from './db';
+import { ingestTransactions, type IncomingTransaction } from './transactions';
+
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'plaid' | 'csv' | 'demo';
+export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other';
+
+export interface ProviderAccount {
+  externalId: string;
+  name: string;
+  mask?: string | null;
+  kind: SourceKind;
+  currency?: string;
+  /**
+   * Balance as the institution reports it, in minor units. For a credit card
+   * this is the amount owed, as a positive number.
+   */
+  balance?: number | null;
+}
+
+export interface SyncResult {
+  accounts: ProviderAccount[];
+  transactions: { accountExternalId: string; transaction: IncomingTransaction }[];
+  /** Opaque position to resume from next time. */
+  cursor?: string | null;
+}
+
+/**
+ * A feed. Each provider turns its own API into accounts and signed
+ * transactions (positive is money into the account); everything after that is
+ * shared.
+ */
+export interface Provider {
+  id: ProviderId;
+  /**
+   * Check the credentials and describe the connection. A provider that trades
+   * what it was given for something longer-lived (a Plaid public token for an
+   * access token) returns the credentials to store instead.
+   */
+  connect(
+    credentials: Record<string, string>,
+  ): Promise<{ displayName: string; externalId?: string | null; credentials?: Record<string, string> }>;
+  sync(credentials: Record<string, string>, cursor: string | null): Promise<SyncResult>;
+}
+
+const providers = new Map<ProviderId, Provider>();
+
+export function registerProvider(provider: Provider): void {
+  providers.set(provider.id, provider);
+}
+
+export function getProvider(id: ProviderId): Provider {
+  const p = providers.get(id);
+  if (!p) return fail('validation', `The ${id} integration is not available on this server.`);
+  return p;
+}
+
+export const availableProviders = (): ProviderId[] => [...providers.keys()];
+
+// ---------------------------------------------------------------- credentials at rest
+
+function key(): Buffer {
+  const secret = process.env.FLORIN_SECRET_KEY;
+  if (!secret) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('FLORIN_SECRET_KEY must be set to store provider credentials.');
+    }
+    // development only: a fixed key so the embedded database stays readable across restarts
+    return createHash('sha256').update('florin-development-key').digest();
+  }
+  return createHash('sha256').update(secret).digest();
+}
+
+export function encryptCredentials(value: Record<string, string>): string {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm', key(), iv);
+  const body = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
+  return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join('.');
+}
+
+export function decryptCredentials(stored: string | null): Record<string, string> {
+  if (!stored) return {};
+  const [version, iv, tag, body] = stored.split('.');
+  if (version !== 'v1' || !iv || !tag || !body) throw new Error('Unreadable credentials.');
+  const decipher = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'));
+  decipher.setAuthTag(Buffer.from(tag, 'base64'));
+  const text = Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
+  return JSON.parse(text);
+}
+
+// ---------------------------------------------------------------- connections
+
+export interface Connection {
+  id: string;
+  provider: ProviderId;
+  displayName: string;
+  status: 'active' | 'error' | 'disconnected';
+  lastSyncedAt: string | null;
+  lastError: string | null;
+  accounts: SourceAccount[];
+}
+
+export interface SourceAccount {
+  id: string;
+  connectionId: string;
+  name: string;
+  mask: string | null;
+  kind: SourceKind;
+  ledgerAccountId: string;
+  ledgerAccountName: string;
+  reportedBalance: number | null;
+  reportedBalanceAt: string | null;
+}
+
+export async function listConnections(ctx: Ctx): Promise<Connection[]> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select * from connections where company_id = $1 and status <> 'disconnected' order by created_at`,
+    [ctx.companyId],
+  );
+  const accounts = await ctx.db.query<Record<string, any>>(
+    `select sa.*, a.name as ledger_account_name
+       from source_accounts sa join accounts a on a.id = sa.ledger_account_id
+      where sa.company_id = $1 order by sa.created_at`,
+    [ctx.companyId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    provider: r.provider,
+    displayName: r.display_name,
+    status: r.status,
+    lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
+    lastError: r.last_error,
+    accounts: accounts
+      .filter((a) => a.connection_id === r.id)
+      .map((a) => ({
+        id: a.id,
+        connectionId: a.connection_id,
+        name: a.name,
+        mask: a.mask,
+        kind: a.kind,
+        ledgerAccountId: a.ledger_account_id,
+        ledgerAccountName: a.ledger_account_name,
+        reportedBalance: a.reported_balance,
+        reportedBalanceAt: a.reported_balance_at ? new Date(a.reported_balance_at).toISOString() : null,
+      })),
+  }));
+}
+
+export async function createConnection(
+  ctx: Ctx,
+  input: { provider: ProviderId; credentials?: Record<string, string>; displayName?: string },
+): Promise<{ id: string }> {
+  requireHumanAdmin(ctx);
+  let credentials = input.credentials ?? {};
+  let displayName = input.displayName ?? input.provider;
+  let externalId: string | null = null;
+  if (input.provider !== 'csv') {
+    const info = await getProvider(input.provider).connect(credentials);
+    displayName = input.displayName ?? info.displayName;
+    externalId = info.externalId ?? null;
+    credentials = info.credentials ?? credentials;
+  }
+  const [row] = await ctx.db.query<{ id: string }>(
+    `insert into connections (company_id, provider, display_name, external_id, credentials)
+     values ($1, $2, $3, $4, $5) returning id`,
+    [ctx.companyId, input.provider, displayName, externalId, encryptCredentials(credentials)],
+  );
+  await audit(ctx, 'connection.created', 'connection', row!.id, { provider: input.provider, displayName });
+  return { id: row!.id };
+}
+
+export async function disconnect(ctx: Ctx, connectionId: string): Promise<void> {
+  requireHumanAdmin(ctx);
+  await ctx.db.query(
+    `update connections set status = 'disconnected', credentials = null where company_id = $1 and id = $2`,
+    [ctx.companyId, connectionId],
+  );
+  await audit(ctx, 'connection.disconnected', 'connection', connectionId);
+}
+
+/**
+ * Make sure a bank account, card or processor balance has a row and its own
+ * ledger account (1010, 1020... under Cash; 2110... under Credit Cards).
+ */
+export async function ensureSourceAccount(
+  db: Db,
+  companyId: string,
+  connectionId: string,
+  account: ProviderAccount,
+): Promise<string> {
+  const [existing] = await db.query<{ id: string }>(
+    `select id from source_accounts where connection_id = $1 and external_id = $2`,
+    [connectionId, account.externalId],
+  );
+  if (existing) {
+    if (account.balance != null) {
+      await db.query(`update source_accounts set reported_balance = $2, reported_balance_at = now() where id = $1`, [
+        existing.id,
+        account.balance,
+      ]);
+    }
+    return existing.id;
+  }
+  const parentCode =
+    account.kind === 'credit_card' ? SYSTEM.creditCards : account.kind === 'processor' ? '1300' : SYSTEM.cash;
+  const parent = await accountByCode(db, companyId, parentCode);
+  const code = await nextChildCode(db, companyId, parentCode);
+  const label = account.mask ? `${account.name} ••${account.mask}` : account.name;
+  const [ledger] = await db.query<{ id: string }>(
+    `insert into accounts (company_id, code, name, type, subtype, parent_id)
+     values ($1, $2, $3, $4, $5, $6) returning id`,
+    [
+      companyId,
+      code,
+      label,
+      account.kind === 'credit_card' ? 'liability' : 'asset',
+      account.kind === 'credit_card' ? 'credit_card' : account.kind === 'processor' ? 'processor' : 'bank',
+      parent.id,
+    ],
+  );
+  const [row] = await db.query<{ id: string }>(
+    `insert into source_accounts
+       (company_id, connection_id, external_id, name, mask, kind, currency, ledger_account_id,
+        reported_balance, reported_balance_at)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, case when $9::bigint is null then null else now() end)
+     returning id`,
+    [
+      companyId,
+      connectionId,
+      account.externalId,
+      account.name,
+      account.mask ?? null,
+      account.kind,
+      account.currency ?? 'USD',
+      ledger!.id,
+      account.balance ?? null,
+    ],
+  );
+  return row!.id;
+}
+
+export interface SyncOutcome extends CategorizeResult {
+  connectionId: string;
+  newTransactions: number;
+}
+
+/**
+ * Pull a connection, store what is new, and categorize it. Safe to call from a
+ * webhook, a schedule or a button: ingestion is idempotent.
+ */
+export async function syncConnection(
+  ctx: Ctx,
+  connectionId: string,
+  opts: { model?: ModelSuggester | null } = {},
+): Promise<SyncOutcome> {
+  const [conn] = await ctx.db.query<Record<string, any>>(
+    `select * from connections where company_id = $1 and id = $2`,
+    [ctx.companyId, connectionId],
+  );
+  if (!conn) fail('not_found', `No connection ${connectionId}.`);
+  if (conn!.status === 'disconnected') fail('conflict', 'This connection has been disconnected.');
+  const provider = getProvider(conn!.provider);
+  let result: SyncResult;
+  try {
+    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor);
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    await ctx.db.query(`update connections set status = 'error', last_error = $2 where id = $1`, [connectionId, message]);
+    if (conn!.status !== 'error') {
+      await emit(ctx.db, ctx.companyId, 'connection.error', {
+        connectionId,
+        displayName: conn!.display_name,
+        error: message,
+      });
+    }
+    throw err;
+  }
+
+  const sourceIds = new Map<string, string>();
+  for (const account of result.accounts) {
+    sourceIds.set(account.externalId, await ensureSourceAccount(ctx.db, ctx.companyId, connectionId, account));
+  }
+  const byAccount = new Map<string, IncomingTransaction[]>();
+  for (const { accountExternalId, transaction } of result.transactions) {
+    const list = byAccount.get(accountExternalId) ?? [];
+    list.push(transaction);
+    byAccount.set(accountExternalId, list);
+  }
+  const fresh: string[] = [];
+  for (const [externalId, txns] of byAccount) {
+    const sourceId = sourceIds.get(externalId);
+    if (!sourceId) continue;
+    const { created, settled } = await ingestTransactions(ctx, sourceId, txns);
+    fresh.push(...created, ...settled);
+  }
+  await ctx.db.query(
+    `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2 where id = $1`,
+    [connectionId, result.cursor ?? conn!.sync_cursor ?? null],
+  );
+  const categorized = await categorizeTransactions(ctx, fresh, opts);
+  await emit(ctx.db, ctx.companyId, 'connection.synced', {
+    connectionId,
+    displayName: conn!.display_name,
+    newTransactions: fresh.length,
+    posted: categorized.posted.length,
+  });
+  await checkLowBalance(ctx);
+  return { connectionId, newTransactions: fresh.length, ...categorized };
+}
+
+async function checkLowBalance(ctx: Ctx): Promise<void> {
+  const [company] = await ctx.db.query<{ settings: { lowBalance?: number } }>(
+    `select settings from companies where id = $1`,
+    [ctx.companyId],
+  );
+  const floor = company?.settings?.lowBalance;
+  if (!floor) return;
+  const lows = await ctx.db.query<{ name: string; reported_balance: number }>(
+    `select name, reported_balance from source_accounts
+      where company_id = $1 and kind in ('checking', 'savings') and reported_balance is not null and reported_balance < $2`,
+    [ctx.companyId, floor],
+  );
+  for (const low of lows) {
+    await emit(ctx.db, ctx.companyId, 'balance.low', { accountName: low.name, balance: low.reported_balance, floor });
+  }
+}
+
+// ---------------------------------------------------------------- continuous balance check
+
+export interface BalanceCheck {
+  sourceAccountId: string;
+  name: string;
+  kind: SourceKind;
+  /** What the institution says, or null if it has not reported a balance. */
+  reported: number | null;
+  /** What the ledger says for the matching account. */
+  ledger: number;
+  /** Transactions received but not yet posted; these explain an expected gap. */
+  unposted: number;
+  /** reported - ledger - unposted. Zero means the books agree with the bank. */
+  difference: number | null;
+}
+
+/** Compare each connected account's ledger balance with the balance the institution reports. */
+export async function balanceCheck(ctx: Ctx): Promise<BalanceCheck[]> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select sa.id, sa.name, sa.kind, sa.reported_balance,
+            coalesce((select sum(l.debit) - sum(l.credit) from entry_lines l where l.account_id = sa.ledger_account_id), 0) as net_debit,
+            coalesce((select sum(t.amount) from source_transactions t
+                       where t.source_account_id = sa.id and t.status in ('needs_review', 'proposed')), 0) as unposted
+       from source_accounts sa
+      where sa.company_id = $1
+      order by sa.created_at`,
+    [ctx.companyId],
+  );
+  return rows.map((r) => {
+    const isCard = r.kind === 'credit_card';
+    // a card's ledger account is a liability: owed is credits minus debits
+    const ledger = isCard ? -r.net_debit : r.net_debit;
+    // unposted transactions are signed from the account's view; spending on a card raises what is owed
+    const unposted = isCard ? -r.unposted : r.unposted;
+    return {
+      sourceAccountId: r.id,
+      name: r.name,
+      kind: r.kind,
+      reported: r.reported_balance,
+      ledger,
+      unposted,
+      difference: r.reported_balance == null ? null : r.reported_balance - ledger - unposted,
+    };
+  });
+}
+
+// ---------------------------------------------------------------- CSV import
+
+/** Minimal RFC 4180 parser: quoted fields, escaped quotes, CRLF. */
+export function parseCsv(text: string): string[][] {
+  const rows: string[][] = [];
+  let field = '';
+  let row: string[] = [];
+  let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i]!;
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i++;
+        } else quoted = false;
+      } else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n' || ch === '\r') {
+      if (ch === '\r' && text[i + 1] === '\n') i++;
+      row.push(field);
+      field = '';
+      if (row.some((f) => f.trim() !== '')) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  row.push(field);
+  if (row.some((f) => f.trim() !== '')) rows.push(row);
+  return rows;
+}
+
+function parseDate(value: string): string | null {
+  const v = value.trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v);
+  if (m) return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`;
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(v);
+  if (m) {
+    const year = m[3]!.length === 2 ? `20${m[3]}` : m[3]!;
+    return `${year}-${m[1]!.padStart(2, '0')}-${m[2]!.padStart(2, '0')}`;
+  }
+  return null;
+}
+
+function parseAmount(value: string | undefined): number | null {
+  if (value == null) return null;
+  const v = value.trim().replace(/[$,\s]/g, '');
+  if (v === '') return null;
+  const negative = /^\(.*\)$/.test(v) || v.startsWith('-');
+  const n = Number(v.replace(/[()\-+]/g, ''));
+  if (!Number.isFinite(n)) return null;
+  const minor = Math.round(n * 100);
+  return negative ? -minor : minor;
+}
+
+const find = (header: string[], names: string[]): number =>
+  header.findIndex((h) => names.includes(h.trim().toLowerCase()));
+
+/**
+ * Turn a bank's CSV export into transactions. Recognizes the usual column
+ * names: a date, a description, and either one signed amount or separate
+ * debit and credit columns.
+ */
+export function csvToTransactions(text: string): IncomingTransaction[] {
+  const rows = parseCsv(text);
+  const header = rows.shift();
+  if (!header) fail('validation', 'The file is empty.');
+  const date = find(header!, ['date', 'posted date', 'transaction date', 'posting date', 'posted']);
+  const desc = find(header!, ['description', 'name', 'memo', 'details', 'payee', 'merchant']);
+  const amount = find(header!, ['amount', 'amount (usd)', 'transaction amount']);
+  const debit = find(header!, ['debit', 'withdrawal', 'withdrawals', 'money out']);
+  const credit = find(header!, ['credit', 'deposit', 'deposits', 'money in']);
+  const id = find(header!, ['id', 'transaction id', 'reference', 'reference number']);
+  if (date < 0 || desc < 0 || (amount < 0 && debit < 0 && credit < 0)) {
+    fail(
+      'validation',
+      'Could not find the columns. The file needs a header row with a date, a description, and an amount (or debit and credit).',
+    );
+  }
+  const out: IncomingTransaction[] = [];
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    const postedDate = parseDate(r[date] ?? '');
+    if (!postedDate) continue;
+    let value = amount >= 0 ? parseAmount(r[amount]) : null;
+    if (value == null) {
+      const d = debit >= 0 ? parseAmount(r[debit]) : null;
+      const c = credit >= 0 ? parseAmount(r[credit]) : null;
+      value = (c ? Math.abs(c) : 0) - (d ? Math.abs(d) : 0);
+    }
+    if (!value) continue;
+    const description = (r[desc] ?? '').trim() || 'Imported transaction';
+    // a stable id so importing the same file twice changes nothing
+    const base = id >= 0 && r[id]?.trim() ? r[id]!.trim() : `${postedDate}|${value}|${description}`;
+    const n = (seen.get(base) ?? 0) + 1;
+    seen.set(base, n);
+    const externalId = createHash('sha1').update(`${base}|${n}`).digest('hex').slice(0, 24);
+    out.push({ externalId, postedDate, amount: value, description, merchantName: null, raw: r });
+  }
+  return out;
+}
+
+/** Import a CSV into a named account, creating the connection and account on first use. */
+export async function importCsv(
+  ctx: Ctx,
+  input: { accountName: string; kind?: SourceKind; csv: string },
+  opts: { model?: ModelSuggester | null } = {},
+): Promise<{ sourceAccountId: string; imported: number; duplicates: number } & CategorizeResult> {
+  // importing only fills the review queue, so an agent that may propose may import
+  requirePropose(ctx);
+  const txns = csvToTransactions(input.csv);
+  if (txns.length === 0) fail('validation', 'No transactions found in the file.');
+  const name = input.accountName.trim() || 'Imported account';
+  let [conn] = await ctx.db.query<{ id: string }>(
+    `select id from connections where company_id = $1 and provider = 'csv' and status = 'active' limit 1`,
+    [ctx.companyId],
+  );
+  if (!conn) {
+    [conn] = await ctx.db.query<{ id: string }>(
+      `insert into connections (company_id, provider, display_name) values ($1, 'csv', 'File imports') returning id`,
+      [ctx.companyId],
+    );
+  }
+  const sourceAccountId = await ensureSourceAccount(ctx.db, ctx.companyId, conn!.id, {
+    externalId: `csv:${name.toLowerCase()}`,
+    name,
+    kind: input.kind ?? 'checking',
+  });
+  const { created } = await ingestTransactions(ctx, sourceAccountId, txns);
+  await ctx.db.query(`update connections set last_synced_at = now() where id = $1`, [conn!.id]);
+  await audit(ctx, 'import.csv', 'source_account', sourceAccountId, { rows: txns.length, imported: created.length });
+  const categorized = await categorizeTransactions(ctx, created, opts);
+  return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, ...categorized };
+}

@@ -1,0 +1,70 @@
+import { connect, demoProvider, migrate, registerProvider } from '@florin/core';
+import { createApp } from './app';
+import { DEMO_USER, seedDemo } from './demo';
+import { env } from './env';
+import type { Deps } from './http';
+import { mcpRouter } from './mcp';
+import { createAsk, createClient, createSuggester } from './model';
+import { oauthConsentRouter, oauthRouter } from './oauth';
+import { createPhoton } from './photon';
+import { registerProviders, providerWebhooks } from './providers';
+import { socialRouter } from './social';
+import { startSyncLoop } from './sync';
+
+const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
+const applied = await migrate(db);
+if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);
+
+if (!env.production) registerProvider(demoProvider);
+registerProviders();
+
+const client = createClient();
+const config = { model: process.env.FLORIN_MODEL ?? 'claude-opus-5-5', webUrl: env.webUrl };
+const model = client ? createSuggester(client, config) : null;
+const ask = client ? createAsk(client, config, model) : null;
+const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask });
+
+const deps: Deps = {
+  db,
+  webUrl: env.webUrl,
+  apiUrl: env.apiUrl,
+  production: env.production,
+  model,
+  ask,
+  messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
+};
+
+// A fresh development database gets a demo company so there is something to look at.
+if (!env.production && process.env.FLORIN_SEED_DEMO !== 'off') {
+  if (await seedDemo(db, null)) {
+    console.log(`Seeded a demo company. Sign in as ${DEMO_USER.email} (password in server/src/demo.ts).`);
+  }
+}
+
+const app = createApp(deps, {
+  root: [oauthRouter(deps), mcpRouter(deps), photon.router, providerWebhooks(deps), socialRouter(deps, env.social)],
+  api: [oauthConsentRouter(deps)],
+});
+
+photon.start();
+const stopSync = startSyncLoop(db, model, { everyMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) });
+
+const server = app.listen(env.port, () => {
+  console.log(`Florin API on ${env.apiUrl}`);
+  console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
+  console.log(`  model:    ${client ? config.model : 'not configured (rules and history only)'}`);
+  console.log(`  iMessage: ${photon.configured ? 'Photon configured' : 'not configured'}`);
+  const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
+  console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
+  console.log(`  MCP:      ${env.apiUrl}/mcp`);
+});
+
+const shutdown = async (): Promise<void> => {
+  photon.stop();
+  stopSync();
+  server.close();
+  await db.close();
+  process.exit(0);
+};
+process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);

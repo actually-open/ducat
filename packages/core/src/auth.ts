@@ -1,0 +1,432 @@
+import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
+import { seedChart } from './accounts';
+import { ALL_SCOPES, type Actor, type Channel, type Ctx, fail, type Role, type Scope } from './ctx';
+import type { Db } from './db';
+
+const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
+
+export const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
+
+async function hashPassword(password: string): Promise<string> {
+  const salt = randomBytes(16);
+  const key = await scrypt(password, salt, 64);
+  return `scrypt$${salt.toString('base64')}$${key.toString('base64')}`;
+}
+
+async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const [scheme, salt, key] = stored.split('$');
+  if (scheme !== 'scrypt' || !salt || !key) return false;
+  const expected = Buffer.from(key, 'base64');
+  const actual = await scrypt(password, Buffer.from(salt, 'base64'), expected.length);
+  return timingSafeEqual(actual, expected);
+}
+
+export interface User {
+  id: string;
+  email: string;
+  name: string;
+}
+
+export interface CompanySummary {
+  id: string;
+  name: string;
+  role: Role;
+  baseCurrency: string;
+  postingPolicy: string;
+}
+
+export async function signUp(db: Db, input: { email: string; name: string; password: string }): Promise<User> {
+  const email = input.email.trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) fail('validation', 'Enter a valid email address.');
+  if (input.password.length < 10) fail('validation', 'Use a password of at least 10 characters.');
+  if (!input.name.trim()) fail('validation', 'Enter your name.');
+  const [existing] = await db.query(`select 1 from users where lower(email) = $1`, [email]);
+  if (existing) fail('conflict', 'An account with this email already exists.');
+  const [row] = await db.query<User>(
+    `insert into users (email, name, password_hash) values ($1, $2, $3) returning id, email, name`,
+    [email, input.name.trim(), await hashPassword(input.password)],
+  );
+  return row!;
+}
+
+export async function logIn(db: Db, email: string, password: string): Promise<User> {
+  const [row] = await db.query<User & { password_hash: string | null }>(
+    `select id, email, name, password_hash from users where lower(email) = $1`,
+    [email.trim().toLowerCase()],
+  );
+  // same message either way, so the form does not reveal which emails exist or how they sign in
+  if (!row || !row.password_hash || !(await verifyPassword(password, row.password_hash))) {
+    fail('unauthorized', 'Wrong email or password.');
+  }
+  return { id: row!.id, email: row!.email, name: row!.name };
+}
+
+// ------------------------------------------------------------------ sign-in with Google or Apple
+
+export type IdentityProvider = 'google' | 'apple';
+
+/** What a provider told us about the person, after its token has been verified. */
+export interface IdentityProfile {
+  provider: IdentityProvider;
+  /** The provider's stable id for the person. */
+  subject: string;
+  email: string | null;
+  /** True only when the provider itself vouches that the person controls the address. */
+  emailVerified: boolean;
+  name: string | null;
+}
+
+export interface IdentitySignIn {
+  user: User;
+  /** A new Florin account was made for this identity. */
+  created: boolean;
+  /** The identity was attached to an account that already existed under the same email. */
+  linked: boolean;
+}
+
+/**
+ * Find or create the account behind a verified provider identity.
+ *
+ * An identity seen before signs straight in. A new one joins an existing
+ * account only when the provider vouches for the same email address; because
+ * Florin never verified that address itself, whoever set the account's
+ * password may not be its owner, so the password and every open session are
+ * dropped at that moment and the provider becomes the way in.
+ */
+export async function signInWithIdentity(db: Db, profile: IdentityProfile): Promise<IdentitySignIn> {
+  if (!profile.subject) fail('validation', 'The sign-in provider did not say who you are.');
+  return db.tx(async (tx) => {
+    const [known] = await tx.query<User>(
+      `select u.id, u.email, u.name from user_identities i join users u on u.id = i.user_id
+        where i.provider = $1 and i.subject = $2`,
+      [profile.provider, profile.subject],
+    );
+    if (known) return { user: known, created: false, linked: false };
+
+    const email = profile.email?.trim().toLowerCase() ?? '';
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+      fail('validation', 'The sign-in provider did not share an email address, which Florin needs for your account.');
+    }
+    const attach = (userId: string) =>
+      tx.query(`insert into user_identities (user_id, provider, subject, email) values ($1, $2, $3, $4)`, [
+        userId,
+        profile.provider,
+        profile.subject,
+        email,
+      ]);
+
+    const [existing] = await tx.query<User>(`select id, email, name from users where lower(email) = $1`, [email]);
+    if (existing) {
+      if (!profile.emailVerified) {
+        fail('conflict', 'An account with this email already exists. Sign in with your email and password instead.');
+      }
+      await attach(existing.id);
+      await tx.query(`update users set password_hash = null where id = $1`, [existing.id]);
+      await tx.query(`update access_tokens set revoked_at = now() where user_id = $1 and kind = 'session' and revoked_at is null`, [
+        existing.id,
+      ]);
+      return { user: existing, created: false, linked: true };
+    }
+
+    const name = profile.name?.trim() || email.split('@')[0]!;
+    const [user] = await tx.query<User>(`insert into users (email, name) values ($1, $2) returning id, email, name`, [
+      email,
+      name.slice(0, 120),
+    ]);
+    await attach(user!.id);
+    return { user: user!, created: true, linked: false };
+  });
+}
+
+/** The ways a user can sign in, for the account screen. */
+export async function listIdentities(db: Db, userId: string): Promise<{ provider: IdentityProvider; email: string | null }[]> {
+  return db.query(`select provider, email from user_identities where user_id = $1 order by created_at`, [userId]);
+}
+
+/**
+ * A finished browser sign-in is handed to the phone app as a short-lived,
+ * single-use code. The app proves it started the sign-in by presenting the
+ * secret whose hash (the challenge) it sent at the start.
+ */
+export async function createHandoff(db: Db, userId: string, challenge: string): Promise<string> {
+  const code = randomBytes(32).toString('base64url');
+  await db.query(`delete from auth_handoffs where expires_at < now()`);
+  await db.query(`insert into auth_handoffs (code_hash, user_id, challenge, expires_at) values ($1, $2, $3, now() + interval '2 minutes')`, [
+    sha256(code),
+    userId,
+    challenge,
+  ]);
+  return code;
+}
+
+export async function redeemHandoff(db: Db, code: string, verifier: string): Promise<User> {
+  // deleting is what makes the code single-use, whether or not the secret matches
+  const [row] = await db.query<{ user_id: string; challenge: string; live: boolean }>(
+    `delete from auth_handoffs where code_hash = $1 returning user_id, challenge, expires_at > now() as live`,
+    [sha256(code)],
+  );
+  const expected = Buffer.from(row?.challenge ?? '', 'utf8');
+  const actual = Buffer.from(createHash('sha256').update(verifier).digest('base64url'), 'utf8');
+  if (!row || !row.live || expected.length !== actual.length || !timingSafeEqual(expected, actual)) {
+    fail('unauthorized', 'That sign-in has expired. Start again.');
+  }
+  const [user] = await db.query<User>(`select id, email, name from users where id = $1`, [row!.user_id]);
+  if (!user) fail('unauthorized', 'That sign-in has expired. Start again.');
+  return user!;
+}
+
+export type TokenKind = 'session' | 'api_token' | 'oauth_access' | 'oauth_refresh';
+
+const PREFIX: Record<TokenKind, string> = {
+  session: 'fls_',
+  api_token: 'flk_',
+  oauth_access: 'fla_',
+  oauth_refresh: 'flr_',
+};
+
+export interface IssuedToken {
+  id: string;
+  /** Shown once; only its hash is stored. */
+  token: string;
+  expiresAt: string | null;
+}
+
+export async function issueToken(
+  db: Db,
+  input: {
+    userId: string;
+    kind: TokenKind;
+    companyId?: string | null;
+    scopes?: Scope[];
+    name?: string | null;
+    clientId?: string | null;
+    clientName?: string | null;
+    ttlSeconds?: number | null;
+  },
+): Promise<IssuedToken> {
+  const token = PREFIX[input.kind] + randomBytes(32).toString('base64url');
+  const expiresAt = input.ttlSeconds ? new Date(Date.now() + input.ttlSeconds * 1000) : null;
+  const [row] = await db.query<{ id: string }>(
+    `insert into access_tokens (user_id, kind, token_hash, name, company_id, scopes, client_id, client_name, expires_at)
+     values ($1, $2, $3, $4, $5, $6::text[], $7, $8, $9) returning id`,
+    [
+      input.userId,
+      input.kind,
+      sha256(token),
+      input.name ?? null,
+      input.companyId ?? null,
+      input.scopes ?? [],
+      input.clientId ?? null,
+      input.clientName ?? null,
+      expiresAt,
+    ],
+  );
+  return { id: row!.id, token, expiresAt: expiresAt?.toISOString() ?? null };
+}
+
+export interface ResolvedToken {
+  tokenId: string;
+  kind: TokenKind;
+  user: User;
+  /** Set for API and OAuth tokens, which are bound to one company. */
+  companyId: string | null;
+  scopes: Scope[];
+  name: string | null;
+  clientId: string | null;
+  clientName: string | null;
+}
+
+export async function resolveToken(db: Db, token: string): Promise<ResolvedToken | null> {
+  if (!token) return null;
+  const [row] = await db.query<Record<string, any>>(
+    `select t.*, u.email, u.name as user_name
+       from access_tokens t join users u on u.id = t.user_id
+      where t.token_hash = $1 and t.revoked_at is null
+        and (t.expires_at is null or t.expires_at > now())`,
+    [sha256(token)],
+  );
+  if (!row) return null;
+  // best effort; never blocks the request
+  db.query(`update access_tokens set last_used_at = now() where id = $1`, [row.id]).catch(() => {});
+  return {
+    tokenId: row.id,
+    kind: row.kind,
+    user: { id: row.user_id, email: row.email, name: row.user_name },
+    companyId: row.company_id,
+    scopes: row.scopes ?? [],
+    name: row.name,
+    clientId: row.client_id,
+    clientName: row.client_name,
+  };
+}
+
+export async function revokeToken(db: Db, userId: string, tokenId: string): Promise<void> {
+  await db.query(`update access_tokens set revoked_at = now() where id = $1 and user_id = $2`, [tokenId, userId]);
+}
+
+export async function revokeTokenValue(db: Db, token: string): Promise<void> {
+  await db.query(`update access_tokens set revoked_at = now() where token_hash = $1`, [sha256(token)]);
+}
+
+export async function listApiTokens(
+  db: Db,
+  userId: string,
+  companyId: string,
+): Promise<{ id: string; kind: string; name: string | null; scopes: string[]; clientName: string | null; lastUsedAt: string | null; createdAt: string }[]> {
+  const rows = await db.query<Record<string, any>>(
+    `select id, kind, name, scopes, client_name, last_used_at, created_at
+       from access_tokens
+      where user_id = $1 and company_id = $2 and kind in ('api_token', 'oauth_access')
+        and revoked_at is null and (expires_at is null or expires_at > now())
+      order by created_at desc`,
+    [userId, companyId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    kind: r.kind,
+    name: r.name,
+    scopes: r.scopes ?? [],
+    clientName: r.client_name,
+    lastUsedAt: r.last_used_at ? new Date(r.last_used_at).toISOString() : null,
+    createdAt: new Date(r.created_at).toISOString(),
+  }));
+}
+
+export async function createCompany(db: Db, userId: string, input: { name: string }): Promise<CompanySummary> {
+  if (!input.name?.trim()) fail('validation', 'Give the company a name.');
+  return db.tx(async (tx) => {
+    const [company] = await tx.query<Record<string, any>>(
+      `insert into companies (name) values ($1) returning *`,
+      [input.name.trim()],
+    );
+    await tx.query(`insert into memberships (user_id, company_id, role) values ($1, $2, 'owner')`, [
+      userId,
+      company!.id,
+    ]);
+    await seedChart(tx, company!.id);
+    return {
+      id: company!.id,
+      name: company!.name,
+      role: 'owner' as Role,
+      baseCurrency: company!.base_currency,
+      postingPolicy: company!.posting_policy,
+    };
+  });
+}
+
+export async function listCompanies(db: Db, userId: string): Promise<CompanySummary[]> {
+  const rows = await db.query<Record<string, any>>(
+    `select c.id, c.name, c.base_currency, c.posting_policy, m.role
+       from memberships m join companies c on c.id = m.company_id
+      where m.user_id = $1 order by c.created_at`,
+    [userId],
+  );
+  return rows.map((r) => ({
+    id: r.id,
+    name: r.name,
+    role: r.role,
+    baseCurrency: r.base_currency,
+    postingPolicy: r.posting_policy,
+  }));
+}
+
+export async function membership(db: Db, userId: string, companyId: string): Promise<Role | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(companyId)) return null;
+  const [row] = await db.query<{ role: Role }>(
+    `select role from memberships where user_id = $1 and company_id = $2`,
+    [userId, companyId],
+  );
+  return row?.role ?? null;
+}
+
+/**
+ * Build the context for a request. A browser or mobile session acts with the
+ * user's full role. An API or OAuth token is an agent acting for that user,
+ * narrowed to the token's company and scopes.
+ */
+export async function ctxFromToken(
+  db: Db,
+  resolved: ResolvedToken,
+  companyId: string,
+  channel: Channel,
+): Promise<Ctx> {
+  if (resolved.companyId && resolved.companyId !== companyId) {
+    fail('forbidden', 'This token is for a different company.');
+  }
+  const role = await membership(db, resolved.user.id, companyId);
+  if (!role) fail('not_found', 'Company not found.');
+  const isSession = resolved.kind === 'session';
+  const actor: Actor = isSession
+    ? { kind: 'user', id: resolved.user.id, label: resolved.user.name, channel }
+    : {
+        kind: 'agent',
+        id: resolved.tokenId,
+        label: `${resolved.clientName ?? resolved.name ?? 'API client'} (for ${resolved.user.name})`,
+        channel,
+      };
+  return {
+    db,
+    companyId,
+    actor,
+    userId: resolved.user.id,
+    role: role!,
+    scopes: new Set(isSession ? ALL_SCOPES : resolved.scopes),
+  };
+}
+
+export interface CompanySettings {
+  /** Money in or out at or above this amount (minor units) is worth a text. */
+  alertThreshold?: number;
+  /** Cash below this (minor units) raises a low-balance alert. */
+  lowBalance?: number;
+  /** Largest proposal (minor units) that may be approved by replying to a text. */
+  messageApprovalLimit?: number;
+}
+
+export async function getCompany(ctx: Ctx): Promise<{
+  id: string;
+  name: string;
+  baseCurrency: string;
+  fiscalYearStartMonth: number;
+  reportingBasis: string;
+  postingPolicy: string;
+  settings: CompanySettings;
+}> {
+  const [r] = await ctx.db.query<Record<string, any>>(`select * from companies where id = $1`, [ctx.companyId]);
+  if (!r) fail('not_found', 'Company not found.');
+  return {
+    id: r!.id,
+    name: r!.name,
+    baseCurrency: r!.base_currency,
+    fiscalYearStartMonth: r!.fiscal_year_start_month,
+    reportingBasis: r!.reporting_basis,
+    postingPolicy: r!.posting_policy,
+    settings: r!.settings ?? {},
+  };
+}
+
+export async function updateCompany(
+  ctx: Ctx,
+  patch: { name?: string; postingPolicy?: string; fiscalYearStartMonth?: number; settings?: CompanySettings },
+): Promise<void> {
+  if (ctx.actor.kind !== 'user' || ctx.role !== 'owner') fail('forbidden', 'Only an owner can change company settings.');
+  if (patch.postingPolicy && !['review_all', 'auto_confident', 'auto_all'].includes(patch.postingPolicy)) {
+    fail('validation', 'Unknown posting policy.');
+  }
+  await ctx.db.query(
+    `update companies
+        set name = coalesce($2, name),
+            posting_policy = coalesce($3, posting_policy),
+            fiscal_year_start_month = coalesce($4, fiscal_year_start_month),
+            settings = settings || coalesce($5::jsonb, '{}'::jsonb)
+      where id = $1`,
+    [
+      ctx.companyId,
+      patch.name?.trim() || null,
+      patch.postingPolicy ?? null,
+      patch.fiscalYearStartMonth ?? null,
+      patch.settings ? JSON.stringify(patch.settings) : null,
+    ],
+  );
+}
