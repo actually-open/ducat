@@ -6,8 +6,16 @@ import { font, useTheme } from '@/lib/theme';
 
 /**
  * The system's own tab bar: on iOS 26 and later that is the floating glass bar, drawn by iOS, which is why
- * nothing here sets its background. Icons are SF Symbols on iOS and Material symbols on Android.
+ * nothing here sets its background. The icons are Florin's own, drawn by brand/build-icon.py as white-on-clear
+ * images that the bar tints.
  */
+const icons = {
+  home: require('../../../../assets/tabs/home.png'),
+  review: require('../../../../assets/tabs/review.png'),
+  proposals: require('../../../../assets/tabs/proposals.png'),
+  settings: require('../../../../assets/tabs/settings.png'),
+};
+
 export default function TabsLayout() {
   const t = useTheme();
   const { reviewCount, proposalCount } = useLive();
@@ -30,21 +38,21 @@ export default function TabsLayout() {
       shadowColor={t.hairline}
     >
       <NativeTabs.Trigger name="index">
-        <NativeTabs.Trigger.Icon sf={{ default: 'house', selected: 'house.fill' }} md="home" />
+        <NativeTabs.Trigger.Icon src={icons.home} renderingMode="template" />
         <NativeTabs.Trigger.Label>Home</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="review">
-        <NativeTabs.Trigger.Icon sf={{ default: 'tray', selected: 'tray.fill' }} md="inbox" />
+        <NativeTabs.Trigger.Icon src={icons.review} renderingMode="template" />
         <NativeTabs.Trigger.Label>Review</NativeTabs.Trigger.Label>
         {reviewBadge ? <NativeTabs.Trigger.Badge>{reviewBadge}</NativeTabs.Trigger.Badge> : null}
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="proposals">
-        <NativeTabs.Trigger.Icon sf={{ default: 'checkmark.seal', selected: 'checkmark.seal.fill' }} md="fact_check" />
+        <NativeTabs.Trigger.Icon src={icons.proposals} renderingMode="template" />
         <NativeTabs.Trigger.Label>Proposals</NativeTabs.Trigger.Label>
         {proposalBadge ? <NativeTabs.Trigger.Badge>{proposalBadge}</NativeTabs.Trigger.Badge> : null}
       </NativeTabs.Trigger>
       <NativeTabs.Trigger name="settings">
-        <NativeTabs.Trigger.Icon sf={{ default: 'person.crop.circle', selected: 'person.crop.circle.fill' }} md="person" />
+        <NativeTabs.Trigger.Icon src={icons.settings} renderingMode="template" />
         <NativeTabs.Trigger.Label>Settings</NativeTabs.Trigger.Label>
       </NativeTabs.Trigger>
     </NativeTabs>
