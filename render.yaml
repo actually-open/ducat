@@ -1,0 +1,67 @@
+# Ducat on Render: one web service that runs everything.
+#
+# The same process answers the API (/api), the MCP endpoint (/mcp), OAuth (/oauth), the provider
+# and iMessage webhooks (/webhooks), runs the sync loop, and serves the built web app. They share
+# one origin on purpose: the web app signs in with a same-site cookie and listens on an event
+# stream, and both need the app and the API at the same address.
+#
+# The database is not created here. Point DATABASE_URL at PlanetScale Postgres (see README,
+# "PlanetScale"). Without it the server falls back to an embedded database on the instance's own
+# disk, which Render wipes on every deploy.
+#
+# To deploy: push this repository to GitHub, then in Render choose New > Blueprint and pick it.
+
+services:
+  - type: web
+    name: ducat
+    runtime: node
+    # Pick the region nearest the database: oregon, ohio, virginia, frankfurt or singapore.
+    region: oregon
+    # Left to Render's default instance size. The free plan sleeps when idle, which drops webhooks
+    # and stops the sync loop, so do not use it for real books.
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false --filter "@florin/server..." --filter "@florin/web..." && pnpm --filter @florin/web build
+    startCommand: pnpm --filter @florin/server start
+    healthCheckPath: /health
+    # The phone app and the brand files do not ship from here.
+    buildFilter:
+      paths:
+        - server/**
+        - web/**
+        - packages/**
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - tsconfig.base.json
+      ignoredPaths:
+        - "**/*.test.ts"
+        - "**/*.md"
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # Encrypts bank and processor credentials at rest. Made once and kept: changing it later
+      # makes the stored credentials unreadable.
+      - key: FLORIN_SECRET_KEY
+        generateValue: true
+      # PlanetScale Postgres, through its PgBouncer port (6432). Asked for when the Blueprint is
+      # first created.
+      - key: DATABASE_URL
+        sync: false
+      # Claude, for categorization, Ask Ducat and the iMessage agent. The ledger works without it.
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: PLAID_ENV
+        value: sandbox
+
+      # PUBLIC_API_URL and PUBLIC_WEB_URL default to this service's onrender.com address. Set both
+      # to your own domain once you add one (they are the same address in this setup).
+      #
+      # Everything below is optional and is added in the Render dashboard when you want the
+      # feature. Each is described in .env.example.
+      #   Sign in with Google:  GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
+      #   Sign in with Apple:   APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
+      #   iMessage via Photon:  PHOTON_API_KEY, PHOTON_PROJECT_ID, PHOTON_WEBHOOK_SECRET,
+      #                         PHOTON_AGENT_ID, PHOTON_LINE_NUMBER
+      #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
+      #                         MERCURY_WEBHOOK_SECRET

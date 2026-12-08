@@ -8,6 +8,7 @@
     "dev": "pnpm --filter @florin/server dev",
     "dev:web": "pnpm --filter @florin/web dev",
     "dev:mobile": "pnpm --filter @florin/mobile start",
+    "dev:docker": "docker compose up --build",
     "sync-types": "node scripts/sync-types.mjs",
     "seed": "pnpm --filter @florin/server seed",
     "migrate": "pnpm --filter @florin/core migration:run",
