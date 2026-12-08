@@ -1,0 +1,304 @@
+import { formatMoney } from '@florin/shared';
+import type { ReactNode } from 'react';
+import {
+  ActivityIndicator,
+  Platform,
+  Pressable,
+  Text,
+  View,
+  type StyleProp,
+  type TextStyle,
+  type ViewStyle,
+} from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+
+import { hairlineWidth, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
+
+import { CheckIcon, ChevronRight } from './icons';
+
+const useStyles = themed((t) => ({
+  screen: { flex: 1, backgroundColor: t.bg },
+  header: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.lg },
+  headerRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md },
+  headerTitle: { ...type.largeTitle, color: t.text, flexShrink: 1 },
+  headerEyebrow: { ...type.caption, color: t.textSecondary, marginBottom: 4 },
+  card: {
+    backgroundColor: t.surface,
+    borderRadius: radius.lg,
+    borderWidth: hairlineWidth,
+    borderColor: t.hairline,
+    overflow: 'hidden',
+  },
+  hairline: { height: hairlineWidth, backgroundColor: t.hairline },
+  sectionLabel: { ...type.overline, color: t.textSecondary, marginBottom: space.sm, marginLeft: space.xs },
+  button: {
+    minHeight: touch,
+    borderRadius: radius.pill,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexDirection: 'row',
+    gap: space.sm,
+    // outlined and filled buttons are the same size
+    borderWidth: 1,
+    borderColor: 'transparent',
+  },
+  buttonPrimary: { backgroundColor: t.primary, borderColor: t.primary },
+  buttonOutline: { backgroundColor: 'transparent', borderColor: t.line },
+  buttonQuiet: { backgroundColor: 'transparent' },
+  buttonLabel: { ...type.bodyMedium, textAlign: 'center', flexShrink: 1 },
+  pressedPrimary: { opacity: 0.85 },
+  pressed: { backgroundColor: t.pressed },
+  disabled: { opacity: 0.4 },
+  row: {
+    minHeight: 56,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.md,
+  },
+  rowPressed: { backgroundColor: t.pressed },
+  rowTitle: { ...type.body, color: t.text },
+  rowSubtitle: { ...type.small, color: t.textSecondary, marginTop: 1 },
+  note: {
+    borderRadius: radius.md,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    borderWidth: hairlineWidth,
+  },
+  noteError: { backgroundColor: t.negativeSoft, borderColor: 'transparent' },
+  noteInfo: { backgroundColor: t.surface, borderColor: t.hairline },
+  noteTitle: { ...type.smallStrong },
+  noteBody: { ...type.small },
+  empty: { alignItems: 'center', paddingVertical: 56, paddingHorizontal: space.xxl, gap: space.sm },
+  emptyTitle: { ...type.title, color: t.text, textAlign: 'center' },
+  emptyBody: { ...type.body, color: t.textSecondary, textAlign: 'center' },
+  pill: {
+    minWidth: 24,
+    height: 24,
+    paddingHorizontal: 8,
+    borderRadius: radius.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: t.gold,
+  },
+  pillText: { ...type.captionStrong, ...tabular, color: t.onGold },
+  selected: { alignItems: 'center', justifyContent: 'center', backgroundColor: t.gold },
+  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxl },
+}));
+
+/**
+ * A full-height page on the app background. It keeps clear of whatever the system puts down a side of the
+ * screen: on the foldable iPhone's outer screen iOS stands the tab bar and the status items on the trailing
+ * edge, and that arrives as a safe area on one side only. Top and bottom are left to each screen.
+ */
+export function Screen({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const s = useStyles();
+  return (
+    <SafeAreaView edges={['left', 'right']} style={[s.screen, style]}>
+      {children}
+    </SafeAreaView>
+  );
+}
+
+/** In the web preview the system tab bar is a strip of pills laid over the top of the page, not a bar at the bottom. */
+const WEB_TAB_BAR = Platform.OS === 'web' ? 52 : 0;
+
+/** The large title at the top of a tab, clear of the status bar. */
+export function ScreenHeader({ title, eyebrow, right }: { title: string; eyebrow?: string; right?: ReactNode }) {
+  const s = useStyles();
+  const insets = useSafeAreaInsets();
+  return (
+    <View style={[s.header, { paddingTop: insets.top + space.md + WEB_TAB_BAR }]}>
+      {eyebrow ? (
+        <Text style={s.headerEyebrow} numberOfLines={1}>
+          {eyebrow}
+        </Text>
+      ) : null}
+      <View style={s.headerRow}>
+        <Text style={s.headerTitle} numberOfLines={1} accessibilityRole="header">
+          {title}
+        </Text>
+        {right}
+      </View>
+    </View>
+  );
+}
+
+export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  const s = useStyles();
+  return <View style={[s.card, style]}>{children}</View>;
+}
+
+export function Hairline({ inset = 0 }: { inset?: number }) {
+  const s = useStyles();
+  return <View style={[s.hairline, { marginLeft: inset }]} />;
+}
+
+export function SectionLabel({ children, style }: { children: string; style?: StyleProp<TextStyle> }) {
+  const s = useStyles();
+  return <Text style={[s.sectionLabel, style]}>{children}</Text>;
+}
+
+interface ButtonProps {
+  label: string;
+  onPress: () => void;
+  variant?: 'primary' | 'secondary' | 'danger' | 'quiet';
+  loading?: boolean;
+  disabled?: boolean;
+  /** Drawn before the label: a provider's mark on a sign-in button. */
+  icon?: ReactNode;
+  style?: StyleProp<ViewStyle>;
+  accessibilityHint?: string;
+}
+
+export function Button({ label, onPress, variant = 'primary', loading, disabled, icon, style, accessibilityHint }: ButtonProps) {
+  const s = useStyles();
+  const t = useTheme();
+  const color = variant === 'primary' ? t.onPrimary : variant === 'danger' ? t.negative : t.text;
+  const blocked = disabled || loading;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityHint={accessibilityHint}
+      accessibilityState={{ disabled: !!blocked, busy: !!loading }}
+      disabled={blocked}
+      onPress={onPress}
+      style={({ pressed }) => [
+        s.button,
+        variant === 'primary' && s.buttonPrimary,
+        (variant === 'secondary' || variant === 'danger') && s.buttonOutline,
+        variant === 'quiet' && s.buttonQuiet,
+        pressed && (variant === 'primary' ? s.pressedPrimary : s.pressed),
+        disabled && s.disabled,
+        style,
+      ]}
+    >
+      {loading ? <ActivityIndicator size="small" color={color} /> : (icon ?? null)}
+      <Text style={[s.buttonLabel, { color }]} numberOfLines={2}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+interface RowProps {
+  title: string;
+  subtitle?: string | null;
+  left?: ReactNode;
+  right?: ReactNode;
+  /** Shows a chevron and makes the row tappable. */
+  onPress?: () => void;
+  chevron?: boolean;
+  accessibilityLabel?: string;
+}
+
+export function Row({ title, subtitle, left, right, onPress, chevron, accessibilityLabel }: RowProps) {
+  const s = useStyles();
+  const t = useTheme();
+  const body = (
+    <>
+      {left}
+      <View style={{ flex: 1 }}>
+        <Text style={s.rowTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        {subtitle ? (
+          <Text style={s.rowSubtitle} numberOfLines={2}>
+            {subtitle}
+          </Text>
+        ) : null}
+      </View>
+      {right}
+      {chevron ?? !!onPress ? <ChevronRight size={18} color={t.textTertiary} /> : null}
+    </>
+  );
+  if (!onPress) return <View style={s.row}>{body}</View>;
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel ?? title}
+      onPress={onPress}
+      style={({ pressed }) => [s.row, pressed && s.rowPressed]}
+    >
+      {body}
+    </Pressable>
+  );
+}
+
+interface MoneyProps {
+  amount: number;
+  currency?: string;
+  /** Show the sign, and tint the figure: olive for money in, burgundy for money out. */
+  signed?: boolean;
+  style?: StyleProp<TextStyle>;
+}
+
+/** A figure in minor units, in tabular numerals. */
+export function Money({ amount, currency = 'USD', signed, style }: MoneyProps) {
+  const t = useTheme();
+  return (
+    <Text
+      style={[type.body, tabular, { color: signed && amount > 0 ? t.positive : signed && amount < 0 ? t.negative : t.text }, style]}
+      numberOfLines={1}
+    >
+      {formatMoney(amount, currency, { sign: signed })}
+    </Text>
+  );
+}
+
+export function Note({ tone = 'info', title, children }: { tone?: 'info' | 'error'; title?: string; children?: ReactNode }) {
+  const s = useStyles();
+  const t = useTheme();
+  const color = tone === 'error' ? t.negative : t.textSecondary;
+  return (
+    <View style={[s.note, tone === 'error' ? s.noteError : s.noteInfo]} accessibilityRole={tone === 'error' ? 'alert' : undefined}>
+      {title ? <Text style={[s.noteTitle, { color: tone === 'error' ? t.negative : t.text }]}>{title}</Text> : null}
+      {children ? <Text style={[s.noteBody, { color }, title ? { marginTop: 2 } : null]}>{children}</Text> : null}
+    </View>
+  );
+}
+
+export function Empty({ title, body, action }: { title: string; body?: string; action?: ReactNode }) {
+  const s = useStyles();
+  return (
+    <View style={s.empty}>
+      <Text style={s.emptyTitle}>{title}</Text>
+      {body ? <Text style={s.emptyBody}>{body}</Text> : null}
+      {action ? <View style={{ marginTop: space.md }}>{action}</View> : null}
+    </View>
+  );
+}
+
+export function CountPill({ value }: { value: number }) {
+  const s = useStyles();
+  return (
+    <View style={s.pill}>
+      <Text style={s.pillText}>{value > 999 ? '999+' : value}</Text>
+    </View>
+  );
+}
+
+/** The selected state: a check on a gold disc. Gold alone is too faint to be the check itself. */
+export function SelectedMark({ size = 22 }: { size?: number }) {
+  const s = useStyles();
+  const t = useTheme();
+  return (
+    <View style={[s.selected, { width: size, height: size, borderRadius: size / 2 }]}>
+      <CheckIcon size={Math.round(size * 0.64)} color={t.onGold} strong />
+    </View>
+  );
+}
+
+export function Loading() {
+  const s = useStyles();
+  const t = useTheme();
+  return (
+    <View style={s.center}>
+      <ActivityIndicator color={t.textTertiary} />
+    </View>
+  );
+}

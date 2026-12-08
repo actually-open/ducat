@@ -1,0 +1,455 @@
+import { audit, emit } from './audit';
+import { type Ctx, fail, requirePost, requireRead } from './ctx';
+import type { Db } from './db';
+import { ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
+import { assertDate } from './money';
+
+export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
+
+export interface Suggestion {
+  method: 'rule' | 'history' | 'model' | 'transfer';
+  accountId?: string;
+  accountName?: string;
+  contactName?: string;
+  confidence: number;
+  reason: string;
+  ruleId?: string;
+  counterpartTransactionId?: string;
+}
+
+export interface SourceTransaction {
+  id: string;
+  sourceAccountId: string;
+  sourceAccountName: string;
+  sourceAccountKind: string;
+  ledgerAccountId: string;
+  externalId: string;
+  date: string;
+  /** Signed minor units from the account's point of view; positive is money in. */
+  amount: number;
+  currency: string;
+  description: string;
+  merchantName: string | null;
+  pending: boolean;
+  status: TxnStatus;
+  entryId: string | null;
+  suggestion: Suggestion | null;
+  /** The account(s) this was categorized to, once posted. */
+  category: { accountId: string; accountName: string; accountCode: string }[];
+}
+
+/** What a provider hands us for one transaction. */
+export interface IncomingTransaction {
+  externalId: string;
+  postedDate: string;
+  occurredAt?: string | null;
+  amount: number;
+  currency?: string;
+  description: string;
+  merchantName?: string | null;
+  pending?: boolean;
+  raw?: unknown;
+}
+
+const TXN_SELECT = `
+  select t.*, sa.name as source_account_name, sa.kind as source_account_kind,
+         sa.ledger_account_id,
+         (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code)), '[]'::json)
+            from entry_lines l join accounts a on a.id = l.account_id
+           where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category
+    from source_transactions t
+    join source_accounts sa on sa.id = t.source_account_id`;
+
+const toTxn = (r: Record<string, any>): SourceTransaction => ({
+  id: r.id,
+  sourceAccountId: r.source_account_id,
+  sourceAccountName: r.source_account_name,
+  sourceAccountKind: r.source_account_kind,
+  ledgerAccountId: r.ledger_account_id,
+  externalId: r.external_id,
+  date: r.posted_date,
+  amount: r.amount,
+  currency: r.currency,
+  description: r.description,
+  merchantName: r.merchant_name,
+  pending: r.pending,
+  status: r.status,
+  entryId: r.entry_id,
+  suggestion: r.suggestion ?? null,
+  category: r.entry_id ? (r.category ?? []) : [],
+});
+
+export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {
+  requireRead(ctx);
+  const [row] = await db.query<Record<string, any>>(`${TXN_SELECT} where t.company_id = $1 and t.id = $2`, [
+    ctx.companyId,
+    id,
+  ]);
+  if (!row) fail('not_found', `No transaction ${id} in this company.`);
+  return toTxn(row!);
+}
+
+export interface TxnSearch {
+  status?: TxnStatus | TxnStatus[];
+  sourceAccountId?: string;
+  from?: string;
+  to?: string;
+  text?: string;
+  minAmount?: number;
+  maxAmount?: number;
+  limit?: number;
+  offset?: number;
+}
+
+export async function listTransactions(
+  ctx: Ctx,
+  f: TxnSearch = {},
+): Promise<{ transactions: SourceTransaction[]; total: number }> {
+  requireRead(ctx);
+  const statuses = f.status ? (Array.isArray(f.status) ? f.status : [f.status]) : null;
+  const limit = Math.min(Math.max(f.limit ?? 50, 1), 500);
+  const where = `
+     t.company_id = $1
+     and ($2::text[] is null or t.status = any($2::text[]))
+     and ($3::uuid is null or t.source_account_id = $3::uuid)
+     and ($4::date is null or t.posted_date >= $4::date)
+     and ($5::date is null or t.posted_date <= $5::date)
+     and ($6::text is null or t.description ilike '%' || $6 || '%' or t.merchant_name ilike '%' || $6 || '%')
+     and ($7::bigint is null or abs(t.amount) >= $7::bigint)
+     and ($8::bigint is null or abs(t.amount) <= $8::bigint)`;
+  const params = [
+    ctx.companyId,
+    statuses,
+    f.sourceAccountId ?? null,
+    f.from ?? null,
+    f.to ?? null,
+    f.text?.trim() || null,
+    f.minAmount ?? null,
+    f.maxAmount ?? null,
+  ];
+  const [count] = await ctx.db.query<{ n: number }>(
+    `select count(*) as n from source_transactions t where ${where}`,
+    params,
+  );
+  const rows = await ctx.db.query<Record<string, any>>(
+    `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $9 offset $10`,
+    [...params, limit, f.offset ?? 0],
+  );
+  return { transactions: rows.map(toTxn), total: count?.n ?? 0 };
+}
+
+/**
+ * Store transactions from a feed. Idempotent on (account, external id): a retry
+ * changes nothing, and a pending authorization is replaced when it settles
+ * rather than duplicated. Returns the ids that are new or newly settled.
+ */
+export async function ingestTransactions(
+  ctx: Ctx,
+  sourceAccountId: string,
+  incoming: IncomingTransaction[],
+): Promise<{ created: string[]; settled: string[] }> {
+  const created: string[] = [];
+  const settled: string[] = [];
+  await ctx.db.tx(async (tx) => {
+    const [account] = await tx.query<{ id: string; name: string }>(
+      `select id, name from source_accounts where company_id = $1 and id = $2`,
+      [ctx.companyId, sourceAccountId],
+    );
+    if (!account) fail('not_found', `No source account ${sourceAccountId}.`);
+    for (const t of incoming) {
+      assertDate(t.postedDate, 'postedDate');
+      if (!Number.isInteger(t.amount) || t.amount === 0) continue;
+      const [existing] = await tx.query<{ id: string; pending: boolean; status: TxnStatus }>(
+        `select id, pending, status from source_transactions where source_account_id = $1 and external_id = $2`,
+        [sourceAccountId, t.externalId],
+      );
+      const pending = t.pending ?? false;
+      if (existing) {
+        if (existing.pending && !pending && existing.status === 'pending') {
+          await tx.query(
+            `update source_transactions
+                set pending = false, status = 'needs_review', amount = $2, posted_date = $3,
+                    description = $4, merchant_name = $5, raw = $6::jsonb
+              where id = $1`,
+            [
+              existing.id,
+              t.amount,
+              t.postedDate,
+              t.description,
+              t.merchantName ?? null,
+              JSON.stringify(t.raw ?? null),
+            ],
+          );
+          settled.push(existing.id);
+        }
+        continue;
+      }
+      const [row] = await tx.query<{ id: string }>(
+        `insert into source_transactions
+           (company_id, source_account_id, external_id, posted_date, occurred_at, amount, currency,
+            description, merchant_name, pending, status, raw)
+         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+         returning id`,
+        [
+          ctx.companyId,
+          sourceAccountId,
+          t.externalId,
+          t.postedDate,
+          t.occurredAt ?? null,
+          t.amount,
+          t.currency ?? 'USD',
+          t.description,
+          t.merchantName ?? null,
+          pending,
+          pending ? 'pending' : 'needs_review',
+          JSON.stringify(t.raw ?? null),
+        ],
+      );
+      created.push(row!.id);
+      await emit(tx, ctx.companyId, 'transaction.new', {
+        transactionId: row!.id,
+        sourceAccountId,
+        sourceAccountName: account!.name,
+        amount: t.amount,
+        date: t.postedDate,
+        description: t.merchantName ?? t.description,
+        pending,
+      });
+    }
+  });
+  return { created, settled };
+}
+
+export interface CategorizeInput {
+  accountId?: string;
+  /** Split across several accounts; amounts are positive and must add up to the transaction. */
+  splits?: { accountId: string; amount: number; memo?: string | null }[];
+  contactName?: string | null;
+  memo?: string | null;
+  tags?: string[];
+  explanation?: string | null;
+}
+
+/** Build the entry lines for a bank transaction categorized to one or more accounts. */
+export function linesForCategorization(
+  txn: Pick<SourceTransaction, 'amount' | 'ledgerAccountId'>,
+  input: CategorizeInput,
+  contactId: string | null,
+): LineInput[] {
+  const total = Math.abs(txn.amount);
+  const splits =
+    input.splits && input.splits.length > 0
+      ? input.splits
+      : input.accountId
+        ? [{ accountId: input.accountId, amount: total, memo: null }]
+        : fail('validation', 'Provide accountId, or splits that add up to the transaction amount.');
+  const sum = splits.reduce((s, p) => s + p.amount, 0);
+  if (splits.some((p) => !Number.isInteger(p.amount) || p.amount <= 0)) {
+    fail('validation', 'Each split amount must be a positive whole number of minor units.');
+  }
+  if (sum !== total) {
+    fail('validation', `Splits add up to ${(sum / 100).toFixed(2)} but the transaction is ${(total / 100).toFixed(2)}.`);
+  }
+  if (splits.some((p) => p.accountId === txn.ledgerAccountId)) {
+    fail('validation', 'A transaction cannot be categorized to its own bank account.');
+  }
+  const moneyIn = txn.amount > 0;
+  const bankLine: LineInput = {
+    accountId: txn.ledgerAccountId,
+    ...(moneyIn ? { debit: total } : { credit: total }),
+    contactId,
+  };
+  const categoryLines: LineInput[] = splits.map((p) => ({
+    accountId: p.accountId,
+    ...(moneyIn ? { credit: p.amount } : { debit: p.amount }),
+    contactId,
+    memo: p.memo ?? null,
+    tags: input.tags ?? [],
+  }));
+  return [bankLine, ...categoryLines];
+}
+
+/** Post the entry for a transaction inside an existing transaction. */
+export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: CategorizeInput): Promise<string> {
+  const txn = await getTransaction(ctx, txnId, tx);
+  if (txn.status === 'posted') {
+    fail('conflict', 'This transaction is already posted. Recategorize it instead.');
+  }
+  if (txn.status === 'pending') fail('conflict', 'This card authorization has not settled yet.');
+  if (txn.status === 'excluded') fail('conflict', 'This transaction is excluded from the books.');
+  const contactName = input.contactName?.trim() || txn.merchantName?.trim() || null;
+  const contactId = contactName
+    ? await ensureContact(tx, ctx.companyId, contactName, txn.amount > 0 ? 'customer' : 'vendor')
+    : null;
+  const entryId = await postEntryIn(ctx, tx, {
+    date: txn.date,
+    memo: input.memo?.trim() || txn.merchantName || txn.description,
+    sourceType: 'bank',
+    sourceId: txn.id,
+    explanation: input.explanation ?? null,
+    lines: linesForCategorization(txn, input, contactId),
+  });
+  await tx.query(
+    `update source_transactions set status = 'posted', entry_id = $3 where company_id = $1 and id = $2`,
+    [ctx.companyId, txnId, entryId],
+  );
+  await emit(tx, ctx.companyId, 'transaction.posted', { transactionId: txnId, entryId, actor: ctx.actor.label });
+  return entryId;
+}
+
+export async function categorizeTransaction(ctx: Ctx, txnId: string, input: CategorizeInput): Promise<SourceTransaction> {
+  requirePost(ctx);
+  await ctx.db.tx(async (tx) => {
+    await categorizeIn(ctx, tx, txnId, input);
+    // a human or agent decision supersedes any open proposal for this transaction
+    await tx.query(
+      `update proposals set status = 'superseded', updated_at = now()
+        where company_id = $1 and source_transaction_id = $2 and status = 'open'`,
+      [ctx.companyId, txnId],
+    );
+  });
+  return getTransaction(ctx, txnId);
+}
+
+/** Reverse a posted transaction's entry and post a corrected one. */
+export async function recategorizeIn(ctx: Ctx, tx: Db, txnId: string, input: CategorizeInput): Promise<string> {
+  const txn = await getTransaction(ctx, txnId, tx);
+  if (txn.status !== 'posted' || !txn.entryId) {
+    fail('conflict', 'Only a posted transaction can be recategorized.');
+  }
+  await reverseEntryIn(ctx, tx, txn.entryId!);
+  await tx.query(
+    `update source_transactions set status = 'needs_review', entry_id = null where company_id = $1 and id = $2`,
+    [ctx.companyId, txnId],
+  );
+  return categorizeIn(ctx, tx, txnId, input);
+}
+
+export async function recategorizeTransaction(
+  ctx: Ctx,
+  txnId: string,
+  input: CategorizeInput,
+): Promise<SourceTransaction> {
+  requirePost(ctx);
+  await ctx.db.tx((tx) => recategorizeIn(ctx, tx, txnId, input));
+  return getTransaction(ctx, txnId);
+}
+
+export async function excludeTransaction(ctx: Ctx, txnId: string, reason: string): Promise<SourceTransaction> {
+  requirePost(ctx);
+  const txn = await getTransaction(ctx, txnId);
+  if (txn.status === 'posted') fail('conflict', 'Reverse the entry before excluding a posted transaction.');
+  await ctx.db.query(`update source_transactions set status = 'excluded' where company_id = $1 and id = $2`, [
+    ctx.companyId,
+    txnId,
+  ]);
+  await audit(ctx, 'transaction.excluded', 'transaction', txnId, { reason });
+  return getTransaction(ctx, txnId);
+}
+
+export async function restoreTransaction(ctx: Ctx, txnId: string): Promise<SourceTransaction> {
+  requirePost(ctx);
+  await ctx.db.query(
+    `update source_transactions set status = 'needs_review'
+      where company_id = $1 and id = $2 and status = 'excluded'`,
+    [ctx.companyId, txnId],
+  );
+  return getTransaction(ctx, txnId);
+}
+
+export async function setSuggestion(db: Db, txnId: string, suggestion: Suggestion | null): Promise<void> {
+  await db.query(`update source_transactions set suggestion = $2::jsonb where id = $1`, [
+    txnId,
+    suggestion ? JSON.stringify(suggestion) : null,
+  ]);
+}
+
+export interface TransferCandidate {
+  out: SourceTransaction;
+  in: SourceTransaction;
+  daysApart: number;
+}
+
+/** Pairs of unposted transactions that look like one movement between the company's own accounts. */
+export async function findTransferCandidates(ctx: Ctx, db: Db = ctx.db): Promise<TransferCandidate[]> {
+  requireRead(ctx);
+  const rows = await db.query<{ out_id: string; in_id: string; days: number }>(
+    `select o.id as out_id, i.id as in_id, abs(i.posted_date - o.posted_date) as days
+       from source_transactions o
+       join source_transactions i
+         on i.company_id = o.company_id
+        and i.source_account_id <> o.source_account_id
+        and i.amount = -o.amount
+        and abs(i.posted_date - o.posted_date) <= 5
+      where o.company_id = $1
+        and o.amount < 0
+        and o.status in ('needs_review', 'proposed')
+        and i.status in ('needs_review', 'proposed')
+      order by days, o.posted_date desc`,
+    [ctx.companyId],
+  );
+  const used = new Set<string>();
+  const result: TransferCandidate[] = [];
+  for (const r of rows) {
+    if (used.has(r.out_id) || used.has(r.in_id)) continue;
+    used.add(r.out_id);
+    used.add(r.in_id);
+    result.push({
+      out: await getTransaction(ctx, r.out_id, db),
+      in: await getTransaction(ctx, r.in_id, db),
+      daysApart: r.days,
+    });
+  }
+  return result;
+}
+
+/** Record two transactions as the two sides of one transfer between own accounts. */
+export async function matchTransferIn(ctx: Ctx, tx: Db, idA: string, idB: string, explanation?: string): Promise<string> {
+  const a = await getTransaction(ctx, idA, tx);
+  const b = await getTransaction(ctx, idB, tx);
+  for (const t of [a, b]) {
+    if (t.status === 'posted' || t.status === 'pending' || t.status === 'excluded') {
+      fail('conflict', `Transaction "${t.description}" is ${t.status} and cannot be matched as a transfer.`);
+    }
+  }
+  if (a.sourceAccountId === b.sourceAccountId) fail('validation', 'A transfer needs two different accounts.');
+  if (a.amount !== -b.amount) fail('validation', 'The two sides of a transfer must be equal and opposite.');
+  const out = a.amount < 0 ? a : b;
+  const inn = a.amount < 0 ? b : a;
+  const amount = Math.abs(out.amount);
+  const entryId = await postEntryIn(ctx, tx, {
+    date: inn.date > out.date ? inn.date : out.date,
+    memo: `Transfer from ${out.sourceAccountName} to ${inn.sourceAccountName}`,
+    sourceType: 'bank',
+    sourceId: out.id,
+    explanation: explanation ?? 'Matched as a transfer between own accounts',
+    lines: [
+      { accountId: inn.ledgerAccountId, debit: amount },
+      { accountId: out.ledgerAccountId, credit: amount },
+    ],
+  });
+  await tx.query(
+    `update source_transactions set status = 'posted', entry_id = $2
+      where company_id = $1 and id = any($3::uuid[])`,
+    [ctx.companyId, entryId, [a.id, b.id]],
+  );
+  return entryId;
+}
+
+export async function matchTransfer(ctx: Ctx, idA: string, idB: string): Promise<{ entryId: string }> {
+  requirePost(ctx);
+  const entryId = await ctx.db.tx((tx) => matchTransferIn(ctx, tx, idA, idB));
+  return { entryId };
+}
+
+/** Counts for the review inbox badge. */
+export async function reviewCounts(ctx: Ctx): Promise<Record<TxnStatus, number>> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<{ status: TxnStatus; n: number }>(
+    `select status, count(*) as n from source_transactions where company_id = $1 group by status`,
+    [ctx.companyId],
+  );
+  const counts: Record<TxnStatus, number> = { pending: 0, needs_review: 0, proposed: 0, posted: 0, excluded: 0 };
+  for (const r of rows) counts[r.status] = r.n;
+  return counts;
+}

@@ -1,0 +1,139 @@
+import { useEffect } from 'react';
+import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
+import { Accounts, AccountLedger } from './screens/Accounts';
+import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
+import { Close } from './screens/Close';
+import { Home } from './screens/Home';
+import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
+import { ProposalDetail, Proposals } from './screens/Proposals';
+import { Reports } from './screens/Reports';
+import { Rules } from './screens/Rules';
+import { Settings } from './screens/Settings';
+import { Transactions } from './screens/Transactions';
+import { Shell } from './shell/Shell';
+import { CompanyProvider } from './state/company';
+import { useSession } from './state/session';
+import { Wordmark } from './ui/Icon';
+import { useToast } from './ui/overlay';
+import { EmptyState, ErrorState, LinkButton } from './ui/primitives';
+
+/**
+ * The server adds ?linked=google (or apple) when a sign-in has just been joined to an account that already
+ * existed. Taken from the address once, as the page loads, before any redirect can drop it.
+ */
+let linkedOnArrival: string | null = (() => {
+  const url = new URL(window.location.href);
+  const linked = url.searchParams.get('linked');
+  if (!linked) return null;
+  url.searchParams.delete('linked');
+  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
+  return linked === 'google' ? 'Google' : linked === 'apple' ? 'Apple' : null;
+})();
+
+/** Everything behind sign-in. Remembers where the person was headed. */
+function RequireSession() {
+  const { session, signedOut } = useSession();
+  const location = useLocation();
+  if (!session) {
+    const here = `${location.pathname}${location.search}`;
+    return <Navigate to={here === '/' || signedOut ? '/login' : `/login?next=${encodeURIComponent(here)}`} replace />;
+  }
+  return (
+    <>
+      <LinkedNotice />
+      <Outlet />
+    </>
+  );
+}
+
+function LinkedNotice() {
+  const toast = useToast();
+  useEffect(() => {
+    if (!linkedOnArrival) return;
+    toast({
+      title: `${linkedOnArrival} is now how you sign in`,
+      body: `It was joined to the account you already had. That account's password was removed and its other sessions were signed out.`,
+      key: 'linked',
+    });
+    linkedOnArrival = null;
+  }, [toast]);
+  return null;
+}
+
+function CompanyRoute() {
+  const { companyId = '' } = useParams();
+  return (
+    <CompanyProvider key={companyId} companyId={companyId}>
+      <Shell />
+    </CompanyProvider>
+  );
+}
+
+function NotFound({ inShell = false }: { inShell?: boolean }) {
+  const { companyId } = useParams();
+  const body = (
+    <EmptyState
+      icon="search"
+      title="There is nothing at this address"
+      action={
+        <LinkButton to={inShell && companyId ? `/c/${companyId}` : '/'} variant="primary">
+          Go home
+        </LinkButton>
+      }
+    >
+      The page may have moved, or the link may be mistyped.
+    </EmptyState>
+  );
+  if (inShell) return body;
+  return (
+    <div className="auth">
+      <div className="auth-brand">
+        <Wordmark size={26} />
+      </div>
+      <div className="auth-card">{body}</div>
+    </div>
+  );
+}
+
+export function App() {
+  const { loading, error, session, refresh } = useSession();
+  if (loading) return <FullscreenSpinner />;
+  if (error !== undefined && !session) {
+    return (
+      <div className="fullscreen-state">
+        <ErrorState title="Florin could not start" error={error} onRetry={() => void refresh()} />
+      </div>
+    );
+  }
+
+  return (
+    <Routes>
+      <Route path="/login" element={<Login />} />
+      <Route path="/signup" element={<Signup />} />
+      <Route path="/oauth/consent" element={<OAuthConsent />} />
+      <Route element={<RequireSession />}>
+        <Route path="/" element={<Landing />} />
+        <Route path="/c/:companyId" element={<CompanyRoute />}>
+          <Route index element={<Home />} />
+          <Route path="transactions" element={<Transactions />} />
+          <Route path="ledger" element={<Ledger />} />
+          <Route path="ledger/new" element={<NewEntry />} />
+          <Route path="ledger/:entryId" element={<EntryDetail />} />
+          <Route path="accounts" element={<Accounts />} />
+          <Route path="accounts/:accountId" element={<AccountLedger />} />
+          <Route path="reports" element={<Navigate to="profit-and-loss" replace />} />
+          <Route path="reports/:report" element={<Reports />} />
+          <Route path="proposals" element={<Proposals />} />
+          <Route path="proposals/:proposalId" element={<ProposalDetail />} />
+          <Route path="rules" element={<Rules />} />
+          <Route path="close" element={<Close />} />
+          <Route path="close/:month" element={<Close />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="settings/:section" element={<Settings />} />
+          <Route path="*" element={<NotFound inShell />} />
+        </Route>
+      </Route>
+      <Route path="*" element={<NotFound />} />
+    </Routes>
+  );
+}

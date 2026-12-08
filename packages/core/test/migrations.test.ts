@@ -1,0 +1,66 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { connect, type Db, hasPendingMigrations, migrate, revertLastMigration } from '../src';
+import { migrations } from '../src/migrations';
+
+/**
+ * Runs on the embedded database, or on a real Postgres when
+ * TEST_MIGRATIONS_DATABASE_URL names an empty database of its own (it reverts
+ * the schema, so it cannot share one with the other suites).
+ */
+let db: Db;
+
+const tables = async () =>
+  (
+    await db.query<{ table_name: string }>(
+      `select table_name from information_schema.tables where table_schema = current_schema() order by 1`,
+    )
+  ).map((r) => r.table_name);
+
+beforeAll(async () => {
+  db = await connect({ databaseUrl: process.env.TEST_MIGRATIONS_DATABASE_URL });
+});
+
+afterAll(async () => {
+  await db.close();
+});
+
+describe('TypeORM migrations', () => {
+  it('applies every migration once and records it', async () => {
+    expect(await hasPendingMigrations(db)).toBe(true);
+    expect(await migrate(db)).toEqual(migrations.map((m) => m.name));
+    expect(await tables()).toEqual(expect.arrayContaining(['journal_entries', 'entry_lines', 'migrations']));
+    const recorded = await db.query<{ name: string }>(`select name from migrations order by id`);
+    expect(recorded.map((r) => r.name)).toEqual(migrations.map((m) => m.name));
+
+    expect(await hasPendingMigrations(db)).toBe(false);
+    expect(await migrate(db)).toEqual([]);
+  });
+
+  it('leaves the database usable by the application afterwards', async () => {
+    const [row] = await db.query<{ n: number }>(`select count(*) as n from users`);
+    expect(row!.n).toBe(0);
+  });
+
+  it('reverts and reapplies', async () => {
+    for (let i = 0; i < migrations.length; i++) await revertLastMigration(db);
+    expect(await tables()).toEqual(['migrations']);
+    expect(await db.query(`select 1 from pg_proc where proname like 'florin_%'`)).toEqual([]);
+    expect(await migrate(db)).toHaveLength(migrations.length);
+    expect(await tables()).toContain('journal_entries');
+  });
+
+  it('rolls a failed migration back completely', async () => {
+    // Replay the latest migration against a schema that already has its tables. Its first
+    // statement (dropping NOT NULL on the password) succeeds and a later one fails, so a
+    // complete rollback leaves the column as it was and records nothing.
+    const nullable = async (): Promise<string> =>
+      (await db.query<{ is_nullable: string }>(
+        `select is_nullable from information_schema.columns where table_name = 'users' and column_name = 'password_hash'`,
+      ))[0]!.is_nullable;
+    await db.exec(`delete from migrations where id = (select max(id) from migrations)`);
+    await db.exec(`alter table users alter column password_hash set not null`);
+    await expect(migrate(db)).rejects.toThrow(/already exists/);
+    expect(await nullable()).toBe('NO');
+    expect(await db.query(`select 1 from migrations`)).toHaveLength(migrations.length - 1);
+  });
+});

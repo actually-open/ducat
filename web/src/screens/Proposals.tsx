@@ -1,0 +1,652 @@
+import { useMemo, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import type { Proposal, ProposalStatus } from '@florin/shared';
+import { errorMessage, isNotFound } from '../lib/api';
+import { ACCOUNT_TYPE_SINGULAR, actorKindLabel, channelLabel, dateTime, day, describeConditions, fullDay, plural, proposalKindLabel, timeAgo } from '../lib/format';
+import { useAction, useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
+import { useCompany } from '../state/company';
+import { Icon } from '../ui/Icon';
+import { Markdown } from '../ui/Markdown';
+import { Modal, useConfirm, useToast } from '../ui/overlay';
+import {
+  Badge,
+  Button,
+  Card,
+  ConfidenceMeter,
+  cx,
+  EmptyState,
+  ErrorState,
+  Facts,
+  Field,
+  FormError,
+  Money,
+  PageHeader,
+  SkeletonRows,
+  Tabs,
+  Textarea,
+  type Tone,
+} from '../ui/primitives';
+
+type Tab = 'open' | 'approved' | 'rejected';
+const isTab = (value: string | null): value is Tab => value === 'open' || value === 'approved' || value === 'rejected';
+
+const STATUS_TONE: Record<ProposalStatus, Tone> = { open: 'accent', approved: 'pos', rejected: 'neg', superseded: 'neutral' };
+const STATUS_LABEL: Record<ProposalStatus, string> = { open: 'Open', approved: 'Approved', rejected: 'Rejected', superseded: 'Superseded' };
+
+const previewTotal = (p: Proposal): number => p.preview.reduce((sum, l) => sum + l.debit, 0);
+
+function Proposer({ proposal }: { proposal: Proposal }) {
+  return (
+    <span className="proposer">
+      <span className={cx('proposer-avatar', proposal.actorKind === 'agent' && 'is-agent')}>
+        <Icon name={proposal.actorKind === 'agent' ? 'sparkle' : proposal.actorKind === 'rule' ? 'rules' : 'check'} size={13} />
+      </span>
+      <span className="proposer-name">{proposal.actorLabel}</span>
+      <span className="muted">via {channelLabel(proposal.channel)}</span>
+    </span>
+  );
+}
+
+export function Proposals() {
+  useDocumentTitle('Proposals');
+  const { api, company, versions, invalidate, canPost, currency, path } = useCompany();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const navigate = useNavigate();
+  const [params, setParams] = useQueryParams();
+  const tab: Tab = isTab(params.get('status')) ? (params.get('status') as Tab) : 'open';
+  const [busy, setBusy] = useState<Set<string>>(new Set());
+  const [rejecting, setRejecting] = useState<Proposal | null>(null);
+
+  const query = useQuery(() => api.proposals({ status: tab, limit: 200 }), [api, tab, versions.proposals]);
+  // A categorization proposal only names the account; the bank transaction says what it is for.
+  const proposed = useQuery(
+    () => api.transactions({ status: 'proposed', limit: 200 }),
+    [api, versions.proposals, versions.transactions],
+    tab === 'open',
+  );
+  const subjects = useMemo(() => new Map((proposed.data?.transactions ?? []).map((t) => [t.id, t])), [proposed.data]);
+
+  /** Proposals in the same change set are shown together, where the first of them appears. */
+  const groups = useMemo(() => {
+    const out: { changeSet: string | null; items: Proposal[] }[] = [];
+    const index = new Map<string, number>();
+    for (const p of query.data ?? []) {
+      if (p.changeSet) {
+        const at = index.get(p.changeSet);
+        if (at !== undefined) {
+          out[at]!.items.push(p);
+          continue;
+        }
+        index.set(p.changeSet, out.length);
+      }
+      out.push({ changeSet: p.changeSet, items: [p] });
+    }
+    return out;
+  }, [query.data]);
+
+  const withBusy = async (ids: string[], fn: () => Promise<void>) => {
+    setBusy((b) => new Set([...b, ...ids]));
+    try {
+      await fn();
+      invalidate('proposals', 'transactions', 'entries', 'rules', 'accounts');
+    } catch (err) {
+      toast({ tone: 'error', title: 'That did not go through', body: errorMessage(err) });
+    } finally {
+      setBusy((b) => {
+        const next = new Set(b);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+    }
+  };
+
+  const approve = (p: Proposal) =>
+    withBusy([p.id], async () => {
+      const result = await api.approveProposal(p.id);
+      toast({
+        tone: 'success',
+        title: 'Proposal approved',
+        body: p.summary,
+        action: result.resultingEntryId ? { label: 'View entry', to: path(`ledger/${result.resultingEntryId}`) } : undefined,
+      });
+    });
+
+  const approveAll = async (changeSet: string, items: Proposal[]) => {
+    const ok = await confirm({
+      title: `Approve all ${items.length} proposals?`,
+      body: `Everything in the change set “${changeSet}” will be applied to the ledger together. Each posted entry can still be reversed afterwards.`,
+      confirmLabel: `Approve ${items.length}`,
+    });
+    if (!ok) return;
+    await withBusy(
+      items.map((p) => p.id),
+      async () => {
+        const result = await api.approveChangeSet(changeSet);
+        toast({ tone: 'success', title: `Approved ${plural(result.length, 'proposal')}`, body: changeSet });
+      },
+    );
+  };
+
+  const row = (p: Proposal) => {
+    const total = previewTotal(p);
+    const subject = p.transactionId ? subjects.get(p.transactionId) : undefined;
+    return (
+      <li key={p.id}>
+        <div
+          className={cx('proposal-row', busy.has(p.id) && 'is-busy')}
+          role="link"
+          tabIndex={0}
+          onClick={() => navigate(path(`proposals/${p.id}`))}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && e.target === e.currentTarget) navigate(path(`proposals/${p.id}`));
+          }}
+        >
+          <div className="proposal-row-main">
+            {subject ? (
+              <p className="proposal-summary" title={`${subject.merchantName || subject.description}: ${p.summary}`}>
+                {subject.merchantName || subject.description}
+                <span className="proposal-subject">
+                  {day(subject.date)} · {p.summary}
+                </span>
+              </p>
+            ) : (
+              <p className="proposal-summary" title={p.summary}>
+                {p.summary}
+              </p>
+            )}
+            <p className="proposal-meta">
+              <Proposer proposal={p} />
+              <span className="faint">·</span>
+              <time className="muted" dateTime={p.createdAt} title={dateTime(p.createdAt)}>
+                {timeAgo(p.createdAt)}
+              </time>
+            </p>
+          </div>
+          <div className="proposal-row-side">
+            {p.confidence != null && <ConfidenceMeter value={p.confidence} />}
+            {total > 0 && <Money value={total} currency={currency} className="proposal-amount" />}
+            {p.status !== 'open' && <Badge tone={STATUS_TONE[p.status]}>{STATUS_LABEL[p.status]}</Badge>}
+            {p.status === 'open' && canPost && (
+              <span className="proposal-actions" onClick={(e) => e.stopPropagation()}>
+                <Button size="sm" onClick={() => setRejecting(p)} disabled={busy.has(p.id)}>
+                  Reject
+                </Button>
+                <Button size="sm" variant="primary" onClick={() => void approve(p)} disabled={busy.has(p.id)}>
+                  Approve
+                </Button>
+              </span>
+            )}
+          </div>
+        </div>
+      </li>
+    );
+  };
+
+  return (
+    <>
+      <PageHeader
+        title="Proposals"
+      />
+      <Tabs<Tab>
+        value={tab}
+        onChange={(key) => setParams({ status: key === 'open' ? null : key }, false)}
+        items={[
+          { key: 'open', label: 'Open', count: company.counts.openProposals },
+          { key: 'approved', label: 'Approved' },
+          { key: 'rejected', label: 'Rejected' },
+        ]}
+      />
+
+      {query.loading ? (
+        <Card flush>
+          <SkeletonRows rows={5} height={68} />
+        </Card>
+      ) : query.error !== undefined ? (
+        <Card>
+          <ErrorState error={query.error} onRetry={() => void query.reload()} />
+        </Card>
+      ) : groups.length === 0 ? (
+        <Card>
+          {tab === 'open' ? (
+            <EmptyState
+              icon="proposals"
+              title="No open proposals"
+              action={
+                <Link className="btn btn-secondary" to={path('settings/agents')}>
+                  <span>Connect Claude</span>
+                </Link>
+              }
+            >
+              When Claude or the iMessage assistant wants to categorize a transaction, post an entry or add a rule, it shows up here for your review.
+            </EmptyState>
+          ) : (
+            <EmptyState icon="proposals" title={`No ${tab} proposals`}>
+              Proposals you {tab === 'approved' ? 'approve' : 'reject'} are kept here as a record.
+            </EmptyState>
+          )}
+        </Card>
+      ) : (
+        <div className={cx('stack', query.refreshing && 'is-refreshing')}>
+          {groups.map((group) =>
+            group.changeSet ? (
+              <Card
+                key={group.changeSet}
+                flush
+                title={
+                  <span className="changeset-title">
+                    <Icon name="proposals" size={15} />
+                    {group.changeSet}
+                    <span className="muted">· {plural(group.items.length, 'proposal')}</span>
+                  </span>
+                }
+                actions={
+                  tab === 'open' &&
+                  canPost &&
+                  group.items.length > 1 && (
+                    <Button size="sm" variant="primary" icon="check" onClick={() => void approveAll(group.changeSet!, group.items)} disabled={group.items.some((p) => busy.has(p.id))}>
+                      Approve all {group.items.length}
+                    </Button>
+                  )
+                }
+              >
+                <ul className="proposal-list">{group.items.map(row)}</ul>
+              </Card>
+            ) : (
+              <Card key={group.items[0]!.id} flush>
+                <ul className="proposal-list">{group.items.map(row)}</ul>
+              </Card>
+            ),
+          )}
+        </div>
+      )}
+
+      {rejecting && (
+        <RejectModal
+          proposal={rejecting}
+          onClose={() => setRejecting(null)}
+          onDone={() => {
+            setRejecting(null);
+            invalidate('proposals', 'transactions');
+          }}
+        />
+      )}
+    </>
+  );
+}
+
+function RejectModal({ proposal, onClose, onDone }: { proposal: Proposal; onClose: () => void; onDone: () => void }) {
+  const { api } = useCompany();
+  const toast = useToast();
+  const [comment, setComment] = useState('');
+  const action = useAction();
+  const submit = () =>
+    action.run(async () => {
+      await api.rejectProposal(proposal.id, comment.trim() || undefined);
+      toast({ tone: 'success', title: 'Proposal rejected', body: proposal.summary });
+      onDone();
+    });
+  return (
+    <Modal
+      title="Reject this proposal?"
+      description={proposal.summary}
+      onClose={onClose}
+      busy={action.busy}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={action.busy}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={() => void submit()} busy={action.busy}>
+            Reject
+          </Button>
+        </>
+      }
+    >
+      <div className="form">
+        <Field label="Why?" hint={`${proposal.actorLabel} sees this comment and can use it to do better next time.`} optional>
+          <Textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="This is a personal charge, not a business expense." data-autofocus />
+        </Field>
+        <FormError message={action.error} />
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------------ detail
+
+export function ProposalDetail() {
+  const { proposalId = '' } = useParams();
+  return <ProposalDetailInner key={proposalId} proposalId={proposalId} />;
+}
+
+function ProposalDetailInner({ proposalId }: { proposalId: string }) {
+  const { api, versions, invalidate, canPost, currency, path, accountById } = useCompany();
+  const toast = useToast();
+  const query = useQuery(() => api.proposal(proposalId), [api, proposalId, versions.proposals]);
+  const p = query.data;
+  useDocumentTitle(p ? p.summary : 'Proposal');
+
+  const transaction = useQuery(() => api.transaction(p!.transactionId!), [api, p?.transactionId], !!p?.transactionId);
+  const [rejecting, setRejecting] = useState(false);
+  const [comment, setComment] = useState('');
+  const approving = useAction();
+  const commenting = useAction();
+
+  if (query.loading) {
+    return (
+      <>
+        <PageHeader title="Proposal" back={{ to: path('proposals'), label: 'Proposals' }} />
+        <Card flush>
+          <SkeletonRows rows={5} />
+        </Card>
+      </>
+    );
+  }
+  if (!p) {
+    return (
+      <>
+        <PageHeader title="Proposal" back={{ to: path('proposals'), label: 'Proposals' }} />
+        <Card>
+          {isNotFound(query.error) ? (
+            <EmptyState icon="search" title="This proposal does not exist">
+              It may belong to another company, or the link may be wrong.
+            </EmptyState>
+          ) : (
+            <ErrorState error={query.error} onRetry={() => void query.reload()} />
+          )}
+        </Card>
+      </>
+    );
+  }
+
+  const open = p.status === 'open';
+  const totalDebit = p.preview.reduce((sum, l) => sum + l.debit, 0);
+  const totalCredit = p.preview.reduce((sum, l) => sum + l.credit, 0);
+  const payload = (p.payload ?? {}) as Record<string, any>;
+
+  const approve = () =>
+    approving.run(async () => {
+      const result = await api.approveProposal(p.id);
+      query.setData(result);
+      invalidate('proposals', 'transactions', 'entries', 'rules', 'accounts');
+      toast({
+        tone: 'success',
+        title: 'Proposal approved',
+        action: result.resultingEntryId ? { label: 'View entry', to: path(`ledger/${result.resultingEntryId}`) } : undefined,
+      });
+    });
+
+  const addComment = () =>
+    commenting.run(async () => {
+      const result = await api.commentOnProposal(p.id, comment.trim());
+      query.setData(result);
+      setComment('');
+    });
+
+  /** What a proposal would do when it does not post lines: a rule or a change to the chart of accounts. */
+  const nonPosting = (): { label: string; value: string }[] | null => {
+    if (p.kind === 'rule') {
+      const target = accountById.get(payload.actions?.accountId);
+      return [
+        { label: 'Rule name', value: String(payload.name ?? '') },
+        { label: 'When', value: describeConditions(payload.conditions ?? {}, currency) },
+        { label: 'Categorize to', value: target ? `${target.code} ${target.name}` : 'An account' },
+      ];
+    }
+    if (p.kind === 'account_change') {
+      const target = accountById.get(payload.accountId);
+      if (payload.op === 'create') {
+        return [
+          { label: 'Change', value: 'Add an account' },
+          { label: 'Account', value: `${payload.code ?? ''} ${payload.name ?? ''}`.trim() },
+          { label: 'Type', value: ACCOUNT_TYPE_SINGULAR[payload.type as keyof typeof ACCOUNT_TYPE_SINGULAR] ?? String(payload.type ?? '') },
+        ];
+      }
+      if (payload.op === 'rename') {
+        return [
+          { label: 'Change', value: 'Rename an account' },
+          { label: 'Account', value: target ? `${target.code} ${target.name}` : 'An account' },
+          { label: 'New name', value: String(payload.name ?? '') },
+        ];
+      }
+      return [
+        { label: 'Change', value: 'Deactivate an account' },
+        { label: 'Account', value: target ? `${target.code} ${target.name}` : 'An account' },
+      ];
+    }
+    return null;
+  };
+  const facts = nonPosting();
+
+  return (
+    <>
+      <PageHeader
+        back={{ to: path('proposals'), label: 'Proposals' }}
+        title={
+          <span className="title-row">
+            {p.summary}
+            <Badge tone={STATUS_TONE[p.status]}>{STATUS_LABEL[p.status]}</Badge>
+          </span>
+        }
+        subtitle={<Proposer proposal={p} />}
+        actions={
+          open &&
+          canPost && (
+            <>
+              <Button onClick={() => setRejecting(true)} disabled={approving.busy}>
+                Reject
+              </Button>
+              <Button variant="primary" icon="check" onClick={() => void approve()} busy={approving.busy}>
+                Approve
+              </Button>
+            </>
+          )
+        }
+      />
+      <FormError message={approving.error} />
+
+      <div className="detail-grid">
+        <div className="detail-main">
+          <Card flush title={open ? 'What this would post' : p.status === 'approved' ? 'What was posted' : 'What this would have posted'}>
+            {p.preview.length > 0 ? (
+              <div className="table-scroll">
+                <table className="table table-lines">
+                  <thead>
+                    <tr>
+                      <th>Account</th>
+                      <th className="num">Debit</th>
+                      <th className="num">Credit</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {p.preview.map((line, i) => (
+                      <tr key={i}>
+                        <td>
+                          <Link to={path(`accounts/${line.accountId}`)} className="account-link">
+                            <span className="picker-code">{line.accountCode}</span>
+                            {line.accountName}
+                          </Link>
+                        </td>
+                        <td className="num">
+                          <Money value={line.debit} currency={currency} blankZero />
+                        </td>
+                        <td className="num">
+                          <Money value={line.credit} currency={currency} blankZero />
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr>
+                      <td>
+                        {totalDebit === totalCredit ? (
+                          <span className="balanced">
+                            <Icon name="check" size={14} />
+                            Debits equal credits
+                          </span>
+                        ) : (
+                          'Totals'
+                        )}
+                      </td>
+                      <td className="num">
+                        <Money value={totalDebit} currency={currency} />
+                      </td>
+                      <td className="num">
+                        <Money value={totalCredit} currency={currency} />
+                      </td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            ) : facts ? (
+              <div className="card-pad">
+                <Facts items={facts} />
+                <p className="muted small">This does not post an entry. It changes how Florin is set up.</p>
+              </div>
+            ) : (
+              <div className="card-pad">
+                <p className="muted">
+                  {open
+                    ? 'The lines cannot be previewed right now, usually because something this proposal depends on has changed. Approving will re-check it.'
+                    : 'There are no lines to show for this proposal.'}
+                </p>
+              </div>
+            )}
+            {(payload.date || payload.memo) && p.preview.length > 0 && (
+              <div className="card-pad card-pad-top">
+                <Facts
+                  items={[
+                    ...(typeof payload.date === 'string' ? [{ label: 'Entry date', value: fullDay(payload.date) }] : []),
+                    ...(typeof payload.memo === 'string' && payload.memo ? [{ label: 'Memo', value: payload.memo }] : []),
+                  ]}
+                />
+              </div>
+            )}
+          </Card>
+
+          {p.reasoning && (
+            <Card title="Reasoning">
+              <Markdown text={p.reasoning} />
+            </Card>
+          )}
+
+          {p.transactionId && (
+            <Card flush title="Bank transaction">
+              {transaction.data ? (
+                <ul className="linked-list">
+                  <li>
+                    <Link to={path(`transactions?tab=all&txn=${transaction.data.id}`)} className="linked-item">
+                      <Icon name={transaction.data.sourceAccountKind === 'credit_card' ? 'card' : 'bank'} size={16} />
+                      <span className="linked-text">
+                        <span>{transaction.data.merchantName ?? transaction.data.description}</span>
+                        <span className="muted small">
+                          {day(transaction.data.date)} · {transaction.data.sourceAccountName}
+                        </span>
+                      </span>
+                      <Money value={transaction.data.amount} currency={transaction.data.currency || currency} colored />
+                    </Link>
+                  </li>
+                </ul>
+              ) : transaction.error !== undefined ? (
+                <p className="card-pad muted">The linked transaction could not be loaded.</p>
+              ) : (
+                <SkeletonRows rows={1} />
+              )}
+            </Card>
+          )}
+
+          <Card title="Discussion">
+            {p.comments.length === 0 ? (
+              <p className="muted">No comments yet. Anything you write here is visible to the agent that made the proposal.</p>
+            ) : (
+              <ol className="comments">
+                {p.comments.map((c) => (
+                  <li key={c.id} className="comment">
+                    <span className={cx('proposer-avatar', c.actorKind === 'agent' && 'is-agent')}>
+                      <Icon name={c.actorKind === 'agent' ? 'sparkle' : 'message'} size={13} />
+                    </span>
+                    <div className="comment-body">
+                      <p className="comment-head">
+                        <span className="comment-author">{c.actorLabel}</span>
+                        <time className="muted small" dateTime={c.createdAt} title={dateTime(c.createdAt)}>
+                          {timeAgo(c.createdAt)}
+                        </time>
+                      </p>
+                      <p className="comment-text">{c.body}</p>
+                    </div>
+                  </li>
+                ))}
+              </ol>
+            )}
+            {canPost && (
+              <form
+                className="comment-form"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (comment.trim()) void addComment();
+                }}
+              >
+                <Textarea rows={2} value={comment} onChange={(e) => setComment(e.target.value)} placeholder="Add a comment" aria-label="Add a comment" />
+                <div className="comment-form-foot">
+                  <FormError message={commenting.error} />
+                  <Button type="submit" busy={commenting.busy} disabled={!comment.trim()}>
+                    Comment
+                  </Button>
+                </div>
+              </form>
+            )}
+          </Card>
+        </div>
+
+        <aside className="detail-side">
+          <Card title="Details">
+            <Facts
+              items={[
+                {
+                  label: 'Proposed by',
+                  value: (
+                    <span className="stack-end">
+                      <span>{p.actorLabel}</span>
+                      <Badge tone={p.actorKind === 'agent' ? 'accent' : 'neutral'}>{actorKindLabel(p.actorKind)}</Badge>
+                    </span>
+                  ),
+                },
+                { label: 'Through', value: channelLabel(p.channel) },
+                { label: 'Kind', value: proposalKindLabel(p.kind) },
+                { label: 'Confidence', value: <ConfidenceMeter value={p.confidence} /> },
+                { label: 'Proposed', value: dateTime(p.createdAt) },
+                ...(p.changeSet ? [{ label: 'Change set', value: p.changeSet }] : []),
+                ...(p.reviewedBy ? [{ label: p.status === 'approved' ? 'Approved by' : 'Reviewed by', value: p.reviewedBy }] : []),
+                ...(p.reviewedAt ? [{ label: 'Reviewed', value: dateTime(p.reviewedAt) }] : []),
+                ...(p.resultingEntryId
+                  ? [
+                      {
+                        label: 'Entry',
+                        value: (
+                          <Link className="link" to={path(`ledger/${p.resultingEntryId}`)}>
+                            View the entry
+                          </Link>
+                        ),
+                      },
+                    ]
+                  : []),
+              ]}
+            />
+          </Card>
+        </aside>
+      </div>
+
+      {rejecting && (
+        <RejectModal
+          proposal={p}
+          onClose={() => setRejecting(false)}
+          onDone={() => {
+            setRejecting(false);
+            invalidate('proposals', 'transactions');
+          }}
+        />
+      )}
+    </>
+  );
+}

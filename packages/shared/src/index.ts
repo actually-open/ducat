@@ -1,0 +1,433 @@
+/**
+ * The typed client for the Florin API, shared by the web and mobile apps.
+ * Its types are copied from the core package by scripts/sync-types.mjs, so
+ * no server code reaches a client's bundle or type check.
+ */
+import type {
+  Account,
+  AccountType,
+  AuditEvent,
+  BalanceCheck,
+  BalanceSheet,
+  CashSummary,
+  CategorizeResult,
+  CloseStep,
+  CompanySettings,
+  CompanySummary,
+  Connection,
+  Entry,
+  FlorinEvent,
+  LedgerAccount,
+  LinkSettings,
+  MessagingLink,
+  Period,
+  PeriodStatus,
+  ProfitAndLoss,
+  Proposal,
+  ProposalStatus,
+  ProviderId,
+  Rule,
+  RuleActions,
+  RuleConditions,
+  Scope,
+  SourceTransaction,
+  SyncOutcome,
+  TransferCandidate,
+  TrialBalance,
+  TxnStatus,
+  User,
+} from './types';
+
+export type * from './types';
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string,
+    message: string,
+  ) {
+    super(message);
+    this.name = 'ApiError';
+  }
+}
+
+export interface ClientOptions {
+  /** '' for same-origin (the web app behind its proxy), or 'http://host:4000' for mobile. */
+  baseUrl?: string;
+  /** Bearer token for the mobile app. The web app uses its session cookie instead. */
+  getToken?: () => string | null | undefined;
+  /** Sent as x-florin-client so the ledger records which surface acted. */
+  client?: 'web' | 'mobile';
+  onUnauthorized?: () => void;
+  fetch?: typeof fetch;
+}
+
+export interface Session {
+  user: User;
+  companies: CompanySummary[];
+  /** Only returned to the mobile app. */
+  token?: string;
+}
+
+export type AuthProviderId = 'google' | 'apple';
+
+export interface AuthProvider {
+  id: AuthProviderId;
+  name: string;
+  /** False until the server has been given this provider's keys. */
+  enabled: boolean;
+}
+
+export interface Company {
+  id: string;
+  name: string;
+  baseCurrency: string;
+  fiscalYearStartMonth: number;
+  reportingBasis: string;
+  postingPolicy: 'review_all' | 'auto_confident' | 'auto_all';
+  settings: CompanySettings;
+  role: 'owner' | 'accountant' | 'viewer';
+  counts: Record<TxnStatus, number> & { openProposals: number };
+}
+
+export interface CategorizeBody {
+  accountId?: string;
+  /** Amounts in minor units; must add up to the transaction. */
+  splits?: { accountId: string; amount: number; memo?: string | null }[];
+  contactName?: string | null;
+  memo?: string | null;
+  tags?: string[];
+}
+
+export interface EntryBody {
+  date: string;
+  memo: string;
+  idempotencyKey?: string;
+  lines: { accountId: string; debit?: number; credit?: number; contactName?: string | null; memo?: string | null }[];
+}
+
+export interface RuleBody {
+  name: string;
+  priority?: number;
+  conditions: RuleConditions;
+  actions: RuleActions;
+}
+
+export interface EntryDetail extends Entry {
+  history: AuditEvent[];
+  transactions: SourceTransaction[];
+}
+
+/** How a bank or payment source is connected, for rendering the connect form. */
+/** What a CSV import did: rows taken in, rows already seen, and how they were categorized. */
+export interface CsvImportOutcome extends CategorizeResult {
+  sourceAccountId: string;
+  imported: number;
+  duplicates: number;
+}
+
+export interface ProviderInfo {
+  id: ProviderId;
+  name: string;
+  description: string;
+  /** instant: no input. credentials: show `fields`. plaid_link: open Plaid Link in the browser. */
+  flow: 'instant' | 'credentials' | 'plaid_link';
+  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string }[];
+  /** False when the server is missing what this provider needs; show `note`. */
+  available: boolean;
+  note?: string;
+}
+
+export interface ApiToken {
+  id: string;
+  /** 'api_token' was created in Settings; 'oauth_access' was granted to a client such as Claude. */
+  kind: string;
+  name: string | null;
+  clientName: string | null;
+  scopes: string[];
+  lastUsedAt: string | null;
+  createdAt: string;
+}
+
+type Query = Record<string, string | number | boolean | undefined | null>;
+
+export function createClient(options: ClientOptions = {}) {
+  const base = (options.baseUrl ?? '').replace(/\/$/, '');
+  const doFetch = options.fetch ?? fetch;
+
+  async function request<T>(method: string, path: string, opts: { query?: Query; body?: unknown } = {}): Promise<T> {
+    const qs = Object.entries(opts.query ?? {})
+      .filter(([, v]) => v !== undefined && v !== null && v !== '')
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+      .join('&');
+    const headers: Record<string, string> = {};
+    if (opts.body !== undefined) headers['content-type'] = 'application/json';
+    if (options.client) headers['x-florin-client'] = options.client;
+    const token = options.getToken?.();
+    if (token) headers.authorization = `Bearer ${token}`;
+    const response = await doFetch(`${base}/api${path}${qs ? `?${qs}` : ''}`, {
+      method,
+      headers,
+      // the phone app signs in with a token only; cookies are for the web app's session
+      credentials: token || options.client === 'mobile' ? 'omit' : 'include',
+      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+    });
+    if (response.status === 204) return undefined as T;
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      if (response.status === 401) options.onUnauthorized?.();
+      throw new ApiError(
+        response.status,
+        data?.error?.code ?? 'error',
+        data?.error?.message ?? `Request failed (${response.status}).`,
+      );
+    }
+    return data as T;
+  }
+
+  const get = <T>(path: string, query?: Query) => request<T>('GET', path, { query });
+  const post = <T>(path: string, body: unknown = {}) => request<T>('POST', path, { body });
+  const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, { body });
+  const del = (path: string) => request<void>('DELETE', path);
+
+  return {
+    baseUrl: base,
+    signUp: (input: { email: string; name: string; password: string; companyName?: string }) =>
+      post<Session>('/auth/signup', input),
+    logIn: (email: string, password: string) => post<Session>('/auth/login', { email, password }),
+    logOut: () => post<void>('/auth/logout'),
+    /** Google and Apple; `enabled` is false until the server has that provider's keys. */
+    authProviders: () => get<{ providers: AuthProvider[] }>('/auth/providers').then((r) => r.providers),
+    /** Where a browser goes to begin signing in with a provider. */
+    authStartUrl: (provider: AuthProviderId, query: { next?: string; client?: 'mobile'; redirect?: string; challenge?: string } = {}) => {
+      const qs = Object.entries(query)
+        .filter(([, v]) => v)
+        .map(([k, v]) => `${k}=${encodeURIComponent(String(v))}`)
+        .join('&');
+      return `${base}/api/auth/${provider}/start${qs ? `?${qs}` : ''}`;
+    },
+    /** The phone app swaps the code its sign-in redirect carried for a session. */
+    authHandoff: (code: string, verifier: string) => post<Session>('/auth/handoff', { code, verifier }),
+    me: () => get<Session>('/me'),
+    /** demo: true fills the new company with three months of sample activity. */
+    createCompany: (name: string, demo = false) => post<CompanySummary>('/companies', { name, demo }),
+
+    /** OAuth consent for MCP clients such as Claude. */
+    oauth: {
+      request: (query: { client_id: string; redirect_uri: string; scope?: string }) =>
+        get<{ clientName: string; redirectHost: string; requestedScopes: Scope[]; companies: CompanySummary[] }>(
+          '/oauth/request',
+          query,
+        ),
+      decide: (input: {
+        clientId: string;
+        redirectUri: string;
+        codeChallenge: string;
+        state?: string;
+        resource?: string;
+        approve: boolean;
+        companyId?: string;
+        scopes?: Scope[];
+      }) => post<{ redirectTo: string }>('/oauth/approve', input),
+    },
+
+    /** Everything scoped to one company. */
+    company(companyId: string) {
+      const c = `/c/${companyId}`;
+      return {
+        id: companyId,
+        get: () => get<Company>(`${c}/company`),
+        update: (body: {
+          name?: string;
+          postingPolicy?: Company['postingPolicy'];
+          fiscalYearStartMonth?: number;
+          settings?: CompanySettings;
+        }) => patch<Company>(`${c}/company`, body),
+
+        accounts: (query: { asOf?: string; includeInactive?: boolean } = {}) => get<Account[]>(`${c}/accounts`, query),
+        createAccount: (body: {
+          code: string;
+          name: string;
+          type: AccountType;
+          subtype?: string | null;
+          parentId?: string | null;
+          description?: string | null;
+        }) => post<Account>(`${c}/accounts`, body),
+        updateAccount: (id: string, body: { name?: string; description?: string | null; isActive?: boolean }) =>
+          patch<Account>(`${c}/accounts/${id}`, body),
+
+        transactions: (
+          query: {
+            /** Comma-separated statuses, e.g. 'needs_review,proposed'. */
+            status?: string;
+            text?: string;
+            from?: string;
+            to?: string;
+            sourceAccountId?: string;
+            limit?: number;
+            offset?: number;
+          } = {},
+        ) => get<{ transactions: SourceTransaction[]; total: number }>(`${c}/transactions`, query),
+        transaction: (id: string) => get<SourceTransaction>(`${c}/transactions/${id}`),
+        categorize: (id: string, body: CategorizeBody) =>
+          post<SourceTransaction>(`${c}/transactions/${id}/categorize`, body),
+        recategorize: (id: string, body: CategorizeBody) =>
+          post<SourceTransaction>(`${c}/transactions/${id}/recategorize`, body),
+        exclude: (id: string, reason = '') => post<SourceTransaction>(`${c}/transactions/${id}/exclude`, { reason }),
+        restore: (id: string) => post<SourceTransaction>(`${c}/transactions/${id}/restore`),
+        acceptSuggestions: (ids: string[]) =>
+          post<{ accepted: string[]; skipped: { id: string; reason: string }[] }>(
+            `${c}/transactions/accept-suggestions`,
+            { ids },
+          ),
+        /** Re-run rules, history and the model over everything waiting for review. */
+        runCategorizer: () => post<CategorizeResult>(`${c}/categorize`),
+        transferCandidates: () => get<TransferCandidate[]>(`${c}/transfers/candidates`),
+        matchTransfer: (a: string, b: string) => post<unknown>(`${c}/transfers/match`, { a, b }),
+
+        entries: (
+          query: {
+            from?: string;
+            to?: string;
+            text?: string;
+            accountId?: string;
+            contactId?: string;
+            tag?: string;
+            actorKind?: string;
+            sourceType?: string;
+            limit?: number;
+            offset?: number;
+          } = {},
+        ) => get<{ entries: Entry[]; total: number }>(`${c}/entries`, query),
+        entry: (id: string) => get<EntryDetail>(`${c}/entries/${id}`),
+        postEntry: (body: EntryBody) => post<Entry>(`${c}/entries`, body),
+        reverseEntry: (id: string, body: { date?: string; memo?: string } = {}) =>
+          post<Entry>(`${c}/entries/${id}/reverse`, body),
+        contacts: () => get<{ id: string; name: string; kind: string; entryCount: number }[]>(`${c}/contacts`),
+        audit: (query: { objectType?: string; objectId?: string; limit?: number } = {}) =>
+          get<AuditEvent[]>(`${c}/audit`, query),
+
+        proposals: (query: { status?: ProposalStatus; changeSet?: string; limit?: number } = {}) =>
+          get<Proposal[]>(`${c}/proposals`, query),
+        proposal: (id: string) => get<Proposal>(`${c}/proposals/${id}`),
+        approveProposal: (id: string, comment?: string) => post<Proposal>(`${c}/proposals/${id}/approve`, { comment }),
+        rejectProposal: (id: string, comment?: string) => post<Proposal>(`${c}/proposals/${id}/reject`, { comment }),
+        commentOnProposal: (id: string, body: string) => post<Proposal>(`${c}/proposals/${id}/comments`, { body }),
+        approveChangeSet: (changeSet: string) => post<Proposal[]>(`${c}/change-sets/approve`, { changeSet }),
+
+        rules: () => get<Rule[]>(`${c}/rules`),
+        createRule: (body: RuleBody) => post<Rule>(`${c}/rules`, body),
+        previewRule: (conditions: RuleConditions) =>
+          post<{ matchCount: number; sample: { id: string; date: string; description: string; amount: number }[] }>(
+            `${c}/rules/preview`,
+            conditions,
+          ),
+        updateRule: (id: string, body: Partial<RuleBody> & { isActive?: boolean }) =>
+          patch<Rule>(`${c}/rules/${id}`, body),
+        deleteRule: (id: string) => del(`${c}/rules/${id}`),
+
+        reports: {
+          profitAndLoss: (
+            query: { from?: string; to?: string; byMonth?: boolean; compare?: 'previous_period' | 'previous_year' } = {},
+          ) => get<ProfitAndLoss>(`${c}/reports/profit-and-loss`, query),
+          balanceSheet: (query: { asOf?: string } = {}) => get<BalanceSheet>(`${c}/reports/balance-sheet`, query),
+          trialBalance: (query: { asOf?: string } = {}) => get<TrialBalance>(`${c}/reports/trial-balance`, query),
+          generalLedger: (query: { from?: string; to?: string; accountId?: string } = {}) =>
+            get<{ from: string; to: string; accounts: LedgerAccount[] }>(`${c}/reports/general-ledger`, query),
+          cash: (query: { asOf?: string } = {}) => get<CashSummary>(`${c}/reports/cash`, query),
+          spendByVendor: (query: { from?: string; to?: string; limit?: number } = {}) =>
+            get<{ contactId: string; name: string; total: number; count: number }[]>(
+              `${c}/reports/spend-by-vendor`,
+              query,
+            ),
+        },
+
+        periods: () => get<Period[]>(`${c}/periods`),
+        /** month is 'YYYY-MM'. Owners and accountants, signed in. */
+        setPeriod: (month: string, status: PeriodStatus) => post<Period>(`${c}/periods/${month}`, { status }),
+        closeStatus: (month: string) =>
+          get<{ month: string; status: PeriodStatus; steps: CloseStep[] }>(`${c}/close/${month}`),
+
+        connections: () =>
+          get<{
+            providers: ProviderId[];
+            providerInfo: ProviderInfo[];
+            connections: Connection[];
+            balances: BalanceCheck[];
+          }>(`${c}/connections`),
+        /** For provider.flow === 'plaid_link': open Plaid Link with this, then connect('plaid', { publicToken }). */
+        plaidLinkToken: () => post<{ linkToken: string }>(`${c}/plaid/link-token`),
+        connect: (provider: ProviderId, credentials: Record<string, string> = {}, displayName?: string) =>
+          post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
+        sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
+        disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
+        importCsv: (body: { accountName: string; kind?: 'checking' | 'savings' | 'credit_card'; csv: string }) =>
+          post<CsvImportOutcome>(`${c}/import/csv`, body),
+
+        /** Poll for what happened since an event id. Call with no argument first to get `latest`. */
+        events: (after?: number) => get<{ latest: number; events: FlorinEvent[] }>(`${c}/events`, { after }),
+        /** URL for an EventSource (web, cookie session). Each message's event name is the event type. */
+        eventStreamUrl: `${base}/api${c}/events/stream`,
+
+        tokens: () => get<{ mcpUrl: string; tokens: ApiToken[] }>(`${c}/tokens`),
+        /** The token value is returned once and never again. */
+        createToken: (name: string, scopes: Scope[]) =>
+          post<{ id: string; token: string; mcpUrl: string }>(`${c}/tokens`, { name, scopes }),
+        revokeToken: (id: string) => del(`${c}/tokens/${id}`),
+
+        messaging: () =>
+          get<{ configured: boolean; lineNumber: string | null; links: MessagingLink[] }>(`${c}/messaging`),
+        /** Returns a code to text to `textTo` from the phone being linked. */
+        startLink: (handle?: string) =>
+          post<MessagingLink & { textTo: string | null }>(`${c}/messaging/link`, { handle }),
+        updateLink: (id: string, settings: LinkSettings) => patch<MessagingLink>(`${c}/messaging/${id}`, settings),
+        revokeLink: (id: string) => del(`${c}/messaging/${id}`),
+
+        /** answer is null and configured false when the server has no model credentials. */
+        ask: (question: string, history?: { role: 'user' | 'assistant'; content: string }[]) =>
+          post<{ answer: string | null; configured: boolean }>(`${c}/ask`, { question, history }),
+      };
+    },
+  };
+}
+
+export type Client = ReturnType<typeof createClient>;
+export type CompanyClient = ReturnType<Client['company']>;
+
+// ------------------------------------------------------------------ formatting
+
+/** Minor units to a display string: 123456 -> "$1,234.56". */
+export function formatMoney(minor: number, currency = 'USD', opts: { sign?: boolean; compact?: boolean } = {}): string {
+  const text = new Intl.NumberFormat('en-US', {
+    style: 'currency',
+    currency,
+    notation: opts.compact ? 'compact' : 'standard',
+    maximumFractionDigits: opts.compact ? 1 : 2,
+  }).format(Math.abs(minor) / 100);
+  if (minor < 0) return `−${text}`;
+  return opts.sign && minor > 0 ? `+${text}` : text;
+}
+
+/** "12.50" or "1,234.5" to minor units; null when it is not a number. */
+export function parseMoney(text: string): number | null {
+  const cleaned = text.replace(/[$,\s]/g, '');
+  if (!/^-?\d*(\.\d{0,2})?$/.test(cleaned) || cleaned === '' || cleaned === '-') return null;
+  return Math.round(Number(cleaned) * 100);
+}
+
+/** '2026-12-08' -> 'Dec 8' (or 'Dec 8, 2025' when the year differs from this one). */
+export function formatDate(iso: string, now = new Date()): string {
+  const [y, m, d] = iso.slice(0, 10).split('-').map(Number);
+  const date = new Date(Date.UTC(y!, (m ?? 1) - 1, d ?? 1));
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: y === now.getFullYear() ? undefined : 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+export const isoToday = (): string => {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+};

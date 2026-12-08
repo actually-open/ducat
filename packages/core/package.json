@@ -1,0 +1,26 @@
+{
+  "name": "@florin/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json",
+    "migration:run": "tsx node_modules/typeorm/cli.js migration:run -d src/cli-data-source.ts",
+    "migration:revert": "tsx node_modules/typeorm/cli.js migration:revert -d src/cli-data-source.ts",
+    "migration:show": "tsx node_modules/typeorm/cli.js migration:show -d src/cli-data-source.ts",
+    "migration:create": "node scripts/create-migration.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "^0.6.2",
+    "pg": "^8.23.1",
+    "typeorm": "^1.1.4",
+    "zod": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.15.0"
+  }
+}

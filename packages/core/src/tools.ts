@@ -1,0 +1,912 @@
+import { z } from 'zod';
+import { listAccounts } from './accounts';
+import { getCompany } from './auth';
+import type { ModelSuggester } from './categorizer';
+import { balanceCheck, importCsv, listConnections } from './connections';
+import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
+import { ensureContact, getEntry, getEntryHistory, listContacts, postEntry, searchEntries, type Entry } from './entries';
+import { addMonths, isoDate, parseMoney, startOfMonth, toDecimal } from './money';
+import { closeStatus, listPeriods } from './periods';
+import {
+  approveChangeSet,
+  approveProposal,
+  commentOnProposal,
+  createProposal,
+  getProposal,
+  listProposals,
+  rejectProposal,
+  updateProposal,
+  type Proposal,
+} from './proposals';
+import { balanceSheet, cashSummary, generalLedger, profitAndLoss, spendByVendor, trialBalance } from './reports';
+import { listRules, previewRule } from './rules';
+import {
+  categorizeTransaction,
+  findTransferCandidates,
+  listTransactions,
+  reviewCounts,
+  type SourceTransaction,
+} from './transactions';
+
+/**
+ * The agent surface. One registry of tools, used unchanged by the MCP server
+ * (Claude and other clients) and by the iMessage agent. Tools speak decimal
+ * strings for money ("1234.56"); the service layer underneath uses integer
+ * minor units.
+ */
+
+export interface ToolEnv {
+  /** Base URL of the web app, for links back to the same object. */
+  webUrl: string;
+  model?: ModelSuggester | null;
+}
+
+export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {
+  name: string;
+  title: string;
+  description: string;
+  scope: 'read' | 'propose' | 'post';
+  input: S;
+  run: (ctx: Ctx, input: z.infer<z.ZodObject<S>>, env: ToolEnv) => Promise<unknown>;
+}
+
+const tool = <S extends z.ZodRawShape>(def: ToolDef<S>): ToolDef<S> => def;
+
+const date = (what: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').describe(what);
+const amount = (what: string) => z.string().describe(`${what} Decimal string such as "1234.56".`);
+const uuid = (what: string) => z.string().uuid().describe(what);
+
+const money = toDecimal;
+const link = (env: ToolEnv, ctx: Ctx, path: string) => `${env.webUrl}/c/${ctx.companyId}${path}`;
+
+const txnView = (t: SourceTransaction) => ({
+  id: t.id,
+  date: t.date,
+  amount: money(t.amount),
+  direction: t.amount > 0 ? 'money in' : 'money out',
+  description: t.description,
+  merchant: t.merchantName,
+  account: t.sourceAccountName,
+  account_kind: t.sourceAccountKind,
+  status: t.status,
+  pending: t.pending,
+  category: t.category.map((c) => `${c.accountCode} ${c.accountName}`),
+  entry_id: t.entryId,
+  suggestion: t.suggestion
+    ? {
+        method: t.suggestion.method,
+        account_id: t.suggestion.accountId ?? null,
+        account: t.suggestion.accountName ?? null,
+        confidence: t.suggestion.confidence,
+        reason: t.suggestion.reason,
+        counterpart_transaction_id: t.suggestion.counterpartTransactionId ?? null,
+      }
+    : null,
+});
+
+const entryView = (e: Entry) => ({
+  id: e.id,
+  number: e.entryNumber,
+  date: e.date,
+  memo: e.memo,
+  total: money(e.total),
+  source: e.sourceType,
+  posted_by: `${e.actorLabel} (${e.actorKind} via ${e.channel})`,
+  explanation: e.explanation,
+  reverses_entry_id: e.reversesEntryId,
+  reversed_by_entry_id: e.reversedByEntryId,
+  lines: e.lines.map((l) => ({
+    account_id: l.accountId,
+    account: `${l.accountCode} ${l.accountName}`,
+    debit: l.debit ? money(l.debit) : null,
+    credit: l.credit ? money(l.credit) : null,
+    contact: l.contactName,
+    memo: l.memo,
+    tags: l.tags,
+  })),
+});
+
+const proposalView = (p: Proposal, env: ToolEnv, ctx: Ctx) => ({
+  id: p.id,
+  kind: p.kind,
+  status: p.status,
+  change_set: p.changeSet,
+  summary: p.summary,
+  reasoning: p.reasoning,
+  confidence: p.confidence,
+  proposed_by: `${p.actorLabel} via ${p.channel}`,
+  would_post: p.preview.map((l) => ({
+    account: `${l.accountCode} ${l.accountName}`,
+    debit: l.debit ? money(l.debit) : null,
+    credit: l.credit ? money(l.credit) : null,
+  })),
+  resulting_entry_id: p.resultingEntryId,
+  reviewed_by: p.reviewedBy,
+  comments: p.comments.map((c) => ({ from: c.actorLabel, body: c.body, at: c.createdAt })),
+  payload: p.payload,
+  url: link(env, ctx, `/proposals/${p.id}`),
+});
+
+const lineInput = z.object({
+  account_id: uuid('Account id from list_accounts.'),
+  debit: amount('Debit amount, or omit.').optional(),
+  credit: amount('Credit amount, or omit.').optional(),
+  contact_name: z.string().optional().describe('Customer or vendor name.'),
+  memo: z.string().optional(),
+});
+
+function toLines(lines: z.infer<typeof lineInput>[]) {
+  return lines.map((l) => ({
+    accountId: l.account_id,
+    debit: l.debit ? parseMoney(l.debit) : 0,
+    credit: l.credit ? parseMoney(l.credit) : 0,
+    contactName: l.contact_name ?? null,
+    memo: l.memo ?? null,
+  }));
+}
+
+const splitInput = z.object({
+  account_id: uuid('Account id from list_accounts.'),
+  amount: amount('Positive portion of the transaction.'),
+  memo: z.string().optional(),
+});
+
+const categorization = {
+  account_id: uuid('The income, expense or balance-sheet account to categorize to.').optional(),
+  splits: z.array(splitInput).optional().describe('Use instead of account_id to split across accounts. Must add up to the transaction amount.'),
+  contact_name: z.string().optional().describe('Customer or vendor. Defaults to the merchant.'),
+  memo: z.string().optional(),
+};
+
+function toCategorize(i: { account_id?: string; splits?: z.infer<typeof splitInput>[]; contact_name?: string; memo?: string }) {
+  return {
+    accountId: i.account_id,
+    splits: i.splits?.map((s) => ({ accountId: s.account_id, amount: parseMoney(s.amount), memo: s.memo ?? null })),
+    contactName: i.contact_name ?? null,
+    memo: i.memo ?? null,
+  };
+}
+
+export const TOOLS: ToolDef<any>[] = [
+  // ------------------------------------------------------------------ read
+  tool({
+    name: 'get_company',
+    title: 'Company overview',
+    description:
+      'Start here. Returns the company profile, posting policy, connected accounts and their health, how many transactions are waiting for review, and recent period status.',
+    scope: 'read',
+    input: {},
+    run: async (ctx, _i, env) => {
+      const [company, connections, counts, periods] = await Promise.all([
+        getCompany(ctx),
+        listConnections(ctx),
+        reviewCounts(ctx),
+        listPeriods(ctx),
+      ]);
+      return {
+        name: company.name,
+        base_currency: company.baseCurrency,
+        fiscal_year_starts_month: company.fiscalYearStartMonth,
+        basis: company.reportingBasis,
+        posting_policy: company.postingPolicy,
+        today: isoDate(),
+        your_access: [...ctx.scopes],
+        review_queue: { needs_review: counts.needs_review, proposed: counts.proposed, pending_authorizations: counts.pending },
+        connections: connections.map((c) => ({
+          id: c.id,
+          provider: c.provider,
+          name: c.displayName,
+          status: c.status,
+          last_synced_at: c.lastSyncedAt,
+          error: c.lastError,
+          accounts: c.accounts.map((a) => ({
+            id: a.id,
+            name: a.name,
+            kind: a.kind,
+            reported_balance: a.reportedBalance == null ? null : money(a.reportedBalance),
+          })),
+        })),
+        periods: periods.slice(0, 6).map((p) => ({ month: p.month, status: p.status, entries: p.entryCount })),
+        url: link(env, ctx, ''),
+      };
+    },
+  }),
+  tool({
+    name: 'list_accounts',
+    title: 'Chart of accounts',
+    description:
+      'The chart of accounts with ids, codes, types and balances as of a date. Use the ids when proposing categorizations or journal entries.',
+    scope: 'read',
+    input: {
+      as_of: date('Balances as of this date. Defaults to today.').optional(),
+      include_inactive: z.boolean().optional(),
+    },
+    run: async (ctx, i) =>
+      (await listAccounts(ctx, { asOf: i.as_of, includeInactive: i.include_inactive })).map((a) => ({
+        id: a.id,
+        code: a.code,
+        name: a.name,
+        type: a.type,
+        subtype: a.subtype,
+        active: a.isActive,
+        balance: money(a.balance),
+      })),
+  }),
+  tool({
+    name: 'search_transactions',
+    title: 'Search bank and card transactions',
+    description:
+      'Source transactions from connected accounts, newest first. Filter by status (needs_review, proposed, posted, pending, excluded), text, dates, account or amount. Amounts are signed from the account: negative is money out.',
+    scope: 'read',
+    input: {
+      status: z.enum(['needs_review', 'proposed', 'posted', 'pending', 'excluded']).optional(),
+      text: z.string().optional().describe('Matches merchant or description.'),
+      from: date('Earliest date.').optional(),
+      to: date('Latest date.').optional(),
+      source_account_id: uuid('A connected account id from get_company.').optional(),
+      min_amount: amount('Smallest absolute amount.').optional(),
+      max_amount: amount('Largest absolute amount.').optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+      offset: z.number().int().min(0).optional(),
+    },
+    run: async (ctx, i) => {
+      const { transactions, total } = await listTransactions(ctx, {
+        status: i.status,
+        text: i.text,
+        from: i.from,
+        to: i.to,
+        sourceAccountId: i.source_account_id,
+        minAmount: i.min_amount ? Math.abs(parseMoney(i.min_amount)) : undefined,
+        maxAmount: i.max_amount ? Math.abs(parseMoney(i.max_amount)) : undefined,
+        limit: i.limit ?? 50,
+        offset: i.offset,
+      });
+      return { total, returned: transactions.length, transactions: transactions.map(txnView) };
+    },
+  }),
+  tool({
+    name: 'list_review_queue',
+    title: 'Review queue',
+    description:
+      'Transactions waiting on a person: uncategorized ones with the current suggestion and its reason, and ones covered by an open proposal.',
+    scope: 'read',
+    input: { limit: z.number().int().min(1).max(200).optional() },
+    run: async (ctx, i, env) => {
+      const { transactions, total } = await listTransactions(ctx, {
+        status: ['needs_review', 'proposed'],
+        limit: i.limit ?? 100,
+      });
+      return { total, transactions: transactions.map(txnView), url: link(env, ctx, '/transactions') };
+    },
+  }),
+  tool({
+    name: 'search_entries',
+    title: 'Search journal entries',
+    description: 'Posted journal entries with their debit and credit lines, newest first.',
+    scope: 'read',
+    input: {
+      from: date('Earliest entry date.').optional(),
+      to: date('Latest entry date.').optional(),
+      text: z.string().optional().describe('Matches memo or explanation.'),
+      account_id: uuid('Only entries touching this account.').optional(),
+      tag: z.string().optional(),
+      posted_by: z.enum(['user', 'agent', 'rule', 'system']).optional(),
+      limit: z.number().int().min(1).max(100).optional(),
+      offset: z.number().int().min(0).optional(),
+    },
+    run: async (ctx, i) => {
+      const { entries, total } = await searchEntries(ctx, {
+        from: i.from,
+        to: i.to,
+        text: i.text,
+        accountId: i.account_id,
+        tag: i.tag,
+        actorKind: i.posted_by,
+        limit: i.limit ?? 25,
+        offset: i.offset,
+      });
+      return { total, returned: entries.length, entries: entries.map(entryView) };
+    },
+  }),
+  tool({
+    name: 'get_entry',
+    title: 'Journal entry detail',
+    description: 'One journal entry with its lines, who posted it and why, and its audit history.',
+    scope: 'read',
+    input: { entry_id: uuid('Journal entry id.') },
+    run: async (ctx, i, env) => ({
+      ...entryView(await getEntry(ctx, i.entry_id)),
+      history: (await getEntryHistory(ctx, i.entry_id)).map((h) => ({
+        action: h.action,
+        by: h.actorLabel,
+        channel: h.channel,
+        at: h.createdAt,
+      })),
+      url: link(env, ctx, `/ledger/${i.entry_id}`),
+    }),
+  }),
+  tool({
+    name: 'run_report',
+    title: 'Run a financial report',
+    description:
+      'Live reports computed from the ledger. profit_and_loss and general_ledger take from/to; balance_sheet and trial_balance take as_of; spend_by_vendor takes from/to. Dates default to the current month or today.',
+    scope: 'read',
+    input: {
+      report: z.enum(['profit_and_loss', 'balance_sheet', 'trial_balance', 'general_ledger', 'spend_by_vendor']),
+      from: date('Start of the period.').optional(),
+      to: date('End of the period.').optional(),
+      as_of: date('Point in time for balance_sheet and trial_balance.').optional(),
+      by_month: z.boolean().optional().describe('Split profit_and_loss into monthly columns.'),
+      compare: z.enum(['previous_period', 'previous_year']).optional(),
+      account_id: uuid('Limit general_ledger to one account.').optional(),
+    },
+    run: async (ctx, i, env) => {
+      const today = isoDate();
+      const from = i.from ?? startOfMonth(today);
+      const to = i.to ?? today;
+      const section = (s: { title: string; total: number; rows: { code: string; name: string; amount: number; columns?: number[] }[]; columns?: number[] }) => ({
+        title: s.title,
+        total: money(s.total),
+        by_month: s.columns?.map(money),
+        rows: s.rows.map((r) => ({
+          account: `${r.code} ${r.name}`.trim(),
+          amount: money(r.amount),
+          by_month: r.columns?.map(money),
+        })),
+      });
+      switch (i.report) {
+        case 'profit_and_loss': {
+          const r = await profitAndLoss(ctx, { from, to, byMonth: i.by_month, compare: i.compare ?? null });
+          return {
+            report: 'Profit and loss',
+            from: r.from,
+            to: r.to,
+            basis: r.basis,
+            months: r.months,
+            sections: r.sections.map(section),
+            gross_profit: money(r.grossProfit),
+            operating_income: money(r.operatingIncome),
+            net_income: money(r.netIncome),
+            net_income_by_month: r.netIncomeByMonth?.map(money),
+            comparison: r.comparison && {
+              from: r.comparison.from,
+              to: r.comparison.to,
+              income: money(r.comparison.income),
+              expenses: money(r.comparison.expenses),
+              net_income: money(r.comparison.netIncome),
+            },
+            url: link(env, ctx, `/reports/profit-and-loss?from=${r.from}&to=${r.to}`),
+          };
+        }
+        case 'balance_sheet': {
+          const r = await balanceSheet(ctx, { asOf: i.as_of ?? to });
+          return {
+            report: 'Balance sheet',
+            as_of: r.asOf,
+            sections: r.sections.map(section),
+            total_assets: money(r.totalAssets),
+            total_liabilities: money(r.totalLiabilities),
+            total_equity: money(r.totalEquity),
+            balanced: r.difference === 0,
+            url: link(env, ctx, `/reports/balance-sheet?asOf=${r.asOf}`),
+          };
+        }
+        case 'trial_balance': {
+          const r = await trialBalance(ctx, { asOf: i.as_of ?? to });
+          return {
+            report: 'Trial balance',
+            as_of: r.asOf,
+            rows: r.rows.map((x) => ({ account: `${x.code} ${x.name}`, debit: money(x.debit), credit: money(x.credit) })),
+            total_debit: money(r.totalDebit),
+            total_credit: money(r.totalCredit),
+            balanced: r.balanced,
+          };
+        }
+        case 'general_ledger': {
+          const r = await generalLedger(ctx, { from, to, accountId: i.account_id, limitPerAccount: i.account_id ? 500 : 50 });
+          return {
+            report: 'General ledger',
+            from: r.from,
+            to: r.to,
+            note: i.account_id ? undefined : 'Showing at most the last 50 lines per account; pass account_id for one account in full.',
+            accounts: r.accounts.map((a) => ({
+              account: `${a.code} ${a.name}`,
+              opening_balance: money(a.openingBalance),
+              closing_balance: money(a.closingBalance),
+              lines: a.lines.map((l) => ({
+                date: l.date,
+                entry: l.entryNumber,
+                entry_id: l.entryId,
+                memo: l.lineMemo ?? l.memo,
+                contact: l.contactName,
+                debit: l.debit ? money(l.debit) : null,
+                credit: l.credit ? money(l.credit) : null,
+                balance: money(l.balance),
+              })),
+            })),
+          };
+        }
+        case 'spend_by_vendor': {
+          const rows = await spendByVendor(ctx, { from, to });
+          return { report: 'Spend by vendor', from, to, vendors: rows.map((v) => ({ vendor: v.name, total: money(v.total), entries: v.count })) };
+        }
+      }
+    },
+  }),
+  tool({
+    name: 'get_cash_summary',
+    title: 'Cash, burn and runway',
+    description: 'Cash by account, money in and out this month, average monthly net over the last three months, and runway.',
+    scope: 'read',
+    input: {},
+    run: async (ctx, _i, env) => {
+      const c = await cashSummary(ctx);
+      return {
+        as_of: c.asOf,
+        total_cash: money(c.totalCash),
+        accounts: c.accounts.map((a) => ({ account: `${a.code} ${a.name}`, balance: money(a.balance) })),
+        credit_cards_owed: money(c.creditCardsOwed),
+        of_which_not_yet_posted: money(c.cardsNotYetPosted),
+        this_month: { money_in: money(c.thisMonth.moneyIn), money_out: money(c.thisMonth.moneyOut), net: money(c.thisMonth.net) },
+        average_monthly_net: money(c.averageMonthlyNet),
+        runway_months: c.runwayMonths,
+        cash_30_days_ago: money(c.trend.at(-31)?.cash ?? c.totalCash),
+        url: link(env, ctx, ''),
+      };
+    },
+  }),
+  tool({
+    name: 'check_balances',
+    title: 'Books versus bank',
+    description:
+      'Compares each connected account\'s ledger balance with the balance the institution reports. A non-zero difference means something is missing, duplicated or miscategorized.',
+    scope: 'read',
+    input: {},
+    run: async (ctx) =>
+      (await balanceCheck(ctx)).map((b) => ({
+        account: b.name,
+        kind: b.kind,
+        bank_reports: b.reported == null ? null : money(b.reported),
+        ledger: money(b.ledger),
+        not_yet_posted: money(b.unposted),
+        difference: b.difference == null ? null : money(b.difference),
+        in_step: b.difference === 0,
+      })),
+  }),
+  tool({
+    name: 'find_transfer_candidates',
+    title: 'Possible internal transfers',
+    description: 'Pairs of unposted transactions that look like one movement between the company\'s own accounts.',
+    scope: 'read',
+    input: {},
+    run: async (ctx) =>
+      (await findTransferCandidates(ctx)).map((p) => ({ out: txnView(p.out), in: txnView(p.in), days_apart: p.daysApart })),
+  }),
+  tool({
+    name: 'list_proposals',
+    title: 'Proposals',
+    description: 'Changes waiting for approval, or already decided, with reviewer comments. Check here for feedback on your earlier proposals.',
+    scope: 'read',
+    input: {
+      status: z.enum(['open', 'approved', 'rejected', 'superseded']).optional(),
+      change_set: z.string().optional(),
+      limit: z.number().int().min(1).max(200).optional(),
+    },
+    run: async (ctx, i, env) =>
+      (await listProposals(ctx, { status: i.status, changeSet: i.change_set, limit: i.limit ?? 50 })).map((p) => proposalView(p, env, ctx)),
+  }),
+  tool({
+    name: 'list_rules',
+    title: 'Categorization rules',
+    description: 'Rules that categorize transactions automatically, with how many each has matched.',
+    scope: 'read',
+    input: {},
+    run: async (ctx) =>
+      (await listRules(ctx)).map((r) => ({
+        id: r.id,
+        name: r.name,
+        active: r.isActive,
+        conditions: r.conditions,
+        account_id: r.actions.accountId,
+        contact: r.actions.contactName ?? null,
+        matches: r.matchCount,
+      })),
+  }),
+  tool({
+    name: 'list_contacts',
+    title: 'Customers and vendors',
+    description: 'Every customer and vendor with the number of entries that mention them.',
+    scope: 'read',
+    input: {},
+    run: async (ctx) => listContacts(ctx),
+  }),
+  tool({
+    name: 'get_close_status',
+    title: 'Month-end close checklist',
+    description: 'The close checklist for a month and what blocks each step. Locking a period is always done by a person.',
+    scope: 'read',
+    input: { month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe('YYYY-MM. Defaults to last month.') },
+    run: async (ctx, i) => closeStatus(ctx, i.month ?? addMonths(startOfMonth(isoDate()), -1).slice(0, 7)),
+  }),
+
+  // ------------------------------------------------------------------ propose
+  tool({
+    name: 'propose_categorization',
+    title: 'Propose categories for transactions',
+    description:
+      'Propose an account for one or many transactions in the review queue. Nothing posts until a person approves. Group related items with change_set so they are reviewed together.',
+    scope: 'propose',
+    input: {
+      items: z
+        .array(
+          z.object({
+            transaction_id: uuid('Transaction id from list_review_queue.'),
+            ...categorization,
+            reasoning: z.string().describe('One line on why this account.'),
+            confidence: z.number().min(0).max(1).optional(),
+          }),
+        )
+        .min(1)
+        .max(100),
+      change_set: z.string().max(80).optional().describe('A short label grouping these proposals, e.g. "october-cleanup".'),
+    },
+    run: async (ctx, i, env) => {
+      const accounts = new Map((await listAccounts(ctx, { includeInactive: true })).map((a) => [a.id, a.name]));
+      const created: unknown[] = [];
+      const failed: { transaction_id: string; error: string }[] = [];
+      for (const item of i.items) {
+        try {
+          const target = item.account_id ? accounts.get(item.account_id) : 'a split';
+          const p = await createProposal(ctx, {
+            kind: 'categorize',
+            payload: { transactionId: item.transaction_id, ...toCategorize(item) },
+            summary: `Categorize as ${target ?? 'unknown account'}`,
+            reasoning: item.reasoning,
+            confidence: item.confidence ?? null,
+            changeSet: i.change_set ?? null,
+          });
+          created.push({ proposal_id: p.id, transaction_id: item.transaction_id, would_post: proposalView(p, env, ctx).would_post });
+        } catch (err) {
+          if (!(err instanceof FlorinError)) throw err;
+          failed.push({ transaction_id: item.transaction_id, error: err.message });
+        }
+      }
+      return {
+        created: created.length,
+        failed,
+        proposals: created,
+        next: 'A person approves these in the app. Use list_proposals to see comments or decisions.',
+        url: link(env, ctx, '/proposals'),
+      };
+    },
+  }),
+  tool({
+    name: 'propose_recategorize',
+    title: 'Propose a correction to a posted transaction',
+    description: 'Propose moving an already-posted transaction to a different account. Approval reverses the old entry and posts a new one; the original is never edited.',
+    scope: 'propose',
+    input: {
+      transaction_id: uuid('A posted transaction.'),
+      ...categorization,
+      reasoning: z.string(),
+      change_set: z.string().max(80).optional(),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(
+        await createProposal(ctx, {
+          kind: 'recategorize',
+          payload: { transactionId: i.transaction_id, ...toCategorize(i) },
+          summary: 'Recategorize a posted transaction',
+          reasoning: i.reasoning,
+          changeSet: i.change_set ?? null,
+        }),
+        env,
+        ctx,
+      ),
+  }),
+  tool({
+    name: 'propose_journal_entry',
+    title: 'Propose a journal entry',
+    description: 'Propose a manual journal entry such as an accrual, depreciation or a correction. Debits must equal credits.',
+    scope: 'propose',
+    input: {
+      date: date('Entry date.'),
+      memo: z.string().min(1),
+      lines: z.array(lineInput).min(2).max(50),
+      reasoning: z.string(),
+      change_set: z.string().max(80).optional(),
+      idempotency_key: z.string().max(120).optional().describe('Reuse the same key when retrying so the proposal is not duplicated.'),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(
+        await createProposal(ctx, {
+          kind: 'journal_entry',
+          payload: { date: i.date, memo: i.memo, lines: toLines(i.lines) },
+          summary: i.memo,
+          reasoning: i.reasoning,
+          changeSet: i.change_set ?? null,
+          idempotencyKey: i.idempotency_key ?? null,
+        }),
+        env,
+        ctx,
+      ),
+  }),
+  tool({
+    name: 'propose_transfer',
+    title: 'Propose matching an internal transfer',
+    description: 'Propose that two transactions are the two sides of one transfer between the company\'s own accounts.',
+    scope: 'propose',
+    input: {
+      transaction_id_a: uuid('One side.'),
+      transaction_id_b: uuid('The other side.'),
+      reasoning: z.string().optional(),
+      change_set: z.string().max(80).optional(),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(
+        await createProposal(ctx, {
+          kind: 'transfer',
+          payload: { transactionIdA: i.transaction_id_a, transactionIdB: i.transaction_id_b },
+          summary: 'Match as an internal transfer',
+          reasoning: i.reasoning ?? null,
+          changeSet: i.change_set ?? null,
+        }),
+        env,
+        ctx,
+      ),
+  }),
+  tool({
+    name: 'propose_rule',
+    title: 'Propose a categorization rule',
+    description: 'Propose a rule that categorizes future transactions automatically. The reply shows how many existing transactions it would have matched.',
+    scope: 'propose',
+    input: {
+      name: z.string().min(1),
+      text_contains: z.string().optional().describe('Case-insensitive match on merchant or description.'),
+      direction: z.enum(['in', 'out']).optional(),
+      amount_min: amount('Smallest absolute amount.').optional(),
+      amount_max: amount('Largest absolute amount.').optional(),
+      account_id: uuid('Account the rule categorizes to.'),
+      contact_name: z.string().optional(),
+      reasoning: z.string().optional(),
+    },
+    run: async (ctx, i, env) => {
+      const conditions = {
+        textContains: i.text_contains,
+        direction: i.direction,
+        amountMin: i.amount_min ? Math.abs(parseMoney(i.amount_min)) : undefined,
+        amountMax: i.amount_max ? Math.abs(parseMoney(i.amount_max)) : undefined,
+      };
+      const preview = await previewRule(ctx, conditions);
+      const p = await createProposal(ctx, {
+        kind: 'rule',
+        payload: { name: i.name, conditions, actions: { accountId: i.account_id, contactName: i.contact_name } },
+        summary: `New rule: ${i.name}`,
+        reasoning: i.reasoning ?? `Would have matched ${preview.matchCount} existing transaction(s).`,
+      });
+      return { ...proposalView(p, env, ctx), would_match: preview.matchCount, sample: preview.sample.map((s) => ({ ...s, amount: money(s.amount) })) };
+    },
+  }),
+  tool({
+    name: 'propose_account_change',
+    title: 'Propose a chart of accounts change',
+    description: 'Propose creating, renaming or deactivating an account.',
+    scope: 'propose',
+    input: {
+      op: z.enum(['create', 'rename', 'deactivate']),
+      account_id: uuid('For rename and deactivate.').optional(),
+      code: z.string().optional().describe('For create, e.g. "6250".'),
+      name: z.string().optional().describe('For create and rename.'),
+      type: z.enum(['asset', 'liability', 'equity', 'income', 'cogs', 'expense', 'other_income', 'other_expense']).optional(),
+      parent_id: uuid('Optional parent account for create.').optional(),
+      reasoning: z.string().optional(),
+    },
+    run: async (ctx, i, env) => {
+      let payload;
+      if (i.op === 'create') {
+        if (!i.code || !i.name || !i.type) throw new FlorinError('validation', 'create needs code, name and type.');
+        payload = { op: 'create' as const, code: i.code, name: i.name, type: i.type, parentId: i.parent_id };
+      } else if (i.op === 'rename') {
+        if (!i.account_id || !i.name) throw new FlorinError('validation', 'rename needs account_id and name.');
+        payload = { op: 'rename' as const, accountId: i.account_id, name: i.name };
+      } else {
+        if (!i.account_id) throw new FlorinError('validation', 'deactivate needs account_id.');
+        payload = { op: 'deactivate' as const, accountId: i.account_id };
+      }
+      return proposalView(
+        await createProposal(ctx, {
+          kind: 'account_change',
+          payload,
+          summary: i.op === 'create' ? `Create account ${i.code} ${i.name}` : `${i.op === 'rename' ? 'Rename' : 'Deactivate'} an account`,
+          reasoning: i.reasoning ?? null,
+        }),
+        env,
+        ctx,
+      );
+    },
+  }),
+  tool({
+    name: 'propose_reversal',
+    title: 'Propose reversing an entry',
+    description: 'Propose a reversing entry for a posted journal entry. The original stays in the ledger, linked to its reversal.',
+    scope: 'propose',
+    input: {
+      entry_id: uuid('The entry to reverse.'),
+      date: date('Date of the reversal. Defaults to the original date.').optional(),
+      reasoning: z.string(),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(
+        await createProposal(ctx, {
+          kind: 'reverse',
+          payload: { entryId: i.entry_id, date: i.date },
+          summary: 'Reverse a journal entry',
+          reasoning: i.reasoning,
+        }),
+        env,
+        ctx,
+      ),
+  }),
+  tool({
+    name: 'update_proposal',
+    title: 'Revise an open proposal',
+    description: 'Change the summary or reasoning of an open proposal after review comments. To change what it posts, create a new proposal; the old one is superseded for the same transaction.',
+    scope: 'propose',
+    input: {
+      proposal_id: uuid('The proposal.'),
+      summary: z.string().optional(),
+      reasoning: z.string().optional(),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(await updateProposal(ctx, i.proposal_id, { summary: i.summary, reasoning: i.reasoning }), env, ctx),
+  }),
+  tool({
+    name: 'reply_to_review',
+    title: 'Comment on a proposal',
+    description: 'Add a comment to a proposal, for example to answer a reviewer\'s question.',
+    scope: 'propose',
+    input: { proposal_id: uuid('The proposal.'), body: z.string().min(1) },
+    run: async (ctx, i, env) => proposalView(await commentOnProposal(ctx, i.proposal_id, i.body), env, ctx),
+  }),
+  tool({
+    name: 'import_csv',
+    title: 'Import a bank CSV',
+    description:
+      'Import transactions from CSV text with a header row (date, description, and amount or debit/credit). They land in the review queue. Importing the same rows twice changes nothing.',
+    scope: 'propose',
+    input: {
+      account_name: z.string().min(1).describe('Name of the bank account or card the file is from.'),
+      kind: z.enum(['checking', 'savings', 'credit_card']).optional(),
+      csv: z.string().min(1).describe('The CSV content.'),
+    },
+    run: async (ctx, i, env) => {
+      const r = await importCsv(ctx, { accountName: i.account_name, kind: i.kind, csv: i.csv }, { model: env.model });
+      return {
+        imported: r.imported,
+        duplicates_skipped: r.duplicates,
+        posted_automatically: r.posted.length,
+        waiting_for_review: r.queued.length,
+        url: link(env, ctx, '/transactions'),
+      };
+    },
+  }),
+
+  // ------------------------------------------------------------------ post
+  tool({
+    name: 'approve_proposal',
+    title: 'Approve a proposal',
+    description: 'Apply an open proposal to the ledger. Needs the ledger:post scope.',
+    scope: 'post',
+    input: { proposal_id: uuid('The proposal.'), comment: z.string().optional() },
+    run: async (ctx, i, env) => proposalView(await approveProposal(ctx, i.proposal_id, { comment: i.comment }), env, ctx),
+  }),
+  tool({
+    name: 'approve_change_set',
+    title: 'Approve a whole change set',
+    description: 'Apply every open proposal in a change set, all or nothing. Needs the ledger:post scope.',
+    scope: 'post',
+    input: { change_set: z.string() },
+    run: async (ctx, i) => {
+      const done = await approveChangeSet(ctx, i.change_set);
+      return { approved: done.length };
+    },
+  }),
+  tool({
+    name: 'reject_proposal',
+    title: 'Reject a proposal',
+    description: 'Reject an open proposal with a reason. Needs the ledger:post scope.',
+    scope: 'post',
+    input: { proposal_id: uuid('The proposal.'), comment: z.string().optional() },
+    run: async (ctx, i, env) => proposalView(await rejectProposal(ctx, i.proposal_id, { comment: i.comment }), env, ctx),
+  }),
+  tool({
+    name: 'categorize_transaction',
+    title: 'Categorize and post a transaction',
+    description: 'Post a transaction from the review queue straight to the ledger. Needs the ledger:post scope; without it, use propose_categorization.',
+    scope: 'post',
+    input: { transaction_id: uuid('Transaction in the review queue.'), ...categorization, reasoning: z.string().optional() },
+    run: async (ctx, i) =>
+      txnView(
+        await categorizeTransaction(ctx, i.transaction_id, {
+          ...toCategorize(i),
+          explanation: i.reasoning ? `${ctx.actor.label}: ${i.reasoning}` : null,
+        }),
+      ),
+  }),
+  tool({
+    name: 'post_journal_entry',
+    title: 'Post a journal entry',
+    description: 'Post a balanced journal entry straight to the ledger. Needs the ledger:post scope; without it, use propose_journal_entry.',
+    scope: 'post',
+    input: {
+      date: date('Entry date.'),
+      memo: z.string().min(1),
+      lines: z.array(lineInput).min(2).max(50),
+      reasoning: z.string().optional(),
+      idempotency_key: z.string().max(120).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const lines = [];
+      for (const { contactName, ...l } of toLines(i.lines)) {
+        lines.push({ ...l, contactId: contactName ? await ensureContact(ctx.db, ctx.companyId, contactName) : null });
+      }
+      const entry = await postEntry(ctx, {
+        date: i.date,
+        memo: i.memo,
+        lines,
+        explanation: i.reasoning ?? null,
+        idempotencyKey: i.idempotency_key ?? null,
+      });
+      return { ...entryView(entry), url: link(env, ctx, `/ledger/${entry.id}`) };
+    },
+  }),
+];
+
+const SCOPE_FOR: Record<ToolDef['scope'], Scope> = {
+  read: 'ledger:read',
+  propose: 'ledger:propose',
+  post: 'ledger:post',
+};
+
+/** Tools a context may use. Posting tools are hidden unless the token can post. */
+export function toolsFor(ctx: Ctx): ToolDef<any>[] {
+  return TOOLS.filter((t) => {
+    if (t.scope === 'read') return ctx.scopes.has('ledger:read');
+    if (t.scope === 'propose') return ctx.role !== 'viewer' && (ctx.scopes.has('ledger:propose') || ctx.scopes.has('ledger:post'));
+    return ctx.role !== 'viewer' && ctx.scopes.has('ledger:post');
+  });
+}
+
+export function findTool(name: string): ToolDef<any> | undefined {
+  return TOOLS.find((t) => t.name === name);
+}
+
+/**
+ * Run a tool by name with unvalidated input. Returns a result an agent can act
+ * on either way: errors come back as text that says what to fix.
+ */
+export async function callTool(
+  ctx: Ctx,
+  env: ToolEnv,
+  name: string,
+  rawInput: unknown,
+): Promise<{ ok: true; result: unknown } | { ok: false; error: string; code: string }> {
+  const def = findTool(name);
+  if (!def) return { ok: false, code: 'not_found', error: `Unknown tool "${name}".` };
+  try {
+    if (def.scope === 'read') requireRead(ctx);
+    else if (def.scope === 'propose') requirePropose(ctx);
+    else requirePost(ctx);
+    const parsed = z.object(def.input).safeParse(rawInput ?? {});
+    if (!parsed.success) {
+      const issues = parsed.error.issues.map((i) => `${i.path.join('.') || 'input'}: ${i.message}`).join('; ');
+      return { ok: false, code: 'validation', error: `Invalid input. ${issues}` };
+    }
+    return { ok: true, result: await def.run(ctx, parsed.data, env) };
+  } catch (err) {
+    if (err instanceof FlorinError) return { ok: false, code: err.code, error: err.message };
+    throw err;
+  }
+}
+
+export { SCOPE_FOR, getProposal };

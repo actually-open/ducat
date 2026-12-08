@@ -1,0 +1,11 @@
+packages:
+  - "server"
+  - "web"
+  - "mobile"
+  - "packages/*"
+minimumReleaseAgeExclude:
+  - "@electric-sql/pglite@0.6.2"
+  - "@anthropic-ai/sdk@1.18.0"
+
+allowBuilds:
+  esbuild: true

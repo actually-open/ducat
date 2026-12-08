@@ -1,0 +1,42 @@
+/*
+ * Brand typesetting and shape, from the Figma brand guidelines. Loaded last.
+ * The display serif (medium, all caps, no tracking) is for the screens before
+ * sign-in only: signing in and creating an account. Once someone is signed in
+ * every title is Inter at -2% tracking (set on body in base.css).
+ */
+
+.auth-title-display {
+  font-family: var(--font-display);
+  font-weight: 500;
+  text-transform: uppercase;
+  letter-spacing: 0;
+  text-align: center;
+}
+
+/* Buttons are pills; the primary one is the brand black. */
+.btn,
+.btn-sm {
+  border-radius: 999px;
+  font-weight: 500;
+}
+.btn {
+  padding: 0 16px;
+}
+.btn-sm {
+  padding: 0 12px;
+}
+.btn-danger,
+.btn-danger:hover:not(:disabled) {
+  color: #f7f7f5;
+}
+
+::selection {
+  background: var(--gold);
+  color: #1e1e1b;
+}
+:focus-visible {
+  outline-color: var(--text);
+}
+.auth-title-display + .auth-subtitle {
+  text-align: center;
+}

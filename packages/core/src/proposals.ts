@@ -1,0 +1,489 @@
+import { createAccount, getAccount, updateAccount, type AccountType } from './accounts';
+import { audit, emit } from './audit';
+import { type Ctx, fail, requirePost, requirePropose, requireRead } from './ctx';
+import type { Db } from './db';
+import { ensureContact, getEntry, postEntryIn, reverseEntryIn, validateLines, type LineInput } from './entries';
+import { assertDate } from './money';
+import { createRuleIn, type RuleActions, type RuleConditions } from './rules';
+import {
+  categorizeIn,
+  getTransaction,
+  linesForCategorization,
+  matchTransferIn,
+  recategorizeIn,
+  type CategorizeInput,
+} from './transactions';
+
+export type ProposalKind =
+  | 'categorize'
+  | 'journal_entry'
+  | 'recategorize'
+  | 'transfer'
+  | 'rule'
+  | 'account_change'
+  | 'reverse';
+
+export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded';
+
+export interface ProposalPayloads {
+  categorize: { transactionId: string } & CategorizeInput;
+  recategorize: { transactionId: string } & CategorizeInput;
+  journal_entry: {
+    date: string;
+    memo: string;
+    lines: (Omit<LineInput, 'contactId'> & { contactName?: string | null })[];
+  };
+  transfer: { transactionIdA: string; transactionIdB: string };
+  rule: { name: string; conditions: RuleConditions; actions: RuleActions; priority?: number };
+  account_change:
+    | { op: 'create'; code: string; name: string; type: AccountType; subtype?: string; parentId?: string }
+    | { op: 'rename'; accountId: string; name: string }
+    | { op: 'deactivate'; accountId: string };
+  reverse: { entryId: string; date?: string; memo?: string };
+}
+
+export interface PreviewLine {
+  accountId: string;
+  accountCode: string;
+  accountName: string;
+  debit: number;
+  credit: number;
+}
+
+export interface Proposal {
+  id: string;
+  kind: ProposalKind;
+  status: ProposalStatus;
+  changeSet: string | null;
+  summary: string;
+  reasoning: string | null;
+  confidence: number | null;
+  payload: any;
+  transactionId: string | null;
+  resultingEntryId: string | null;
+  actorKind: string;
+  actorLabel: string;
+  channel: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+  /** The lines this would post, where that applies. */
+  preview: PreviewLine[];
+  comments: { id: string; actorKind: string; actorLabel: string; body: string; createdAt: string }[];
+}
+
+const toProposal = (r: Record<string, any>): Proposal => ({
+  id: r.id,
+  kind: r.kind,
+  status: r.status,
+  changeSet: r.change_set,
+  summary: r.summary,
+  reasoning: r.reasoning,
+  confidence: r.confidence,
+  payload: r.payload,
+  transactionId: r.source_transaction_id,
+  resultingEntryId: r.resulting_entry_id,
+  actorKind: r.actor_kind,
+  actorLabel: r.actor_label,
+  channel: r.channel,
+  reviewedBy: r.reviewed_by,
+  reviewedAt: r.reviewed_at ? new Date(r.reviewed_at).toISOString() : null,
+  createdAt: new Date(r.created_at).toISOString(),
+  preview: [],
+  comments: [],
+});
+
+async function namedLines(ctx: Ctx, db: Db, lines: LineInput[]): Promise<PreviewLine[]> {
+  const ids = [...new Set(lines.map((l) => l.accountId))];
+  const rows = await db.query<{ id: string; code: string; name: string }>(
+    `select id, code, name from accounts where company_id = $1 and id = any($2::uuid[])`,
+    [ctx.companyId, ids],
+  );
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const missing = ids.filter((id) => !byId.has(id));
+  if (missing.length) {
+    fail('validation', `Unknown account id(s): ${missing.join(', ')}. Use list_accounts to find valid ids.`);
+  }
+  return lines.map((l) => ({
+    accountId: l.accountId,
+    accountCode: byId.get(l.accountId)!.code,
+    accountName: byId.get(l.accountId)!.name,
+    debit: l.debit ?? 0,
+    credit: l.credit ?? 0,
+  }));
+}
+
+/**
+ * Validate a proposal's payload and work out the lines it would post. Runs when
+ * a proposal is created (so an agent hears about mistakes at once) and again
+ * when it is displayed.
+ */
+async function previewFor(ctx: Ctx, db: Db, kind: ProposalKind, payload: any, strict: boolean): Promise<PreviewLine[]> {
+  switch (kind) {
+    case 'categorize':
+    case 'recategorize': {
+      const p = payload as ProposalPayloads['categorize'];
+      const txn = await getTransaction(ctx, p.transactionId, db);
+      if (strict) {
+        if (kind === 'categorize' && !['needs_review', 'proposed'].includes(txn.status)) {
+          fail('conflict', `Transaction is ${txn.status}; ${txn.status === 'posted' ? 'use a recategorize proposal' : 'it cannot be categorized'}.`);
+        }
+        if (kind === 'recategorize' && txn.status !== 'posted') {
+          fail('conflict', `Transaction is ${txn.status}; only a posted transaction can be recategorized.`);
+        }
+      }
+      return namedLines(ctx, db, linesForCategorization(txn, p, null));
+    }
+    case 'journal_entry': {
+      const p = payload as ProposalPayloads['journal_entry'];
+      assertDate(p.date);
+      validateLines(p.lines);
+      return namedLines(ctx, db, p.lines);
+    }
+    case 'transfer': {
+      const p = payload as ProposalPayloads['transfer'];
+      const a = await getTransaction(ctx, p.transactionIdA, db);
+      const b = await getTransaction(ctx, p.transactionIdB, db);
+      if (a.amount !== -b.amount) fail('validation', 'The two sides of a transfer must be equal and opposite.');
+      if (a.sourceAccountId === b.sourceAccountId) fail('validation', 'A transfer needs two different accounts.');
+      const out = a.amount < 0 ? a : b;
+      const inn = a.amount < 0 ? b : a;
+      return namedLines(ctx, db, [
+        { accountId: inn.ledgerAccountId, debit: Math.abs(out.amount) },
+        { accountId: out.ledgerAccountId, credit: Math.abs(out.amount) },
+      ]);
+    }
+    case 'reverse': {
+      const p = payload as ProposalPayloads['reverse'];
+      const entry = await getEntry({ ...ctx, db }, p.entryId);
+      if (strict && entry.reversedByEntryId) fail('conflict', `Entry #${entry.entryNumber} is already reversed.`);
+      return entry.lines.map((l) => ({
+        accountId: l.accountId,
+        accountCode: l.accountCode,
+        accountName: l.accountName,
+        debit: l.credit,
+        credit: l.debit,
+      }));
+    }
+    case 'rule': {
+      const p = payload as ProposalPayloads['rule'];
+      if (!p.actions?.accountId) fail('validation', 'A rule must set an account.');
+      await getAccount({ ...ctx, db }, p.actions.accountId);
+      return [];
+    }
+    case 'account_change': {
+      const p = payload as ProposalPayloads['account_change'];
+      if (p.op === 'create') {
+        if (!p.code || !p.name || !p.type) fail('validation', 'A new account needs code, name and type.');
+      } else {
+        await getAccount({ ...ctx, db }, p.accountId);
+      }
+      return [];
+    }
+    default:
+      return fail('validation', `Unknown proposal kind "${kind}".`);
+  }
+}
+
+export interface NewProposal<K extends ProposalKind = ProposalKind> {
+  kind: K;
+  payload: ProposalPayloads[K];
+  summary: string;
+  reasoning?: string | null;
+  confidence?: number | null;
+  changeSet?: string | null;
+  idempotencyKey?: string | null;
+}
+
+/** Record a change for a person to approve. Nothing reaches the ledger here. */
+export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: NewProposal<K>): Promise<Proposal> {
+  requirePropose(ctx);
+  if (!input.summary?.trim()) fail('validation', 'A proposal needs a one-line summary.');
+  const id = await ctx.db.tx(async (tx) => {
+    if (input.idempotencyKey) {
+      const [existing] = await tx.query<{ id: string }>(
+        `select id from proposals where company_id = $1 and idempotency_key = $2`,
+        [ctx.companyId, input.idempotencyKey],
+      );
+      if (existing) return existing.id;
+    }
+    await previewFor(ctx, tx, input.kind, input.payload, true);
+    const transactionId =
+      input.kind === 'categorize' || input.kind === 'recategorize'
+        ? (input.payload as ProposalPayloads['categorize']).transactionId
+        : null;
+    if (transactionId) {
+      // a newer proposal for the same transaction replaces the older one
+      await tx.query(
+        `update proposals set status = 'superseded', updated_at = now()
+          where company_id = $1 and source_transaction_id = $2 and status = 'open'`,
+        [ctx.companyId, transactionId],
+      );
+      if (input.kind === 'categorize') {
+        await tx.query(
+          `update source_transactions set status = 'proposed'
+            where company_id = $1 and id = $2 and status = 'needs_review'`,
+          [ctx.companyId, transactionId],
+        );
+      }
+    }
+    const [row] = await tx.query<{ id: string }>(
+      `insert into proposals
+         (company_id, change_set, kind, summary, reasoning, confidence, payload, source_transaction_id,
+          actor_kind, actor_id, actor_label, channel, idempotency_key)
+       values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)
+       returning id`,
+      [
+        ctx.companyId,
+        input.changeSet ?? null,
+        input.kind,
+        input.summary.trim(),
+        input.reasoning ?? null,
+        input.confidence ?? null,
+        JSON.stringify(input.payload),
+        transactionId,
+        ctx.actor.kind,
+        ctx.actor.id ?? null,
+        ctx.actor.label,
+        ctx.actor.channel,
+        input.idempotencyKey ?? null,
+      ],
+    );
+    await audit(ctx, 'proposal.created', 'proposal', row!.id, { kind: input.kind, summary: input.summary }, tx);
+    await emit(tx, ctx.companyId, 'proposal.created', {
+      proposalId: row!.id,
+      kind: input.kind,
+      summary: input.summary.trim(),
+      changeSet: input.changeSet ?? null,
+      actor: ctx.actor.label,
+      channel: ctx.actor.channel,
+    });
+    return row!.id;
+  });
+  return getProposal(ctx, id);
+}
+
+export async function getProposal(ctx: Ctx, id: string): Promise<Proposal> {
+  requireRead(ctx);
+  const [row] = await ctx.db.query<Record<string, any>>(`select * from proposals where company_id = $1 and id = $2`, [
+    ctx.companyId,
+    id,
+  ]);
+  if (!row) fail('not_found', `No proposal ${id} in this company.`);
+  const proposal = toProposal(row!);
+  proposal.preview = await previewFor(ctx, ctx.db, proposal.kind, proposal.payload, false).catch(() => []);
+  const comments = await ctx.db.query<Record<string, any>>(
+    `select * from proposal_comments where company_id = $1 and proposal_id = $2 order by created_at`,
+    [ctx.companyId, id],
+  );
+  proposal.comments = comments.map((c) => ({
+    id: c.id,
+    actorKind: c.actor_kind,
+    actorLabel: c.actor_label,
+    body: c.body,
+    createdAt: new Date(c.created_at).toISOString(),
+  }));
+  return proposal;
+}
+
+export async function listProposals(
+  ctx: Ctx,
+  f: { status?: ProposalStatus; changeSet?: string; limit?: number } = {},
+): Promise<Proposal[]> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<{ id: string }>(
+    `select id from proposals
+      where company_id = $1
+        and ($2::text is null or status = $2)
+        and ($3::text is null or change_set = $3)
+      order by created_at desc limit $4`,
+    [ctx.companyId, f.status ?? null, f.changeSet ?? null, Math.min(f.limit ?? 100, 300)],
+  );
+  const out: Proposal[] = [];
+  for (const r of rows) out.push(await getProposal(ctx, r.id));
+  return out;
+}
+
+async function openProposal(ctx: Ctx, db: Db, id: string): Promise<Proposal> {
+  const [row] = await db.query<Record<string, any>>(
+    `select * from proposals where company_id = $1 and id = $2 for update`,
+    [ctx.companyId, id],
+  );
+  if (!row) fail('not_found', `No proposal ${id} in this company.`);
+  if (row!.status !== 'open') fail('conflict', `This proposal is already ${row!.status}.`);
+  return toProposal(row!);
+}
+
+async function addComment(ctx: Ctx, db: Db, proposalId: string, body: string): Promise<void> {
+  await db.query(
+    `insert into proposal_comments (company_id, proposal_id, actor_kind, actor_label, body) values ($1, $2, $3, $4, $5)`,
+    [ctx.companyId, proposalId, ctx.actor.kind, ctx.actor.label, body.trim()],
+  );
+}
+
+/** Apply a proposal to the books. The entry records both who proposed and who approved. */
+export async function approveProposal(ctx: Ctx, id: string, opts: { comment?: string } = {}): Promise<Proposal> {
+  requirePost(ctx);
+  await ctx.db.tx(async (tx) => {
+    const p = await openProposal(ctx, tx, id);
+    const explanation = [
+      `Proposed by ${p.actorLabel} via ${p.channel}, approved by ${ctx.actor.label}.`,
+      p.reasoning ? `Reason: ${p.reasoning}` : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    let entryId: string | null = null;
+    switch (p.kind) {
+      case 'categorize': {
+        const { transactionId, ...input } = p.payload as ProposalPayloads['categorize'];
+        // the proposal moved the transaction to "proposed"; categorizing expects it reviewable
+        entryId = await categorizeIn(ctx, tx, transactionId, { ...input, explanation });
+        break;
+      }
+      case 'recategorize': {
+        const { transactionId, ...input } = p.payload as ProposalPayloads['recategorize'];
+        entryId = await recategorizeIn(ctx, tx, transactionId, { ...input, explanation });
+        break;
+      }
+      case 'journal_entry': {
+        const payload = p.payload as ProposalPayloads['journal_entry'];
+        const lines: LineInput[] = [];
+        for (const { contactName, ...line } of payload.lines) {
+          lines.push({
+            ...line,
+            contactId: contactName ? await ensureContact(tx, ctx.companyId, contactName) : null,
+          });
+        }
+        entryId = await postEntryIn(ctx, tx, {
+          date: payload.date,
+          memo: payload.memo,
+          lines,
+          sourceType: 'proposal',
+          sourceId: p.id,
+          explanation,
+        });
+        break;
+      }
+      case 'transfer': {
+        const payload = p.payload as ProposalPayloads['transfer'];
+        entryId = await matchTransferIn(ctx, tx, payload.transactionIdA, payload.transactionIdB, explanation);
+        break;
+      }
+      case 'reverse': {
+        const payload = p.payload as ProposalPayloads['reverse'];
+        entryId = await reverseEntryIn(ctx, tx, payload.entryId, { date: payload.date, memo: payload.memo });
+        await tx.query(
+          `update source_transactions set status = 'needs_review', entry_id = null
+            where company_id = $1 and entry_id = $2`,
+          [ctx.companyId, payload.entryId],
+        );
+        break;
+      }
+      case 'rule': {
+        await createRuleIn(ctx, tx, p.payload as ProposalPayloads['rule']);
+        break;
+      }
+      case 'account_change': {
+        const payload = p.payload as ProposalPayloads['account_change'];
+        const inTx = { ...ctx, db: tx };
+        if (payload.op === 'create') await createAccount(inTx, payload);
+        else if (payload.op === 'rename') await updateAccount(inTx, payload.accountId, { name: payload.name });
+        else await updateAccount(inTx, payload.accountId, { isActive: false });
+        break;
+      }
+    }
+    await tx.query(
+      `update proposals
+          set status = 'approved', resulting_entry_id = $3, reviewed_by = $4, reviewed_at = now(), updated_at = now()
+        where company_id = $1 and id = $2`,
+      [ctx.companyId, id, entryId, ctx.actor.label],
+    );
+    if (opts.comment?.trim()) await addComment(ctx, tx, id, opts.comment);
+    await audit(ctx, 'proposal.approved', 'proposal', id, { entryId }, tx);
+    await emit(tx, ctx.companyId, 'proposal.resolved', {
+      proposalId: id,
+      status: 'approved',
+      summary: p.summary,
+      entryId,
+      reviewer: ctx.actor.label,
+    });
+  });
+  return getProposal(ctx, id);
+}
+
+export async function rejectProposal(ctx: Ctx, id: string, opts: { comment?: string } = {}): Promise<Proposal> {
+  requirePost(ctx);
+  await ctx.db.tx(async (tx) => {
+    const p = await openProposal(ctx, tx, id);
+    await tx.query(
+      `update proposals set status = 'rejected', reviewed_by = $3, reviewed_at = now(), updated_at = now()
+        where company_id = $1 and id = $2`,
+      [ctx.companyId, id, ctx.actor.label],
+    );
+    if (p.kind === 'categorize' && p.transactionId) {
+      await tx.query(
+        `update source_transactions set status = 'needs_review'
+          where company_id = $1 and id = $2 and status = 'proposed'`,
+        [ctx.companyId, p.transactionId],
+      );
+    }
+    if (opts.comment?.trim()) await addComment(ctx, tx, id, opts.comment);
+    await audit(ctx, 'proposal.rejected', 'proposal', id, { comment: opts.comment ?? null }, tx);
+    await emit(tx, ctx.companyId, 'proposal.resolved', {
+      proposalId: id,
+      status: 'rejected',
+      summary: p.summary,
+      reviewer: ctx.actor.label,
+    });
+  });
+  return getProposal(ctx, id);
+}
+
+/** Revise an open proposal after review comments. */
+export async function updateProposal(
+  ctx: Ctx,
+  id: string,
+  patch: { payload?: unknown; summary?: string; reasoning?: string },
+): Promise<Proposal> {
+  requirePropose(ctx);
+  await ctx.db.tx(async (tx) => {
+    const p = await openProposal(ctx, tx, id);
+    if (patch.payload !== undefined) await previewFor(ctx, tx, p.kind, patch.payload, true);
+    await tx.query(
+      `update proposals
+          set payload = coalesce($3::jsonb, payload), summary = coalesce($4, summary),
+              reasoning = coalesce($5, reasoning), updated_at = now()
+        where company_id = $1 and id = $2`,
+      [
+        ctx.companyId,
+        id,
+        patch.payload === undefined ? null : JSON.stringify(patch.payload),
+        patch.summary?.trim() || null,
+        patch.reasoning ?? null,
+      ],
+    );
+    await audit(ctx, 'proposal.updated', 'proposal', id, patch, tx);
+  });
+  return getProposal(ctx, id);
+}
+
+export async function commentOnProposal(ctx: Ctx, id: string, body: string): Promise<Proposal> {
+  requirePropose(ctx);
+  if (!body?.trim()) fail('validation', 'A comment cannot be empty.');
+  await getProposal(ctx, id);
+  await addComment(ctx, ctx.db, id, body);
+  return getProposal(ctx, id);
+}
+
+/** Approve every open proposal in a change set, all or nothing. */
+export async function approveChangeSet(ctx: Ctx, changeSet: string): Promise<Proposal[]> {
+  requirePost(ctx);
+  const open = await listProposals(ctx, { status: 'open', changeSet });
+  if (open.length === 0) fail('not_found', `No open proposals in change set "${changeSet}".`);
+  return ctx.db.tx(async (tx) => {
+    const inTx = { ...ctx, db: tx };
+    const done: Proposal[] = [];
+    for (const p of open.reverse()) done.push(await approveProposal(inTx, p.id));
+    return done;
+  });
+}

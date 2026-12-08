@@ -1,0 +1,508 @@
+import { isBalanceSheet, isDebitNormal, type AccountType } from './accounts';
+import { type Ctx, fail, requireRead } from './ctx';
+import { addMonths, assertDate, endOfMonth, isoDate, startOfMonth } from './money';
+
+/** Every figure in a report is a sum of entry lines; nothing is stored separately. */
+
+export interface ReportRow {
+  accountId: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  subtype: string | null;
+  /** Signed in the account's normal direction. */
+  amount: number;
+  /** One amount per column when the report is split by month. */
+  columns?: number[];
+}
+
+export interface ReportSection {
+  key: string;
+  title: string;
+  rows: ReportRow[];
+  total: number;
+  columns?: number[];
+}
+
+interface Sums {
+  account_id: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  subtype: string | null;
+  debit: number;
+  credit: number;
+}
+
+async function sums(ctx: Ctx, from: string | null, to: string): Promise<Sums[]> {
+  return ctx.db.query<Sums>(
+    `select a.id as account_id, a.code, a.name, a.type, a.subtype,
+            coalesce(sum(l.debit), 0) as debit, coalesce(sum(l.credit), 0) as credit
+       from accounts a
+       join entry_lines l on l.account_id = a.id
+       join journal_entries e on e.id = l.entry_id
+      where a.company_id = $1
+        and ($2::date is null or e.entry_date >= $2::date)
+        and e.entry_date <= $3::date
+      group by a.id
+      order by a.code`,
+    [ctx.companyId, from, to],
+  );
+}
+
+const signed = (s: Sums): number => (isDebitNormal(s.type) ? s.debit - s.credit : s.credit - s.debit);
+
+const row = (s: Sums): ReportRow => ({
+  accountId: s.account_id,
+  code: s.code,
+  name: s.name,
+  type: s.type,
+  subtype: s.subtype,
+  amount: signed(s),
+});
+
+const total = (rows: ReportRow[]): number => rows.reduce((sum, r) => sum + r.amount, 0);
+
+// ------------------------------------------------------------------ trial balance
+
+export interface TrialBalance {
+  asOf: string;
+  rows: { accountId: string; code: string; name: string; type: AccountType; debit: number; credit: number }[];
+  totalDebit: number;
+  totalCredit: number;
+  balanced: boolean;
+}
+
+export async function trialBalance(ctx: Ctx, opts: { asOf?: string } = {}): Promise<TrialBalance> {
+  requireRead(ctx);
+  const asOf = assertDate(opts.asOf ?? isoDate(), 'asOf');
+  const rows = (await sums(ctx, null, asOf))
+    .map((s) => {
+      const net = s.debit - s.credit;
+      return {
+        accountId: s.account_id,
+        code: s.code,
+        name: s.name,
+        type: s.type,
+        debit: net > 0 ? net : 0,
+        credit: net < 0 ? -net : 0,
+      };
+    })
+    .filter((r) => r.debit !== 0 || r.credit !== 0);
+  const totalDebit = rows.reduce((s, r) => s + r.debit, 0);
+  const totalCredit = rows.reduce((s, r) => s + r.credit, 0);
+  return { asOf, rows, totalDebit, totalCredit, balanced: totalDebit === totalCredit };
+}
+
+// ------------------------------------------------------------------ profit and loss
+
+export interface ProfitAndLoss {
+  from: string;
+  to: string;
+  basis: 'accrual';
+  /** Column labels (YYYY-MM) when grouped by month. */
+  months?: string[];
+  sections: ReportSection[];
+  grossProfit: number;
+  operatingIncome: number;
+  netIncome: number;
+  netIncomeByMonth?: number[];
+  comparison?: { from: string; to: string; netIncome: number; income: number; expenses: number };
+}
+
+const PL_SECTIONS: { key: string; title: string; types: AccountType[] }[] = [
+  { key: 'income', title: 'Income', types: ['income'] },
+  { key: 'cogs', title: 'Cost of goods sold', types: ['cogs'] },
+  { key: 'expense', title: 'Operating expenses', types: ['expense'] },
+  { key: 'other_income', title: 'Other income', types: ['other_income'] },
+  { key: 'other_expense', title: 'Other expenses', types: ['other_expense'] },
+];
+
+function plTotals(sections: ReportSection[], pick: (s: ReportSection) => number) {
+  const get = (key: string) => pick(sections.find((s) => s.key === key)!);
+  const grossProfit = get('income') - get('cogs');
+  const operatingIncome = grossProfit - get('expense');
+  const netIncome = operatingIncome + get('other_income') - get('other_expense');
+  return { grossProfit, operatingIncome, netIncome };
+}
+
+export async function profitAndLoss(
+  ctx: Ctx,
+  opts: { from: string; to: string; byMonth?: boolean; compare?: 'previous_period' | 'previous_year' | null },
+): Promise<ProfitAndLoss> {
+  requireRead(ctx);
+  const from = assertDate(opts.from, 'from');
+  const to = assertDate(opts.to, 'to');
+  if (from > to) fail('validation', 'from must be on or before to.');
+
+  const all = (await sums(ctx, from, to)).filter((s) => !isBalanceSheet(s.type));
+  const sections: ReportSection[] = PL_SECTIONS.map((def) => {
+    const rows = all
+      .filter((s) => def.types.includes(s.type))
+      .map(row)
+      .filter((r) => r.amount !== 0);
+    return { key: def.key, title: def.title, rows, total: total(rows) };
+  });
+  const report: ProfitAndLoss = { from, to, basis: 'accrual', sections, ...plTotals(sections, (s) => s.total) };
+
+  if (opts.byMonth) {
+    const months: string[] = [];
+    for (let m = startOfMonth(from); m <= to; m = addMonths(m, 1)) months.push(m.slice(0, 7));
+    if (months.length > 36) fail('validation', 'A monthly report can span at most 36 months.');
+    const monthly = await ctx.db.query<Record<string, any>>(
+      `select l.account_id, to_char(e.entry_date, 'YYYY-MM') as month,
+              sum(l.debit) as debit, sum(l.credit) as credit
+         from entry_lines l join journal_entries e on e.id = l.entry_id
+        where l.company_id = $1 and e.entry_date between $2::date and $3::date
+        group by l.account_id, month`,
+      [ctx.companyId, from, to],
+    );
+    const lookup = new Map<string, { debit: number; credit: number }>();
+    for (const m of monthly) lookup.set(`${m.account_id}|${m.month}`, { debit: m.debit, credit: m.credit });
+    for (const section of sections) {
+      for (const r of section.rows) {
+        r.columns = months.map((month) => {
+          const v = lookup.get(`${r.accountId}|${month}`);
+          if (!v) return 0;
+          return isDebitNormal(r.type) ? v.debit - v.credit : v.credit - v.debit;
+        });
+      }
+      section.columns = months.map((_, i) => section.rows.reduce((s, r) => s + (r.columns?.[i] ?? 0), 0));
+    }
+    report.months = months;
+    report.netIncomeByMonth = months.map((_, i) => plTotals(sections, (s) => s.columns?.[i] ?? 0).netIncome);
+  }
+
+  if (opts.compare) {
+    let cFrom: string;
+    let cTo: string;
+    if (opts.compare === 'previous_year') {
+      cFrom = `${Number(from.slice(0, 4)) - 1}${from.slice(4)}`;
+      cTo = `${Number(to.slice(0, 4)) - 1}${to.slice(4)}`;
+    } else {
+      const days = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+      const end = new Date(Date.parse(from) - 86400000);
+      cTo = isoDate(end);
+      cFrom = isoDate(new Date(end.getTime() - (days - 1) * 86400000));
+    }
+    const prior = await profitAndLoss(ctx, { from: cFrom, to: cTo });
+    const sec = (key: string) => prior.sections.find((s) => s.key === key)!.total;
+    report.comparison = {
+      from: cFrom,
+      to: cTo,
+      netIncome: prior.netIncome,
+      income: sec('income') + sec('other_income'),
+      expenses: sec('cogs') + sec('expense') + sec('other_expense'),
+    };
+  }
+  return report;
+}
+
+// ------------------------------------------------------------------ balance sheet
+
+export interface BalanceSheet {
+  asOf: string;
+  sections: ReportSection[];
+  totalAssets: number;
+  totalLiabilities: number;
+  totalEquity: number;
+  /** Assets minus liabilities minus equity; zero when the books balance. */
+  difference: number;
+}
+
+export async function balanceSheet(ctx: Ctx, opts: { asOf?: string } = {}): Promise<BalanceSheet> {
+  requireRead(ctx);
+  const asOf = assertDate(opts.asOf ?? isoDate(), 'asOf');
+  const all = await sums(ctx, null, asOf);
+  const section = (key: string, title: string, type: AccountType): ReportSection => {
+    const rows = all
+      .filter((s) => s.type === type)
+      .map(row)
+      .filter((r) => r.amount !== 0);
+    return { key, title, rows, total: total(rows) };
+  };
+  const assets = section('assets', 'Assets', 'asset');
+  const liabilities = section('liabilities', 'Liabilities', 'liability');
+  const equity = section('equity', 'Equity', 'equity');
+
+  // Income and expense accounts are never closed by an entry. Their balance to
+  // date is earnings: prior fiscal years roll into retained earnings, the
+  // current year shows as net income.
+  const [company] = await ctx.db.query<{ fiscal_year_start_month: number }>(
+    `select fiscal_year_start_month from companies where id = $1`,
+    [ctx.companyId],
+  );
+  const startMonth = company?.fiscal_year_start_month ?? 1;
+  const year = Number(asOf.slice(0, 4));
+  const month = Number(asOf.slice(5, 7));
+  const fyYear = month >= startMonth ? year : year - 1;
+  const fyStart = `${fyYear}-${String(startMonth).padStart(2, '0')}-01`;
+
+  const earnings = (rows: Sums[]) =>
+    rows.filter((s) => !isBalanceSheet(s.type)).reduce((sum, s) => sum + (s.credit - s.debit), 0);
+  const lifetime = earnings(all);
+  const currentYear = earnings(await sums(ctx, fyStart, asOf));
+  const priorYears = lifetime - currentYear;
+
+  const computed = (code: string, name: string, amount: number): ReportRow => ({
+    accountId: '',
+    code,
+    name,
+    type: 'equity',
+    subtype: 'computed',
+    amount,
+  });
+  if (priorYears !== 0) equity.rows.push(computed('', 'Retained earnings from prior years', priorYears));
+  if (currentYear !== 0) equity.rows.push(computed('', 'Net income this fiscal year', currentYear));
+  equity.total = total(equity.rows);
+
+  return {
+    asOf,
+    sections: [assets, liabilities, equity],
+    totalAssets: assets.total,
+    totalLiabilities: liabilities.total,
+    totalEquity: equity.total,
+    difference: assets.total - liabilities.total - equity.total,
+  };
+}
+
+// ------------------------------------------------------------------ general ledger
+
+export interface LedgerLine {
+  entryId: string;
+  entryNumber: number;
+  date: string;
+  memo: string;
+  lineMemo: string | null;
+  contactName: string | null;
+  debit: number;
+  credit: number;
+  /** Running balance in the account's normal direction. */
+  balance: number;
+}
+
+export interface LedgerAccount {
+  accountId: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  openingBalance: number;
+  closingBalance: number;
+  totalDebit: number;
+  totalCredit: number;
+  lines: LedgerLine[];
+}
+
+export async function generalLedger(
+  ctx: Ctx,
+  opts: { from: string; to: string; accountId?: string; limitPerAccount?: number },
+): Promise<{ from: string; to: string; accounts: LedgerAccount[] }> {
+  requireRead(ctx);
+  const from = assertDate(opts.from, 'from');
+  const to = assertDate(opts.to, 'to');
+  const accounts = await ctx.db.query<Record<string, any>>(
+    `select a.id, a.code, a.name, a.type,
+            coalesce((select sum(l.debit) - sum(l.credit)
+                        from entry_lines l join journal_entries e on e.id = l.entry_id
+                       where l.account_id = a.id and e.entry_date < $2::date), 0) as opening
+       from accounts a
+      where a.company_id = $1 and ($3::uuid is null or a.id = $3::uuid)
+      order by a.code`,
+    [ctx.companyId, from, opts.accountId ?? null],
+  );
+  const lines = await ctx.db.query<Record<string, any>>(
+    `select l.account_id, l.debit, l.credit, l.memo as line_memo, e.id as entry_id, e.entry_number,
+            e.entry_date, e.memo, c.name as contact_name
+       from entry_lines l
+       join journal_entries e on e.id = l.entry_id
+       left join contacts c on c.id = l.contact_id
+      where l.company_id = $1 and e.entry_date between $2::date and $3::date
+        and ($4::uuid is null or l.account_id = $4::uuid)
+      order by e.entry_date, e.entry_number, l.line_no`,
+    [ctx.companyId, from, to, opts.accountId ?? null],
+  );
+  const byAccount = new Map<string, Record<string, any>[]>();
+  for (const l of lines) {
+    const list = byAccount.get(l.account_id) ?? [];
+    list.push(l);
+    byAccount.set(l.account_id, list);
+  }
+  const result: LedgerAccount[] = [];
+  for (const a of accounts) {
+    const debitNormal = isDebitNormal(a.type);
+    const opening = debitNormal ? a.opening : -a.opening;
+    const mine = byAccount.get(a.id) ?? [];
+    if (mine.length === 0 && opening === 0 && !opts.accountId) continue;
+    let balance = opening;
+    let totalDebit = 0;
+    let totalCredit = 0;
+    const out: LedgerLine[] = mine.map((l) => {
+      balance += debitNormal ? l.debit - l.credit : l.credit - l.debit;
+      totalDebit += l.debit;
+      totalCredit += l.credit;
+      return {
+        entryId: l.entry_id,
+        entryNumber: l.entry_number,
+        date: l.entry_date,
+        memo: l.memo,
+        lineMemo: l.line_memo,
+        contactName: l.contact_name,
+        debit: l.debit,
+        credit: l.credit,
+        balance,
+      };
+    });
+    const cap = opts.limitPerAccount;
+    result.push({
+      accountId: a.id,
+      code: a.code,
+      name: a.name,
+      type: a.type,
+      openingBalance: opening,
+      closingBalance: balance,
+      totalDebit,
+      totalCredit,
+      lines: cap ? out.slice(-cap) : out,
+    });
+  }
+  return { from, to, accounts: result };
+}
+
+// ------------------------------------------------------------------ cash
+
+export interface CashSummary {
+  asOf: string;
+  totalCash: number;
+  accounts: { accountId: string; code: string; name: string; balance: number }[];
+  /** Owed across credit cards: the ledger balance plus card activity received but not yet posted. */
+  creditCardsOwed: number;
+  /** The part of creditCardsOwed that is still waiting in review, so not in the ledger yet. */
+  cardsNotYetPosted: number;
+  thisMonth: { moneyIn: number; moneyOut: number; net: number };
+  /**
+   * Average monthly net cash change over the last three full months, leaving
+   * out money raised or borrowed; negative is burn.
+   */
+  averageMonthlyNet: number;
+  /** Months of cash left at the average burn, or null when cash is not falling. */
+  runwayMonths: number | null;
+  /** Total cash at each of the last 90 days, oldest first. */
+  trend: { date: string; cash: number }[];
+}
+
+export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promise<CashSummary> {
+  requireRead(ctx);
+  const asOf = assertDate(opts.asOf ?? isoDate(), 'asOf');
+  const cashAccounts = await ctx.db.query<Record<string, any>>(
+    `select a.id, a.code, a.name, a.subtype,
+            exists (select 1 from accounts c where c.parent_id = a.id) as is_parent,
+            coalesce(sum(l.debit) filter (where e.entry_date <= $2::date), 0)
+          - coalesce(sum(l.credit) filter (where e.entry_date <= $2::date), 0) as balance
+       from accounts a
+       left join entry_lines l on l.account_id = a.id
+       left join journal_entries e on e.id = l.entry_id
+      where a.company_id = $1 and a.subtype in ('bank', 'credit_card') and a.is_active
+      group by a.id order by a.code`,
+    [ctx.companyId, asOf],
+  );
+  // the "Cash and Bank" parent only shows if something was posted to it directly
+  const banks = cashAccounts.filter((a) => a.subtype === 'bank' && !(a.is_parent && a.balance === 0));
+  const cards = cashAccounts.filter((a) => a.subtype === 'credit_card');
+  const totalCash = banks.reduce((s, a) => s + a.balance, 0);
+
+  // card charges that have arrived but are still in review are owed all the same
+  const waiting = await ctx.db.query<{ amount: number }>(
+    `select coalesce(sum(t.amount), 0) as amount
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+      where t.company_id = $1 and sa.kind = 'credit_card'
+        and t.status in ('needs_review', 'proposed') and t.posted_date <= $2::date`,
+    [ctx.companyId, asOf],
+  );
+  // signed from the card's point of view, so spending is negative
+  const cardsNotYetPosted = -Number(waiting[0]?.amount ?? 0);
+
+  // daily net movement across bank accounts, for the trend and the monthly figures
+  const start = isoDate(new Date(Date.parse(asOf) - 89 * 86400000));
+  const flowStart = addMonths(startOfMonth(asOf), -3);
+  const daily = await ctx.db.query<{ day: string; money_in: number; money_out: number; financing: number }>(
+    `select e.entry_date as day, coalesce(sum(l.debit), 0) as money_in, coalesce(sum(l.credit), 0) as money_out,
+            -- money raised or borrowed (and repaid): the other side is equity or a loan
+            coalesce(sum(l.debit - l.credit) filter (where exists (
+              select 1 from entry_lines f join accounts fa on fa.id = f.account_id
+               where f.entry_id = l.entry_id and (fa.type = 'equity' or fa.subtype = 'long_term_liability'))), 0) as financing
+       from entry_lines l
+       join journal_entries e on e.id = l.entry_id
+       join accounts a on a.id = l.account_id
+      where l.company_id = $1 and a.subtype = 'bank'
+        and e.entry_date between $2::date and $3::date
+        -- movements between two bank accounts are not money in or out
+        and not exists (
+          select 1 from entry_lines o join accounts oa on oa.id = o.account_id
+           where o.entry_id = l.entry_id and o.id <> l.id and oa.subtype = 'bank'
+             and (select count(*) from entry_lines x where x.entry_id = l.entry_id) = 2)
+      group by e.entry_date order by e.entry_date`,
+    [ctx.companyId, flowStart < start ? flowStart : start, asOf],
+  );
+  const net = new Map(daily.map((d) => [d.day, d.money_in - d.money_out]));
+
+  const trend: { date: string; cash: number }[] = [];
+  let running = totalCash;
+  for (let i = 0; i < 90; i++) {
+    const day = isoDate(new Date(Date.parse(asOf) - i * 86400000));
+    trend.push({ date: day, cash: running });
+    running -= net.get(day) ?? 0;
+  }
+  trend.reverse();
+
+  const monthStart = startOfMonth(asOf);
+  const inMonth = daily.filter((d) => d.day >= monthStart);
+  const moneyIn = inMonth.reduce((s, d) => s + d.money_in, 0);
+  const moneyOut = inMonth.reduce((s, d) => s + d.money_out, 0);
+
+  const priorMonths = [1, 2, 3].map((n) => addMonths(monthStart, -n));
+  const monthNet = priorMonths.map((m) =>
+    daily
+      .filter((d) => d.day >= m && d.day <= endOfMonth(m))
+      .reduce((s, d) => s + d.money_in - d.money_out - d.financing, 0),
+  );
+  const active = monthNet.filter((_, i) => daily.some((d) => d.day >= priorMonths[i]! && d.day <= endOfMonth(priorMonths[i]!)));
+  const averageMonthlyNet = active.length ? Math.round(active.reduce((s, n) => s + n, 0) / active.length) : 0;
+  const runwayMonths =
+    averageMonthlyNet < 0 && totalCash > 0 ? Math.round((totalCash / -averageMonthlyNet) * 10) / 10 : null;
+
+  return {
+    asOf,
+    totalCash,
+    accounts: banks.map((a) => ({ accountId: a.id, code: a.code, name: a.name, balance: a.balance })),
+    creditCardsOwed: cards.reduce((s, a) => s - a.balance, 0) + cardsNotYetPosted,
+    cardsNotYetPosted,
+    thisMonth: { moneyIn, moneyOut, net: moneyIn - moneyOut },
+    averageMonthlyNet,
+    runwayMonths,
+    trend,
+  };
+}
+
+// ------------------------------------------------------------------ spend by vendor
+
+export async function spendByVendor(
+  ctx: Ctx,
+  opts: { from: string; to: string; limit?: number },
+): Promise<{ contactId: string; name: string; total: number; count: number }[]> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select c.id, c.name, sum(l.debit) - sum(l.credit) as total, count(distinct l.entry_id) as n
+       from entry_lines l
+       join journal_entries e on e.id = l.entry_id
+       join accounts a on a.id = l.account_id
+       join contacts c on c.id = l.contact_id
+      where l.company_id = $1 and a.type in ('expense', 'cogs', 'other_expense')
+        and e.entry_date between $2::date and $3::date
+      group by c.id
+      order by total desc
+      limit $4`,
+    [ctx.companyId, assertDate(opts.from, 'from'), assertDate(opts.to, 'to'), Math.min(opts.limit ?? 25, 200)],
+  );
+  return rows.map((r) => ({ contactId: r.id, name: r.name, total: r.total, count: r.n }));
+}
