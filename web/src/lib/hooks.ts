@@ -179,6 +179,6 @@ export function useAction(): {
 
 export function useDocumentTitle(title: string | null | undefined): void {
   useEffect(() => {
-    document.title = title ? `${title} · Florin` : 'Florin';
+    document.title = title ? `${title} · Ducat` : 'Ducat';
   }, [title]);
 }

@@ -86,7 +86,7 @@ function Unreachable() {
   const { retry, signOut } = useSession();
   return (
     <Screen style={{ justifyContent: 'center', padding: space.xxl, gap: space.md }}>
-      <Text style={[type.title, { color: t.text }]}>Can't reach Florin</Text>
+      <Text style={[type.title, { color: t.text }]}>Can't reach Ducat</Text>
       <Text style={[type.body, { color: t.textSecondary, marginBottom: space.md }]}>
         The server is not answering. Check your connection and try again.
       </Text>

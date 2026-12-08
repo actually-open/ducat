@@ -195,7 +195,7 @@ function CompanySection() {
           <Field label="Alert threshold" hint="Money in or out at or above this amount is worth a text. Defaults to $5,000.00." error={amountError(alertC)}>
             <Input className="num input-money" inputMode="decimal" value={alert} onChange={(e) => setAlert(e.target.value)} onBlur={() => setAlert(tidy)} placeholder="5,000.00" />
           </Field>
-          <Field label="Low-balance floor" hint="When cash in an account drops below this, Florin raises a low-balance alert. Leave empty for no alert." error={amountError(lowC)}>
+          <Field label="Low-balance floor" hint="When cash in an account drops below this, Ducat raises a low-balance alert. Leave empty for no alert." error={amountError(lowC)}>
             <Input className="num input-money" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} onBlur={() => setLow(tidy)} placeholder="No floor" />
           </Field>
           <Field
@@ -757,7 +757,7 @@ function AgentsSection() {
       title: `Revoke ${label}?`,
       body:
         token.kind === 'oauth_access'
-          ? 'The app is signed out of Florin straight away. It can ask to connect again, and you would have to allow it.'
+          ? 'The app is signed out of Ducat straight away. It can ask to connect again, and you would have to allow it.'
           : 'Anything using this token stops working straight away. This cannot be undone; you would need to create a new token.',
       confirmLabel: 'Revoke',
       danger: true,
@@ -792,7 +792,7 @@ function AgentsSection() {
                     <li>Open Settings, then Connectors.</li>
                     <li>Choose Add custom connector.</li>
                     <li>Paste the MCP server URL above and connect.</li>
-                    <li>Florin opens a consent screen: sign in, pick the company and what Claude may do, then press Allow.</li>
+                    <li>Ducat opens a consent screen: sign in, pick the company and what Claude may do, then press Allow.</li>
                   </ol>
                   {local ? (
                     <Notice tone="warn">
@@ -969,7 +969,7 @@ function MessagingSection() {
   return (
     <div className="settings">
       <SettingsBlock
-        title="Florin over iMessage"
+        title="Ducat over iMessage"
       >
         <Loadable query={query} rows={2}>
           {(data) => (
@@ -1023,7 +1023,7 @@ function MessagingSection() {
                 )}
                 {justLinked && (
                   <Notice tone="pos" icon="check" title="Phone linked">
-                    Florin will reply to that number from now on.
+                    Ducat will reply to that number from now on.
                   </Notice>
                 )}
               </Card>
@@ -1040,7 +1040,7 @@ function MessagingSection() {
         ) : query.error !== undefined ? null : links.length === 0 ? (
           <Card>
             <EmptyState icon="phone" title="No phones linked">
-              Link a phone above to start texting with Florin.
+              Link a phone above to start texting with Ducat.
             </EmptyState>
           </Card>
         ) : (
@@ -1102,7 +1102,7 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
     const pending = link.status === 'pending';
     const ok = await confirm({
       title: pending ? 'Cancel this link code?' : `Unlink ${link.handle ?? 'this phone'}?`,
-      body: pending ? 'The code stops working.' : 'Florin stops texting this phone and no longer answers messages from it.',
+      body: pending ? 'The code stops working.' : 'Ducat stops texting this phone and no longer answers messages from it.',
       confirmLabel: pending ? 'Cancel code' : 'Unlink',
       cancelLabel: pending ? 'Keep it' : 'Cancel',
       danger: true,

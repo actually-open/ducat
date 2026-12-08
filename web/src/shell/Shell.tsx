@@ -209,7 +209,7 @@ export function Shell() {
           <div className="sidebar-bottom">
             <button type="button" className="nav-item nav-ask" onClick={() => actions.ask()}>
               <Icon name="sparkle" size={17} />
-              <span className="nav-label">Ask Florin</span>
+              <span className="nav-label">Ask Ducat</span>
             </button>
             <NavLink to={path('settings')} className={({ isActive }) => cx('nav-item', isActive && 'is-active')}>
               <Icon name="settings" size={17} />

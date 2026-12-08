@@ -286,7 +286,7 @@ describe('API tokens and the MCP server', () => {
       capabilities: {},
       clientInfo: { name: 'test', version: '0' },
     });
-    expect(init.json.result.serverInfo.name).toBe('florin');
+    expect(init.json.result.serverInfo.name).toBe('ducat');
 
     const tools = (await mcp(token, 'tools/list')).json.result.tools.map((t: any) => t.name) as string[];
     expect(tools).toContain('propose_categorization');
@@ -507,7 +507,7 @@ describe('iMessage through Photon', () => {
     await withDemoData(a);
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550003' } });
     expect(link.status).toBe(201);
-    expect(link.json.linkCode).toMatch(/^FLORIN-[A-Z0-9]{6}$/);
+    expect(link.json.linkCode).toMatch(/^DUCAT-[A-Z0-9]{6}$/);
     expect(link.json.textTo).toBe('+15550199');
 
     let before = sentTexts.length;

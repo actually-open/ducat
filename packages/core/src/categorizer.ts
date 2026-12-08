@@ -13,7 +13,7 @@ import {
 
 /** At or above this, a suggestion may post on its own under the auto_confident policy. */
 export const AUTO_POST_CONFIDENCE = 0.9;
-/** Below this, Florin asks the owner rather than guessing. */
+/** Below this, Ducat asks the owner rather than guessing. */
 export const ASK_BELOW_CONFIDENCE = 0.6;
 
 export interface ModelRequest {
@@ -105,7 +105,7 @@ function fromHistory(history: History[] | undefined): Suggestion | null {
 const actorFor = (s: Suggestion): Actor => {
   if (s.method === 'rule') return { kind: 'rule', id: s.ruleId, label: `Rule: ${s.reason}`, channel: 'system' };
   if (s.method === 'model') return { kind: 'agent', label: 'Claude categorizer', channel: 'system' };
-  return { kind: 'system', label: 'Florin', channel: 'system' };
+  return { kind: 'system', label: 'Ducat', channel: 'system' };
 };
 
 export interface CategorizeResult {
@@ -142,7 +142,7 @@ export async function categorizeTransactions(
     const reason = `Matches an equal and opposite movement in ${pair.out.sourceAccountName} and ${pair.in.sourceAccountName}.`;
     if (policy !== 'review_all' && pair.daysApart <= 3) {
       await ctx.db.tx((tx) =>
-        matchTransferIn({ ...ctx, actor: { kind: 'system', label: 'Florin transfer detection', channel: 'system' } }, tx, pair.out.id, pair.in.id, reason),
+        matchTransferIn({ ...ctx, actor: { kind: 'system', label: 'Ducat transfer detection', channel: 'system' } }, tx, pair.out.id, pair.in.id, reason),
       );
       result.posted.push(pair.out.id, pair.in.id);
     } else {

@@ -79,7 +79,7 @@ export interface IdentityProfile {
 
 export interface IdentitySignIn {
   user: User;
-  /** A new Florin account was made for this identity. */
+  /** A new Ducat account was made for this identity. */
   created: boolean;
   /** The identity was attached to an account that already existed under the same email. */
   linked: boolean;
@@ -90,7 +90,7 @@ export interface IdentitySignIn {
  *
  * An identity seen before signs straight in. A new one joins an existing
  * account only when the provider vouches for the same email address; because
- * Florin never verified that address itself, whoever set the account's
+ * Ducat never verified that address itself, whoever set the account's
  * password may not be its owner, so the password and every open session are
  * dropped at that moment and the provider becomes the way in.
  */
@@ -106,7 +106,7 @@ export async function signInWithIdentity(db: Db, profile: IdentityProfile): Prom
 
     const email = profile.email?.trim().toLowerCase() ?? '';
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
-      fail('validation', 'The sign-in provider did not share an email address, which Florin needs for your account.');
+      fail('validation', 'The sign-in provider did not share an email address, which Ducat needs for your account.');
     }
     const attach = (userId: string) =>
       tx.query(`insert into user_identities (user_id, provider, subject, email) values ($1, $2, $3, $4)`, [

@@ -99,7 +99,7 @@ export function AskPanel({
       title={
         <span className="ask-title">
           <Icon name="sparkle" size={17} />
-          Ask Florin
+          Ask Ducat
         </span>
       }
       onClose={onClose}
@@ -157,8 +157,8 @@ export function AskPanel({
             </div>
           ) : m.kind === 'unconfigured' ? (
             <Notice key={i} tone="warn" title="The assistant is not set up on this server">
-              Ask Florin needs model credentials. Set <code>ANTHROPIC_API_KEY</code> in the API server’s environment and restart it. Everything else
-              in Florin works without it.
+              Ask Ducat needs model credentials. Set <code>ANTHROPIC_API_KEY</code> in the API server’s environment and restart it. Everything else
+              in Ducat works without it.
             </Notice>
           ) : m.kind === 'error' ? (
             <Notice

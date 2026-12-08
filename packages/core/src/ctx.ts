@@ -97,7 +97,7 @@ export function requireHumanAdmin(ctx: Ctx): void {
 }
 
 /** A system context for background work (ingestion, categorizer, dispatcher). */
-export function systemCtx(db: Db, companyId: string, label = 'Florin'): Ctx {
+export function systemCtx(db: Db, companyId: string, label = 'Ducat'): Ctx {
   return {
     db,
     companyId,

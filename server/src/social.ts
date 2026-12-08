@@ -9,7 +9,7 @@ import { body, type Deps, setSessionCookie } from './http';
  *
  * The browser goes to /api/auth/<provider>/start, on to the provider, and back
  * to /api/auth/<provider>/callback, where the provider's id token is verified
- * and exchanged for a Florin session. The web app gets its session cookie and
+ * and exchanged for a Ducat session. The web app gets its session cookie and
  * a redirect; the phone app, which runs the same flow in a system browser
  * sheet, gets a single-use code on its own URL scheme and swaps it for a
  * session token at /api/auth/handoff.

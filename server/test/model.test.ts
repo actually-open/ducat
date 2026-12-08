@@ -173,7 +173,7 @@ describe('assistant', () => {
     expect(sent, sent).not.toContain('"error"');
     const [proposal] = await core.listProposals(ctx, { status: 'open' });
     expect(proposal!.actorKind).toBe('agent');
-    expect(proposal!.actorLabel).toContain('Florin assistant');
+    expect(proposal!.actorLabel).toContain('Ducat assistant');
     // and nothing was posted
     const entries = await core.searchEntries(ctx, { text: 'Accrue rent' });
     expect(entries.total).toBe(0);

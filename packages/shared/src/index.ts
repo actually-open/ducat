@@ -1,5 +1,5 @@
 /**
- * The typed client for the Florin API, shared by the web and mobile apps.
+ * The typed client for the Ducat API, shared by the web and mobile apps.
  * Its types are copied from the core package by scripts/sync-types.mjs, so
  * no server code reaches a client's bundle or type check.
  */

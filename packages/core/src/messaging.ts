@@ -49,7 +49,7 @@ const ALPHABET = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
 function newCode(): string {
   let code = '';
   for (let i = 0; i < 6; i++) code += ALPHABET[randomInt(ALPHABET.length)];
-  return `FLORIN-${code}`;
+  return `DUCAT-${code}`;
 }
 
 /** Start linking a phone: returns a one-time code the owner texts to the line. */
@@ -102,7 +102,7 @@ export async function claimLink(
   text: string,
   sender: { senderId: string; handle: string | null; spaceId: string | null },
 ): Promise<MessagingLink | null> {
-  const match = /FLORIN-[A-Z0-9]{6}/i.exec(text);
+  const match = /DUCAT-[A-Z0-9]{6}/i.exec(text);
   if (!match) return null;
   return db.tx(async (tx) => {
     const [pending] = await tx.query<Record<string, any>>(

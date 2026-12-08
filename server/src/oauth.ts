@@ -80,7 +80,7 @@ export function oauthRouter(deps: Deps): Router {
       authorization_servers: [issuer],
       scopes_supported: SCOPES,
       bearer_methods_supported: ['header'],
-      resource_name: 'Florin',
+      resource_name: 'Ducat',
     });
   };
   const server = (_req: Request, res: Response): void => {

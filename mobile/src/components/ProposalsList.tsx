@@ -66,7 +66,7 @@ const channels: Record<string, string> = {
   web: 'the web app',
   mobile: 'the mobile app',
   api: 'the API',
-  system: 'Florin',
+  system: 'Ducat',
 };
 
 function ago(iso: string): string {

@@ -10,7 +10,7 @@ import { describeError, useSession } from '@/lib/session';
 import { readable, space, themed, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, gap: space.xl, ...readable },
+  content: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.xl, ...readable },
   version: { ...type.captionRegular, color: t.textTertiary, textAlign: 'center' },
 }));
 
@@ -69,7 +69,7 @@ export default function Settings() {
         </View>
 
         <Button label="Sign out" variant="danger" loading={signingOut} onPress={() => void signOut()} />
-        <Text style={s.version}>Florin {Constants.expoConfig?.version ?? ''}</Text>
+        <Text style={s.version}>Ducat {Constants.expoConfig?.version ?? ''}</Text>
       </ScrollView>
     </Screen>
   );

@@ -192,7 +192,7 @@ export function createPhoton(deps: PhotonDeps) {
           content: {
             type: 'text',
             format: 'plain',
-            text: 'This number is not linked to a Florin company. In Florin, open Settings, then iMessage, to get a code to text here.',
+            text: 'This number is not linked to a Ducat company. In Ducat, open Settings, then iMessage, to get a code to text here.',
           },
           senderId: agentId ?? config.agentId,
           spaceId: sender.spaceId,
@@ -230,7 +230,7 @@ export function createPhoton(deps: PhotonDeps) {
       return;
     }
     if (command === 'UNLINK') {
-      await send(link, 'This number is unlinked from Florin.', { key });
+      await send(link, 'This number is unlinked from Ducat.', { key });
       await core.revokeBySender(db, sender.senderId);
       return;
     }

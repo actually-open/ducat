@@ -7,12 +7,12 @@ import { Sparkline } from '@/components/Sparkline';
 import { useTabBarSpace } from '@/components/TabBar';
 import { Card, CountPill, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
-import { useApi, useSession } from '@/lib/session';
+import { useApi } from '@/lib/session';
 import { font, hairlineWidth, space, tabular, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, gap: space.xl },
+  content: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.xl },
   // on a wide screen (the foldable, opened) the page is two columns: the money on the left, what to do on the right
   columns: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xl },
   main: { flex: 3, gap: space.xl },
@@ -47,7 +47,6 @@ export default function Home() {
   const s = useStyles();
   const t = useTheme();
   const api = useApi();
-  const { company } = useSession();
   const live = useLive();
   const cash = useLoad<CashSummary>(() => api.reports.cash(), live.ledgerVersion);
 
@@ -62,7 +61,7 @@ export default function Home() {
 
   return (
     <Screen>
-      <ScreenHeader title="Home" eyebrow={company?.name} />
+      <ScreenHeader title="Home" />
       {cash.loading && !data ? (
         <Loading />
       ) : (
@@ -182,7 +181,6 @@ function Accounts({ data, currency }: { data: CashSummary; currency: string }) {
 
 /** What is waiting on the owner, with a way to get there. */
 function NeedsAttention({ heading = true }: { heading?: boolean }) {
-  const t = useTheme();
   const router = useRouter();
   const live = useLive();
   // counts come with the company; until they load, "all caught up" would be a guess

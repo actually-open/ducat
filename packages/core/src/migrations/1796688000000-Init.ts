@@ -12,7 +12,7 @@ export class Init1796688000000 implements MigrationInterface {
     await queryRunner.query(SCHEMA);
   }
 
-  /** Drops every Florin table, and with them all the books. */
+  /** Drops every Ducat table, and with them all the books. */
   async down(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(
       `drop table if exists
@@ -45,7 +45,7 @@ export class Init1796688000000 implements MigrationInterface {
 }
 
 const SCHEMA = `
--- Florin core schema.
+-- Ducat core schema.
 -- The ledger tables (journal_entries, entry_lines, audit_events) are append-only;
 -- triggers at the bottom of this file enforce that, along with balance and period locks.
 

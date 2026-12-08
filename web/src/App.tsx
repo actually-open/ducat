@@ -101,7 +101,7 @@ export function App() {
   if (error !== undefined && !session) {
     return (
       <div className="fullscreen-state">
-        <ErrorState title="Florin could not start" error={error} onRetry={() => void refresh()} />
+        <ErrorState title="Ducat could not start" error={error} onRetry={() => void refresh()} />
       </div>
     );
   }

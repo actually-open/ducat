@@ -1,7 +1,17 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
-import { TabTrigger, type TabTriggerSlotProps } from 'expo-router/ui';
-import type { ReactNode } from 'react';
-import { Platform, Pressable, Text, View, type ColorValue, type StyleProp, type ViewStyle } from 'react-native';
+import { useTabTrigger } from 'expo-router/ui';
+import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import {
+  Animated,
+  PanResponder,
+  Platform,
+  Text,
+  View,
+  type ColorValue,
+  type PanResponderGestureState,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 
@@ -22,10 +32,15 @@ const SIDE_STRIP = 72;
 const CORNER = 16;
 const BOTTOM_BAR = 62;
 const SIDE_ITEM = 48;
+const PAD = 5;
+const GAP = { row: 2, column: 4 };
+/** How the selection moves: quick, and it settles without a bounce. */
+const SPRING = { stiffness: 420, damping: 34, mass: 1, useNativeDriver: Platform.OS !== 'web' };
 /** The system's notification red, light and dark. */
 const BADGE = { light: '#FF3B30', dark: '#FF453A' };
 
 const glass = Platform.OS === 'ios' && isLiquidGlassAvailable();
+const fill = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
 const useStyles = themed((t) => ({
   bar: { position: 'absolute', borderRadius: CORNER, borderCurve: 'continuous' },
@@ -43,13 +58,33 @@ const useStyles = themed((t) => ({
   // along the bottom the bar is centred with a margin either side, and stops growing on a wide screen
   dock: { position: 'absolute', left: 0, right: 0, paddingHorizontal: space.lg, alignItems: 'center' },
   docked: { position: 'relative', width: '100%', maxWidth: 400 },
-  row: { flexDirection: 'row', height: BOTTOM_BAR, padding: 5, gap: 2 },
-  column: { padding: 5, gap: 4 },
-  item: { alignItems: 'center', justifyContent: 'center', borderRadius: CORNER - 5, borderCurve: 'continuous' },
+  surface: { padding: PAD },
+  row: { flexDirection: 'row', height: BOTTOM_BAR - PAD * 2, gap: GAP.row },
+  column: { gap: GAP.column },
+  item: { alignItems: 'center', justifyContent: 'center' },
   itemRow: { flex: 1, gap: 2 },
   itemColumn: { width: SIDE_ITEM, height: SIDE_ITEM },
-  selected: { backgroundColor: t.dark ? 'rgba(255,255,255,0.14)' : 'rgba(30,30,26,0.08)' },
-  pressed: { opacity: 0.6 },
+  // the selection: a pane that sits under the current tab and follows a finger dragged along the bar
+  lens: { position: 'absolute', left: 0, top: 0, borderRadius: CORNER - PAD, borderCurve: 'continuous' },
+  lensFill: {
+    ...fill,
+    borderRadius: CORNER - PAD,
+    borderCurve: 'continuous',
+    backgroundColor: t.dark ? 'rgba(255,255,255,0.14)' : 'rgba(30,30,26,0.08)',
+  },
+  // what the selection turns into while it is held: lighter, with an edge, as if lifted off the bar
+  lensHeld: {
+    ...fill,
+    borderRadius: CORNER - PAD,
+    borderCurve: 'continuous',
+    backgroundColor: t.dark ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.7)',
+    borderWidth: hairlineWidth,
+    borderColor: t.dark ? 'rgba(255,255,255,0.3)' : 'rgba(30,30,26,0.14)',
+    shadowColor: '#000',
+    shadowOpacity: t.dark ? 0.4 : 0.14,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 2 },
+  },
   label: { ...font('medium', 10, 13), color: t.textSecondary },
   labelSelected: { color: t.text },
   badge: {
@@ -65,7 +100,7 @@ const useStyles = themed((t) => ({
   badgeText: { ...font('semibold', 11, 14), ...tabular, color: '#FFFFFF' },
 }));
 
-/** Florin's own icons: square-cut strokes on a 24-unit grid, each with a line that leans up like the mark. */
+/** Ducat's own icons: square-cut strokes on a 24-unit grid, each with a line that leans up like the mark. */
 function TabIcon({ name, color, size = 24 }: { name: TabName; color: ColorValue; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="square" strokeLinejoin="miter">
@@ -120,28 +155,31 @@ function Surface({ style, children }: { style: StyleProp<ViewStyle>; children: R
   return <View style={[s.bar, s.plain, style]}>{children}</View>;
 }
 
-// the trigger hands its child the press handlers and whether it is the current tab
-interface TabButtonProps extends Omit<TabTriggerSlotProps, 'ref'> {
+interface TabProps {
   name: TabName;
   label: string;
   count: number;
   vertical: boolean;
+  active: boolean;
+  onActivate: () => void;
 }
 
-function TabButton({ name, label, count, vertical, isFocused, href: _href, style: _style, ...press }: TabButtonProps) {
+// Touches are handled by the bar as a whole (see TabBar), so a tab only draws itself and answers VoiceOver.
+function Tab({ name, label, count, vertical, active, onActivate }: TabProps) {
   const s = useStyles();
   const t = useTheme();
   const badge = count > 99 ? '99+' : count > 0 ? String(count) : null;
   return (
-    <Pressable
-      {...press}
+    <View
+      accessible
       accessibilityRole="tab"
-      accessibilityState={{ selected: !!isFocused }}
+      accessibilityState={{ selected: active }}
       accessibilityLabel={badge ? `${label}, ${count} waiting` : label}
-      style={({ pressed }) => [s.item, vertical ? s.itemColumn : s.itemRow, isFocused && s.selected, pressed && !isFocused && s.pressed]}
+      onAccessibilityTap={onActivate}
+      style={[s.item, vertical ? s.itemColumn : s.itemRow]}
     >
       <View>
-        <TabIcon name={name} color={isFocused ? t.text : t.textSecondary} />
+        <TabIcon name={name} color={active ? t.text : t.textSecondary} />
         {badge ? (
           <View style={[s.badge, { top: -7, left: 13 }]}>
             <Text style={s.badgeText}>{badge}</Text>
@@ -149,11 +187,11 @@ function TabButton({ name, label, count, vertical, isFocused, href: _href, style
         ) : null}
       </View>
       {vertical ? null : (
-        <Text style={[s.label, isFocused && s.labelSelected]} numberOfLines={1}>
+        <Text style={[s.label, active && s.labelSelected]} numberOfLines={1}>
           {label}
         </Text>
       )}
-    </Pressable>
+    </View>
   );
 }
 
@@ -161,29 +199,154 @@ function TabButton({ name, label, count, vertical, isFocused, href: _href, style
  * The tab bar: a pane of the system's glass with rounded-rectangle corners rather than the stock capsule.
  * It floats along the bottom on an ordinary phone. On the foldable iPhone, where iOS keeps a column down
  * the trailing edge for the clock and status items, it stands in that column instead, as the system's own bar does.
+ *
+ * It is worked the way the system's bar is: touch a tab and the selection comes to the finger, drag and it
+ * follows along the bar, let go and it settles on the nearest tab and opens it.
  */
 export function TabBar() {
   const s = useStyles();
   const { insets, side } = usePlacement();
   const { reviewCount, proposalCount } = useLive();
   const counts: Partial<Record<TabName, number>> = { review: reviewCount + proposalCount };
+  const { switchTab, getTrigger } = useTabTrigger({ name: tabs[0].name });
+  const vertical = !!side;
 
-  const buttons = tabs.map((tab) => (
-    <TabTrigger key={tab.name} name={tab.name} asChild>
-      <TabButton name={tab.name} label={tab.label} count={counts[tab.name] ?? 0} vertical={!!side} />
-    </TabTrigger>
-  ));
+  const focused = Math.max(0, tabs.findIndex((tab) => getTrigger(tab.name)?.isFocused));
+
+  // a tab's size along the bar: fixed when the bar stands up, a share of the bar's width when it lies down
+  const [length, setLength] = useState(0);
+  const gap = vertical ? GAP.column : GAP.row;
+  const slot = vertical ? SIDE_ITEM : Math.max(0, (length - gap * (tabs.length - 1)) / tabs.length);
+  const step = slot + gap;
+
+  const [pos] = useState(() => new Animated.Value(0)); // where the selection is, along the bar
+  const [lift] = useState(() => new Animated.Value(0)); // 0 at rest, 1 while a finger is on the bar
+  const track = useRef<ComponentRef<typeof View>>(null);
+  const touch = useRef({ held: false, at: 0, origin: 0, placed: false });
+  // the tab under a held selection, and which tab was current when the hold began (a hold is over once that changes)
+  const [over, setOver] = useState<{ index: number; from: number } | null>(null);
+  const active = over && over.from === focused ? over.index : focused;
+
+  const now = useRef({ step, slot, vertical, focused, switchTab });
+  useEffect(() => {
+    now.current = { step, slot, vertical, focused, switchTab };
+  });
+
+  // follow the current tab whenever it changes, or the bar changes size, and no finger is on the bar
+  useEffect(() => {
+    if (touch.current.held || slot <= 0) return;
+    if (touch.current.placed) Animated.spring(pos, { toValue: focused * step, ...SPRING }).start();
+    else pos.setValue(focused * step);
+    touch.current.placed = true;
+  }, [focused, step, slot, pos]);
+
+  // eslint-disable-next-line react-hooks/refs -- the handlers read the refs when a touch arrives, never during render
+  const [pan] = useState(() => {
+    const measure = () =>
+      track.current?.measureInWindow((x, y) => {
+        touch.current.origin = now.current.vertical ? y : x;
+      });
+    // where the selection would sit with its middle under the finger, kept inside the bar
+    const under = (g: PanResponderGestureState, start = false) => {
+      const { step, slot, vertical } = now.current;
+      const finger = start ? (vertical ? g.y0 : g.x0) : vertical ? g.moveY : g.moveX;
+      return Math.min(step * (tabs.length - 1), Math.max(0, finger - touch.current.origin - slot / 2));
+    };
+    const nearest = () => Math.round(touch.current.at / Math.max(1, now.current.step));
+    const hover = () => {
+      const index = nearest();
+      setOver((was) => (was && was.index === index ? was : { index, from: now.current.focused }));
+    };
+    const settle = (index: number) => {
+      touch.current.held = false;
+      Animated.spring(pos, { toValue: index * now.current.step, ...SPRING }).start();
+      Animated.spring(lift, { toValue: 0, ...SPRING }).start();
+    };
+    return {
+      measure,
+      responder: PanResponder.create({
+        onStartShouldSetPanResponderCapture: () => true,
+        onMoveShouldSetPanResponderCapture: () => true,
+        onPanResponderGrant: (_e, g) => {
+          measure();
+          touch.current.held = true;
+          touch.current.at = under(g, true);
+          Animated.spring(pos, { toValue: touch.current.at, ...SPRING }).start();
+          Animated.spring(lift, { toValue: 1, ...SPRING }).start();
+          hover();
+        },
+        onPanResponderMove: (_e, g) => {
+          if (Math.abs(g.dx) + Math.abs(g.dy) < 2) return; // still settling under the finger
+          touch.current.at = under(g);
+          pos.setValue(touch.current.at);
+          hover();
+        },
+        onPanResponderRelease: () => {
+          const index = Math.min(tabs.length - 1, Math.max(0, nearest()));
+          settle(index);
+          now.current.switchTab(tabs[index].name, {});
+        },
+        onPanResponderTerminate: () => {
+          settle(now.current.focused);
+          setOver(null);
+        },
+        onPanResponderTerminationRequest: () => false,
+      }),
+    };
+  });
+
+  const lens = slot > 0 && (
+    <Animated.View
+      pointerEvents="none"
+      style={[
+        s.lens,
+        vertical ? { width: SIDE_ITEM, height: slot } : { width: slot, height: BOTTOM_BAR - PAD * 2 },
+        {
+          transform: [
+            vertical ? { translateY: pos } : { translateX: pos },
+            { scale: lift.interpolate({ inputRange: [0, 1], outputRange: [1, vertical ? 1.1 : 1.05] }) },
+          ],
+        },
+      ]}
+    >
+      <View style={s.lensFill} />
+      <Animated.View style={[s.lensHeld, { opacity: lift }]} />
+    </Animated.View>
+  );
+
+  const body = (
+    <View
+      ref={track}
+      style={vertical ? s.column : s.row}
+      onLayout={(e) => {
+        setLength(e.nativeEvent.layout.width);
+        pan.measure();
+      }}
+      {...pan.responder.panHandlers}
+    >
+      {lens}
+      {tabs.map((tab, i) => (
+        <Tab
+          key={tab.name}
+          name={tab.name}
+          label={tab.label}
+          count={counts[tab.name] ?? 0}
+          vertical={vertical}
+          active={i === active}
+          onActivate={() => switchTab(tab.name, {})}
+        />
+      ))}
+    </View>
+  );
 
   if (side) {
-    const width = SIDE_ITEM + 10;
+    const width = SIDE_ITEM + PAD * 2;
     const inset = Math.max(space.sm, (insets[side] - width) / 2);
-    return (
-      <Surface style={[s.column, { [side]: inset, bottom: Math.max(insets.bottom, space.lg) + space.sm }]}>{buttons}</Surface>
-    );
+    return <Surface style={[s.surface, { [side]: inset, bottom: Math.max(insets.bottom, space.lg) + space.sm }]}>{body}</Surface>;
   }
   return (
     <View pointerEvents="box-none" style={[s.dock, { bottom: Math.max(insets.bottom, space.md) }]}>
-      <Surface style={[s.row, s.docked]}>{buttons}</Surface>
+      <Surface style={[s.surface, s.docked]}>{body}</Surface>
     </View>
   );
 }

@@ -1,6 +1,6 @@
 import type { CSSProperties } from 'react';
 
-/** Small stroke icons drawn for Florin on a 24px grid. */
+/** Small stroke icons drawn for Ducat on a 24px grid. */
 const PATHS = {
   home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',
   inbox: 'M4 13.5 6.2 6a1.5 1.5 0 0 1 1.4-1h8.8a1.5 1.5 0 0 1 1.4 1L20 13.5M4 13.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18v-4.5M4 13.5h4.5l1 2.5h5l1-2.5H20',
@@ -85,30 +85,43 @@ export function Icon({
   );
 }
 
+/** The symbol's outline and the hole in its bowl, on a 240 grid (brand/build-icon.py prints it). */
+const SYMBOL =
+  'M159.79 190.64L150.40 164.07C143.37 178.01 131.01 187.57 115.79 189.97C93.69 193.45 71.88 180.86 64.02 160.05C56.17 139.25 64.81 115.26 84.34 103.90C98.19 95.99 114.37 95.31 129.03 102.34L111.03 49.36L178.84 49.36L178.86 64.35L137.30 64.39C136.42 64.39 134.87 65.12 134.38 65.67C133.79 66.30 133.63 67.92 133.74 69.24L175.68 190.40L159.80 190.63L159.79 190.64ZM141.33 144.00C141.33 126.28 126.91 111.91 109.13 111.91C91.34 111.91 76.93 126.27 76.93 144.00C76.93 161.73 91.34 176.09 109.13 176.09C126.91 176.09 141.33 161.73 141.33 144.00Z';
+
+/** The lettering of the name, as in brand/ducat-wordmark.svg, on a 227 by 66 grid. */
+const LETTERS = [
+  'M206.02 52.7048V26.9733H199.277V18.6328H206.02V6.92053H216.047V18.6328H226.517V26.9733H216.047V51.3739C216.047 55.0118 217.644 56.254 221.016 56.254H226.517V64.772H218.354C210.812 64.772 206.02 61.0454 206.02 52.7048Z',
+  'M180.24 36.024C183.257 35.5804 184.854 34.1607 184.854 31.4988C184.854 28.0384 181.571 25.4653 176.425 25.4653C170.923 25.4653 167.552 28.3933 167.019 32.6523H156.904C157.792 24.2231 164.624 17.5684 176.513 17.5684C189.024 17.5684 194.791 23.9569 194.791 34.3382V55.367C194.791 58.4725 194.969 61.4893 195.324 64.7723H185.741C185.386 62.9977 185.209 60.8682 185.12 58.8275C182.458 62.909 176.957 65.7483 171.012 65.7483C162.317 65.7483 154.864 60.6908 154.864 51.9066C154.864 42.59 161.873 38.8634 171.012 37.4437L180.24 36.024ZM164.446 51.3742C164.446 55.8107 167.907 58.0289 172.521 58.0289C179.086 58.0289 184.854 54.2135 184.854 46.4941V42.2351L173.408 44.3646C168.439 45.2519 164.446 46.6715 164.446 51.3742Z',
+  'M109.288 41.7027C109.288 27.3286 118.782 17.5684 131.115 17.5684C142.295 17.5684 148.861 24.1343 150.192 32.6523H140.077C139.012 28.3933 135.729 25.8202 131.115 25.8202C124.017 25.8202 119.58 32.12 119.58 41.7027C119.58 51.2855 124.017 57.5853 131.115 57.5853C135.729 57.5853 139.278 55.0121 140.254 50.132H150.369C149.038 59.3598 141.763 65.8371 130.938 65.8371C118.604 65.8371 109.288 56.0769 109.288 41.7027Z',
+  'M101.596 18.6331V64.7723H91.3031V58.7387C88.9074 62.3766 84.471 65.837 77.9938 65.837C68.4111 65.837 62.2888 58.8274 62.2888 48.7123V18.6331H72.5813V46.6715C72.5813 52.9713 75.4207 57.2303 81.4542 57.2303C86.6892 57.2303 91.3031 53.4149 91.3031 46.0504V18.6331H101.596Z',
+  'M22.1822 64.7724H0V0H22.1822C42.0574 0 54.8343 12.6883 54.8343 32.3862C54.8343 52.0841 42.0574 64.7724 22.1822 64.7724ZM21.7385 55.2783C35.9351 55.2783 43.7432 46.4054 43.7432 32.3862C43.7432 18.367 35.9351 9.49403 21.7385 9.49403H10.7362V55.2783H21.7385Z',
+];
+
 /**
- * The Florin mark: two nested angles that make an F, their arms climbing to a point, on a tile. Same
- * shapes as brand/florin-icon.svg (brand/build-icon.py prints the points). The tile takes the text
- * colour, so it is black on a light page and inverts on a dark one.
+ * The Ducat symbol on its tile, as in brand/ducat-icon.svg. The tile takes the text colour, so it is
+ * dark on a light page and inverts on a dark one.
  */
 export function Mark({ size = 22 }: { size?: number }) {
   return (
     <svg className="mark" width={size} height={size} viewBox="0 0 240 240" aria-hidden="true">
       <rect width="240" height="240" rx="36" className="mark-tile" />
-      <g className="mark-f">
-        <polygon points="60,62 180,38 156,66.8 84,81.2 84,197.2 60,202" />
-        <polygon points="102,107.6 164,95.2 140,124 126,126.8 126,162.8 102,167.6" />
-      </g>
+      <path className="mark-symbol" fillRule="evenodd" d={SYMBOL} />
     </svg>
   );
 }
 
+/** The symbol beside the name in its own lettering. */
 export function Wordmark({ size = 22 }: { size?: number }) {
+  const height = Math.round(size * 0.6);
   return (
-    <span className="wordmark">
+    <span className="wordmark" role="img" aria-label="Ducat">
       <Mark size={size} />
-      <span className="wordmark-text" style={{ fontSize: Math.round(size * 0.77) }}>
-        Florin
-      </span>
+      <svg className="wordmark-text" height={height} width={Math.round((height * 227) / 66)} viewBox="0 0 227 66" aria-hidden="true">
+        {LETTERS.map((d) => (
+          <path key={d} d={d} />
+        ))}
+      </svg>
     </span>
   );
 }

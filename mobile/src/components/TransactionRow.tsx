@@ -1,18 +1,13 @@
-import { formatDate, formatMoney, type SourceTransaction } from '@florin/shared';
+import { formatDate, formatMoney, isoToday, type SourceTransaction } from '@florin/shared';
 import { Pressable, Text, View } from 'react-native';
 
 import { hairlineWidth, radius, space, tabular, themed, type, useTheme } from '@/lib/theme';
 
-import { ChevronRight } from './icons';
-
 const useStyles = themed((t) => ({
+  day: { ...type.overline, color: t.textSecondary, marginTop: space.xl, marginBottom: space.sm, marginLeft: space.xs },
+  dayFirst: { marginTop: 0 },
   row: {
-    minHeight: 68,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
     paddingHorizontal: space.lg,
-    paddingVertical: space.md,
     backgroundColor: t.surface,
     borderColor: t.hairline,
     borderLeftWidth: hairlineWidth,
@@ -22,13 +17,26 @@ const useStyles = themed((t) => ({
   first: { borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
   last: { borderBottomLeftRadius: radius.lg, borderBottomRightRadius: radius.lg, borderBottomWidth: hairlineWidth },
   pressed: { backgroundColor: t.surfacePressed },
-  merchant: { ...type.bodyStrong, color: t.text },
-  meta: { ...type.small, color: t.textSecondary, marginTop: 1 },
-  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
+
+  // a phone: the name and the amount, then where it stands and which account
+  stacked: { minHeight: 64, paddingVertical: space.md, justifyContent: 'center', gap: 2 },
+  line: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  // a wide screen: one line a row, in columns
+  columns: { minHeight: 52, paddingVertical: space.sm, flexDirection: 'row', alignItems: 'center', gap: space.lg },
+  nameCell: { flex: 5 },
+  noteCell: { flex: 5 },
+  accountCell: { flex: 3 },
+  amountCell: { width: 124, textAlign: 'right' },
+
+  name: { ...type.bodyMedium, color: t.text },
+  nameStacked: { flex: 1 },
+  amount: { ...type.bodyMedium, ...tabular },
+  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 6, flexShrink: 1 },
   dot: { width: 6, height: 6, borderRadius: 3, backgroundColor: t.gold },
-  note: { ...type.smallMedium, color: t.text, flexShrink: 1 },
-  noteQuiet: { color: t.textSecondary },
-  amount: { ...type.bodyStrong, ...tabular },
+  note: { ...type.small, color: t.textSecondary, flexShrink: 1 },
+  noteWaiting: { color: t.text },
+  account: { ...type.small, color: t.textSecondary },
+  accountEnd: { marginLeft: 'auto', flexShrink: 0, maxWidth: '45%' },
 }));
 
 function suggested(txn: SourceTransaction): string | null {
@@ -38,7 +46,7 @@ function suggested(txn: SourceTransaction): string | null {
     : `Suggested: ${txn.suggestion.accountName ?? 'a category'}`;
 }
 
-/** The third line: what is suggested while it waits, or where it stands once it does not. */
+/** What is suggested while it waits, or where it stands once it does not. */
 function standing(txn: SourceTransaction, everyStatus: boolean): { text: string; waiting: boolean } | null {
   if (txn.status === 'needs_review') {
     const suggestion = suggested(txn);
@@ -54,49 +62,118 @@ function standing(txn: SourceTransaction, everyStatus: boolean): { text: string;
   return null;
 }
 
+/** What a list of transactions is made of: a label for each day, then that day's rows as one card. */
+export type TransactionListItem =
+  | { kind: 'day'; key: string; label: string; first: boolean }
+  | { kind: 'txn'; key: string; txn: SourceTransaction; first: boolean; last: boolean };
+
+function daysAgo(n: number): string {
+  const now = new Date();
+  const then = new Date(now.getFullYear(), now.getMonth(), now.getDate() - n);
+  return `${then.getFullYear()}-${String(then.getMonth() + 1).padStart(2, '0')}-${String(then.getDate()).padStart(2, '0')}`;
+}
+
+/** Transactions, newest first, cut into days. `first` and `last` say which rows round a card's corners. */
+export function byDay(txns: SourceTransaction[]): TransactionListItem[] {
+  const today = isoToday();
+  const yesterday = daysAgo(1);
+  const items: TransactionListItem[] = [];
+  txns.forEach((txn, i) => {
+    const day = txn.date.slice(0, 10);
+    const before = txns[i - 1]?.date.slice(0, 10);
+    const after = txns[i + 1]?.date.slice(0, 10);
+    if (day !== before) {
+      const label = day === today ? 'Today' : day === yesterday ? 'Yesterday' : formatDate(day);
+      items.push({ kind: 'day', key: `day:${day}:${i}`, label, first: i === 0 });
+    }
+    items.push({ kind: 'txn', key: txn.id, txn, first: day !== before, last: day !== after });
+  });
+  return items;
+}
+
+export function DayLabel({ label, first }: { label: string; first: boolean }) {
+  const s = useStyles();
+  return (
+    <Text style={[s.day, first && s.dayFirst]} accessibilityRole="header">
+      {label}
+    </Text>
+  );
+}
+
 interface TransactionRowProps {
   txn: SourceTransaction;
   first: boolean;
   last: boolean;
   onPress: () => void;
+  /** One line in columns, for a wide screen. Otherwise two lines. */
+  wide?: boolean;
   /** In a list of every transaction, say where each one stands; the review inbox only shows suggestions. */
   everyStatus?: boolean;
 }
 
-/** One bank or card transaction in a list. Rows stack into a single card: the first and last round its corners. */
-export function TransactionRow({ txn, first, last, onPress, everyStatus = false }: TransactionRowProps) {
+/**
+ * One bank or card transaction in a list. The day is the label above (see `byDay`), so a row does not repeat it.
+ * Rows stack into a single card: the first and last round its corners.
+ */
+export function TransactionRow({ txn, first, last, onPress, wide = false, everyStatus = false }: TransactionRowProps) {
   const s = useStyles();
   const t = useTheme();
   const name = txn.merchantName ?? txn.description;
   const amount = formatMoney(txn.amount, txn.currency, { sign: true });
   const note = standing(txn, everyStatus);
+  const account = txn.pending ? `${txn.sourceAccountName} · Pending` : txn.sourceAccountName;
+  const amountColor = { color: txn.amount > 0 ? t.positive : t.text };
+
+  const noteLine = note ? (
+    <View style={s.noteRow}>
+      {note.waiting ? <View style={s.dot} /> : null}
+      <Text style={[s.note, note.waiting && s.noteWaiting]} numberOfLines={1}>
+        {note.text}
+      </Text>
+    </View>
+  ) : null;
+
   return (
     <Pressable
+      // the two layouts share nothing: a row that changes layout (the foldable opening) is built again, not patched
+      key={wide ? 'columns' : 'stacked'}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${name}, ${amount}, ${formatDate(txn.date)}, ${txn.sourceAccountName}${note ? `. ${note.text}` : ''}`}
+      accessibilityLabel={`${name}, ${amount}, ${formatDate(txn.date)}, ${account}${note ? `. ${note.text}` : ''}`}
       accessibilityHint={txn.status === 'needs_review' ? 'Opens it to categorize' : 'Opens it'}
-      style={({ pressed }) => [s.row, first && s.first, last && s.last, pressed && s.pressed]}
+      style={({ pressed }) => [s.row, wide ? s.columns : s.stacked, first && s.first, last && s.last, pressed && s.pressed]}
     >
-      <View style={{ flex: 1 }}>
-        <Text style={s.merchant} numberOfLines={1}>
-          {name}
-        </Text>
-        <Text style={s.meta} numberOfLines={1}>
-          {formatDate(txn.date)} · {txn.sourceAccountName}
-          {txn.pending ? ' · Pending' : ''}
-        </Text>
-        {note ? (
-          <View style={s.noteRow}>
-            {note.waiting ? <View style={s.dot} /> : null}
-            <Text style={[s.note, !note.waiting && s.noteQuiet]} numberOfLines={1}>
-              {note.text}
+      {wide ? (
+        <>
+          <View style={s.nameCell}>
+            <Text style={s.name} numberOfLines={1}>
+              {name}
             </Text>
           </View>
-        ) : null}
-      </View>
-      <Text style={[s.amount, { color: txn.amount > 0 ? t.positive : t.text }]}>{amount}</Text>
-      <ChevronRight size={18} color={t.textTertiary} />
+          <View style={s.noteCell}>{noteLine}</View>
+          <Text style={[s.account, s.accountCell]} numberOfLines={1}>
+            {account}
+          </Text>
+          <Text style={[s.amount, s.amountCell, amountColor]} numberOfLines={1}>
+            {amount}
+          </Text>
+        </>
+      ) : (
+        <>
+          <View style={s.line}>
+            <Text style={[s.name, s.nameStacked]} numberOfLines={1}>
+              {name}
+            </Text>
+            <Text style={[s.amount, amountColor]}>{amount}</Text>
+          </View>
+          <View style={s.line}>
+            {noteLine}
+            <Text style={[s.account, note ? s.accountEnd : null]} numberOfLines={1}>
+              {account}
+            </Text>
+          </View>
+        </>
+      )}
     </Pressable>
   );
 }

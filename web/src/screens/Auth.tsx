@@ -75,7 +75,7 @@ function socialProblem(code: string, provider: string | null): { tone: 'neutral'
       return {
         tone: 'warn',
         title: `${name} did not share an email address`,
-        body: 'Florin needs one to create your account. Try again and share your email, or sign up with your email below.',
+        body: 'Ducat needs one to create your account. Try again and share your email, or sign up with your email below.',
       };
     case 'expired':
       return { tone: 'warn', title: 'That sign-in ran out of time', body: 'It has to finish within ten minutes, in the browser it began in. Try again.' };
@@ -187,7 +187,7 @@ export function Login() {
         </Button>
       </form>
       <p className="auth-switch">
-        New to Florin? <Link to={`/signup${query}`}>Create an account</Link>
+        New to Ducat? <Link to={`/signup${query}`}>Create an account</Link>
       </p>
     </AuthLayout>
   );
@@ -397,11 +397,11 @@ export function OAuthConsent() {
       <AuthLayout wide>
         <h1 className="auth-title">This link is incomplete</h1>
         <p className="auth-subtitle">
-          A connection request needs to come from the app that wants access. Start again from that app, for example by adding Florin as a connector in
+          A connection request needs to come from the app that wants access. Start again from that app, for example by adding Ducat as a connector in
           Claude.
         </p>
         <Link to="/" className="btn btn-secondary btn-block">
-          <span>Go to Florin</span>
+          <span>Go to Ducat</span>
         </Link>
       </AuthLayout>
     );
@@ -451,14 +451,14 @@ export function OAuthConsent() {
               <Wordmark size={20} />
             </span>
           </div>
-          <h1 className="auth-title center">{request.data.clientName} wants to connect to Florin</h1>
+          <h1 className="auth-title center">{request.data.clientName} wants to connect to Ducat</h1>
           <p className="auth-subtitle center">
             Signed in as {session.user.email}. If you allow this, you will be sent back to <strong>{request.data.redirectHost}</strong>.
           </p>
 
           {companies.length === 0 ? (
             <Notice tone="warn" title="You have no company to connect">
-              Create a company in Florin first, then start the connection again.
+              Create a company in Ducat first, then start the connection again.
             </Notice>
           ) : (
             <div className="form">

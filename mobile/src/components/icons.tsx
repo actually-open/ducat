@@ -32,6 +32,12 @@ export const ChevronRight = (p: IconProps) => (
   </Icon>
 );
 
+export const ChevronDown = (p: IconProps) => (
+  <Icon {...p}>
+    <Path d="m6 9.5 6 6 6-6" />
+  </Icon>
+);
+
 export const CloseIcon = (p: IconProps) => (
   <Icon {...p}>
     <Path d="M6 6l12 12M18 6 6 18" />
