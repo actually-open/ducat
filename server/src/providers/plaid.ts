@@ -94,7 +94,7 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
 export async function createLinkToken(userId: string): Promise<string> {
   const publicUrl = process.env.PUBLIC_API_URL?.trim().replace(/\/$/, '');
   const res = await post<{ link_token: string }>('/link/token/create', {
-    client_name: 'Florin',
+    client_name: 'Ducat',
     language: 'en',
     country_codes: ['US'],
     user: { client_user_id: userId },

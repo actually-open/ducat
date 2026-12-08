@@ -305,7 +305,7 @@ function GetStarted() {
             <Icon name="bank" size={20} />
           </span>
           <h2 className="start-title">Connect a bank</h2>
-          <p className="muted">Link a bank, card or payment processor. Transactions arrive on their own and Florin suggests a category for each.</p>
+          <p className="muted">Link a bank, card or payment processor. Transactions arrive on their own and Ducat suggests a category for each.</p>
           <LinkButton to={path('settings/connections')} variant="primary" icon="plug">
             Connect a bank
           </LinkButton>
@@ -315,7 +315,7 @@ function GetStarted() {
             <Icon name="download" size={20} />
           </span>
           <h2 className="start-title">Import a CSV</h2>
-          <p className="muted">Have a statement export? Paste it or upload the file and Florin reads the dates, descriptions and amounts.</p>
+          <p className="muted">Have a statement export? Paste it or upload the file and Ducat reads the dates, descriptions and amounts.</p>
           <LinkButton to={path('settings/connections?import=1')} icon="arrowRight">
             Import a statement
           </LinkButton>

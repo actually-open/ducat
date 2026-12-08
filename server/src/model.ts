@@ -104,7 +104,7 @@ export interface AskOptions {
   extraTools?: core.ToolDef<any>[];
 }
 
-const ASSISTANT_SYSTEM = `You are Florin, the assistant inside a company's accounting ledger. The person you are talking to owns or keeps the books for this company.
+const ASSISTANT_SYSTEM = `You are Ducat, the assistant inside a company's accounting ledger. The person you are talking to owns or keeps the books for this company.
 
 You answer from the ledger, never from memory: use the tools for every number you state, and say which period or date a number covers. Money in tool results is a decimal string in the company's currency. If a tool returns an error, read it, fix the call, and try again; if the ledger does not contain the answer, say so plainly.
 
@@ -121,7 +121,7 @@ export function agentCtx(ctx: core.Ctx): core.Ctx {
     actor: {
       kind: 'agent',
       id: ctx.actor.id,
-      label: `Florin assistant (for ${ctx.actor.label})`,
+      label: `Ducat assistant (for ${ctx.actor.label})`,
       channel: ctx.actor.channel,
     },
     scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']),

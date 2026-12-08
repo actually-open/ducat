@@ -28,7 +28,7 @@ function mobileClient(getToken?: () => string | null, onUnauthorized?: () => voi
 export function describeError(err: unknown): string {
   if (err instanceof ApiError) return err.message;
   // fetch rejects with a TypeError when the request never reached a server
-  if (err instanceof TypeError) return "Can't reach Florin. Check your connection and try again.";
+  if (err instanceof TypeError) return "Can't reach Ducat. Check your connection and try again.";
   if (err instanceof Error && err.message) return err.message;
   return 'Something went wrong.';
 }
@@ -42,7 +42,7 @@ function socialProblem(code: string, provider: AuthProviderId): string {
     case 'email_exists':
       return `There is already an account for that email, and ${name} has not confirmed the address is yours. Sign in with your email and password.`;
     case 'no_email':
-      return `${name} did not share an email address, which Florin needs to create your account.`;
+      return `${name} did not share an email address, which Ducat needs to create your account.`;
     case 'expired':
       return 'That sign-in ran out of time. Try again.';
     case 'not_configured':

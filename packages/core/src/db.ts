@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import type { PGlite } from '@electric-sql/pglite';
 
 /**
- * The only database surface the rest of Florin sees. Two implementations:
+ * The only database surface the rest of Ducat sees. Two implementations:
  * node-postgres for PlanetScale Postgres (or any Postgres), and PGlite, an
  * embedded Postgres used for local development and tests.
  */

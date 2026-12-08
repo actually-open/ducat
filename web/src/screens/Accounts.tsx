@@ -257,7 +257,7 @@ function EditAccountModal({ account, onClose }: { account: Account; onClose: () 
   return (
     <Modal
       title={`${account.code} ${account.name}`}
-      description={`${ACCOUNT_TYPE_SINGULAR[account.type]} account${account.isSystem ? '. Florin relies on this account, so some changes may be refused.' : ''}`}
+      description={`${ACCOUNT_TYPE_SINGULAR[account.type]} account${account.isSystem ? '. Ducat relies on this account, so some changes may be refused.' : ''}`}
       onClose={onClose}
       busy={action.busy}
       footer={

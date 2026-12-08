@@ -211,8 +211,11 @@ export const mono: TextStyle = {
 };
 
 export const type = {
-  /** Screen titles once signed in. The serif (`font('headline')`) is for the screens before that. */
-  largeTitle: font('semibold', 28, 34),
+  /**
+   * Screen titles once signed in: a step above a section's title and no more, so the figures on the page
+   * stay the largest thing on it. The serif (`font('headline')`) is for the screens before that.
+   */
+  largeTitle: font('semibold', 24, 30),
   /** Section eyebrows. */
   overline: { ...font('medium', 12, 16), textTransform: 'uppercase' },
   title: font('semibold', 20, 26),

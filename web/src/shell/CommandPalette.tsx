@@ -142,7 +142,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
         id: 'ask',
         group: 'Assistant',
         icon: 'sparkle',
-        label: `Ask Florin: ${query}`,
+        label: `Ask Ducat: ${query}`,
         run: () => shell.ask(query),
       });
     }

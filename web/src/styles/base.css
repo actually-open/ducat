@@ -1,4 +1,4 @@
-/* Florin design tokens, reset, typography and the app shell. */
+/* Ducat design tokens, reset, typography and the app shell. */
 
 :root {
   color-scheme: light dark;
@@ -287,14 +287,13 @@ td.num {
   color: var(--text);
 }
 .wordmark-text {
-  font-weight: 620;
-  letter-spacing: -0.025em;
-  line-height: 1;
+  fill: currentColor;
+  flex: none;
 }
 .mark-tile {
   fill: var(--text);
 }
-.mark-f {
+.mark-symbol {
   fill: var(--bg);
 }
 

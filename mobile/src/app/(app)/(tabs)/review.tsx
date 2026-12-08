@@ -1,18 +1,18 @@
-import type { SourceTransaction } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native';
 
 import { ProposalsList } from '@/components/ProposalsList';
 import { useTabBarSpace } from '@/components/TabBar';
-import { TransactionRow } from '@/components/TransactionRow';
+import { DayLabel, TransactionRow, byDay, type TransactionListItem } from '@/components/TransactionRow';
 import { Button, Empty, Loading, Note, Screen, ScreenHeader, Segmented } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useReview } from '@/lib/review';
 import { readable, space, themed, useTheme } from '@/lib/theme';
 
 const useStyles = themed(() => ({
-  switch: { paddingHorizontal: space.lg, paddingBottom: space.lg, ...readable },
+  switch: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.lg, ...readable },
+  fill: { flex: 1 },
   list: { paddingHorizontal: space.lg, ...readable },
   footer: { paddingVertical: space.lg, alignItems: 'center' },
 }));
@@ -63,55 +63,64 @@ function Inbox() {
   const live = useLive();
   const bottom = useTabBarSpace();
   const count = review.items.length;
+  // with room for it, a row is one line in columns
+  const [width, setWidth] = useState(0);
+  const wide = width >= 640;
 
+  const rows = useMemo(() => byDay(review.items), [review.items]);
   const renderItem = useCallback(
-    ({ item, index }: { item: SourceTransaction; index: number }) => (
-      <TransactionRow txn={item} first={index === 0} last={index === count - 1} onPress={() => router.push(`/transaction/${item.id}`)} />
-    ),
-    [count, router],
+    ({ item }: { item: TransactionListItem }) =>
+      item.kind === 'day' ? (
+        <DayLabel label={item.label} first={item.first} />
+      ) : (
+        <TransactionRow txn={item.txn} wide={wide} first={item.first} last={item.last} onPress={() => router.push(`/transaction/${item.txn.id}`)} />
+      ),
+    [router, wide],
   );
 
   if (review.loading) return <Loading />;
   return (
-    <FlatList
-      data={review.items}
-      keyExtractor={(txn) => txn.id}
-      renderItem={renderItem}
-      contentContainerStyle={[s.list, { paddingBottom: bottom }]}
-      refreshControl={<RefreshControl refreshing={review.refreshing} onRefresh={review.refresh} tintColor={t.textTertiary} />}
-      onEndReached={review.loadMore}
-      onEndReachedThreshold={0.6}
-      ListHeaderComponent={
-        review.error ? (
-          <View style={{ marginBottom: space.lg }}>
-            <Note tone="error" title={count > 0 ? 'Showing what was loaded before' : "Couldn't load the inbox"}>
-              {review.error}
-            </Note>
-          </View>
-        ) : !live.canPost ? (
-          <View style={{ marginBottom: space.lg }}>
-            <Note>You have view-only access to this company, so you can look but not categorize.</Note>
-          </View>
-        ) : undefined
-      }
-      ListEmptyComponent={
-        review.error ? (
-          <Empty title="Nothing to show" action={<Button label="Try again" variant="secondary" onPress={() => void review.refresh()} />} />
-        ) : (
-          <Empty title="Inbox clear" />
-        )
-      }
-      ListFooterComponent={
-        review.loadingMore ? (
-          <View style={s.footer}>
-            <ActivityIndicator color={t.textTertiary} />
-          </View>
-        ) : review.hasMore && count > 0 ? (
-          <View style={s.footer}>
-            <Button label={`Show more (${review.total - count} left)`} variant="quiet" onPress={review.loadMore} />
-          </View>
-        ) : undefined
-      }
-    />
+    <View style={s.fill} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <FlatList
+        data={rows}
+        keyExtractor={(item) => item.key}
+        renderItem={renderItem}
+        contentContainerStyle={[s.list, { paddingBottom: bottom }]}
+        refreshControl={<RefreshControl refreshing={review.refreshing} onRefresh={review.refresh} tintColor={t.textTertiary} />}
+        onEndReached={review.loadMore}
+        onEndReachedThreshold={0.6}
+        ListHeaderComponent={
+          review.error ? (
+            <View style={{ marginBottom: space.lg }}>
+              <Note tone="error" title={count > 0 ? 'Showing what was loaded before' : "Couldn't load the inbox"}>
+                {review.error}
+              </Note>
+            </View>
+          ) : !live.canPost ? (
+            <View style={{ marginBottom: space.lg }}>
+              <Note>You have view-only access to this company, so you can look but not categorize.</Note>
+            </View>
+          ) : undefined
+        }
+        ListEmptyComponent={
+          review.error ? (
+            <Empty title="Nothing to show" action={<Button label="Try again" variant="secondary" onPress={() => void review.refresh()} />} />
+          ) : (
+            <Empty title="Inbox clear" />
+          )
+        }
+        ListFooterComponent={
+          review.loadingMore ? (
+            <View style={s.footer}>
+              <ActivityIndicator color={t.textTertiary} />
+            </View>
+          ) : review.hasMore && count > 0 ? (
+            <View style={s.footer}>
+              <Button label={`Show more (${review.total - count} left)`} variant="quiet" onPress={review.loadMore} />
+            </View>
+          ) : undefined
+        }
+      />
+    </View>
   );
 }

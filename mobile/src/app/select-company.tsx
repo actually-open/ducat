@@ -19,7 +19,7 @@ export default function SelectCompany() {
         {companies.length === 0 ? (
           <Empty
             title="No companies yet"
-            body="This account is not a member of any company. Create one in the Florin web app, then sign in again."
+            body="This account is not a member of any company. Create one in the Ducat web app, then sign in again."
           />
         ) : (
           <>

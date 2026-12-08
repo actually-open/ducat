@@ -502,7 +502,7 @@ function ProposalDetailInner({ proposalId }: { proposalId: string }) {
             ) : facts ? (
               <div className="card-pad">
                 <Facts items={facts} />
-                <p className="muted small">This does not post an entry. It changes how Florin is set up.</p>
+                <p className="muted small">This does not post an entry. It changes how Ducat is set up.</p>
               </div>
             ) : (
               <div className="card-pad">

@@ -10,16 +10,23 @@ import {
   type ViewStyle,
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { hairlineWidth, radius, readable, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 
 import { CheckIcon, ChevronRight } from './icons';
 
+/** How far the fade under a screen's title reaches. A list leaves a little more than this above its first row. */
+const HEADER_FADE = space.md;
+
 const useStyles = themed((t) => ({
   screen: { flex: 1, backgroundColor: t.bg },
+  // drawn over the list that follows, so rows scrolling up pass under the title and its fade
+  header: { zIndex: 1, paddingBottom: space.sm, backgroundColor: t.bg },
   // as wide as the lists below it, so what sits on its right lines up with their edge
-  header: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.lg, ...readable },
+  headerInner: { paddingHorizontal: space.xl, ...readable },
   headerRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md },
+  headerFade: { position: 'absolute', left: 0, right: 0, bottom: -HEADER_FADE, height: HEADER_FADE },
   headerTitle: { ...type.largeTitle, color: t.text, flexShrink: 1 },
   headerEyebrow: { ...type.caption, color: t.textSecondary, marginBottom: 4 },
   card: {
@@ -118,22 +125,41 @@ export function Screen({ children, style }: { children: ReactNode; style?: Style
   );
 }
 
-/** The large title at the top of a tab, clear of the status bar. */
+/**
+ * The title at the top of a screen. It stays put while the list under it scrolls, and rows fade out as they
+ * pass beneath it rather than being cut off, so the list that follows starts with `space.lg` of top padding.
+ * Where the system keeps its status items down a side instead of along the top (the foldable iPhone) there is
+ * no top inset, and the title takes the height of that column's clock.
+ */
 export function ScreenHeader({ title, eyebrow, right }: { title: string; eyebrow?: string; right?: ReactNode }) {
   const s = useStyles();
+  const t = useTheme();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[s.header, { paddingTop: insets.top + space.md }]}>
-      {eyebrow ? (
-        <Text style={s.headerEyebrow} numberOfLines={1}>
-          {eyebrow}
-        </Text>
-      ) : null}
-      <View style={s.headerRow}>
-        <Text style={s.headerTitle} numberOfLines={1} accessibilityRole="header">
-          {title}
-        </Text>
-        {right}
+    <View style={[s.header, { paddingTop: Math.max(insets.top, space.md) + space.md }]}>
+      <View style={s.headerInner}>
+        {eyebrow ? (
+          <Text style={s.headerEyebrow} numberOfLines={1}>
+            {eyebrow}
+          </Text>
+        ) : null}
+        <View style={s.headerRow}>
+          <Text style={s.headerTitle} numberOfLines={1} accessibilityRole="header">
+            {title}
+          </Text>
+          {right}
+        </View>
+      </View>
+      <View style={s.headerFade} pointerEvents="none">
+        <Svg width="100%" height={HEADER_FADE}>
+          <Defs>
+            <LinearGradient id="ducat-header-fade" x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0" stopColor={t.bg} stopOpacity={1} />
+              <Stop offset="1" stopColor={t.bg} stopOpacity={0} />
+            </LinearGradient>
+          </Defs>
+          <Rect width="100%" height={HEADER_FADE} fill="url(#ducat-header-fade)" />
+        </Svg>
       </View>
     </View>
   );
