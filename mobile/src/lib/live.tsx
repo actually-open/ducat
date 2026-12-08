@@ -112,10 +112,10 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           tone: 'info',
           title: `${p.actor ?? 'An agent'} proposed a change`,
           body: typeof p.summary === 'string' ? p.summary : undefined,
-          href: '/proposals',
+          href: '/review?show=proposals',
         });
       } else if (proposed.length > 1) {
-        notify({ tone: 'info', title: `${proposed.length} new proposals`, body: 'Waiting for your approval', href: '/proposals' });
+        notify({ tone: 'info', title: `${proposed.length} new proposals`, body: 'Waiting for your approval', href: '/review?show=proposals' });
       } else if (needsInput.length === 1) {
         const p = needsInput[0]!.payload ?? {};
         const amount = typeof p.amount === 'number' ? formatMoney(p.amount, currency, { sign: true }) : null;
@@ -130,7 +130,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
           tone: 'info',
           title: `${needsInput.length} transactions need your input`,
           body: 'Open Review to categorize them',
-          href: '/review',
+          href: '/review?show=transactions',
         });
       }
     },

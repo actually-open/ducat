@@ -2,16 +2,16 @@ import { formatMoney, type Proposal, type ProposalKind } from '@florin/shared';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
-import { Button, Card, Empty, Hairline, Loading, Note, Screen, ScreenHeader } from '@/components/ui';
+import { useTabBarSpace } from '@/components/TabBar';
+import { Button, Card, Empty, Hairline, Loading, Note } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useNotify } from '@/lib/notify';
 import { describeError, useApi } from '@/lib/session';
-import { font, hairlineWidth, noFocusRing, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
+import { font, hairlineWidth, noFocusRing, radius, readable, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, paddingBottom: space.xxl, gap: space.lg },
-  count: { ...type.small, ...tabular, color: t.textSecondary },
+  content: { paddingHorizontal: space.lg, gap: space.lg, ...readable },
   head: { padding: space.lg, gap: space.sm },
   byline: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   avatar: { width: 28, height: 28, borderRadius: 14, backgroundColor: t.gold, alignItems: 'center', justifyContent: 'center' },
@@ -80,11 +80,13 @@ function ago(iso: string): string {
   return `${days}d ago`;
 }
 
-export default function Proposals() {
+/** What agents have asked to do and a person has not yet decided: the second half of the Review tab. */
+export function ProposalsList() {
   const s = useStyles();
   const t = useTheme();
   const api = useApi();
   const live = useLive();
+  const bottom = useTabBarSpace();
   const proposals = useLoad<Proposal[]>(() => api.proposals({ status: 'open' }), live.proposalsVersion);
   const list = proposals.data ?? [];
 
@@ -97,36 +99,28 @@ export default function Proposals() {
     void live.refreshCounts();
   };
 
+  if (proposals.loading && !proposals.data) return <Loading />;
   return (
-    <Screen>
-      <ScreenHeader title="Proposals" right={list.length > 0 ? <Text style={s.count}>{list.length} open</Text> : null} />
-      {proposals.loading && !proposals.data ? (
-        <Loading />
-      ) : (
-        <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-          <ScrollView
-            contentContainerStyle={s.content}
-            keyboardShouldPersistTaps="handled"
-            refreshControl={<RefreshControl refreshing={proposals.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
-          >
-            {proposals.error ? (
-              <Note tone="error" title={proposals.data ? 'Showing what was loaded before' : "Couldn't load proposals"}>
-                {proposals.error}
-              </Note>
-            ) : null}
-            {!live.canPost && list.length > 0 ? (
-              <Note>You have view-only access to this company, so you can read proposals but not decide them.</Note>
-            ) : null}
-            {list.length === 0 && !proposals.error ? (
-              <Empty title="Nothing to approve" />
-            ) : null}
-            {list.map((proposal) => (
-              <ProposalCard key={proposal.id} proposal={proposal} currency={live.currency} canDecide={live.canPost} onResolved={remove} />
-            ))}
-          </ScrollView>
-        </KeyboardAvoidingView>
-      )}
-    </Screen>
+    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <ScrollView
+        contentContainerStyle={[s.content, { paddingBottom: bottom }]}
+        keyboardShouldPersistTaps="handled"
+        refreshControl={<RefreshControl refreshing={proposals.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
+      >
+        {proposals.error ? (
+          <Note tone="error" title={proposals.data ? 'Showing what was loaded before' : "Couldn't load proposals"}>
+            {proposals.error}
+          </Note>
+        ) : null}
+        {!live.canPost && list.length > 0 ? (
+          <Note>You have view-only access to this company, so you can read proposals but not decide them.</Note>
+        ) : null}
+        {list.length === 0 && !proposals.error ? <Empty title="Nothing to approve" /> : null}
+        {list.map((proposal) => (
+          <ProposalCard key={proposal.id} proposal={proposal} currency={live.currency} canDecide={live.canPost} onResolved={remove} />
+        ))}
+      </ScrollView>
+    </KeyboardAvoidingView>
   );
 }
 

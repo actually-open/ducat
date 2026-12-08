@@ -2,7 +2,6 @@ import { formatMoney } from '@florin/shared';
 import type { ReactNode } from 'react';
 import {
   ActivityIndicator,
-  Platform,
   Pressable,
   Text,
   View,
@@ -12,13 +11,14 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { hairlineWidth, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
+import { hairlineWidth, radius, readable, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 
 import { CheckIcon, ChevronRight } from './icons';
 
 const useStyles = themed((t) => ({
   screen: { flex: 1, backgroundColor: t.bg },
-  header: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.lg },
+  // as wide as the lists below it, so what sits on its right lines up with their edge
+  header: { paddingHorizontal: space.xl, paddingTop: space.md, paddingBottom: space.lg, ...readable },
   headerRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md },
   headerTitle: { ...type.largeTitle, color: t.text, flexShrink: 1 },
   headerEyebrow: { ...type.caption, color: t.textSecondary, marginBottom: 4 },
@@ -87,6 +87,21 @@ const useStyles = themed((t) => ({
   pillText: { ...type.captionStrong, ...tabular, color: t.onGold },
   selected: { alignItems: 'center', justifyContent: 'center', backgroundColor: t.gold },
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxl },
+  segments: { flexDirection: 'row', padding: 3, gap: 3, borderRadius: radius.md, backgroundColor: t.hairline },
+  segment: {
+    flex: 1,
+    minHeight: 38,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: space.md,
+    borderRadius: radius.md - 3,
+  },
+  segmentSelected: { backgroundColor: t.surface },
+  segmentLabel: { ...type.smallMedium, color: t.textSecondary, flexShrink: 1 },
+  segmentLabelSelected: { color: t.text },
+  segmentCount: { ...type.caption, ...tabular, color: t.textSecondary },
 }));
 
 /**
@@ -103,15 +118,12 @@ export function Screen({ children, style }: { children: ReactNode; style?: Style
   );
 }
 
-/** In the web preview the system tab bar is a strip of pills laid over the top of the page, not a bar at the bottom. */
-const WEB_TAB_BAR = Platform.OS === 'web' ? 52 : 0;
-
 /** The large title at the top of a tab, clear of the status bar. */
 export function ScreenHeader({ title, eyebrow, right }: { title: string; eyebrow?: string; right?: ReactNode }) {
   const s = useStyles();
   const insets = useSafeAreaInsets();
   return (
-    <View style={[s.header, { paddingTop: insets.top + space.md + WEB_TAB_BAR }]}>
+    <View style={[s.header, { paddingTop: insets.top + space.md }]}>
       {eyebrow ? (
         <Text style={s.headerEyebrow} numberOfLines={1}>
           {eyebrow}
@@ -269,6 +281,39 @@ export function Empty({ title, body, action }: { title: string; body?: string; a
       <Text style={s.emptyTitle}>{title}</Text>
       {body ? <Text style={s.emptyBody}>{body}</Text> : null}
       {action ? <View style={{ marginTop: space.md }}>{action}</View> : null}
+    </View>
+  );
+}
+
+interface SegmentedProps<T extends string> {
+  options: { value: T; label: string; count?: number }[];
+  value: T;
+  onChange: (value: T) => void;
+}
+
+/** Two or three views of one screen, as a track with the chosen one raised. */
+export function Segmented<T extends string>({ options, value, onChange }: SegmentedProps<T>) {
+  const s = useStyles();
+  return (
+    <View style={s.segments} accessibilityRole="tablist">
+      {options.map((option) => {
+        const selected = option.value === value;
+        return (
+          <Pressable
+            key={option.value}
+            onPress={() => onChange(option.value)}
+            accessibilityRole="tab"
+            accessibilityState={{ selected }}
+            accessibilityLabel={option.count ? `${option.label}, ${option.count}` : option.label}
+            style={[s.segment, selected && s.segmentSelected]}
+          >
+            <Text style={[s.segmentLabel, selected && s.segmentLabelSelected]} numberOfLines={1}>
+              {option.label}
+            </Text>
+            {option.count ? <Text style={s.segmentCount}>{option.count > 999 ? '999+' : option.count}</Text> : null}
+          </Pressable>
+        );
+      })}
     </View>
   );
 }
