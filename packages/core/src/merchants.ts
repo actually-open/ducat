@@ -1,0 +1,104 @@
+import type { AccountType } from './accounts';
+
+/**
+ * Vendors most small companies pay, and the account in the starting chart they usually
+ * belong to. This is the fallback when there is no rule, no history and no model: it turns
+ * "150 transactions, choose a category for each" into "accept what looks right".
+ *
+ * A match is a suggestion, never a posting on its own under the default policies: the
+ * confidence stays under AUTO_POST_CONFIDENCE.
+ */
+interface Known {
+  /** Tested against the lowercased merchant name and bank description. */
+  pattern: RegExp;
+  /** Code in DEFAULT_CHART. The suggestion is dropped if the company has no such account of this type. */
+  code: string;
+  type: AccountType;
+  /** Money out, or money in. */
+  direction: 'out' | 'in';
+  confidence?: number;
+  /** Said in place of "<vendor> is usually <account>" when that would read oddly. */
+  why?: string;
+}
+
+const out = (code: string, type: AccountType, pattern: RegExp, confidence?: number): Known => ({
+  pattern,
+  code,
+  type,
+  direction: 'out',
+  confidence,
+});
+const inn = (code: string, type: AccountType, pattern: RegExp, confidence?: number): Known => ({
+  pattern,
+  code,
+  type,
+  direction: 'in',
+  confidence,
+});
+
+/** Checked in order, so the specific comes before the general ("uber eats" before "uber"). */
+const KNOWN: Known[] = [
+  // payroll
+  out('6010', 'expense', /\b(gusto|rippling|adp|justworks|paychex|trinet)\b.*\btax/),
+  out('6000', 'expense', /\b(gusto|rippling|adp|justworks|paychex|trinet|deel)\b|\bpayroll\b/),
+  out('6020', 'expense', /\b(guideline|human interest|justworks benefits|kaiser|blue cross|blue shield|aetna|cigna|unitedhealth)/),
+  // hosting and infrastructure
+  out(
+    '5100',
+    'cogs',
+    /\b(amazon web services|aws|vercel|datadog|heroku|digitalocean|digital ocean|cloudflare|google cloud|gcp|netlify|render\.com|fly\.io|mongodb|supabase|snowflake|planetscale|linode|azure|twilio|sendgrid|algolia|fastly|neon\.tech)\b/,
+  ),
+  out('5200', 'cogs', /\b(stripe|paypal|square|braintree)\b.*\bfees?\b/),
+  // advertising, before the software names it shares a company with
+  out('6300', 'expense', /\b(meta ads|facebook ads|facebk|fb ads|google ads|adwords|linkedin ads|twitter ads|x ads|tiktok ads|reddit ads|bing ads|mailchimp|klaviyo)\b/),
+  // meals, before travel so "uber eats" is not a ride
+  out('6410', 'expense', /\b(doordash|uber\s*eats|grubhub|seamless|caviar|postmates|starbucks|blue bottle|chipotle|sweetgreen|philz|peets|dunkin|mcdonald|panera|ezcater)/),
+  out(
+    '6400',
+    'expense',
+    /\b(delta air|united airlines|american airlines|southwest|jetblue|alaska air|british airways|lufthansa|uber|lyft|marriott|hilton|hyatt|airbnb|expedia|booking\.com|hertz|avis|enterprise rent|amtrak|navan|tripactions)\b/,
+  ),
+  // software
+  out(
+    '6200',
+    'expense',
+    /\b(figma|slack|notion|github|gitlab|linear|google workspace|gsuite|g suite|zoom|atlassian|jira|dropbox|adobe|microsoft|1password|openai|anthropic|chatgpt|cursor|intercom|hubspot|salesforce|zendesk|docusign|calendly|loom|miro|airtable|asana|canva|sentry|posthog|mixpanel|amplitude|zapier|retool|quickbooks|xero|superhuman|webflow|typeform|apple\.com\/bill)\b/,
+  ),
+  // office
+  out('6500', 'expense', /\b(wework|regus|industrious|rent)\b/),
+  out('6510', 'expense', /\b(staples|office depot|officemax|ikea|best buy|apple store|b&h photo)\b/),
+  out('6510', 'expense', /\b(amazon|amzn)\b/, 0.6),
+  // professional services, insurance, fees, taxes
+  out('6610', 'expense', /\b(bookkeep|accounting|cpa|pilot\.com|bench accounting)\b/),
+  out('6600', 'expense', /\b(legal|llp|law (firm|office|group)|attorney|clerky|stripe atlas)\b/),
+  out('6700', 'expense', /\b(insurance|vouch|embroker|hiscox|the hartford)\b/),
+  out('6800', 'expense', /\b(wire fee|monthly (service|maintenance) fee|service charge|overdraft|bank fee|foreign transaction fee)\b/),
+  out('6810', 'expense', /\b(irs|franchise tax|secretary of state|state tax|dept of revenue|department of revenue)\b/),
+  // money in
+  // money raised is equity, not sales: a guess at the account, for the owner to confirm
+  {
+    ...inn('3100', 'equity', /\b(seed|series [a-f]|safe note|financing|investment|investors?|capital contribution|venture)\b/, 0.6),
+    why: 'Looks like money raised, which is equity rather than income.',
+  },
+  inn('7000', 'other_income', /\binterest\b/),
+  inn('4000', 'income', /\b(stripe|paypal|square|shopify|braintree)\b/, 0.7),
+];
+
+export interface KnownMerchant {
+  code: string;
+  type: AccountType;
+  confidence: number;
+  why?: string;
+}
+
+/** The usual account for a well-known vendor, or null when Ducat does not recognize it. */
+export function knownMerchant(t: { merchantName: string | null; description: string; amount: number }): KnownMerchant | null {
+  const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
+  const direction = t.amount < 0 ? 'out' : 'in';
+  for (const k of KNOWN) {
+    if (k.direction === direction && k.pattern.test(text)) {
+      return { code: k.code, type: k.type, confidence: k.confidence ?? 0.75, why: k.why };
+    }
+  }
+  return null;
+}

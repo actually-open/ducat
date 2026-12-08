@@ -1,6 +1,6 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
 import { useTabTrigger } from 'expo-router/ui';
-import { useEffect, useRef, useState, type ComponentRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   Animated,
   PanResponder,
@@ -8,7 +8,7 @@ import {
   Text,
   View,
   type ColorValue,
-  type PanResponderGestureState,
+  type GestureResponderEvent,
   type StyleProp,
   type ViewStyle,
 } from 'react-native';
@@ -176,6 +176,7 @@ function Tab({ name, label, count, vertical, active, onActivate }: TabProps) {
       accessibilityState={{ selected: active }}
       accessibilityLabel={badge ? `${label}, ${count} waiting` : label}
       onAccessibilityTap={onActivate}
+      pointerEvents="none"
       style={[s.item, vertical ? s.itemColumn : s.itemRow]}
     >
       <View>
@@ -221,8 +222,7 @@ export function TabBar() {
 
   const [pos] = useState(() => new Animated.Value(0)); // where the selection is, along the bar
   const [lift] = useState(() => new Animated.Value(0)); // 0 at rest, 1 while a finger is on the bar
-  const track = useRef<ComponentRef<typeof View>>(null);
-  const touch = useRef({ held: false, at: 0, origin: 0, placed: false });
+  const touch = useRef({ held: false, at: 0, placed: false });
   // the tab under a held selection, and which tab was current when the hold began (a hold is over once that changes)
   const [over, setOver] = useState<{ index: number; from: number } | null>(null);
   const active = over && over.from === focused ? over.index : focused;
@@ -242,15 +242,12 @@ export function TabBar() {
 
   // eslint-disable-next-line react-hooks/refs -- the handlers read the refs when a touch arrives, never during render
   const [pan] = useState(() => {
-    const measure = () =>
-      track.current?.measureInWindow((x, y) => {
-        touch.current.origin = now.current.vertical ? y : x;
-      });
-    // where the selection would sit with its middle under the finger, kept inside the bar
-    const under = (g: PanResponderGestureState, start = false) => {
+    // Where the selection would sit with its middle under the finger, kept inside the bar. The tabs
+    // themselves take no touches, so the bar is always the touch's target and the position is its own.
+    const under = (e: GestureResponderEvent) => {
       const { step, slot, vertical } = now.current;
-      const finger = start ? (vertical ? g.y0 : g.x0) : vertical ? g.moveY : g.moveX;
-      return Math.min(step * (tabs.length - 1), Math.max(0, finger - touch.current.origin - slot / 2));
+      const finger = vertical ? e.nativeEvent.locationY : e.nativeEvent.locationX;
+      return Math.min(step * (tabs.length - 1), Math.max(0, finger - slot / 2));
     };
     const nearest = () => Math.round(touch.current.at / Math.max(1, now.current.step));
     const hover = () => {
@@ -263,21 +260,19 @@ export function TabBar() {
       Animated.spring(lift, { toValue: 0, ...SPRING }).start();
     };
     return {
-      measure,
       responder: PanResponder.create({
         onStartShouldSetPanResponderCapture: () => true,
         onMoveShouldSetPanResponderCapture: () => true,
-        onPanResponderGrant: (_e, g) => {
-          measure();
+        onPanResponderGrant: (e) => {
           touch.current.held = true;
-          touch.current.at = under(g, true);
+          touch.current.at = under(e);
           Animated.spring(pos, { toValue: touch.current.at, ...SPRING }).start();
           Animated.spring(lift, { toValue: 1, ...SPRING }).start();
           hover();
         },
-        onPanResponderMove: (_e, g) => {
+        onPanResponderMove: (e, g) => {
           if (Math.abs(g.dx) + Math.abs(g.dy) < 2) return; // still settling under the finger
-          touch.current.at = under(g);
+          touch.current.at = under(e);
           pos.setValue(touch.current.at);
           hover();
         },
@@ -316,12 +311,8 @@ export function TabBar() {
 
   const body = (
     <View
-      ref={track}
       style={vertical ? s.column : s.row}
-      onLayout={(e) => {
-        setLength(e.nativeEvent.layout.width);
-        pan.measure();
-      }}
+      onLayout={(e) => setLength(e.nativeEvent.layout.width)}
       {...pan.responder.panHandlers}
     >
       {lens}

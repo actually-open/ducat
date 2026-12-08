@@ -57,7 +57,7 @@ const pairKey = (c: TransferCandidate): string => `${c.out.id}:${c.in.id}`;
 
 export function Transactions() {
   useDocumentTitle('Transactions');
-  const { api, company, versions, invalidate, canPost, currency, money, path } = useCompany();
+  const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
   const [params, setParams] = useQueryParams();
@@ -139,11 +139,52 @@ export function Transactions() {
     [invalidate, toast],
   );
 
+  /** Take back a categorization made a moment ago: the entry is reversed and the transaction returns to the inbox. */
+  const undo = (entryId: string | null) => {
+    if (!entryId) return;
+    void act([], async () => {
+      await api.reverseEntry(entryId);
+      // the suggestions that decision gave its neighbours go back to what they were
+      await api.runCategorizer();
+      return 'Undone. It is back in the inbox';
+    });
+  };
+
   const categorize = (t: SourceTransaction, accountId: string, accountName: string) =>
     act([t.id], async () => {
-      await api.categorize(t.id, { accountId });
-      return `${title(t)} posted to ${accountName}`;
+      const posted = await api.categorize(t.id, { accountId });
+      const more = posted.similar;
+      toast({
+        tone: 'success',
+        key: 'txn',
+        title: `${title(t)} posted to ${accountName}`,
+        body: more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : undefined,
+        action: more
+          ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) }
+          : { label: 'Undo', onClick: () => undo(posted.entryId) },
+        secondary: more ? { label: 'Undo', onClick: () => undo(posted.entryId) } : undefined,
+      });
     });
+
+  const categorizeMany = (targets: SourceTransaction[], accountId: string, accountName: string) =>
+    act(
+      targets.map((t) => t.id),
+      async () => {
+        const result = await api.categorizeMany(
+          targets.map((t) => t.id),
+          accountId,
+        );
+        if (result.skipped.length > 0) {
+          toast({
+            tone: result.posted.length ? 'neutral' : 'error',
+            title: `${plural(result.skipped.length, 'transaction')} skipped`,
+            body: result.skipped[0]?.reason,
+          });
+        }
+        setSelected(new Set());
+        return result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')} to ${accountName}` : undefined;
+      },
+    );
 
   const accept = (ids: string[]) =>
     act(ids, async () => {
@@ -156,7 +197,21 @@ export function Transactions() {
         });
       }
       setSelected(new Set());
-      return result.accepted.length ? `Posted ${plural(result.accepted.length, 'transaction')}` : undefined;
+      if (result.accepted.length === 0) return undefined;
+      const { entryId, similar: more } = result;
+      if (!entryId) return `Posted ${plural(result.accepted.length, 'transaction')}`;
+      // one suggestion accepted by hand gets the same offer and the same way back as picking a category
+      toast({
+        tone: 'success',
+        key: 'txn',
+        title: more ? `Posted to ${more.accountName}` : 'Posted 1 transaction',
+        body: more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : undefined,
+        action: more
+          ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) }
+          : { label: 'Undo', onClick: () => undo(entryId) },
+        secondary: more ? { label: 'Undo', onClick: () => undo(entryId) } : undefined,
+      });
+      return undefined;
     });
 
   const exclude = async (targets: SourceTransaction[]) => {
@@ -193,15 +248,36 @@ export function Transactions() {
       return `Matched a ${money(Math.abs(c.out.amount))} transfer`;
     });
 
+  const matchAll = (pairs: TransferCandidate[]) =>
+    act(
+      pairs.flatMap((c) => [c.out.id, c.in.id]),
+      async () => {
+        let done = 0;
+        for (const c of pairs) {
+          await api.matchTransfer(c.out.id, c.in.id);
+          done++;
+        }
+        return `Matched ${plural(done, 'transfer')}`;
+      },
+    );
+
   const runCategorizer = async () => {
     setCategorizing(true);
     try {
       const result = await api.runCategorizer();
       invalidate('transactions', 'entries');
+      const waiting = result.queued.length;
+      const parts = [
+        result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')}.` : '',
+        waiting === 0 ? 'Nothing is waiting for review.' : `${result.suggested} of ${waiting} waiting have a suggestion.`,
+        // without Claude only rules, past choices and well-known vendors can suggest anything
+        !result.modelConfigured && waiting > result.suggested ? `Claude is not connected, so the other ${waiting - result.suggested} need you or a rule.` : '',
+      ];
       toast({
         tone: 'success',
-        title: result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')}` : 'Nothing new could be posted automatically',
-        body: `${plural(result.queued.length, 'transaction')} left for review${result.needsInput.length ? `, ${result.needsInput.length} with no confident suggestion` : ''}.`,
+        key: 'categorizer',
+        title: result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')}` : 'Suggestions are up to date',
+        body: parts.filter(Boolean).slice(result.posted.length ? 1 : 0).join(' '),
       });
     } catch (err) {
       toast({ tone: 'error', title: 'The categorizer could not run', body: errorMessage(err) });
@@ -238,7 +314,15 @@ export function Transactions() {
   });
 
   const sourceAccounts = sources.data?.connections.flatMap((c) => c.accounts) ?? [];
-  const candidates = (transfers.data ?? []).filter((c) => !dismissed.has(pairKey(c)));
+  // the suggested transfers follow the search and filters like the rows below them
+  const shows = (t: SourceTransaction): boolean =>
+    (!q || `${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(q.toLowerCase())) &&
+    (!account || t.sourceAccountId === account) &&
+    (!from || t.date >= from) &&
+    (!to || t.date <= to);
+  const candidates = (transfers.data ?? []).filter((c) => !dismissed.has(pairKey(c)) && (shows(c.out) || shows(c.in)));
+  const [allTransfers, setAllTransfers] = useState(false);
+  const shownCandidates = allTransfers ? candidates : candidates.slice(0, 2);
   const counts = company.counts;
 
   return (
@@ -294,7 +378,24 @@ export function Transactions() {
 
       {tab === 'review' && candidates.length > 0 && (
         <div className="transfer-list">
-          {candidates.slice(0, 4).map((c) => (
+          {candidates.length > 1 && (
+            <div className="transfer-summary">
+              <span>
+                <Icon name="swap" size={15} /> {plural(candidates.length, 'pair')} of transactions look like transfers between your own accounts.
+              </span>
+              <span className="transfer-actions">
+                {candidates.length > 2 && (
+                  <Button size="sm" variant="ghost" onClick={() => setAllTransfers((v) => !v)}>
+                    {allTransfers ? 'Show fewer' : `Show all ${candidates.length}`}
+                  </Button>
+                )}
+                <Button size="sm" variant="primary" onClick={() => void matchAll(candidates)} disabled={candidates.some((c) => busy.has(c.out.id))}>
+                  Match all {candidates.length}
+                </Button>
+              </span>
+            </div>
+          )}
+          {shownCandidates.map((c) => (
             <TransferCard
               key={pairKey(c)}
               candidate={c}
@@ -303,7 +404,6 @@ export function Transactions() {
               onDismiss={() => setDismissed((d) => new Set([...d, pairKey(c)]))}
             />
           ))}
-          {candidates.length > 4 && <p className="muted small">And {candidates.length - 4} more possible transfers after these.</p>}
         </div>
       )}
 
@@ -314,6 +414,17 @@ export function Transactions() {
             <Button size="sm" variant="primary" icon="check" disabled={acceptable.length === 0} onClick={() => void accept(acceptable.map((r) => r.id))}>
               Accept {acceptable.length > 0 ? plural(acceptable.length, 'suggestion') : 'suggestions'}
             </Button>
+            <AccountPicker
+              accounts={accounts}
+              value={null}
+              variant="inline"
+              placeholder="Categorize as…"
+              label={`Choose one category for the ${plural(excludable.length, 'selected transaction')}`}
+              disabled={excludable.length === 0}
+              filter={(a) => !excludable.some((r) => r.ledgerAccountId === a.id)}
+              lead={leadTypes(excludable.some((r) => r.amount > 0) && !excludable.some((r) => r.amount < 0) ? 1 : -1)}
+              onChange={(id, a) => void categorizeMany(excludable, id, a.name)}
+            />
             <Button size="sm" icon="eyeOff" disabled={excludable.length === 0} onClick={() => void exclude(excludable)}>
               Exclude
             </Button>

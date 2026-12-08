@@ -11,6 +11,7 @@ import type {
   BalanceSheet,
   CashSummary,
   CategorizeResult,
+  SimilarWaiting,
   CloseStep,
   CompanySettings,
   CompanySummary,
@@ -88,6 +89,8 @@ export interface Company {
   settings: CompanySettings;
   role: 'owner' | 'accountant' | 'viewer';
   counts: Record<TxnStatus, number> & { openProposals: number };
+  /** What this server is set up to do: Claude for categorizing, Ask Ducat, and iMessage. */
+  features: { claude: boolean; ask: boolean; messaging: boolean };
 }
 
 export interface CategorizeBody {
@@ -111,6 +114,11 @@ export interface RuleBody {
   priority?: number;
   conditions: RuleConditions;
   actions: RuleActions;
+}
+
+/** What a new or changed rule did to the transactions already waiting in review. */
+export interface RuleApplied {
+  applied: { suggested: number; posted: number };
 }
 
 export interface EntryDetail extends Entry {
@@ -269,19 +277,33 @@ export function createClient(options: ClientOptions = {}) {
           } = {},
         ) => get<{ transactions: SourceTransaction[]; total: number }>(`${c}/transactions`, query),
         transaction: (id: string) => get<SourceTransaction>(`${c}/transactions/${id}`),
+        /** `similar` lists other waiting transactions from the same merchant that now suggest this category. */
         categorize: (id: string, body: CategorizeBody) =>
-          post<SourceTransaction>(`${c}/transactions/${id}/categorize`, body),
+          post<SourceTransaction & { similar: SimilarWaiting | null }>(`${c}/transactions/${id}/categorize`, body),
+        /** Put many waiting transactions in one category. */
+        categorizeMany: (ids: string[], accountId: string) =>
+          post<{ posted: string[]; skipped: { id: string; reason: string }[] }>(
+            `${c}/transactions/categorize-many`,
+            { ids, accountId },
+          ),
         recategorize: (id: string, body: CategorizeBody) =>
           post<SourceTransaction>(`${c}/transactions/${id}/recategorize`, body),
         exclude: (id: string, reason = '') => post<SourceTransaction>(`${c}/transactions/${id}/exclude`, { reason }),
         restore: (id: string) => post<SourceTransaction>(`${c}/transactions/${id}/restore`),
         acceptSuggestions: (ids: string[]) =>
-          post<{ accepted: string[]; skipped: { id: string; reason: string }[] }>(
+          post<{
+            accepted: string[];
+            skipped: { id: string; reason: string }[];
+            /** When one category suggestion was accepted: the entry it posted, and what else waits from that merchant. */
+            entryId: string | null;
+            similar: SimilarWaiting | null;
+          }>(
             `${c}/transactions/accept-suggestions`,
             { ids },
           ),
         /** Re-run rules, history and the model over everything waiting for review. */
-        runCategorizer: () => post<CategorizeResult>(`${c}/categorize`),
+        runCategorizer: () =>
+          post<CategorizeResult & { suggested: number; modelConfigured: boolean }>(`${c}/categorize`),
         transferCandidates: () => get<TransferCandidate[]>(`${c}/transfers/candidates`),
         matchTransfer: (a: string, b: string) => post<unknown>(`${c}/transfers/match`, { a, b }),
 
@@ -316,14 +338,14 @@ export function createClient(options: ClientOptions = {}) {
         approveChangeSet: (changeSet: string) => post<Proposal[]>(`${c}/change-sets/approve`, { changeSet }),
 
         rules: () => get<Rule[]>(`${c}/rules`),
-        createRule: (body: RuleBody) => post<Rule>(`${c}/rules`, body),
+        createRule: (body: RuleBody) => post<Rule & RuleApplied>(`${c}/rules`, body),
         previewRule: (conditions: RuleConditions) =>
           post<{ matchCount: number; sample: { id: string; date: string; description: string; amount: number }[] }>(
             `${c}/rules/preview`,
             conditions,
           ),
         updateRule: (id: string, body: Partial<RuleBody> & { isActive?: boolean }) =>
-          patch<Rule>(`${c}/rules/${id}`, body),
+          patch<Rule & RuleApplied>(`${c}/rules/${id}`, body),
         deleteRule: (id: string) => del(`${c}/rules/${id}`),
 
         reports: {

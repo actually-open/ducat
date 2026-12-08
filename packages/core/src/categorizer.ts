@@ -1,6 +1,7 @@
 import { audit, emit } from './audit';
-import { type Actor, type Ctx } from './ctx';
-import { listRules, matchingRules, bumpRuleMatch } from './rules';
+import { type Actor, type Ctx, requirePost } from './ctx';
+import { knownMerchant } from './merchants';
+import { listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
 import {
   categorizeIn,
   findTransferCandidates,
@@ -88,8 +89,12 @@ async function loadHistory(ctx: Ctx): Promise<Map<string, History[]>> {
   return map;
 }
 
+/**
+ * One earlier choice is enough to suggest the same again; it takes three that agree before
+ * the suggestion is confident enough to post on its own.
+ */
 function fromHistory(history: History[] | undefined): Suggestion | null {
-  if (!history || history.length < 2) return null;
+  if (!history || history.length === 0) return null;
   const first = history[0]!;
   const same = history.filter((h) => h.accountId === first.accountId).length;
   if (same !== history.length) return null;
@@ -97,12 +102,16 @@ function fromHistory(history: History[] | undefined): Suggestion | null {
     method: 'history',
     accountId: first.accountId,
     accountName: first.accountName,
-    confidence: history.length >= 3 ? 0.93 : 0.8,
-    reason: `Categorized as ${first.accountName} the last ${history.length} times.`,
+    confidence: history.length >= 3 ? 0.93 : history.length === 2 ? 0.8 : 0.7,
+    reason:
+      history.length === 1
+        ? `Categorized as ${first.accountName} last time.`
+        : `Categorized as ${first.accountName} the last ${history.length} times.`,
   };
 }
 
 const actorFor = (s: Suggestion): Actor => {
+  if (s.method === 'merchant') return { kind: 'system', label: 'Ducat (common vendor)', channel: 'system' };
   if (s.method === 'rule') return { kind: 'rule', id: s.ruleId, label: `Rule: ${s.reason}`, channel: 'system' };
   if (s.method === 'model') return { kind: 'agent', label: 'Claude categorizer', channel: 'system' };
   return { kind: 'system', label: 'Ducat', channel: 'system' };
@@ -123,7 +132,11 @@ export interface CategorizeResult {
 export async function categorizeTransactions(
   ctx: Ctx,
   txnIds: string[],
-  opts: { model?: ModelSuggester | null } = {},
+  opts: {
+    model?: ModelSuggester | null;
+    /** A second pass over transactions people already know about: do not announce them again. */
+    quiet?: boolean;
+  } = {},
 ): Promise<CategorizeResult> {
   const result: CategorizeResult = { posted: [], queued: [], needsInput: [] };
   if (txnIds.length === 0) return result;
@@ -251,6 +264,29 @@ export async function categorizeTransactions(
     }
   }
 
+  // 5. Vendors nearly every company books the same way, for whatever still has no suggestion.
+  const leftover = txns.filter((t) => !suggestions.has(t.id));
+  if (leftover.length > 0) {
+    const chart = await ctx.db.query<{ id: string; code: string; name: string; type: string }>(
+      `select id, code, name, type from accounts where company_id = $1 and is_active`,
+      [ctx.companyId],
+    );
+    const byCode = new Map(chart.map((a) => [a.code, a]));
+    for (const txn of leftover) {
+      const known = knownMerchant(txn);
+      const account = known ? byCode.get(known.code) : undefined;
+      // a chart that has repurposed the code is not the chart this list was written for
+      if (!known || !account || account.type !== known.type || account.id === txn.ledgerAccountId) continue;
+      suggestions.set(txn.id, {
+        method: 'merchant',
+        accountId: account.id,
+        accountName: account.name,
+        confidence: known.confidence,
+        reason: known.why ?? `${txn.merchantName?.trim() || 'This vendor'} is usually ${account.name}.`,
+      });
+    }
+  }
+
   for (const txn of txns) {
     const s = suggestions.get(txn.id) ?? null;
     if (s && !s.accountName && s.accountId) {
@@ -266,7 +302,9 @@ export async function categorizeTransactions(
           ? `Rule: ${s.reason}`
           : s.method === 'history'
             ? `History: ${s.reason}`
-            : `Claude (${Math.round(s.confidence * 100)}% confident): ${s.reason}`;
+            : s.method === 'merchant'
+              ? `Common vendor: ${s.reason}`
+              : `Claude (${Math.round(s.confidence * 100)}% confident): ${s.reason}`;
       await ctx.db.tx(async (tx) => {
         await categorizeIn({ ...ctx, actor: actorFor(s) }, tx, txn.id, {
           accountId: s.accountId,
@@ -282,6 +320,7 @@ export async function categorizeTransactions(
     result.queued.push(txn.id);
     if (!s || s.confidence < ASK_BELOW_CONFIDENCE) {
       result.needsInput.push(txn.id);
+      if (opts.quiet) continue;
       await emit(ctx.db, ctx.companyId, 'transaction.needs_input', {
         transactionId: txn.id,
         amount: txn.amount,
@@ -293,4 +332,85 @@ export async function categorizeTransactions(
     }
   }
   return result;
+}
+
+/** Every transaction still waiting for a category, oldest page last. */
+async function waitingIds(ctx: Ctx, matching?: RuleConditions): Promise<string[]> {
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select id, amount, description, merchant_name, source_account_id
+       from source_transactions
+      where company_id = $1 and status = 'needs_review'
+      order by posted_date desc, created_at desc
+      limit 5000`,
+    [ctx.companyId],
+  );
+  return rows
+    .filter(
+      (r) =>
+        !matching ||
+        ruleMatches(matching, {
+          amount: r.amount,
+          description: r.description,
+          merchantName: r.merchant_name,
+          sourceAccountId: r.source_account_id,
+        }),
+    )
+    .map((r) => r.id);
+}
+
+/**
+ * Run the categorizer again over what is waiting in review: after a rule is added or changed,
+ * or when someone asks for it. Pass a rule's conditions to touch only what that rule matches.
+ * These are not new transactions, so nobody is told about them a second time.
+ */
+export async function recategorizeWaiting(
+  ctx: Ctx,
+  opts: { model?: ModelSuggester | null; matching?: RuleConditions } = {},
+): Promise<CategorizeResult> {
+  requirePost(ctx);
+  const ids = await waitingIds(ctx, opts.matching);
+  return categorizeTransactions(ctx, ids, { model: opts.model, quiet: true });
+}
+
+export interface SimilarWaiting {
+  /** Waiting transactions from the same merchant that now carry this suggestion. */
+  ids: string[];
+  merchant: string;
+  accountId: string;
+  accountName: string;
+}
+
+/**
+ * After someone categorizes a transaction, offer the same category for the other waiting
+ * transactions from that merchant, so one decision can clear the rest.
+ */
+export async function suggestForSimilar(ctx: Ctx, txnId: string): Promise<SimilarWaiting | null> {
+  const txn = await getTransaction(ctx, txnId);
+  if (txn.status !== 'posted' || txn.category.length !== 1) return null;
+  const key = merchantKey(txn);
+  if (!key) return null;
+  const past = fromHistory((await loadHistory(ctx)).get(key));
+  if (!past?.accountId) return null;
+  const waiting = await ctx.db.query<Record<string, any>>(
+    `select id, merchant_name, description, suggestion from source_transactions
+      where company_id = $1 and status = 'needs_review' and (amount < 0) = $2
+      limit 5000`,
+    [ctx.companyId, txn.amount < 0],
+  );
+  const ids: string[] = [];
+  for (const w of waiting) {
+    if (merchantKey({ merchantName: w.merchant_name, description: w.description }) !== key) continue;
+    // a rule or a matched transfer says more than one earlier choice does
+    const method = w.suggestion?.method;
+    if (method === 'rule' || method === 'transfer') continue;
+    await setSuggestion(ctx.db, w.id, past);
+    ids.push(w.id);
+  }
+  if (ids.length === 0) return null;
+  return {
+    ids,
+    merchant: txn.merchantName?.trim() || txn.description,
+    accountId: past.accountId,
+    accountName: past.accountName ?? txn.category[0]!.accountName,
+  };
 }

@@ -46,6 +46,11 @@ interface CompanyValue {
   path: (sub?: string) => string;
   /** True while the live event stream is connected. */
   live: boolean;
+  /**
+   * Call before a sync or import whose own result says what landed in the inbox, so the
+   * live "needs your input" toast does not say it a second time with a different number.
+   */
+  quietInbox: () => void;
 }
 
 const CompanyContext = createContext<CompanyValue | null>(null);
@@ -95,6 +100,10 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
 
   // ---- live updates -------------------------------------------------------
   const [live, setLive] = useState(false);
+  const inboxQuietUntil = useRef(0);
+  const quietInbox = useCallback(() => {
+    inboxQuietUntil.current = Date.now() + 20000;
+  }, []);
   const path = useCallback((sub = '') => `/c/${companyId}${sub ? `/${sub.replace(/^\//, '')}` : ''}`, [companyId]);
   const currency = companyQuery.data?.baseCurrency ?? 'USD';
   const latest = useRef({ invalidate, toast, path, currency });
@@ -130,10 +139,10 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
         });
       }
       proposals = [];
-      if (needsInput > 0) {
+      if (needsInput > 0 && Date.now() > inboxQuietUntil.current) {
         show({
           key: 'needs-input',
-          title: needsInput === 1 ? 'A new transaction needs your input' : `${plural(needsInput, 'new transaction')} need your input`,
+          title: needsInput === 1 ? 'A new transaction needs a category' : `${plural(needsInput, 'new transaction')} need a category`,
           action: { label: 'Open inbox', to: to('transactions') },
         });
       }
@@ -210,8 +219,9 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
       money: (minor, opts) => formatMoney(minor, company.baseCurrency, opts),
       path,
       live,
+      quietInbox,
     };
-  }, [api, company, accounts, versions, invalidate, reloadCompany, setCompanyData, path, live]);
+  }, [api, company, accounts, versions, invalidate, reloadCompany, setCompanyData, path, live, quietInbox]);
 
   if (!value) {
     const error = companyQuery.error ?? accountsQuery.error;

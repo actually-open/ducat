@@ -622,7 +622,7 @@ function CashReport() {
                 </div>
                 <div>
                   <p className="stat-label">Cards owed</p>
-                  <p className="stat-value-sm num" title={data.cardsNotYetPosted ? `${money(data.cardsNotYetPosted)} of this is still in review` : undefined}>
+                  <p className="stat-value-sm num" title={data.cardsNotYetPosted ? `Includes ${money(data.cardsNotYetPosted)} still in review` : undefined}>
                     {money(data.creditCardsOwed)}
                   </p>
                 </div>

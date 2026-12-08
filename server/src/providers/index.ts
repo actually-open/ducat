@@ -76,8 +76,8 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
   },
   {
     id: 'demo',
-    name: 'Demo Bank',
-    description: 'A made-up company with three months of activity.',
+    name: 'Sample data',
+    description: 'Three months of made-up bank and card transactions, for trying Ducat out. Not for books you will keep.',
     flow: 'instant',
     fields: [],
   },

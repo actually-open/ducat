@@ -1332,8 +1332,22 @@ tr.is-cursor .row-action,
 .toast-action {
   flex: none;
   margin-top: 1px;
+  padding: 0;
+  border: 0;
+  background: none;
   color: var(--accent-text);
+  font: inherit;
   font-weight: 550;
+  cursor: pointer;
+}
+.toast-actions {
+  display: flex;
+  gap: 16px;
+  margin-top: 6px;
+}
+.toast-action.is-secondary {
+  color: var(--text-2);
+  font-weight: 500;
 }
 .toast-action:hover {
   text-decoration: underline;

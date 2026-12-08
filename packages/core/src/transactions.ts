@@ -7,7 +7,8 @@ import { assertDate } from './money';
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
 
 export interface Suggestion {
-  method: 'rule' | 'history' | 'model' | 'transfer';
+  /** How it was arrived at. 'merchant' is Ducat's built-in list of common vendors. */
+  method: 'rule' | 'history' | 'merchant' | 'model' | 'transfer';
   accountId?: string;
   accountName?: string;
   contactName?: string;
@@ -300,7 +301,16 @@ export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Categ
 export async function categorizeTransaction(ctx: Ctx, txnId: string, input: CategorizeInput): Promise<SourceTransaction> {
   requirePost(ctx);
   await ctx.db.tx(async (tx) => {
+    const before = await getTransaction(ctx, txnId, tx);
     await categorizeIn(ctx, tx, txnId, input);
+    // a rule's suggestion taken as it stands counts as the rule having matched
+    const s = before.suggestion;
+    if (s?.method === 'rule' && s.ruleId && s.accountId === input.accountId) {
+      await tx.query(`update rules set match_count = match_count + 1 where company_id = $1 and id = $2`, [
+        ctx.companyId,
+        s.ruleId,
+      ]);
+    }
     // a human or agent decision supersedes any open proposal for this transaction
     await tx.query(
       `update proposals set status = 'superseded', updated_at = now()

@@ -287,13 +287,7 @@ export function createPhoton(deps: PhotonDeps) {
 
   // ---------------------------------------------------------------- alerts
 
-  function quiet(settings: core.LinkSettings, now = new Date()): boolean {
-    if (settings.paused) return true;
-    const { quietStart, quietEnd } = settings;
-    if (quietStart === undefined || quietEnd === undefined || quietStart === quietEnd) return false;
-    const hour = now.getHours();
-    return quietStart < quietEnd ? hour >= quietStart && hour < quietEnd : hour >= quietStart || hour < quietEnd;
-  }
+  const quiet = (settings: core.LinkSettings): boolean => core.isQuiet(settings);
 
   const muted = (settings: core.LinkSettings, merchant: string | null | undefined): boolean =>
     Boolean(merchant && settings.mutedMerchants?.some((m) => merchant.toLowerCase().includes(m.toLowerCase())));

@@ -204,10 +204,15 @@ export interface ToastOptions {
   title: string;
   body?: string;
   tone?: 'neutral' | 'success' | 'error';
-  action?: { label: string; to: string };
+  action?: ToastAction;
+  /** A quieter second choice, shown after the first (for example Undo). */
+  secondary?: ToastAction;
   /** A later toast with the same key replaces this one instead of stacking. */
   key?: string;
 }
+
+/** Either a place to go or something to do. */
+export type ToastAction = { label: string; to: string } | { label: string; onClick: () => void };
 
 interface ToastItem extends ToastOptions {
   id: number;
@@ -234,7 +239,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       setItems((list) => [...list.filter((t) => !options.key || t.key !== options.key), { ...options, id }].slice(-4));
       timers.current.set(
         id,
-        setTimeout(() => dismiss(id), options.tone === 'error' ? 9000 : 5500),
+        // something to act on stays long enough to be read and reached
+        setTimeout(() => dismiss(id), options.tone === 'error' || options.secondary ? 9000 : options.action ? 7500 : 5500),
       );
     },
     [dismiss],
@@ -249,6 +255,25 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo(() => toast, [toast]);
 
+  const actionOf = (id: number, a: ToastAction | undefined, i: number) =>
+    !a ? null : 'to' in a ? (
+      <Link key={i} to={a.to} className={cx('toast-action', i === 1 && 'is-secondary')} onClick={() => dismiss(id)}>
+        {a.label}
+      </Link>
+    ) : (
+      <button
+        key={i}
+        type="button"
+        className={cx('toast-action', i === 1 && 'is-secondary')}
+        onClick={() => {
+          dismiss(id);
+          a.onClick();
+        }}
+      >
+        {a.label}
+      </button>
+    );
+
   return (
     <ToastContext.Provider value={value}>
       {children}
@@ -262,12 +287,10 @@ export function ToastProvider({ children }: { children: ReactNode }) {
               <div className="toast-text">
                 <p className="toast-title">{t.title}</p>
                 {t.body && <p className="toast-body">{t.body}</p>}
+                {/* two choices sit under the text, where there is room for both */}
+                {t.secondary && <div className="toast-actions">{[t.action, t.secondary].map((a, i) => actionOf(t.id, a, i))}</div>}
               </div>
-              {t.action && (
-                <Link to={t.action.to} className="toast-action" onClick={() => dismiss(t.id)}>
-                  {t.action.label}
-                </Link>
-              )}
+              {!t.secondary && actionOf(t.id, t.action, 0)}
               <IconButton icon="x" label="Dismiss" size={14} onClick={() => dismiss(t.id)} />
             </div>
           ))}

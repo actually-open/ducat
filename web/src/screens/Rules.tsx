@@ -170,7 +170,7 @@ export function Rules() {
 }
 
 function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccount[]; onClose: () => void }) {
-  const { api, accounts, invalidate, currency } = useCompany();
+  const { api, accounts, invalidate, currency, path } = useCompany();
   const toast = useToast();
   const [name, setName] = useState('');
   const [nameTouched, setNameTouched] = useState(false);
@@ -246,8 +246,22 @@ function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccou
         conditions: conditions!,
         actions: { accountId: accountId!, ...(contact.trim() ? { contactName: contact.trim() } : {}) },
       });
-      invalidate('rules');
-      toast({ tone: 'success', title: `Rule “${rule.name}” created`, body: 'It applies to new transactions, and to the inbox the next time the categorizer runs.' });
+      invalidate('rules', 'transactions', 'entries');
+      const { suggested, posted } = rule.applied;
+      toast({
+        tone: 'success',
+        title: `Rule “${rule.name}” created`,
+        body:
+          posted + suggested === 0
+            ? 'Nothing waiting in the inbox matches it yet. It applies to new transactions as they arrive.'
+            : [
+                posted ? `Posted ${plural(posted, 'waiting transaction')}.` : '',
+                suggested ? `${plural(suggested, 'transaction')} in the inbox now ${suggested === 1 ? 'suggests' : 'suggest'} this category.` : '',
+              ]
+                .filter(Boolean)
+                .join(' '),
+        action: suggested ? { label: 'Open inbox', to: path('transactions') } : undefined,
+      });
       onClose();
     });
 

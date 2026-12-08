@@ -121,14 +121,14 @@ export function LiveProvider({ children }: { children: ReactNode }) {
         const amount = typeof p.amount === 'number' ? formatMoney(p.amount, currency, { sign: true }) : null;
         notify({
           tone: 'info',
-          title: 'Needs your input',
+          title: 'Needs a category',
           body: [p.description, amount, p.sourceAccountName].filter(Boolean).join(' · '),
           href: typeof p.transactionId === 'string' ? `/transaction/${p.transactionId}` : '/review',
         });
       } else if (needsInput.length > 1) {
         notify({
           tone: 'info',
-          title: `${needsInput.length} transactions need your input`,
+          title: `${needsInput.length} transactions need a category`,
           body: 'Open Review to categorize them',
           href: '/review?show=transactions',
         });

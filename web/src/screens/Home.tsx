@@ -130,6 +130,15 @@ export function Home() {
                         <span className="muted"> over the last 90 days</span>
                       </p>
                     )}
+                    {c.cashTransactionsInReview > 0 && (
+                      <p className="cash-note">
+                        What your banks hold today.{' '}
+                        <Link to={path('transactions')} className="link">
+                          {plural(c.cashTransactionsInReview, 'bank transaction')}
+                        </Link>{' '}
+                        ({money(c.cashNotYetPosted, { sign: true })} net) {c.cashTransactionsInReview === 1 ? 'is' : 'are'} still in review, so not in the ledger yet.
+                      </p>
+                    )}
                   </div>
                   <div className="cash-accounts">
                     {c.accounts.map((a) => (
@@ -166,12 +175,25 @@ export function Home() {
             {(c) => (
               <>
                 <p className="stat-value">
-                  {c.runwayMonths == null ? 'Not burning' : c.runwayMonths >= 36 ? '3+ years' : `${c.runwayMonths.toFixed(1)} months`}
+                  {c.runwayMonths != null
+                    ? c.runwayMonths >= 36
+                      ? '3+ years'
+                      : `${c.runwayMonths.toFixed(1)} months`
+                    : c.averageMonthlyNet < 0
+                      ? 'Out of cash'
+                      : c.averageMonthlyNet === 0
+                        ? 'Too early to say'
+                        : 'Not burning'}
                 </p>
                 <p className="muted stat-note">
-                  {c.runwayMonths == null
-                    ? 'Cash has grown on average over the last three full months.'
-                    : 'At the average burn of the last three full months.'}
+                  {c.runwayMonths != null
+                    ? 'At the average burn of the last three full months.'
+                    : c.averageMonthlyNet < 0
+                      ? 'Cash is at or below zero while money is still going out.'
+                      : c.averageMonthlyNet === 0
+                        ? 'There is no full month of activity to average yet.'
+                        : 'Cash has grown on average over the last three full months.'}
+                  {c.cashTransactionsInReview > 0 && ' Provisional: a deposit still in review counts as income unless it is suggested as money raised or borrowed.'}
                 </p>
                 <div className="stat-foot">
                   <span className="muted">{c.averageMonthlyNet < 0 ? 'Average monthly burn' : 'Average monthly net'}</span>
@@ -189,7 +211,7 @@ export function Home() {
                 <p className="muted stat-note">
                   {c.creditCardsOwed > 0
                     ? c.cardsNotYetPosted > 0
-                      ? `Across credit cards. ${money(c.cardsNotYetPosted)} of it is still in review, so not in the ledger yet.`
+                      ? `Across credit cards. Includes ${money(c.cardsNotYetPosted)} still in review, so not in the ledger yet.`
                       : 'Across credit cards.'
                     : c.creditCardsOwed < 0
                       ? 'In credit: payments are ahead of the charges.'
@@ -335,6 +357,38 @@ function GetStarted() {
           <FormError message={action.error} />
         </Card>
       </div>
+      <Card className="start-more" title="Once transactions are in">
+        <ul className="start-list">
+          <li>
+            <Icon name="sparkle" size={16} />
+            <span>
+              <strong>Let Claude do the first pass.</strong> Connect Claude to these books and it proposes a category for everything waiting; you
+              approve the batch.{' '}
+              <Link to={path('settings/agents')} className="link">
+                Set up Claude
+              </Link>
+            </span>
+          </li>
+          <li>
+            <Icon name="phone" size={16} />
+            <span>
+              <strong>Do your books by text.</strong> Link your phone and Ducat texts you when something needs a category; reply to answer.{' '}
+              <Link to={path('settings/imessage')} className="link">
+                Set up iMessage
+              </Link>
+            </span>
+          </li>
+          <li>
+            <Icon name="rules" size={16} />
+            <span>
+              <strong>Teach it once.</strong> Categorize a vendor and Ducat suggests the same for the rest; a rule makes it automatic.{' '}
+              <Link to={path('rules')} className="link">
+                Rules
+              </Link>
+            </span>
+          </li>
+        </ul>
+      </Card>
     </>
   );
 }

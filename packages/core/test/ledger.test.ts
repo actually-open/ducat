@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ALL_SCOPES,
+  AUTO_POST_CONFIDENCE,
   approveProposal,
   balanceCheck,
   balanceSheet,
@@ -21,22 +22,28 @@ import {
   generalLedger,
   getEntry,
   getTransaction,
+  hourIn,
   importCsv,
+  isQuiet,
+  knownMerchant,
   listAccounts,
   listAudit,
   listEvents,
   listPeriods,
   listProposals,
+  listRules,
   listTransactions,
   migrate,
   postEntry,
   profitAndLoss,
   recategorizeTransaction,
+  recategorizeWaiting,
   registerProvider,
   rejectProposal,
   reverseEntry,
   setPeriodStatus,
   signUp,
+  suggestForSimilar,
   syncConnection,
   trialBalance,
   updateCompany,
@@ -358,6 +365,100 @@ describe('feeds, categorization and reports', () => {
     expect(events.some((e) => e.type === 'transaction.new')).toBe(true);
     expect(events.some((e) => e.type === 'entry.posted')).toBe(true);
     expect((await listAudit(owner, { limit: 5 })).length).toBe(5);
+  });
+
+  it('shows a new company the cash its banks hold before anything is categorized', async () => {
+    const { owner } = await newCompany('Fresh Co');
+    const { id } = await createConnection(owner, {
+      provider: 'demo',
+      credentials: { origin: '2026-01-01', through: '2026-03-31' },
+    });
+    await syncConnection(owner, id);
+
+    // nothing is posted, so the ledger says zero; cash is still what the banks report
+    const banks = (await balanceCheck(owner)).filter((b) => b.kind !== 'credit_card');
+    const reported = banks.reduce((sum, b) => sum + b.reported!, 0);
+    const cash = await cashSummary(owner, { asOf: '2026-03-31' });
+    expect(reported).toBeGreaterThan(0);
+    expect(cash.totalCash).toBe(reported);
+    expect(cash.cashNotYetPosted).toBe(reported);
+    expect(cash.cashTransactionsInReview).toBeGreaterThan(10);
+    expect(cash.accounts.reduce((sum, a) => sum + a.balance, 0)).toBe(reported);
+    expect(cash.trend.at(-1)!.cash).toBe(reported);
+    expect(cash.trend[0]!.cash).toBeGreaterThan(0);
+    expect(cash.thisMonth.moneyIn).toBeGreaterThan(0);
+    // the round that was raised is cash, but it is not earnings: the burn rate leaves it out
+    const wire = (await listTransactions(owner, { text: 'seed financing', limit: 1 })).transactions[0]!;
+    expect(wire.suggestion).toMatchObject({ method: 'merchant' });
+    expect(wire.suggestion!.accountName).toBe('Additional Paid-in Capital');
+    expect(cash.averageMonthlyNet).toBeLessThan(0);
+    expect(cash.runwayMonths).toBeGreaterThan(0);
+    // moving money to savings is not spending: it is in neither figure
+    const toSavings = (await listTransactions(owner, { text: 'transfer to savings', from: '2026-03-01', to: '2026-03-31' })).transactions[0]!;
+    const others = (await listTransactions(owner, { from: '2026-03-01', to: '2026-03-31', limit: 500 })).transactions.filter(
+      (t) => t.sourceAccountKind !== 'credit_card' && t.amount < 0 && t.id !== toSavings.id,
+    );
+    expect(cash.thisMonth.moneyOut).toBe(others.reduce((sum, t) => sum - t.amount, 0));
+
+    // categorizing does not change it: the money was already counted
+    const stripe = (await listTransactions(owner, { text: 'stripe', status: 'needs_review', limit: 1 })).transactions[0]!;
+    await categorizeTransaction(owner, stripe.id, { accountId: stripe.suggestion!.accountId! });
+    const after = await cashSummary(owner, { asOf: '2026-03-31' });
+    expect(after.totalCash).toBe(reported);
+    expect(after.cashNotYetPosted).toBe(reported - stripe.amount);
+  });
+
+  it('suggests categories with no rule, history or model, and learns from one decision', async () => {
+    const { owner, acct } = await newCompany('Fresh Co');
+    const { id } = await createConnection(owner, {
+      provider: 'demo',
+      credentials: { origin: '2026-01-01', through: '2026-03-31' },
+    });
+    const first = await syncConnection(owner, id);
+
+    // well-known vendors arrive with a suggestion, never confident enough to post on its own
+    expect(first.needsInput.length).toBeLessThan(first.queued.length / 4);
+    const slack = (await listTransactions(owner, { text: 'slack', status: 'needs_review', limit: 1 })).transactions[0]!;
+    expect(slack.suggestion).toMatchObject({ method: 'merchant', accountId: acct('6200') });
+    expect(slack.suggestion!.confidence).toBeLessThan(AUTO_POST_CONFIDENCE);
+    expect(knownMerchant({ merchantName: 'Uber Eats', description: 'UBER EATS', amount: -1 })?.code).toBe('6410');
+    expect(knownMerchant({ merchantName: 'Uber', description: 'UBER', amount: -1 })?.code).toBe('6400');
+    expect(knownMerchant({ merchantName: 'Gusto', description: 'GUSTO TAX', amount: -1 })?.code).toBe('6010');
+    expect(knownMerchant({ merchantName: 'Stripe', description: 'STRIPE TRANSFER', amount: 1 })?.code).toBe('4000');
+    expect(knownMerchant({ merchantName: 'Stripe', description: 'STRIPE TRANSFER', amount: -1 })).toBeNull();
+    expect(knownMerchant({ merchantName: 'Corner Hardware', description: 'POS 4471', amount: -1 })).toBeNull();
+
+    // one decision carries to everything else waiting from that merchant, even against the built-in guess
+    const coffee = (await listTransactions(owner, { text: 'blue bottle', status: 'needs_review', limit: 100 })).transactions;
+    expect(coffee.length).toBeGreaterThan(2);
+    await categorizeTransaction(owner, coffee[0]!.id, { accountId: acct('6300') });
+    const similar = await suggestForSimilar(owner, coffee[0]!.id);
+    expect(similar!.ids).toHaveLength(coffee.length - 1);
+    expect((await getTransaction(owner, coffee[1]!.id)).suggestion).toMatchObject({ method: 'history', accountId: acct('6300') });
+
+    // a new rule goes to work on what is already waiting, without announcing old transactions as new
+    const asked = async () => (await listEvents(db, owner.companyId, 0, 5000)).filter((e) => e.type === 'transaction.needs_input').length;
+    const before = await asked();
+    const rule = await createRule(owner, { name: 'Rides are marketing', conditions: { textContains: 'uber' }, actions: { accountId: acct('6300') } });
+    const applied = await recategorizeWaiting(owner, { matching: rule.conditions });
+    expect(applied.queued.length).toBeGreaterThan(0);
+    const uber = (await listTransactions(owner, { text: 'uber', status: 'needs_review', limit: 1 })).transactions[0]!;
+    expect(uber.suggestion).toMatchObject({ method: 'rule', ruleId: rule.id, accountId: acct('6300') });
+    expect(await asked()).toBe(before);
+
+    // taking a rule's suggestion counts as the rule matching
+    await categorizeTransaction(owner, uber.id, { accountId: acct('6300') });
+    expect((await listRules(owner)).find((r) => r.id === rule.id)!.matchCount).toBe(1);
+  });
+
+  it('keeps quiet hours in the phone owner\'s time zone', () => {
+    const lateEveningInCalifornia = new Date('2026-12-08T07:30:00Z');
+    expect(hourIn('America/Los_Angeles', lateEveningInCalifornia)).toBe(23);
+    expect(hourIn('Europe/London', lateEveningInCalifornia)).toBe(7);
+    expect(isQuiet({ quietStart: 22, quietEnd: 7, timeZone: 'America/Los_Angeles' }, lateEveningInCalifornia)).toBe(true);
+    expect(isQuiet({ quietStart: 22, quietEnd: 7, timeZone: 'Europe/London' }, lateEveningInCalifornia)).toBe(false);
+    expect(isQuiet({ paused: true }, lateEveningInCalifornia)).toBe(true);
+    expect(isQuiet({ quietStart: 0, quietEnd: 0 }, lateEveningInCalifornia)).toBe(false);
   });
 
   it('imports a CSV once, however many times it is uploaded', async () => {

@@ -24,6 +24,7 @@ const useStyles = themed((t) => ({
   heroChange: { alignItems: 'flex-end', paddingBottom: 6 },
   heroChangeFigure: { ...type.bodyStrong, ...tabular },
   heroChangeLabel: { ...type.caption, color: t.textSecondary },
+  heroNote: { ...type.caption, color: t.textSecondary, marginTop: space.sm },
   heroDelta: { ...type.small, ...tabular, color: t.textSecondary, marginTop: 2, marginBottom: space.md },
   axis: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.xs },
   axisLabel: { ...type.caption, color: t.textTertiary },
@@ -137,7 +138,7 @@ function Month({ data, currency }: { data: CashSummary; currency: string }) {
             data.creditCardsOwed < 0
               ? 'In credit: payments are ahead of the charges'
               : data.cardsNotYetPosted > 0
-                ? `${formatMoney(data.cardsNotYetPosted, currency)} of it is still in review`
+                ? `Includes ${formatMoney(data.cardsNotYetPosted, currency)} still in review`
                 : null
           }
           right={<Money amount={data.creditCardsOwed} currency={currency} style={s.figure} />}
@@ -268,6 +269,12 @@ function CashHero({ data, currency, wide = false }: { data: CashSummary; currenc
             <Text style={s.axisLabel}>Today</Text>
           </View>
         </>
+      ) : null}
+      {data.cashTransactionsInReview > 0 ? (
+        <Text style={s.heroNote}>
+          What your banks hold today. {data.cashTransactionsInReview} bank{' '}
+          {data.cashTransactionsInReview === 1 ? 'transaction is' : 'transactions are'} still in review, so not in the ledger yet.
+        </Text>
       ) : null}
     </Card>
   );

@@ -39,12 +39,23 @@ const SECTIONS = [
   { key: 'imessage', label: 'iMessage' },
 ] as const;
 type SectionKey = (typeof SECTIONS)[number]['key'];
+const ALIASES: Record<string, SectionKey> = {
+  claude: 'agents',
+  mcp: 'agents',
+  tokens: 'agents',
+  banks: 'connections',
+  bank: 'connections',
+  messages: 'imessage',
+  messaging: 'imessage',
+  phone: 'imessage',
+};
 
 export function Settings() {
   const { section } = useParams();
   const { path } = useCompany();
   const navigate = useNavigate();
-  const current = (section ?? 'company') as SectionKey;
+  // the names people guess for a section lead to it
+  const current = (ALIASES[section ?? ''] ?? section ?? 'company') as SectionKey;
   useDocumentTitle(`Settings · ${SECTIONS.find((s) => s.key === current)?.label ?? ''}`);
   if (!SECTIONS.some((s) => s.key === current)) return <Navigate to={path('settings')} replace />;
 
@@ -276,14 +287,17 @@ function describeOutcome(outcome: Outcome): string {
   const parts = [`${plural(added, 'new transaction')}`];
   const posted = outcome.posted?.length ?? 0;
   const queued = outcome.queued?.length ?? 0;
+  const unsure = Math.min(queued, outcome.needsInput?.length ?? 0);
   if (posted) parts.push(`${posted} posted automatically`);
-  if (queued) parts.push(`${queued} waiting for review`);
+  // one count each, so the numbers add up: some come with a suggestion, the rest need a person
+  if (queued - unsure) parts.push(`${queued - unsure} with a suggestion to accept`);
+  if (unsure) parts.push(`${unsure} ${unsure === 1 ? 'needs' : 'need'} a category from you`);
   if (skippedNote) parts.push(skippedNote);
   return `${parts.join(', ')}.`;
 }
 
 function ConnectionsSection() {
-  const { api, versions, invalidate, canPost, path } = useCompany();
+  const { api, versions, invalidate, canPost, path, quietInbox } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
   const [params] = useSearchParams();
@@ -307,6 +321,7 @@ function ConnectionsSection() {
 
   const sync = async (c: Connection) => {
     setBusy((b) => ({ ...b, [c.id]: 'sync' }));
+    quietInbox();
     try {
       done(`${c.displayName} synced`, await api.sync(c.id));
     } catch (err) {
@@ -370,7 +385,10 @@ function ConnectionsSection() {
 
               <SettingsBlock title="Add a connection">
                 <div className="provider-grid">
-                  {data.providerInfo.map((p) => (
+                  {data.providerInfo
+                    // sample data is added once, and never beside a real bank feed
+                    .filter((p) => p.id !== 'demo' || active.length === 0)
+                    .map((p) => (
                     <ProviderCard key={p.id} provider={p} canEdit={canPost} onConnected={(outcome) => done(`${p.name} connected`, outcome)} />
                   ))}
                 </div>
@@ -462,8 +480,8 @@ function ConnectionCard({
               <tr>
                 <th>Account</th>
                 <th className="num">Bank says</th>
-                <th className="num">Ledger says</th>
-                <th className="num">Not yet posted</th>
+                <th className="num">In the ledger</th>
+                <th className="num">Still in review</th>
                 <th className="num">Difference</th>
               </tr>
             </thead>
@@ -511,7 +529,8 @@ function ConnectionCard({
 }
 
 function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderInfo; canEdit: boolean; onConnected: (outcome: SyncOutcome) => void }) {
-  const { api } = useCompany();
+  const { api, company, quietInbox } = useCompany();
+  const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const action = useAction();
@@ -519,6 +538,15 @@ function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderIn
 
   const connect = (credentials: Record<string, string> = {}) =>
     action.run(async () => {
+      if (provider.id === 'demo') {
+        const ok = await confirm({
+          title: `Add sample data to ${company.name}?`,
+          body: 'This fills these books with three months of made-up bank and card transactions. Use it to try Ducat out, not in books you will keep.',
+          confirmLabel: 'Add sample data',
+        });
+        if (!ok) return;
+      }
+      quietInbox();
       const outcome = await api.connect(provider.id, credentials);
       setOpen(false);
       setValues({});
@@ -533,6 +561,7 @@ function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderIn
         const handler = window.Plaid!.create({
           token: linkToken,
           onSuccess: (publicToken) => {
+            quietInbox();
             api
               .connect('plaid', { publicToken })
               .then((outcome) => {
@@ -618,7 +647,7 @@ function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderIn
         <>
           <FormError message={action.error} />
           <Button size="sm" onClick={start} disabled={disabled} busy={action.busy} className="provider-connect">
-            {provider.flow === 'instant' ? 'Connect in one click' : 'Connect'}
+            {provider.id === 'demo' ? 'Add sample data' : provider.flow === 'instant' ? 'Connect in one click' : 'Connect'}
           </Button>
         </>
       )}
@@ -627,7 +656,7 @@ function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderIn
 }
 
 function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (outcome: Outcome, accountName: string) => void }) {
-  const { api } = useCompany();
+  const { api, quietInbox } = useCompany();
   const [accountName, setAccountName] = useState('');
   const [kind, setKind] = useState<'checking' | 'savings' | 'credit_card'>('checking');
   const [csv, setCsv] = useState('');
@@ -658,6 +687,7 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
   const submit = () =>
     action.run(async () => {
       const name = accountName.trim();
+      quietInbox();
       const outcome = await api.importCsv({ accountName: name, kind, csv });
       setCsv('');
       setFileName(null);
@@ -736,7 +766,7 @@ function AgentsSection() {
 
   const mcpUrl = query.data?.mcpUrl ?? '';
   const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(mcpUrl);
-  const command = `claude mcp add --transport http florin ${mcpUrl} --header "Authorization: Bearer ${created?.token ?? '<token>'}"`;
+  const command = `claude mcp add --transport http ducat ${mcpUrl} --header "Authorization: Bearer ${created?.token ?? '<token>'}"`;
 
   const create = () =>
     action.run(async () => {
@@ -970,14 +1000,21 @@ function MessagingSection() {
     <div className="settings">
       <SettingsBlock
         title="Ducat over iMessage"
+        description="Text Ducat the way you would text a bookkeeper. Ask what cash is or what you spent on software, get a text when a transaction needs a category, and reply to categorize it or approve a proposal. Reply STOP at any time."
       >
         <Loadable query={query} rows={2}>
           {(data) => (
             <div className="stack">
               {!data.configured && (
-                <Notice tone="warn" title="iMessage is not set up on this server">
-                  The server has no Photon credentials, so there is no number to text yet. You can still create a link code; it will work once the
-                  line is configured.
+                <Notice tone="warn" title="iMessage is not turned on yet">
+                  There is no number to text until whoever runs this server adds its iMessage keys (the PHOTON settings in .env.example). You
+                  can create a link code now; it will work once the line is on.
+                </Notice>
+              )}
+              {data.configured && !company.features.ask && (
+                <Notice tone="warn" title="Claude is not connected">
+                  Without it Ducat can still text you alerts and link codes, but it answers questions with a short cash and inbox summary
+                  only.
                 </Notice>
               )}
               <Card title="Link a phone">
@@ -1068,11 +1105,14 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
   const action = useAction();
   const [pausing, setPausing] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
   const minCents = minAmount.trim() ? parseMoney(minAmount) : 0;
   const minError = minCents === null ? 'Enter an amount, like 250.00.' : minCents < 0 ? 'This cannot be negative.' : null;
   const changed =
-    quiet !== quietOn || (quiet && (quietStart !== s.quietStart || quietEnd !== s.quietEnd)) || (minCents ?? 0) !== (s.minAmount ?? 0);
+    quiet !== quietOn ||
+    (quiet && (quietStart !== s.quietStart || quietEnd !== s.quietEnd || s.timeZone !== zone)) ||
+    (minCents ?? 0) !== (s.minAmount ?? 0);
 
   const save = () =>
     action.run(async () => {
@@ -1080,6 +1120,8 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
       await api.updateLink(link.id, {
         quietStart: quiet ? quietStart : 0,
         quietEnd: quiet ? quietEnd : 0,
+        // quiet hours mean this person's evening, not the server's
+        timeZone: zone,
         minAmount: minCents ?? 0,
       });
       toast({ tone: 'success', title: 'Phone settings saved' });
@@ -1176,6 +1218,7 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
                     </option>
                   ))}
                 </Select>
+                <span className="muted small">{zone.replace(/_/g, ' ')} time</span>
               </span>
             ) : (
               <span className="muted small">Texts can arrive at any time.</span>
