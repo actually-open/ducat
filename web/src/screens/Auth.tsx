@@ -1,13 +1,47 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import type { AuthProviderId, CompanySummary, Scope } from '@florin/shared';
+import florence from '../assets/florence.jpg';
 import { client } from '../lib/api';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { safeNext, useSession } from '../state/session';
 import { Icon, Mark, Wordmark } from '../ui/Icon';
 import { Button, ErrorState, Field, FormError, Input, Notice, Select, Spinner } from '../ui/primitives';
 
-function AuthLayout({ children, wide = false }: { children: ReactNode; wide?: boolean }) {
+/**
+ * The pages before and around sign-in. With `art` (signing in and creating an account) the page follows the
+ * brand guidelines' "Applications 01": what Ducat is on the left, and the form as a card over one of the
+ * brand's paintings of Italy, which the guidelines keep for backdrops behind product UI. On a narrow screen
+ * the painting fills the page and only the card remains.
+ */
+function AuthLayout({ children, wide = false, art = false }: { children: ReactNode; wide?: boolean; art?: boolean }) {
+  if (art) {
+    return (
+      <div className="auth auth-art">
+        <div className="auth-pitch">
+          <Wordmark size={30} />
+          <div className="auth-pitch-body">
+            <p className="auth-overline">Modern accounting</p>
+            <p className="auth-headline">Accounts in order.</p>
+            <p className="auth-lede">
+              A real double-entry ledger with your banks connected and Claude doing the first pass on every transaction. You decide what goes
+              in the books.
+            </p>
+          </div>
+          <p className="auth-pitch-foot">On the web, on your phone, in Claude and over iMessage.</p>
+        </div>
+        <div className="auth-backdrop">
+          <img src={florence} alt="" />
+          <div className="auth-card">
+            <div className="auth-card-mark">
+              <Mark size={34} />
+            </div>
+            {children}
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="auth">
       <div className="auth-brand">
@@ -160,7 +194,7 @@ export function Login() {
   if (session) return <Navigate to={next} replace />;
 
   return (
-    <AuthLayout>
+    <AuthLayout art>
       <h1 className="auth-title auth-title-display">Sign in</h1>
       {problem && !action.error && (
         <Notice tone={problem.tone} title={problem.title}>
@@ -211,7 +245,7 @@ export function Signup() {
 
   if (step === 'choose') {
     return (
-      <AuthLayout>
+      <AuthLayout art>
         <h1 className="auth-title auth-title-display">Create your account</h1>
         <SocialSignIn next={next} />
         <form
@@ -236,7 +270,7 @@ export function Signup() {
   }
 
   return (
-    <AuthLayout>
+    <AuthLayout art>
       <h1 className="auth-title auth-title-display">Create your account</h1>
       <p className="auth-subtitle">
         Signing up as {email.trim()}.{' '}
