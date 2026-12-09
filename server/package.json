@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "tsx watch --clear-screen=false src/server.ts",
     "start": "tsx src/server.ts",
+    "web": "tsx src/web.ts",
     "seed": "tsx src/seed.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"

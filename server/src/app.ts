@@ -1,4 +1,3 @@
-import { join } from 'node:path';
 import express, { type Express, type Request, type RequestHandler, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
@@ -15,6 +14,7 @@ import {
   setSessionCookie,
 } from './http';
 import { companyRoutes } from './routes';
+import { serveWeb } from './webhost';
 
 /** Extra routers (MCP, OAuth, webhooks) mounted at the root before the error handler. */
 export interface Mounts {
@@ -163,20 +163,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
 
   app.use('/api', api);
 
-  if (mounts.webDir) {
-    const index = join(mounts.webDir, 'index.html');
-    // Vite names built assets by their content, so they never change; the page that names them must stay fresh
-    app.use('/assets', express.static(join(mounts.webDir, 'assets'), { immutable: true, maxAge: '1y' }), (_req, res) => {
-      // an asset from an older build: say so, rather than answer with the page
-      res.status(404).end();
-    });
-    app.use(express.static(mounts.webDir, { index: false }));
-    app.use((req, res, next) => {
-      if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.accepts('html')) return next();
-      res.setHeader('Cache-Control', 'no-cache');
-      res.sendFile(index);
-    });
-  }
+  if (mounts.webDir) serveWeb(app, mounts.webDir);
 
   app.use(errorHandler(deps.production));
   return app;

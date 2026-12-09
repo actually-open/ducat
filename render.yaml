@@ -1,32 +1,42 @@
-# Ducat on Render: one web service that runs everything.
+# Ducat on Render: two services that are linked to each other.
 #
-# The same process answers the API (/api), the MCP endpoint (/mcp), OAuth (/oauth), the provider
-# and iMessage webhooks (/webhooks), runs the sync loop, and serves the built web app. They share
-# one origin on purpose: the web app signs in with a same-site cookie and listens on an event
-# stream, and both need the app and the API at the same address.
+#   ducat-api   The API (/api), the MCP endpoint (/mcp), OAuth (/oauth), the provider and iMessage
+#               webhooks (/webhooks) and the sync loop. Its address is the one you give to Claude,
+#               Photon, the banks and the phone app.
+#   ducat-web   The web app. It serves the built app and forwards /api to ducat-api over Render's
+#               private network. Its address is the one people open in a browser.
+#
+# The web app reaches the API through its own address on purpose: it signs in with a same-site
+# cookie and listens on an event stream, and both need the app and /api on one origin. That is why
+# ducat-web is a small web service and not a static site.
 #
 # The database is not created here. Point DATABASE_URL at PlanetScale Postgres (see README,
-# "PlanetScale"). Without it the server falls back to an embedded database on the instance's own
+# "PlanetScale"). Without it the API falls back to an embedded database on the instance's own
 # disk, which Render wipes on every deploy.
+#
+# Nothing here needs Redis: live updates and the sync loop both read from Postgres.
 #
 # To deploy: push this repository to GitHub, then in Render choose New > Blueprint and pick it.
 
 services:
   - type: web
-    name: ducat
+    name: ducat-api
     runtime: node
     # Pick the region nearest the database: oregon, ohio, virginia, frankfurt or singapore.
+    # Both services must be in the same region, or ducat-web cannot reach this one privately.
     region: oregon
-    # Left to Render's default instance size. The free plan sleeps when idle, which drops webhooks
-    # and stops the sync loop, so do not use it for real books.
-    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false --filter "@florin/server..." --filter "@florin/web..." && pnpm --filter @florin/web build
+    # Left to Render's default instance size, the smallest paid one. Do not switch this service to
+    # the free plan: a free instance sleeps when idle (which drops webhooks and stops the sync
+    # loop), cannot be reached over the private network, and skips the pre-deploy command below.
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false --filter "@florin/server..."
+    # Schema changes are applied before the new version starts taking requests. If one fails the
+    # deploy stops and the version that was running stays up.
+    preDeployCommand: pnpm migrate
     startCommand: pnpm --filter @florin/server start
     healthCheckPath: /health
-    # The phone app and the brand files do not ship from here.
     buildFilter:
       paths:
         - server/**
-        - web/**
         - packages/**
         - package.json
         - pnpm-lock.yaml
@@ -48,15 +58,26 @@ services:
       # first created.
       - key: DATABASE_URL
         sync: false
+      # The same database on its direct port (5432), used only by the pre-deploy command: schema
+      # changes should not go through the pooler.
+      - key: MIGRATIONS_DATABASE_URL
+        sync: false
       # Claude through OpenRouter, for categorization, Ask Ducat and the iMessage agent. The ledger
       # works without it.
       - key: OPENROUTER_API_KEY
         sync: false
       - key: PLAID_ENV
         value: sandbox
+      # Where people open the app: the links in texts, sign-in and the consent screen go there.
+      # Replace this with your own domain once ducat-web has one.
+      - key: PUBLIC_WEB_URL
+        fromService:
+          name: ducat-web
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
 
-      # PUBLIC_API_URL and PUBLIC_WEB_URL default to this service's onrender.com address. Set both
-      # to your own domain once you add one (they are the same address in this setup).
+      # PUBLIC_API_URL defaults to this service's onrender.com address. Set it to your own domain
+      # once this service has one.
       #
       # Everything below is optional and is added in the Render dashboard when you want the
       # feature. Each is described in .env.example.
@@ -66,3 +87,38 @@ services:
       #                         PHOTON_AGENT_ID, PHOTON_LINE_NUMBER
       #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
       #                         MERCURY_WEBHOOK_SECRET
+
+  - type: web
+    name: ducat-web
+    runtime: node
+    region: oregon
+    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false --filter "@florin/server..." --filter "@florin/web..." && pnpm --filter @florin/web build
+    startCommand: pnpm --filter @florin/server web
+    healthCheckPath: /health
+    buildFilter:
+      paths:
+        - web/**
+        - packages/shared/**
+        - server/src/web.ts
+        - server/src/webhost.ts
+        - server/src/env.ts
+        - server/package.json
+        - package.json
+        - pnpm-lock.yaml
+        - pnpm-workspace.yaml
+        - tsconfig.base.json
+      ignoredPaths:
+        - "**/*.test.ts"
+        - "**/*.md"
+    envVars:
+      - key: NODE_VERSION
+        value: "24"
+      - key: NODE_ENV
+        value: production
+      # The link to the API: its host and port on the private network, such as ducat-api:10000.
+      # This service holds no secrets and never talks to the database.
+      - key: FLORIN_API_URL
+        fromService:
+          name: ducat-api
+          type: web
+          property: hostport

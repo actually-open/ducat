@@ -266,6 +266,9 @@ importers:
       pg:
         specifier: ^8.23.1
         version: 8.23.1
+      tsx:
+        specifier: ^4.20.0
+        version: 4.23.15
       typeorm:
         specifier: ^1.1.4
         version: 1.1.4(pg@8.23.1)(supports-color@8.1.1)
