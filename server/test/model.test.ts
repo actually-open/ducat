@@ -1,7 +1,6 @@
-import Anthropic from '@anthropic-ai/sdk';
 import * as core from '@florin/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createAsk, createSuggester } from '../src/model';
+import { createAsk, createClient, createSuggester, DEFAULT_MODEL, describeError } from '../src/model';
 
 /**
  * These tests replace the network with canned Messages API responses. They
@@ -18,23 +17,23 @@ const message = (content: unknown[], stop_reason: string) => ({
   id: 'msg_test',
   type: 'message',
   role: 'assistant',
-  model: 'claude-opus-5-5',
+  model: DEFAULT_MODEL,
   content,
   stop_reason,
   stop_sequence: null,
   usage: { input_tokens: 10, output_tokens: 10 },
 });
 
-const client = new Anthropic({
-  apiKey: 'test-key',
-  baseURL: 'http://anthropic.test',
-  maxRetries: 0,
-  fetch: (async (_url: unknown, init: RequestInit) => {
-    requests.push({ headers: new Headers(init.headers as Record<string, string>), body: JSON.parse(String(init.body)) });
-    return new Response(JSON.stringify(replies.shift()), { status: 200, headers: { 'content-type': 'application/json' } });
-  }) as unknown as typeof fetch,
-});
-const config = { model: 'claude-opus-5-5', webUrl: 'http://web.test' };
+// the client the server makes for an OpenRouter key, with the network swapped out
+const client = createClient('test-key', (async (url: unknown, init: RequestInit) => {
+  requests.push({ url: String(url), headers: new Headers(init.headers as Record<string, string>), body: JSON.parse(String(init.body)) });
+  const reply = replies.shift();
+  return new Response(JSON.stringify(reply.body ?? reply), {
+    status: reply.status ?? 200,
+    headers: { 'content-type': 'application/json' },
+  });
+}) as unknown as typeof fetch)!;
+const config = { model: DEFAULT_MODEL, webUrl: 'http://web.test' };
 
 beforeAll(async () => {
   db = await core.connect({});
@@ -56,6 +55,37 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.close();
+});
+
+describe('client', () => {
+  it('is absent without an OpenRouter key', () => {
+    expect(createClient('')).toBeNull();
+    expect(createClient(undefined)).toBeNull();
+  });
+
+  it('sends requests to OpenRouter with the key as a bearer token', async () => {
+    requests.length = 0;
+    replies = [message([{ type: 'text', text: 'Hello.' }], 'end_turn')];
+    await createAsk(client, config, null)(ctx, 'Hello');
+    const req = requests[0]!;
+    expect(new URL(req.url).origin + new URL(req.url).pathname).toBe('https://openrouter.ai/api/v1/messages');
+    expect(req.headers.get('authorization')).toBe('Bearer test-key');
+    // never as an Anthropic key
+    expect(req.headers.get('x-api-key')).toBeNull();
+    expect(req.body.provider).toEqual({ order: ['anthropic'] });
+  });
+
+  it('names the two failures an OpenRouter account causes', async () => {
+    const failure = async (status: number) => {
+      replies = [{ status, body: { error: { message: 'no', code: status } } }];
+      return createAsk(client, config, null)(ctx, 'Hello').then(
+        () => 'answered',
+        (err) => describeError(err),
+      );
+    };
+    expect(await failure(401)).toContain('OpenRouter key was rejected');
+    expect(await failure(402)).toContain('out of credits');
+  });
 });
 
 describe('categorizer', () => {
@@ -101,11 +131,12 @@ describe('categorizer', () => {
     expect(out[0]!.confidence).toBe(1);
 
     const req = requests[0]!;
-    expect(req.body.model).toBe('claude-opus-5-5');
+    expect(req.body.model).toBe('anthropic/claude-opus-5.5');
     expect(req.body.output_config.format.type).toBe('json_schema');
     expect(req.body.output_config.effort).toBe('low');
-    expect(req.body.fallbacks).toBe('default');
-    expect(req.headers.get('anthropic-beta')).toContain('server-side-fallback-2026-07-01');
+    // OpenRouter does its own failover; Anthropic's server-side fallbacks are not sent to it
+    expect(req.body.fallbacks).toBeUndefined();
+    expect(req.body.provider).toEqual({ order: ['anthropic'] });
     // nothing the newer models reject
     expect(req.body.temperature).toBeUndefined();
     expect(req.body.tool_choice).toBeUndefined();

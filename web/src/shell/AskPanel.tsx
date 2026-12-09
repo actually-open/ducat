@@ -140,7 +140,7 @@ export function AskPanel({
       <div className="ask-thread">
         {messages.length === 0 && !busy && !company.features.ask && (
           <Notice tone="warn" title="Ask Ducat is not connected yet">
-            It needs Claude. Whoever runs this server sets <code>ANTHROPIC_API_KEY</code> in its environment and restarts it. Until then,
+            It needs Claude, which this server reaches through OpenRouter. Whoever runs it sets <code>OPENROUTER_API_KEY</code> in its environment and restarts it. Until then,
             Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
             <Link to={path('settings/agents')} className="link">
               Claude and agents
@@ -168,7 +168,7 @@ export function AskPanel({
             </div>
           ) : m.kind === 'unconfigured' ? (
             <Notice key={i} tone="warn" title="The assistant is not set up on this server">
-              Ask Ducat needs model credentials. Set <code>ANTHROPIC_API_KEY</code> in the API server’s environment and restart it. Everything else
+              Ask Ducat needs an OpenRouter key. Set <code>OPENROUTER_API_KEY</code> in the API server’s environment and restart it. Everything else
               in Ducat works without it.
             </Notice>
           ) : m.kind === 'error' ? (

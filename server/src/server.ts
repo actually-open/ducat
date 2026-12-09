@@ -6,7 +6,7 @@ import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
 import type { Deps } from './http';
 import { mcpRouter } from './mcp';
-import { createAsk, createClient, createSuggester } from './model';
+import { createAsk, createClient, createSuggester, DEFAULT_MODEL } from './model';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton } from './photon';
 import { registerProviders, providerWebhooks } from './providers';
@@ -21,7 +21,7 @@ if (!env.production) registerProvider(demoProvider);
 registerProviders();
 
 const client = createClient();
-const config = { model: process.env.FLORIN_MODEL ?? 'claude-opus-5-5', webUrl: env.webUrl };
+const config = { model: process.env.FLORIN_MODEL || DEFAULT_MODEL, webUrl: env.webUrl };
 const model = client ? createSuggester(client, config) : null;
 const ask = client ? createAsk(client, config, model) : null;
 const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask });
