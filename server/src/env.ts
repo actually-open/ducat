@@ -33,7 +33,6 @@ export const env = {
   webUrl: (process.env.PUBLIC_WEB_URL ?? hosted ?? 'http://localhost:5173').replace(/\/$/, ''),
   /** The built web app. In production the API serves it, so the app and its API share one origin. */
   webDir: join(root, 'web', 'dist'),
-  anthropicApiKey: process.env.ANTHROPIC_API_KEY || undefined,
   /** Sign-in with Google or Apple. A provider is offered only when all of its values are set. */
   social: {
     google:

@@ -40,7 +40,7 @@ docker compose up --build
 
 Open http://localhost:5173, with the same demo sign-in. The API is on http://localhost:4000 and Postgres on port 5433 (user, password and database are all `ducat`). Edits to the source reload inside the containers, and keys in `.env` are passed to the API. The data lives in a Docker volume; `docker compose down -v` throws it away, and the next start seeds a fresh demo company. Stop `pnpm dev` and `pnpm dev:web` first, since both ways use the same ports. See [compose.yaml](compose.yaml).
 
-Copy [.env.example](.env.example) to `.env` to configure anything below. Set `FLORIN_SECRET_KEY` before connecting a real bank: it encrypts provider credentials at rest.
+Copy [.env.example](.env.example) to `.env` to configure anything below. Set `FLORIN_SECRET_KEY` before connecting a real bank: it encrypts provider credentials at rest. Claude (categorization, Ask Ducat and the iMessage agent) runs through [OpenRouter](https://openrouter.ai): set `OPENROUTER_API_KEY`, and `FLORIN_MODEL` to use a model other than `anthropic/claude-opus-5.5`.
 
 ## Signing in
 
@@ -82,7 +82,7 @@ The MCP server is at `http://localhost:4000/mcp` (streamable HTTP).
 With an API token: in the web app go to Settings, then Claude and agents, create a token, then:
 
 ```bash
-claude mcp add --transport http florin http://localhost:4000/mcp --header "Authorization: Bearer YOUR_TOKEN"
+claude mcp add --transport http ducat http://localhost:4000/mcp --header "Authorization: Bearer YOUR_TOKEN"
 ```
 
 With OAuth: the server implements OAuth 2.1 with dynamic client registration and PKCE, so in Claude you add a custom connector with the MCP URL and approve it on Ducat's consent screen, where you pick the company and the scopes. claude.ai reaches connectors from Anthropic's servers, so this needs Ducat deployed at a public HTTPS URL (set `PUBLIC_API_URL` and `PUBLIC_WEB_URL`); localhost only works with clients on your own machine.
@@ -131,7 +131,7 @@ No statement in the codebase runs an `UPDATE` or `DELETE` without a `WHERE`, so 
 
 1. Push this repository to GitHub.
 2. In Render, choose New > Blueprint and pick the repository.
-3. Render asks for `DATABASE_URL` (PlanetScale, the PgBouncer port) and `ANTHROPIC_API_KEY`, and makes `FLORIN_SECRET_KEY` itself.
+3. Render asks for `DATABASE_URL` (PlanetScale, the PgBouncer port) and `OPENROUTER_API_KEY`, and makes `FLORIN_SECRET_KEY` itself.
 
 Migrations run when the service starts. Without `DATABASE_URL` the service falls back to the embedded database on its own disk, which Render wipes on every deploy, so set it before putting real books in.
 

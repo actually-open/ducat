@@ -6,7 +6,7 @@
 # phone app's default API address points there too. Sign in with the demo account (see README,
 # "Signing in"). Edits to the source on your machine reload inside the containers.
 #
-# Keys in a .env file beside this one (ANTHROPIC_API_KEY, GOOGLE_*, PLAID_* and the rest, see
+# Keys in a .env file beside this one (OPENROUTER_API_KEY, GOOGLE_*, PLAID_* and the rest, see
 # .env.example) are passed to the API. The database is always the Postgres below, and its data
 # is kept in a volume: `docker compose down -v` throws it away and the next start seeds it again.
 

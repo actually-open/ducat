@@ -7,12 +7,26 @@ import { z } from 'zod';
  * Everything that talks to Claude. The ledger works without any of this: with
  * no credentials the categorizer stops after rules and history, and the ask
  * endpoints report that no model is configured.
+ *
+ * Requests go through OpenRouter, which accepts the Anthropic Messages API as
+ * it is, so this is the Anthropic SDK pointed at a different address.
  */
 
-const FALLBACK_BETA = 'server-side-fallback-2026-07-01';
+/** The SDK adds /v1/messages itself, so this stops at /api. */
+const OPENROUTER_URL = 'https://openrouter.ai/api';
+
+/** The model when FLORIN_MODEL is unset, as OpenRouter names it. */
+export const DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
+
+/**
+ * OpenRouter's own request field, which the SDK's types do not know. Anthropic's
+ * endpoint goes first because structured output and effort are only guaranteed
+ * there; the other hosts of the same model stay as backups if it is down.
+ */
+const ROUTING: object = { provider: { order: ['anthropic'] } };
 
 export interface ModelConfig {
-  /** Model id for both the categorizer and the assistant. */
+  /** Model id for both the categorizer and the assistant, as OpenRouter names it. */
   model: string;
   webUrl: string;
 }
@@ -52,8 +66,7 @@ export function createSuggester(client: Anthropic, config: ModelConfig): core.Mo
         const response = await client.beta.messages.parse({
           model: config.model,
           max_tokens: 16000,
-          betas: [FALLBACK_BETA],
-          fallbacks: 'default',
+          ...ROUTING,
           output_config: { effort: 'low', format: betaZodOutputFormat(Suggestions) },
           system: CATEGORIZER_SYSTEM,
           messages: [
@@ -166,8 +179,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
       model: config.model,
       max_tokens: 16000,
       max_iterations: 12,
-      betas: [FALLBACK_BETA],
-      fallbacks: 'default',
+      ...ROUTING,
       output_config: { effort: 'medium' },
       cache_control: { type: 'ephemeral' },
       system: ASSISTANT_SYSTEM,
@@ -195,17 +207,21 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
   };
 }
 
-/** A client when credentials are present in the environment, otherwise null. */
-export function createClient(): Anthropic | null {
-  const configured =
-    process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN || process.env.FLORIN_AI === 'on';
-  return configured ? new Anthropic() : null;
+/**
+ * A client when an OpenRouter key is present, otherwise null. The key travels as
+ * a bearer token; nothing is read from ANTHROPIC_* variables, so a key for
+ * Anthropic that happens to be in the environment is never sent to OpenRouter.
+ */
+export function createClient(key = process.env.OPENROUTER_API_KEY, fetcher?: typeof fetch): Anthropic | null {
+  if (!key) return null;
+  return new Anthropic({ baseURL: OPENROUTER_URL, authToken: key, apiKey: null, ...(fetcher ? { fetch: fetcher } : {}) });
 }
 
 export function describeError(err: unknown): string {
-  if (err instanceof Anthropic.AuthenticationError) return 'The model credentials were rejected.';
+  if (err instanceof Anthropic.AuthenticationError) return 'The OpenRouter key was rejected.';
   if (err instanceof Anthropic.RateLimitError) return 'The model is rate limited right now.';
   if (err instanceof Anthropic.APIConnectionError) return 'The model could not be reached.';
+  if (err instanceof Anthropic.APIError && err.status === 402) return 'The OpenRouter account is out of credits.';
   if (err instanceof Anthropic.APIError) return `The model returned an error (${err.status}).`;
   return 'Something went wrong while answering.';
 }

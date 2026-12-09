@@ -48,8 +48,9 @@ services:
       # first created.
       - key: DATABASE_URL
         sync: false
-      # Claude, for categorization, Ask Ducat and the iMessage agent. The ledger works without it.
-      - key: ANTHROPIC_API_KEY
+      # Claude through OpenRouter, for categorization, Ask Ducat and the iMessage agent. The ledger
+      # works without it.
+      - key: OPENROUTER_API_KEY
         sync: false
       - key: PLAID_ENV
         value: sandbox
