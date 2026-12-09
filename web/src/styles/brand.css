@@ -42,58 +42,20 @@
 }
 
 /*
- * Signing in and creating an account, after "Applications 01" in the guidelines:
- * the brand on the beige ground to the left, and the form as a rounded card over
- * a painting to the right. Paintings of Italy are the guidelines' backdrop for
- * product UI; they are square-cornered and the card on them is not.
+ * Signing in and creating an account, after "Applications 05" in the guidelines:
+ * a painting across the whole page and the form as a rounded card in the middle
+ * of it. Paintings of Italy are the guidelines' backdrop for product UI; they
+ * are square-cornered and the card on them is not.
  */
 .auth-art {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(440px, 46%);
-  align-items: stretch;
+  display: block;
   padding: 0;
-}
-.auth-pitch {
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 40px;
-  padding: 40px clamp(32px, 5vw, 72px);
-}
-.auth-pitch-body {
-  max-width: 580px;
-}
-.auth-overline {
-  margin-bottom: 18px;
-  font-family: var(--font-display);
-  font-size: 15px;
-  font-weight: 500;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-.auth-headline {
-  font-size: clamp(36px, 4vw, 58px);
-  font-weight: 500;
-  letter-spacing: -0.03em;
-  line-height: 1.04;
-}
-.auth-lede {
-  max-width: 430px;
-  margin-top: 22px;
-  color: var(--text-2);
-  font-size: 17px;
-  line-height: 1.55;
-}
-.auth-pitch-foot {
-  color: var(--text-3);
-  font-size: 13px;
 }
 .auth-backdrop {
   position: relative;
   display: grid;
   place-items: center;
-  min-height: calc(100dvh - 48px);
-  margin: 24px 24px 24px 0;
+  min-height: 100dvh;
   padding: 40px 24px;
   overflow: hidden;
   /* Beige II, until the painting arrives */
@@ -122,7 +84,9 @@
   margin-top: -18px;
 }
 .auth-card-mark {
-  display: none;
+  display: flex;
+  justify-content: center;
+  margin-bottom: 18px;
 }
 @media (prefers-color-scheme: dark) {
   /* the card is dark here, so the painting steps back to keep the two apart */
@@ -130,24 +94,11 @@
     filter: brightness(0.78);
   }
 }
-@media (max-width: 960px) {
-  .auth-art {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .auth-pitch {
-    display: none;
-  }
+@media (max-width: 600px) {
   .auth-backdrop {
-    min-height: 100dvh;
-    margin: 0;
     padding: 24px 16px;
   }
   .auth-art .auth-card {
     padding: 32px 24px 26px;
-  }
-  .auth-card-mark {
-    display: flex;
-    justify-content: center;
-    margin-bottom: 18px;
   }
 }

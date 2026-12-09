@@ -10,26 +10,13 @@ import { Button, ErrorState, Field, FormError, Input, Notice, Select, Spinner } 
 
 /**
  * The pages before and around sign-in. With `art` (signing in and creating an account) the page follows the
- * brand guidelines' "Applications 01": what Ducat is on the left, and the form as a card over one of the
- * brand's paintings of Italy, which the guidelines keep for backdrops behind product UI. On a narrow screen
- * the painting fills the page and only the card remains.
+ * brand guidelines' "Applications 05": one of the brand's paintings of Italy across the whole page, which the
+ * guidelines keep for backdrops behind product UI, and the form as a card in the middle of it.
  */
 function AuthLayout({ children, wide = false, art = false }: { children: ReactNode; wide?: boolean; art?: boolean }) {
   if (art) {
     return (
       <div className="auth auth-art">
-        <div className="auth-pitch">
-          <Wordmark size={30} />
-          <div className="auth-pitch-body">
-            <p className="auth-overline">Modern accounting</p>
-            <p className="auth-headline">Accounts in order.</p>
-            <p className="auth-lede">
-              A real double-entry ledger with your banks connected and Claude doing the first pass on every transaction. You decide what goes
-              in the books.
-            </p>
-          </div>
-          <p className="auth-pitch-foot">On the web, on your phone, in Claude and over iMessage.</p>
-        </div>
         <div className="auth-backdrop">
           <img src={florence} alt="" />
           <div className="auth-card">
