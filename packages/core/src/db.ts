@@ -50,7 +50,28 @@ function joined(run: Pick<Db, 'query' | 'exec'>): Db {
   return self;
 }
 
-export async function connectPostgres(connectionString: string): Promise<Db> {
+/**
+ * PlanetScale and other hosts hand out URLs with `sslrootcert=system`, which
+ * to libpq means "verify the server against the operating system's
+ * certificate authorities". node-postgres reads the value as a file path and
+ * fails opening a file called "system". Node already verifies against its own
+ * list of public authorities when no CA is given, so the parameter is dropped
+ * and full verification is asked for, which is what libpq does with it.
+ */
+export function normalizeDatabaseUrl(url: string): string {
+  const at = url.indexOf('?');
+  if (at < 0) return url;
+  const params = url.slice(at + 1).split('&').filter(Boolean);
+  const name = (param: string) => param.split('=', 1)[0]!.toLowerCase();
+  if (!params.some((p) => name(p) === 'sslrootcert' && p.slice(p.indexOf('=') + 1).toLowerCase() === 'system')) {
+    return url;
+  }
+  const kept = params.filter((p) => name(p) !== 'sslrootcert' && name(p) !== 'sslmode');
+  return `${url.slice(0, at)}?${[...kept, 'sslmode=verify-full'].join('&')}`;
+}
+
+export async function connectPostgres(databaseUrl: string): Promise<Db> {
+  const connectionString = normalizeDatabaseUrl(databaseUrl);
   const pg = (await import('pg')).default;
   // amounts are bigint minor units, dates stay as YYYY-MM-DD strings
   pg.types.setTypeParser(INT8, toSafeNumber);
