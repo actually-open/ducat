@@ -1,0 +1,96 @@
+import http from 'node:http';
+import https from 'node:https';
+import { join } from 'node:path';
+import express, { type Express, type RequestHandler } from 'express';
+
+/**
+ * Serving the built web app (web/dist). Two processes can do it: the API itself,
+ * when both live on one address, or the web host below, which is its own service
+ * and forwards /api to the API. Either way the browser sees the app and /api on
+ * one origin, which the sign-in cookie and the live event stream depend on.
+ */
+
+/** Serve the built app from `webDir`. Anything that is not a file gets index.html, because the app routes in the browser. */
+export function serveWeb(app: Express, webDir: string): void {
+  const index = join(webDir, 'index.html');
+  // Vite names built assets by their content, so they never change; the page that names them must stay fresh
+  app.use('/assets', express.static(join(webDir, 'assets'), { immutable: true, maxAge: '1y' }), (_req, res) => {
+    // an asset from an older build: say so, rather than answer with the page
+    res.status(404).end();
+  });
+  app.use(express.static(webDir, { index: false }));
+  app.use((req, res, next) => {
+    if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.accepts('html')) return next();
+    res.setHeader('Cache-Control', 'no-cache');
+    res.sendFile(index);
+  });
+}
+
+/** Where the API is: a full URL, or the bare `host:port` Render gives for a service on its private network. */
+export function apiTarget(value: string): URL {
+  return new URL(/^https?:\/\//i.test(value) ? value : `http://${value}`);
+}
+
+/** Headers that describe one connection and must not travel to the next. */
+const HOP_BY_HOP = ['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade'];
+
+/**
+ * Pass a request to the API and stream the answer back as it arrives, so the
+ * event stream stays live. Cookies travel both ways untouched: to the browser
+ * they belong to this host.
+ */
+export function forwardTo(target: URL): RequestHandler {
+  const send = target.protocol === 'https:' ? https.request : http.request;
+  return (req, res) => {
+    const headers: http.OutgoingHttpHeaders = { ...req.headers, host: target.host };
+    for (const name of HOP_BY_HOP) delete headers[name];
+    // The API limits sign-in attempts by address. Render's proxy has already put the caller's address
+    // here; nothing is appended, because that would make every caller look like this host.
+    headers['x-forwarded-for'] ??= req.socket.remoteAddress;
+
+    const upstream = send(
+      {
+        protocol: target.protocol,
+        hostname: target.hostname,
+        port: target.port || (target.protocol === 'https:' ? 443 : 80),
+        method: req.method,
+        path: req.originalUrl,
+        headers,
+      },
+      (answer) => {
+        const out = { ...answer.headers };
+        for (const name of HOP_BY_HOP) delete out[name];
+        res.writeHead(answer.statusCode ?? 502, out);
+        // without this the first event of a stream waits for the second
+        res.flushHeaders();
+        answer.pipe(res);
+      },
+    );
+    upstream.on('error', () => {
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
+      res.status(502).json({ error: { code: 'error', message: 'The Ducat API is not answering.' } });
+    });
+    // a closed tab ends its event stream on the API too
+    res.on('close', () => upstream.destroy());
+    req.pipe(upstream);
+  };
+}
+
+/** The web app as its own service: the built app, with /api forwarded to the API. */
+export function createWebHost(opts: { webDir: string; api: URL }): Express {
+  const app = express();
+  app.disable('x-powered-by');
+  app.get('/health', (_req, res) => {
+    res.json({ ok: true });
+  });
+  // no body parser anywhere on this host: requests are passed on as the bytes they arrived as
+  app.use('/api', forwardTo(opts.api));
+  serveWeb(app, opts.webDir);
+  app.use((_req, res) => {
+    res.status(404).end();
+  });
+  return app;
+}

@@ -113,27 +113,43 @@ The schema is changed only by TypeORM migrations: classes in [packages/core/src/
 | `pnpm migrate:revert` | Undo the most recent one. Reverting the first migration drops every table. |
 | `pnpm migrate:create AddInvoices` | Scaffold a new migration and register it in `index.ts`. |
 
-These use `DATABASE_URL` if set, otherwise the embedded database in `./.data`. The embedded database takes one process at a time, so stop the server before running them against it. Each migration runs in its own transaction and a failed one leaves nothing behind.
+These use `MIGRATIONS_DATABASE_URL` if set, then `DATABASE_URL`, otherwise the embedded database in `./.data`. The embedded database takes one process at a time, so stop the server before running them against it. Each migration runs in its own transaction and a failed one leaves nothing behind.
 
 ## PlanetScale
 
 Ducat uses PlanetScale Postgres (not Vitess), because the ledger's guarantees are Postgres constraints and triggers.
 
 1. Create a Postgres database and a role in PlanetScale.
-2. Run the migrations over the direct port: `DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full pnpm migrate`
+2. Run the migrations over the direct port: `MIGRATIONS_DATABASE_URL=postgres://USER:PASSWORD@HOST:5432/DB?sslmode=verify-full pnpm migrate` (on Render this happens before every deploy)
 3. Run the API with the PgBouncer port: `DATABASE_URL=postgres://USER:PASSWORD@HOST:6432/DB?sslmode=verify-full`
 
 No statement in the codebase runs an `UPDATE` or `DELETE` without a `WHERE`, so PlanetScale's strict mode can stay on.
 
 ## Deploy on Render
 
-[render.yaml](render.yaml) describes one web service that runs everything: the API, the MCP endpoint, OAuth, the webhooks, the sync loop, and the built web app, all on one address (the web app's sign-in cookie and live updates need the app and its API on the same origin).
+[render.yaml](render.yaml) describes two services that are linked to each other:
+
+| Service | What it runs | Who uses its address |
+| --- | --- | --- |
+| `ducat-api` | The API, the MCP endpoint, OAuth, the webhooks and the sync loop. | Claude, Photon, the banks and the phone app. |
+| `ducat-web` | The built web app. It forwards `/api` to `ducat-api` over Render's private network. | People, in a browser. |
+
+The web app reaches the API through its own address because its sign-in cookie and live updates need the app and `/api` on one origin. Nothing needs Redis: live updates and the sync loop both read from Postgres.
 
 1. Push this repository to GitHub.
 2. In Render, choose New > Blueprint and pick the repository.
-3. Render asks for `DATABASE_URL` (PlanetScale, the PgBouncer port) and `OPENROUTER_API_KEY`, and makes `FLORIN_SECRET_KEY` itself.
+3. Render asks for three values and makes `FLORIN_SECRET_KEY` itself:
+   - `DATABASE_URL`: PlanetScale, the PgBouncer port (6432).
+   - `MIGRATIONS_DATABASE_URL`: the same database on its direct port (5432).
+   - `OPENROUTER_API_KEY`: your OpenRouter key.
 
-Migrations run when the service starts. Without `DATABASE_URL` the service falls back to the embedded database on its own disk, which Render wipes on every deploy, so set it before putting real books in.
+Before each deploy of `ducat-api`, Render runs `pnpm migrate` as a pre-deploy step. If a migration fails the deploy stops and the version that was running stays up. Keep both services in the same region and off the free plan: a free instance sleeps, cannot be reached over the private network, and skips the pre-deploy step.
+
+Without `DATABASE_URL` the API falls back to the embedded database on its own disk, which Render wipes on every deploy, so set it before putting real books in.
+
+To try the same split on your own machine: `pnpm --filter @florin/web build`, then `pnpm --filter @florin/server web` beside a running API. It serves the app on port 4173 and forwards `/api` to `FLORIN_API_URL` (default `http://localhost:4000`).
+
+The API can also serve the web app itself, as one service: build the web app before starting it with `NODE_ENV=production` and it serves `web/dist` from its own address.
 
 ## Tests
 
