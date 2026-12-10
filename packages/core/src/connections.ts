@@ -7,7 +7,7 @@ import type { Db } from './db';
 import { postEntryIn } from './entries';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
 export interface ProviderAccount {

@@ -1,7 +1,7 @@
 import * as core from '@florin/core';
 import { z } from 'zod';
 import type { Env } from './env';
-import { type Ask, describeError } from './model';
+import { type Ask, type ChartImage, describeError } from './model';
 import { type Inbound, type Line, spectrumLine } from './spectrum';
 
 /**
@@ -15,6 +15,20 @@ import { type Inbound, type Line, spectrumLine } from './spectrum';
 
 /** Outbound texts per linked phone per day, replies and alerts together. */
 const DAILY_CAP = 150;
+
+/** The reaction while the assistant reads the text, before it picks a tool. */
+export const WORKING = '👀';
+
+/** The reaction for what the assistant is doing, by the tool it is about to use. */
+export function emojiFor(tool: string): string {
+  if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
+  if (tool.startsWith('propose_')) return '✍️';
+  if (tool.startsWith('approve_')) return '✅';
+  if (tool === 'run_report') return '🧾';
+  if (/cash|balance/.test(tool)) return '💵';
+  if (/^(search|list|get)_/.test(tool) && /transaction|entr|ledger|review/.test(tool)) return '🔍';
+  return '🤔';
+}
 
 /** What Ducat says when a phone is linked: a few short texts, each sent as its own message. */
 export const welcome = (companyName: string): string[] => [
@@ -69,6 +83,18 @@ export function createPhoton(deps: PhotonDeps) {
     }
     await line.send({ spaceId: link.spaceId, line: routeOf(link).line }, text);
     await core.recordMessage(db, link, 'out', text, { transactionId: ref.transactionId, proposalId: ref.proposalId });
+    return true;
+  }
+
+  /** Send a chart picture on an existing thread; it counts toward the day's texts like any other. */
+  async function sendImage(link: core.MessagingLink, image: ChartImage): Promise<boolean> {
+    if (!line || !link.spaceId) return false;
+    if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
+      log(`daily cap reached for link ${link.id}`);
+      return false;
+    }
+    await line.sendImage({ spaceId: link.spaceId, line: routeOf(link).line }, image.png, image.name);
+    await core.recordMessage(db, link, 'out', `[chart] ${image.title}`, {});
     return true;
   }
 
@@ -208,6 +234,15 @@ export function createPhoton(deps: PhotonDeps) {
       return;
     }
 
+    // a reaction on their text says what the assistant is doing while it works
+    const status = message.status;
+    const quietly = (what: string, step: Promise<void> | undefined) =>
+      void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
+    if (deps.ask) {
+      quietly('reaction', status?.react(WORKING));
+      quietly('typing', status?.typing(true));
+    }
+
     let reply: string;
     try {
       if (deps.ask) {
@@ -222,13 +257,25 @@ export function createPhoton(deps: PhotonDeps) {
               )
               .join('\n')}`
           : undefined;
-        reply = await deps.ask(ctx, text, { style: 'text', context, extraTools: [approveByText(text)] });
+        reply = await deps.ask(ctx, text, {
+          style: 'text',
+          context,
+          extraTools: [approveByText(text)],
+          onStatus: (tool) => quietly('reaction', status?.react(emojiFor(tool))),
+          onImage: async (image) => {
+            if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
+          },
+        });
       } else {
         reply = await plainAnswer(ctx);
       }
     } catch (err) {
       log(`agent failed: ${(err as Error).message}`);
       reply = `${describeError(err)} Try again in a minute.`;
+    }
+    if (deps.ask) {
+      quietly('typing', status?.typing(false));
+      quietly('reaction', status?.clear());
     }
     await send(link, reply.slice(0, 3000));
   }

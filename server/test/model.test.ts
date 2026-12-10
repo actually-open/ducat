@@ -172,6 +172,61 @@ describe('categorizer', () => {
 });
 
 describe('assistant', () => {
+  /** The JSON a tool sent back to the model in a request. */
+  const toolResult = (req: any, id: string) => {
+    const block = req.body.messages.at(-1).content.find((b: any) => b.type === 'tool_result' && b.tool_use_id === id);
+    return JSON.parse(typeof block.content === 'string' ? block.content : block.content[0].text);
+  };
+
+  it('makes a chart from the ledger and sends it as a picture, saying what it is doing', async () => {
+    requests.length = 0;
+    replies = [
+      message([{ type: 'tool_use', id: 'toolu_c1', name: 'build_chart', input: { source: 'cash_trend' } }], 'tool_use'),
+      // the next call uses the chart id the first one returned
+      {
+        get body() {
+          const chart = toolResult(requests[1], 'toolu_c1');
+          return message([{ type: 'tool_use', id: 'toolu_c2', name: 'get_chart_image', input: { chart_id: chart.chart_id } }], 'tool_use');
+        },
+      },
+      message([{ type: 'text', text: 'Cash rose over the quarter.' }], 'end_turn'),
+    ];
+    const statuses: string[] = [];
+    const images: { png: Buffer; name: string; chartId: string; title: string }[] = [];
+    const answer = await createAsk(client, config, null)(ctx, 'Chart my cash', {
+      style: 'text',
+      onStatus: (tool) => void statuses.push(tool),
+      onImage: async (image) => void images.push(image),
+    });
+    expect(answer).toBe('Cash rose over the quarter.');
+    expect(statuses).toEqual(['build_chart', 'get_chart_image']);
+    expect(requests[0]!.body.system).toContain('build_chart');
+
+    const built = toolResult(requests[1], 'toolu_c1');
+    expect(built).toMatchObject({ title: 'Cash', kind: 'area', unit: 'money', currency: 'USD' });
+    expect(built.image_url).toBe(`http://web.test/api/c/${ctx.companyId}/charts/${built.chart_id}/image.png`);
+    expect(built.series[0].max).toBeGreaterThan(0);
+    // kept, and recorded as the assistant's work
+    const kept = await core.getChart(ctx, built.chart_id);
+    expect(kept.createdBy).toContain('Ducat assistant');
+
+    expect(images).toHaveLength(1);
+    expect(images[0]).toMatchObject({ name: 'cash.png', chartId: built.chart_id, title: 'Cash' });
+    expect(images[0]!.png.subarray(1, 4).toString()).toBe('PNG');
+    expect(toolResult(requests[2], 'toolu_c2')).toEqual({ sent: true, chart_id: built.chart_id });
+  });
+
+  it('hands out a link to the chart where it cannot send a picture', async () => {
+    const chart = await core.createChart(ctx, { kind: 'column', title: 'Two months', series: [{ name: 'A', points: [{ x: '2026-01', y: 1 }, { x: '2026-02', y: 2 }] }] });
+    requests.length = 0;
+    replies = [
+      message([{ type: 'tool_use', id: 'toolu_c3', name: 'get_chart_image', input: { chart_id: chart.id } }], 'tool_use'),
+      message([{ type: 'text', text: 'Here it is.' }], 'end_turn'),
+    ];
+    await createAsk(client, config, null)(ctx, 'Show me that chart');
+    expect(toolResult(requests[1], 'toolu_c3')).toEqual({ image_url: `http://web.test/api/c/${ctx.companyId}/charts/${chart.id}/image.png` });
+  });
+
   it('runs tools as a read-and-propose agent and returns the final text', async () => {
     requests.length = 0;
     replies = [

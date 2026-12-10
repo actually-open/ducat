@@ -96,7 +96,7 @@ export function CashTrendChart({
         <svg width={width} height={height} role="img" aria-label={`Cash over the last ${points.length} days`}>
           <defs>
             <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="var(--tone)" stopOpacity="0.13" />
+              <stop offset="0%" stopColor="var(--tone)" stopOpacity="0.11" />
               <stop offset="100%" stopColor="var(--tone)" stopOpacity="0" />
             </linearGradient>
           </defs>

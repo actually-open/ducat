@@ -2,9 +2,12 @@ import * as core from '@florin/core';
 import type { Router } from 'express';
 import type { Deps } from '../http';
 import { brexProvider } from './brex';
+import { meowProvider } from './meow';
 import { mercuryProvider } from './mercury';
 import { createLinkToken, plaidConfig, plaidProvider } from './plaid';
+import { rampProvider } from './ramp';
 import { stripeProvider } from './stripe';
+import { stripeTreasuryProvider } from './stripe-treasury';
 import { chainReadiness, WALLET_CHAINS, walletProvider } from './wallet';
 import { providerWebhooks as webhookRouter } from './webhooks';
 
@@ -19,7 +22,8 @@ export interface ProviderInfo {
   name: string;
   description: string;
   flow: 'instant' | 'credentials' | 'plaid_link';
-  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string }[];
+  /** optional: may be left empty; every other field must be filled in. */
+  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string; optional?: boolean }[];
   available: boolean;
   note?: string;
   /** For wallets: the chains, each shown as a choice of its own. */
@@ -42,6 +46,43 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
     ],
   },
   {
+    id: 'meow',
+    name: 'Meow',
+    description: 'Business checking and treasury accounts.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'apiKey',
+        label: 'API key',
+        secret: true,
+        help: 'Create one in the Meow dashboard with the accounts:read, accounts:balances and accounts:transactions scopes.',
+      },
+    ],
+  },
+  {
+    id: 'stripe_treasury',
+    name: 'Stripe Treasury',
+    description: 'Financial accounts held at Stripe, with their own account numbers.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'apiKey',
+        label: 'Restricted API key',
+        secret: true,
+        placeholder: 'rk_live_...',
+        help: 'Create a restricted key with read access to Treasury financial accounts and Treasury transactions.',
+      },
+      {
+        key: 'account',
+        label: 'Connected account ID (optional)',
+        secret: false,
+        optional: true,
+        placeholder: 'acct_...',
+        help: 'Only when the financial accounts belong to a connected account of your platform.',
+      },
+    ],
+  },
+  {
     id: 'brex',
     name: 'Brex',
     description: 'Cards and cash accounts.',
@@ -53,6 +94,21 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
         secret: true,
         help: 'In Brex: Developer, then Settings. Grant read access to accounts and transactions.',
       },
+    ],
+  },
+  {
+    id: 'ramp',
+    name: 'Ramp',
+    description: 'Corporate cards, payments to Ramp and cash back.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'clientId',
+        label: 'Client ID',
+        secret: false,
+        help: 'In Ramp: Company, then Developer, then Create new app. Add the Client Credentials grant with the transactions:read, business:read, transfers:read and cashbacks:read scopes.',
+      },
+      { key: 'clientSecret', label: 'Client secret', secret: true },
     ],
   },
   {
@@ -113,13 +169,17 @@ export function providerInfo(): ProviderInfo[] {
 }
 
 /**
- * Register the adapters whose requirements are met. Mercury, Brex and Stripe
- * need nothing from the server (each connection brings its own token); Plaid
+ * Register the adapters whose requirements are met. Mercury, Meow, Brex, Ramp,
+ * Stripe and Stripe Treasury need nothing from the server (each connection
+ * brings its own key); Plaid
  * needs PLAID_CLIENT_ID and PLAID_SECRET.
  */
 export function registerProviders(): void {
   core.registerProvider(mercuryProvider);
+  core.registerProvider(meowProvider);
+  core.registerProvider(stripeTreasuryProvider);
   core.registerProvider(brexProvider);
+  core.registerProvider(rampProvider);
   core.registerProvider(stripeProvider);
   // always there: each chain says for itself whether its explorer key is set
   core.registerProvider(walletProvider);

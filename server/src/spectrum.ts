@@ -1,4 +1,4 @@
-import { Spectrum } from '@spectrum-ts/core';
+import { attachment, Spectrum } from '@spectrum-ts/core';
 import { imessage } from '@spectrum-ts/imessage';
 
 /**
@@ -27,6 +27,20 @@ export interface Inbound {
   group: boolean;
   /** Which of the project's numbers received it; "shared" on a shared line. */
   line: string | null;
+  /** Shows the person that their text is being worked on. Missing in tests and replays. */
+  status?: Status;
+}
+
+/**
+ * A reaction on the person's own text that says what the assistant is doing,
+ * and the typing bubble. Best effort: a failure here never stops a reply.
+ */
+export interface Status {
+  /** Put this emoji on their text, in place of the one before. */
+  react(emoji: string): Promise<void>;
+  /** Take the reaction off. */
+  clear(): Promise<void>;
+  typing(on: boolean): Promise<void>;
 }
 
 export interface Conversation {
@@ -37,6 +51,8 @@ export interface Conversation {
 export interface Line {
   /** Send one text into a conversation that has texted this project before. */
   send(to: Conversation, text: string): Promise<void>;
+  /** Send a picture into such a conversation. */
+  sendImage(to: Conversation, png: Buffer, name: string): Promise<void>;
   /**
    * The number this phone should text. A shared line gives each phone its own
    * number; null when Photon cannot say (not a phone number, a dedicated line,
@@ -85,12 +101,19 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
     await current?.then((a) => a.stop()).catch(() => {});
   }
 
+  async function spaceOf(to: Conversation) {
+    const im = imessage(await connect());
+    // with several dedicated numbers the SDK has to be told which one owns the conversation
+    return to.line && to.line !== 'shared' ? im.space.get(to.spaceId, { phone: to.line }) : im.space.get(to.spaceId);
+  }
+
   return {
     async send(to, text) {
-      const im = imessage(await connect());
-      // with several dedicated numbers the SDK has to be told which one owns the conversation
-      const space = to.line && to.line !== 'shared' ? await im.space.get(to.spaceId, { phone: to.line }) : await im.space.get(to.spaceId);
-      await space.send(text);
+      await (await spaceOf(to)).send(text);
+    },
+
+    async sendImage(to, png, name) {
+      await (await spaceOf(to)).send(attachment(png, { name, mimeType: 'image/png' }));
     },
 
     async assign(phoneNumber) {
@@ -129,6 +152,7 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
                 spaceId: conversation.id,
                 group: conversation.type === 'group',
                 line: conversation.phone ?? null,
+                status: statusOf(message, space),
               };
               // not awaited: an agent run must not hold up the texts behind it
               onMessage(inbound).catch((err) => log(`inbound failed: ${(err as Error).message}`));
@@ -148,5 +172,31 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
       stopped = true;
       await drop();
     },
+  };
+}
+
+type Reactable = { react(emoji: string): Promise<{ unsend(): Promise<void> } | undefined> };
+type Typable = { startTyping(): Promise<void>; stopTyping(): Promise<void> };
+
+/** One reaction at a time on the person's text: a new one replaces the last. */
+export function statusOf(message: Reactable, space: Typable): Status {
+  let current: { emoji: string; handle: { unsend(): Promise<void> } | undefined } | null = null;
+  // reactions are applied in order, so a slow one is never overtaken by the next
+  let queue: Promise<void> = Promise.resolve();
+  const then = (step: () => Promise<void>) => (queue = queue.then(step, step));
+  const take = async () => {
+    const previous = current;
+    current = null;
+    await previous?.handle?.unsend();
+  };
+  return {
+    react: (emoji) =>
+      then(async () => {
+        if (current?.emoji === emoji) return;
+        await take();
+        current = { emoji, handle: await message.react(emoji) };
+      }),
+    clear: () => then(take),
+    typing: (on) => (on ? space.startTyping() : space.stopTyping()),
   };
 }

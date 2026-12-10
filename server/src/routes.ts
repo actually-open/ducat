@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
+import { renderChartPng } from './chart-image';
 import { iconSoon } from './favicon';
 import { researchLater } from './research';
 import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
@@ -461,6 +462,40 @@ export function companyRoutes(deps: Deps): Router {
     );
   });
 
+  // ------------------------------------------------------------ charts
+  // A chart is kept once made, so the image link the assistant hands out keeps
+  // working. Make one from a named source (figures read from the ledger) or
+  // from a full spec.
+  const chartUrl = (req: Request, chartId: string) =>
+    `${deps.webUrl.replace(/\/$/, '')}/api/c/${ctxOf(req).companyId}/charts/${chartId}/image.png`;
+  r.post('/charts', async (req, res) => {
+    const ctx = ctxOf(req);
+    const input = body(
+      req,
+      z.union([
+        // a full spec first: a spec may name its source too, and must not be read as a request for one
+        core.chartSpec,
+        z.object({
+          source: z.enum(core.CHART_SOURCES),
+          from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+          top: z.number().int().min(1).max(15).optional(),
+          title: z.string().max(80).optional(),
+        }),
+      ]),
+    );
+    const spec = 'series' in input ? input : await core.chartFromSource(ctx, input);
+    const chart = await core.createChart(ctx, spec);
+    res.status(201).json({ chart, imageUrl: chartUrl(req, chart.id) });
+  });
+  r.get('/charts/:id', async (req, res) => {
+    res.json(await core.getChart(ctxOf(req), id(req)));
+  });
+  r.get('/charts/:id/image.png', async (req, res) => {
+    const chart = await core.getChart(ctxOf(req), id(req));
+    res.set('Cache-Control', 'private, max-age=3600').type('image/png').send(renderChartPng(chart.spec));
+  });
+
   // ------------------------------------------------------------ periods and close
   r.get('/periods', async (req, res) => {
     res.json(await core.listPeriods(ctxOf(req)));
@@ -488,7 +523,7 @@ export function companyRoutes(deps: Deps): Router {
     const input = body(
       req,
       z.object({
-        provider: z.enum(['mercury', 'brex', 'stripe', 'plaid', 'demo', 'wallet']),
+        provider: z.enum(['mercury', 'brex', 'stripe', 'stripe_treasury', 'meow', 'ramp', 'plaid', 'demo', 'wallet']),
         credentials: z.record(z.string(), z.string()).default({}),
         displayName: z.string().optional(),
       }),

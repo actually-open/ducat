@@ -6,9 +6,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/http';
 import { brexProvider } from '../src/providers/brex';
 import { ProviderError, requestJson, retryDelayMs, toMinor } from '../src/providers/http';
+import { meowProvider } from '../src/providers/meow';
 import { mercuryProvider } from '../src/providers/mercury';
 import { createLinkToken, plaidProvider } from '../src/providers/plaid';
+import { rampProvider } from '../src/providers/ramp';
 import { stripeProvider } from '../src/providers/stripe';
+import { stripeTreasuryProvider } from '../src/providers/stripe-treasury';
 import { providerWebhooks, verifyPlaidWebhook, verifySignatureHeader } from '../src/providers/webhooks';
 
 /**
@@ -34,6 +37,15 @@ interface Reply {
   headers?: Record<string, string>;
 }
 
+/** A JSON body as an object, and a form body (an OAuth token request) as its fields. */
+const parseBody = (raw: string): unknown => {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return Object.fromEntries(new URLSearchParams(raw));
+  }
+};
+
 /** Replace fetch with a function of the request; returns the list of calls made. */
 function stubFetch(handler: (call: Call, index: number) => Reply): Call[] {
   const calls: Call[] = [];
@@ -46,7 +58,7 @@ function stubFetch(handler: (call: Call, index: number) => Reply): Call[] {
         path: url.pathname,
         method: init.method ?? 'GET',
         headers: new Headers(init.headers),
-        body: init.body ? JSON.parse(init.body) : undefined,
+        body: init.body ? parseBody(init.body) : undefined,
       };
       calls.push(call);
       const reply = handler(call, calls.length - 1);
@@ -459,6 +471,297 @@ describe('stripe', () => {
 });
 
 // ---------------------------------------------------------------- Plaid
+
+describe('stripe treasury', () => {
+  const T0 = NOW_SECONDS - 86400;
+  const fa = (id: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    object: 'treasury.financial_account',
+    status: 'open',
+    nickname: null,
+    supported_currencies: ['usd'],
+    balance: { cash: { usd: 500000 }, inbound_pending: { usd: 7000 }, outbound_pending: { usd: 2500 } },
+    financial_addresses: [{ type: 'aba', aba: { account_number_last4: '6789', bank_name: 'Evolve Bank & Trust' } }],
+    ...extra,
+  });
+  const trxn = (id: string, amount: number, status: string, flow_type: string, created: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    object: 'treasury.transaction',
+    amount,
+    currency: 'usd',
+    description: null,
+    financial_account: 'fa_1',
+    flow_type,
+    status,
+    created,
+    status_transitions: { posted_at: status === 'posted' ? created + 3600 : null, void_at: status === 'void' ? created + 60 : null },
+    ...extra,
+  });
+  // newest first, as Stripe lists them
+  const list = [
+    trxn('trxn_open', -2500, 'open', 'outbound_payment', T0 + 400, { description: 'Payment to Acme Supply' }),
+    trxn('trxn_void', -900, 'void', 'outbound_transfer', T0 + 300),
+    trxn('trxn_in', 120000, 'posted', 'received_credit', T0 + 200),
+    trxn('trxn_card', -4200, 'posted', 'issuing_authorization', T0 + 100, { description: 'AWS' }),
+  ];
+
+  function stubTreasury(accounts = [fa('fa_1')]): Call[] {
+    return stubFetch((call) => {
+      const q = call.url.searchParams;
+      if (call.path === '/v1/treasury/financial_accounts') return { body: { object: 'list', has_more: false, data: accounts } };
+      if (call.path === '/v1/treasury/transactions') {
+        const rows = list.filter((t) => t.created >= Number(q.get('created[gte]')) && q.get('financial_account') === 'fa_1');
+        if (q.get('starting_after') === 'trxn_void') return { body: { object: 'list', has_more: false, data: rows.slice(2) } };
+        return { body: { object: 'list', has_more: rows.length > 2, data: rows.slice(0, 2) } };
+      }
+      return { status: 404, body: { error: { message: `unexpected ${call.url}` } } };
+    });
+  }
+
+  it('connects, and sends the connected account as Stripe-Account only when one is given', async () => {
+    let calls = stubTreasury();
+    await expect(stripeTreasuryProvider.connect({ apiKey: 'rk_live_abc' })).resolves.toEqual({ displayName: 'Stripe Treasury', externalId: null });
+    expect(calls[0]!.headers.get('authorization')).toBe('Bearer rk_live_abc');
+    expect(calls[0]!.headers.get('stripe-account')).toBeNull();
+    calls = stubTreasury();
+    await stripeTreasuryProvider.connect({ apiKey: 'rk_live_abc', account: 'acct_9' });
+    expect(calls[0]!.headers.get('stripe-account')).toBe('acct_9');
+    await expect(stripeTreasuryProvider.connect({ apiKey: 'rk_live_abc', account: 'nope' })).rejects.toThrow(/acct_/);
+    stubTreasury([]);
+    await expect(stripeTreasuryProvider.connect({ apiKey: 'rk_live_abc' })).rejects.toThrow(/no open financial accounts/);
+  });
+
+  it('reads each financial account with its posted balance, open lines as pending, and no voided ones', async () => {
+    const calls = stubTreasury();
+    const result = await stripeTreasuryProvider.sync({ apiKey: 'rk_live_abc' }, null);
+    expect(result.accounts).toEqual([
+      // cash plus what is held for payments that have not posted; money on its way in is not counted
+      { externalId: 'fa_1', name: 'Stripe Treasury', mask: '6789', kind: 'checking', currency: 'USD', balance: 502500 },
+    ]);
+    const txns = byId(result);
+    expect([...txns.keys()].sort()).toEqual(['trxn_card', 'trxn_in', 'trxn_open']);
+    expect(txns.get('trxn_open')).toMatchObject({ amount: -2500, pending: true, description: 'Payment to Acme Supply' });
+    expect(txns.get('trxn_in')).toMatchObject({ amount: 120000, pending: false, description: 'Money received' });
+    expect(txns.get('trxn_card')).toMatchObject({ amount: -4200, description: 'AWS' });
+    const lists = calls.filter((c) => c.path === '/v1/treasury/transactions');
+    expect(lists).toHaveLength(2);
+    expect(lists[0]!.url.searchParams.get('created[gte]')).toBe(String(NOW_SECONDS - 365 * 86400));
+    expect(lists[1]!.url.searchParams.get('starting_after')).toBe('trxn_void');
+    // the open payment is a day old, so the three days read again cover it
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, from: NOW_SECONDS - 3 * 86400 });
+  });
+
+  it('reaches back to an open payment older than the overlap, so it is seen when it posts', async () => {
+    const old = NOW_SECONDS - 20 * 86400;
+    list.push(trxn('trxn_old_open', -100, 'open', 'outbound_payment', old));
+    try {
+      stubTreasury();
+      const result = await stripeTreasuryProvider.sync({ apiKey: 'rk_live_abc' }, null);
+      expect(JSON.parse(result.cursor!)).toEqual({ v: 1, from: old });
+    } finally {
+      list.pop();
+    }
+  });
+});
+
+describe('meow', () => {
+  const deposit = {
+    depositAccount: {
+      accountId: 'cash_account_1',
+      accountType: 'CHECKING',
+      accountNumberDisplay: '5820',
+      productName: 'Business Checking',
+      nickname: 'Main Checking',
+      status: 'OPEN',
+      currency: { currencyCode: 'USD' },
+    },
+  };
+  const treasury = {
+    investmentAccount: {
+      accountId: 'brokerage_account_1',
+      accountType: 'TAXABLE',
+      accountNumberDisplay: '8200',
+      productName: 'Treasury',
+      nickname: null,
+      status: 'OPEN',
+      currency: { currencyCode: 'USD' },
+    },
+  };
+  const dt = (transactionId: string, amount: number, debitCreditMemo: string, status = 'POSTED', extra: Record<string, unknown> = {}) => ({
+    depositTransaction: {
+      transactionId,
+      postedTimestamp: status === 'POSTED' ? '2026-12-05T15:00:00Z' : null,
+      transactionTimestamp: '2026-12-04T10:00:00Z',
+      description: `Meow ${transactionId}`,
+      debitCreditMemo,
+      status,
+      amount,
+      currency: { currencyCode: 'USD' },
+      ...extra,
+    },
+  });
+  const it_ = (transactionId: string, amount: number, debitCreditMemo: string, transactionType: string) => ({
+    investmentTransaction: {
+      transactionId,
+      postedTimestamp: '2026-12-01T00:00:00Z',
+      transactionTimestamp: '2026-12-01T00:00:00Z',
+      description: transactionType,
+      debitCreditMemo,
+      status: 'POSTED',
+      amount,
+      currency: { currencyCode: 'USD' },
+      transactionType,
+    },
+  });
+
+  function stubMeow(): Call[] {
+    return stubFetch((call) => {
+      const q = call.url.searchParams;
+      if (call.path === '/v1/accounts') return { body: { accounts: [deposit, treasury] } };
+      if (call.path === '/v1/accounts/cash_account_1') return { body: { depositAccount: { ...deposit.depositAccount, currentBalance: 12345.67, availableBalance: 12000 } } };
+      if (call.path === '/v1/accounts/brokerage_account_1') return { body: { investmentAccount: { ...treasury.investmentAccount, currentValue: 250100.5 } } };
+      if (call.path === '/v1/accounts/cash_account_1/transactions') {
+        if (q.get('offset') === 'next1') return { body: { transactions: [dt('tx_card', 42.5, 'DEBIT', 'POSTED', { card_id: 'card_1', payee: 'AWS' }), dt('tx_memo', 1, 'MEMO')], page: { nextOffset: null } } };
+        return { body: { transactions: [dt('tx_in', 5000, 'CREDIT', 'POSTED', { payee: 'Acme Inc' }), dt('tx_pending', 99, 'DEBIT', 'PENDING')], page: { nextOffset: 'next1' } } };
+      }
+      if (call.path === '/v1/accounts/brokerage_account_1/transactions') {
+        return {
+          body: {
+            transactions: [it_('inv_in', 100000, 'CREDIT', 'TRANSFER'), it_('inv_buy', 99000, 'DEBIT', 'PURCHASED'), it_('inv_int', 412.33, 'CREDIT', 'INTEREST'), it_('inv_fee', 3, 'DEBIT', 'FEE')],
+          },
+        };
+      }
+      return { status: 404, body: { code: 701, message: `unexpected ${call.url}`, debug_message: '' } };
+    });
+  }
+
+  it('connects with the key in x-api-key, and an entity in x-entity-id when given', async () => {
+    let calls = stubMeow();
+    await expect(meowProvider.connect({ apiKey: 'mk_live' })).resolves.toEqual({ displayName: 'Meow', externalId: null });
+    expect(calls[0]!.headers.get('x-api-key')).toBe('mk_live');
+    expect(calls[0]!.headers.get('x-entity-id')).toBeNull();
+    calls = stubMeow();
+    await meowProvider.connect({ apiKey: 'mk_live', entityId: 'ent-1' });
+    expect(calls[0]!.headers.get('x-entity-id')).toBe('ent-1');
+  });
+
+  it('maps checking and treasury, signs by debit or credit, reads posted lines only, and leaves trades out', async () => {
+    const calls = stubMeow();
+    const result = await meowProvider.sync({ apiKey: 'mk_live' }, null);
+    expect(result.accounts).toEqual([
+      { externalId: 'cash_account_1', name: 'Main Checking', mask: '5820', kind: 'checking', currency: 'USD', balance: 1234567 },
+      { externalId: 'brokerage_account_1', name: 'Meow Treasury', mask: '8200', kind: 'other', currency: 'USD', balance: 25010050 },
+    ]);
+    const txns = byId(result);
+    expect([...txns.keys()].sort()).toEqual(['inv_fee', 'inv_in', 'inv_int', 'tx_card', 'tx_in']);
+    expect(txns.get('tx_in')).toMatchObject({ account: 'cash_account_1', amount: 500000, merchantName: 'Acme Inc', postedDate: '2026-12-05', pending: false });
+    expect(txns.get('tx_card')).toMatchObject({ amount: -4250, merchantName: 'AWS' });
+    expect(txns.get('inv_int')).toMatchObject({ account: 'brokerage_account_1', amount: 41233 });
+    expect(txns.get('inv_fee')).toMatchObject({ amount: -300 });
+    const pages = calls.filter((c) => c.path === '/v1/accounts/cash_account_1/transactions');
+    expect(pages).toHaveLength(2);
+    expect(pages[0]!.url.searchParams.get('start_time')).toBe('2025-12-08T00:00:00Z');
+    expect(pages[1]!.url.searchParams.get('offset')).toBe('next1');
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, from: '2026-12-01' });
+  });
+
+  it('still syncs without the balances scope, with no balance', async () => {
+    stubFetch((call) => {
+      if (call.path === '/v1/accounts') return { body: { accounts: [deposit] } };
+      if (call.path === '/v1/accounts/cash_account_1') return { status: 403, body: { code: 403, message: 'Missing scope accounts:balances', debug_message: '' } };
+      return { body: { transactions: [] } };
+    });
+    const result = await meowProvider.sync({ apiKey: 'mk_live' }, null);
+    expect(result.accounts[0]).toMatchObject({ externalId: 'cash_account_1', balance: null });
+  });
+});
+
+describe('ramp', () => {
+  const card = (id: string, value: number, state: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    entity_amount: { currency: 'USD', value },
+    amount: value / 100,
+    state,
+    user_transaction_time: '2026-12-03T18:00:00+00:00',
+    settlement_date: state === 'PENDING' ? null : '2026-12-04T00:00:00+00:00',
+    merchant_name: 'Vanta',
+    merchant_descriptor: 'VANTA *SUBSCRIPTION',
+    memo: null,
+    ...extra,
+  });
+
+  function stubRamp(opts: { scopes?: string; refuseExtra?: boolean } = {}): Call[] {
+    return stubFetch((call) => {
+      if (call.path === '/developer/v1/token') {
+        if (opts.refuseExtra && String(call.body?.scope).includes('transfers:read')) return { status: 400, body: { error: 'invalid_scope', error_description: 'Scope not allowed' } };
+        return { body: { access_token: 'ramp_business_tok_x', expires_in: 864000, scope: opts.scopes ?? call.body?.scope, token_type: 'Bearer' } };
+      }
+      if (call.path === '/developer/v1/business/balance') {
+        return { body: { card_balance_excluding_pending_amount: { amount: 812345, currency_code: 'USD' }, card_balance_including_pending_amount: { amount: 830000, currency_code: 'USD' } } };
+      }
+      if (call.path === '/developer/v1/transactions') {
+        if (call.url.searchParams.get('start') === 'p2') return { body: { data: [card('t_refund', -1500, 'CLEARED'), card('t_declined', 9999, 'DECLINED')], page: { next: null } } };
+        return { body: { data: [card('t_buy', 9000, 'CLEARED'), card('t_pending', 2500, 'PENDING')], page: { next: 'https://api.ramp.com/developer/v1/transactions?start=p2&page_size=100' } } };
+      }
+      if (call.path === '/developer/v1/transfers') {
+        return { body: { data: [{ id: 'tr_1', amount: { amount: 500000, currency_code: 'USD' }, status: 'COMPLETED', created_at: '2026-12-01T12:00:00+00:00' }, { id: 'tr_2', amount: { amount: 100, currency_code: 'USD' }, status: 'CANCELED', created_at: '2026-12-02T12:00:00+00:00' }], page: { next: null } } };
+      }
+      if (call.path === '/developer/v1/cashbacks') return { body: { data: [{ id: 'cb_1', amount: { amount: 1234, currency_code: 'USD' }, created_at: '2026-12-02T00:00:00+00:00' }], page: { next: null } } };
+      return { status: 404, body: { error: 'not_found' } };
+    });
+  }
+
+  it('signs in with the client credentials and names a connection that cannot see payments', async () => {
+    let calls = stubRamp();
+    await expect(rampProvider.connect({ clientId: 'cid', clientSecret: 'csecret' })).resolves.toEqual({ displayName: 'Ramp' });
+    const tokenCall = calls[0]!;
+    expect(tokenCall.method).toBe('POST');
+    expect(tokenCall.headers.get('authorization')).toBe(`Basic ${Buffer.from('cid:csecret').toString('base64')}`);
+    expect(tokenCall.headers.get('content-type')).toBe('application/x-www-form-urlencoded');
+    expect(tokenCall.body).toEqual({ grant_type: 'client_credentials', scope: 'transactions:read business:read transfers:read cashbacks:read' });
+    expect(calls[1]!.headers.get('authorization')).toBe('Bearer ramp_business_tok_x');
+
+    calls = stubRamp({ refuseExtra: true });
+    await expect(rampProvider.connect({ clientId: 'cid', clientSecret: 'csecret' })).resolves.toEqual({ displayName: 'Ramp (card spending only)' });
+    expect(calls.filter((c) => c.path === '/developer/v1/token').map((c) => c.body.scope)).toEqual([
+      'transactions:read business:read transfers:read cashbacks:read',
+      'transactions:read business:read',
+    ]);
+  });
+
+  it('flips the card sign, follows page.next, keeps pending in place, and adds payments and cash back', async () => {
+    const calls = stubRamp();
+    const result = await rampProvider.sync({ clientId: 'cid', clientSecret: 'csecret' }, null);
+    expect(result.accounts).toEqual([{ externalId: 'card', name: 'Ramp Card', mask: null, kind: 'credit_card', currency: 'USD', balance: 812345 }]);
+    const txns = byId(result);
+    expect([...txns.keys()].sort()).toEqual(['cashback:cb_1', 't_buy', 't_pending', 't_refund', 'transfer:tr_1']);
+    expect(txns.get('t_buy')).toMatchObject({ amount: -9000, postedDate: '2026-12-04', merchantName: 'Vanta', description: 'VANTA *SUBSCRIPTION', pending: false });
+    expect(txns.get('t_pending')).toMatchObject({ amount: -2500, postedDate: '2026-12-03', pending: true });
+    expect(txns.get('t_refund')).toMatchObject({ amount: 1500 });
+    expect(txns.get('transfer:tr_1')).toMatchObject({ amount: 500000, description: 'Payment to Ramp' });
+    expect(txns.get('cashback:cb_1')).toMatchObject({ amount: 1234 });
+    const pages = calls.filter((c) => c.path === '/developer/v1/transactions');
+    expect(pages[0]!.url.searchParams.get('from_date')).toBe('2025-12-08T00:00:00Z');
+    expect(pages[1]!.url.toString()).toBe('https://api.ramp.com/developer/v1/transactions?start=p2&page_size=100');
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, from: '2026-11-28' });
+  });
+
+  it('reads only card spending when the app may not read payments, and never follows a page to another host', async () => {
+    const calls = stubRamp({ scopes: 'transactions:read business:read' });
+    const result = await rampProvider.sync({ clientId: 'cid', clientSecret: 'csecret' }, null);
+    expect(calls.some((c) => c.path === '/developer/v1/transfers' || c.path === '/developer/v1/cashbacks')).toBe(false);
+    expect([...byId(result).keys()].sort()).toEqual(['t_buy', 't_pending', 't_refund']);
+
+    stubFetch((call) =>
+      call.path === '/developer/v1/token'
+        ? { body: { access_token: 'tok', scope: 'transactions:read business:read' } }
+        : call.path === '/developer/v1/business/balance'
+          ? { body: {} }
+          : { body: { data: [], page: { next: 'https://evil.example/steal' } } },
+    );
+    await expect(rampProvider.sync({ clientId: 'cid', clientSecret: 'csecret' }, null)).rejects.toThrow(/another host/);
+  });
+});
 
 describe('plaid', () => {
   const CHECKING = 'plaid-checking';

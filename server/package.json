@@ -15,6 +15,7 @@
     "@anthropic-ai/sdk": "^1.18.0",
     "@florin/core": "workspace:*",
     "@modelcontextprotocol/sdk": "^1.32.2",
+    "@resvg/resvg-js": "^2.6.2",
     "@simplewebauthn/server": "^14.2.0",
     "@spectrum-ts/core": "^12.17.0",
     "@spectrum-ts/imessage": "^12.17.0",
