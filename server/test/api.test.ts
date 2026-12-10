@@ -17,6 +17,7 @@ let server: Server;
 let base: string;
 
 const sentTexts: { spaceId: string; line: string | null; text: string }[] = [];
+const sentImages: { spaceId: string; name: string; png: Buffer }[] = [];
 const assignedTo: string[] = [];
 /** Set while a test wants a server whose line has no number of its own, only the ones it gives each phone. */
 let sharedLineOnly = false;
@@ -103,6 +104,9 @@ beforeAll(async () => {
     line: {
       send: async (to, text) => {
         sentTexts.push({ spaceId: to.spaceId, line: to.line ?? null, text });
+      },
+      sendImage: async (to, png, name) => {
+        sentImages.push({ spaceId: to.spaceId, name, png });
       },
       assign: async (phoneNumber) => {
         assignedTo.push(phoneNumber);
@@ -816,6 +820,64 @@ describe('OAuth for MCP clients', () => {
   });
 });
 
+describe('charts', () => {
+  const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+  it('draws each named source from the ledger and serves it as a picture', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    for (const source of core.CHART_SOURCES) {
+      const made = await call('POST', `${a.c}/charts`, { cookie: a.cookie, body: { source } });
+      expect(made.status, source).toBe(201);
+      expect(made.json.chart.spec.source).toBe(source);
+      expect(made.json.chart.spec.series[0].points.length, source).toBeGreaterThan(0);
+      expect(made.json.imageUrl).toBe(`http://web.test/api/c/${a.companyId}/charts/${made.json.chart.id}/image.png`);
+    }
+    const cash = await call('POST', `${a.c}/charts`, { cookie: a.cookie, body: { source: 'cash_trend', title: 'Cash on hand' } });
+    expect(cash.json.chart.spec).toMatchObject({ kind: 'area', title: 'Cash on hand', unit: 'money', currency: 'USD' });
+    expect(cash.json.chart.createdBy).toMatch(/^Owner \d+$/);
+
+    const again = await call('GET', `${a.c}/charts/${cash.json.chart.id}`, { cookie: a.cookie });
+    expect(again.json.spec).toEqual(cash.json.chart.spec);
+
+    const image = await fetch(`${base}${a.c}/charts/${cash.json.chart.id}/image.png`, { headers: { cookie: a.cookie } });
+    expect(image.status).toBe(200);
+    expect(image.headers.get('content-type')).toBe('image/png');
+    expect(image.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(Buffer.from(await image.arrayBuffer()).subarray(0, 8).equals(PNG)).toBe(true);
+
+    // another company cannot see it
+    const b = await newOwner();
+    expect((await call('GET', `${b.c}/charts/${cash.json.chart.id}`, { cookie: b.cookie })).status).toBe(404);
+    expect((await fetch(`${base}${b.c}/charts/${cash.json.chart.id}/image.png`, { headers: { cookie: b.cookie } })).status).toBe(404);
+    expect((await call('GET', `${a.c}/charts/not-a-chart`, { cookie: a.cookie })).status).toBe(404);
+  });
+
+  it('takes a chart of its own figures and refuses one it cannot draw', async () => {
+    const a = await newOwner();
+    const months = ['2026-01', '2026-02'];
+    const made = await call('POST', `${a.c}/charts`, {
+      cookie: a.cookie,
+      body: { kind: 'column', title: 'Head count', unit: 'number', source: 'cash_trend', series: [{ name: 'People', points: months.map((x, i) => ({ x, y: i + 3 })) }] },
+    });
+    expect(made.status).toBe(201);
+    // a spec is kept as given, even when it names a source
+    expect(made.json.chart.spec).toMatchObject({ title: 'Head count', unit: 'number', series: [{ name: 'People' }] });
+    expect(made.json.chart.spec.currency).toBeUndefined();
+
+    const twoBars = await call('POST', `${a.c}/charts`, {
+      cookie: a.cookie,
+      body: { kind: 'bar', title: 'x', series: [{ name: 'A', points: [{ x: 'a', y: 1 }] }, { name: 'B', points: [{ x: 'a', y: 1 }] }] },
+    });
+    expect(twoBars.status).toBe(400);
+    expect((await call('POST', `${a.c}/charts`, { cookie: a.cookie, body: { source: 'horoscope' } })).status).toBe(400);
+    // a company with nothing posted gets a reason, not a chart of zeros
+    const empty = await call('POST', `${a.c}/charts`, { cookie: a.cookie, body: { source: 'income_and_expenses_by_month' } });
+    expect(empty.status).toBe(404);
+    expect(empty.json.error.message).toMatch(/^Nothing posted for income and expenses/);
+  });
+});
+
 describe('iMessage through Photon', () => {
   let n = 0;
   const photon = () => (globalThis as any).__photon as ReturnType<typeof createPhoton>;
@@ -950,6 +1012,47 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.at(-1)!.text).toContain('Paused');
     const links = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
     expect(links.json.links[0].settings.paused).toBe(true);
+  });
+
+  it('sends a chart as a picture and shows what it is doing as a reaction', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550004' } });
+    let before = sentTexts.length;
+    await deliver(text('0004', link.json.linkCode));
+    await settle(() => sentTexts.length >= before + 4);
+
+    // the model builds a chart, sends it, then answers; each tool shows as a reaction
+    const reactions: string[] = [];
+    const status = {
+      react: async (emoji: string) => void reactions.push(emoji),
+      clear: async () => void reactions.push('cleared'),
+      typing: async (on: boolean) => void reactions.push(on ? 'typing' : 'stopped typing'),
+    };
+    nextAsk = async (ctx, _q, opts) => {
+      await opts!.onStatus!('build_chart');
+      const chart = await core.createChart(ctx, await core.chartFromSource(ctx, { source: 'cash_trend' }));
+      await opts!.onStatus!('get_chart_image');
+      await opts!.onImage!({ png: Buffer.from('png'), name: 'cash.png', chartId: chart.id, title: chart.spec.title });
+      return 'Here is your cash over the last 90 days.';
+    };
+    const images = sentImages.length;
+    before = sentTexts.length;
+    await deliver({ ...text('0004', 'chart my cash'), status });
+    await settle(() => sentTexts.length > before);
+    expect(sentImages.length).toBe(images + 1);
+    expect(sentImages.at(-1)).toMatchObject({ spaceId: 'any;-;+15550000004', name: 'cash.png' });
+    expect(sentTexts.at(-1)!.text).toBe('Here is your cash over the last 90 days.');
+    expect(reactions).toEqual(['👀', 'typing', '📊', '📊', 'stopped typing', 'cleared']);
+
+    // the picture is in the thread the assistant reads next time
+    const thread = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
+    expect(thread.status).toBe(200);
+    const rows = await db.query<{ body: string }>(
+      `select body from messages where link_id = $1 and direction = 'out' order by created_at desc limit 2`,
+      [thread.json.links[0].id],
+    );
+    expect(rows.map((r) => r.body)).toContain('[chart] Cash');
   });
 
   it('turns a new event into one text for a linked phone, and stays quiet when paused', async () => {

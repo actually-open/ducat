@@ -373,6 +373,9 @@ const PROVIDER_ICON: Record<string, IconName> = {
   mercury: 'bank',
   brex: 'card',
   stripe: 'swap',
+  stripe_treasury: 'bank',
+  meow: 'bank',
+  ramp: 'card',
   plaid: 'bank',
   demo: 'sparkle',
   csv: 'download',
@@ -383,6 +386,7 @@ const PROVIDER_LOGO: Record<string, string> = {
   mercury: mercuryLogo,
   brex: brexLogo,
   stripe: stripeLogo,
+  stripe_treasury: stripeLogo,
   plaid: plaidLogo,
   chase: chaseLogo,
   bankofamerica: bankOfAmericaLogo,
@@ -415,9 +419,9 @@ type ProviderGroup = (typeof PROVIDER_GROUPS)[number]['id'];
 /** Which section a choice goes in, by its key: a provider, a named bank, or a wallet's chain. */
 function groupOf(key: string): ProviderGroup {
   if (key.startsWith('chain-')) return 'chains';
-  if (key === 'brex' || key === 'amex') return 'cards';
+  if (key === 'brex' || key === 'ramp' || key === 'amex') return 'cards';
   if (key === 'stripe') return 'processors';
-  if (key === 'mercury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
+  if (key === 'mercury' || key === 'meow' || key === 'stripe_treasury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
   return 'other';
 }
 /**
@@ -469,8 +473,8 @@ function ProviderGroups({
 }
 /** The same sections while the choices load: a title, then cards with a mark and two lines, as many as usually come. */
 const SKELETON_GROUPS: [string, number][] = [
-  ['Banks', 6],
-  ['Credit cards', 2],
+  ['Banks', 8],
+  ['Credit cards', 3],
   ['Payment processors', 1],
   ['Wallets and blockchains', 4],
 ];
@@ -549,6 +553,44 @@ const GUIDES: Record<string, Guide> = {
       <>
         Copy the key. It starts with <code>rk_live_</code> and is shown only once.
       </>,
+    ],
+  },
+  stripe_treasury: {
+    open: { label: 'Open Stripe', href: 'https://dashboard.stripe.com/apikeys' },
+    steps: [
+      <>
+        On Stripe's <b>API keys</b> page, click <b>Create secret key</b>, and pick custom permissions, not full access.
+      </>,
+      <>
+        Set <b>Read</b> on Treasury financial accounts and on Treasury transactions, and leave the rest on <b>None</b>. Name it Ducat and create it.
+      </>,
+      <>
+        Copy the key; it starts with <code>rk_live_</code>. If the financial accounts belong to a connected account of your platform, copy its ID too (
+        <code>acct_…</code>).
+      </>,
+    ],
+  },
+  meow: {
+    open: { label: 'Open Meow', href: 'https://www.meow.com/dashboard' },
+    steps: [
+      <>In the Meow dashboard, create an API key.</>,
+      <>
+        Give it only the read scopes <b>accounts:read</b>, <b>accounts:balances</b> and <b>accounts:transactions</b>. Ducat can then see your accounts and never move money.
+      </>,
+      <>Copy the key.</>,
+    ],
+  },
+  ramp: {
+    open: { label: 'Open Ramp', href: 'https://app.ramp.com/settings/ramp-developer' },
+    steps: [
+      <>
+        As a Ramp admin, go to <b>Company</b>, then <b>Developer</b>, and click <b>Create New App</b>. Name it Ducat.
+      </>,
+      <>
+        Add the <b>Client Credentials</b> grant type, and allow the scopes <b>transactions:read</b>, <b>business:read</b>, <b>transfers:read</b> and <b>cashbacks:read</b>.
+        Without the last two Ducat still reads card spending, but not your payments to Ramp.
+      </>,
+      <>Copy the client ID and the client secret.</>,
     ],
   },
 };
@@ -1189,7 +1231,7 @@ function ProviderCard({
   };
   const guide = guideFor(provider, mark ? provider.name : null);
 
-  const complete = provider.fields.every((f) => (values[f.key] ?? '').trim());
+  const complete = provider.fields.every((f) => f.optional || (values[f.key] ?? '').trim());
 
   return (
     <div className={cx(row ? 'provider-row' : 'provider-card', !provider.available && 'is-unavailable')}>

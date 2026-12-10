@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { listAccounts } from './accounts';
 import { getCompany } from './auth';
+import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, summarizeChart } from './charts';
 import type { ModelSuggester } from './categorizer';
 import { balanceCheck, importCsv, listConnections } from './connections';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
@@ -537,6 +538,51 @@ export const TOOLS: ToolDef<any>[] = [
     scope: 'read',
     input: { month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe('YYYY-MM. Defaults to last month.') },
     run: async (ctx, i) => closeStatus(ctx, i.month ?? addMonths(startOfMonth(isoDate()), -1).slice(0, 7)),
+  }),
+
+  tool({
+    name: 'build_chart',
+    title: 'Make a chart',
+    description:
+      'Draw a chart and keep it, so it can be sent as an image (get_chart_image) or opened again. Prefer a named source: it reads the figures from the ledger itself. ' +
+      'cash_trend is total cash over the last 90 days to `to`; net_income_by_month and income_and_expenses_by_month cover from..to by month; spend_by_vendor and expenses_by_account rank the largest from..to, `top` of them. ' +
+      'Use source "custom" only for something no named source covers, with figures you got from other tools in this conversation, never estimated.',
+    scope: 'read',
+    input: {
+      source: z.enum([...CHART_SOURCES, 'custom']),
+      from: date('Start of the period. Defaults to the first of the month five months back.').optional(),
+      to: date('End of the period. Defaults to today.').optional(),
+      top: z.number().int().min(1).max(15).optional().describe('For the ranked sources: how many to show. Defaults to 8.'),
+      title: z.string().max(80).optional().describe('A title in place of the source\'s own; required for custom.'),
+      subtitle: z.string().max(120).optional().describe('For custom: the period or what the figures cover.'),
+      kind: z.enum(CHART_KINDS).optional().describe('For custom: line or area over time, column for periods or a few side by side, bar for a ranked list.'),
+      unit: z.enum(['money', 'number', 'percent']).optional().describe('For custom. Money is in whole currency units, such as 1234.56.'),
+      series: z.array(chartSeries).max(4).optional().describe('For custom: up to four series sharing the same labels. A label is a day (YYYY-MM-DD), a month (YYYY-MM) or a name.'),
+    },
+    run: async (ctx, i, env) => {
+      const spec =
+        i.source === 'custom'
+          ? {
+              kind: i.kind ?? 'column',
+              title: i.title ?? 'Chart',
+              subtitle: i.subtitle,
+              unit: i.unit ?? 'money',
+              series: i.series ?? [],
+              source: 'custom',
+            }
+          : await chartFromSource(ctx, { source: i.source, from: i.from, to: i.to, top: i.top, title: i.title });
+      const chart = await createChart(ctx, spec);
+      return {
+        chart_id: chart.id,
+        title: chart.spec.title,
+        subtitle: chart.spec.subtitle ?? null,
+        kind: chart.spec.kind,
+        unit: chart.spec.unit,
+        currency: chart.spec.currency ?? null,
+        series: summarizeChart(chart.spec),
+        image_url: `${env.webUrl}/api/c/${ctx.companyId}/charts/${chart.id}/image.png`,
+      };
+    },
   }),
 
   // ------------------------------------------------------------------ propose

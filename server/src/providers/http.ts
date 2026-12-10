@@ -31,6 +31,8 @@ export interface RequestOptions {
   query?: Record<string, string | number | string[] | null | undefined>;
   /** Sent as a JSON body. */
   json?: unknown;
+  /** Sent as an application/x-www-form-urlencoded body, as OAuth token endpoints want. */
+  form?: Record<string, string>;
   timeoutMs?: number;
   /** Values that must never appear in an error message. */
   secrets?: (string | null | undefined)[];
@@ -73,6 +75,7 @@ function detailOf(body: unknown): string | null {
     b.error_message, // Plaid
     b.message, // Mercury, Brex
     b.errors?.[0]?.message,
+    b.error_description, // OAuth token endpoints (Ramp)
     typeof b.error === 'string' ? b.error : null,
   ];
   for (const c of candidates) {
@@ -108,15 +111,17 @@ export async function requestJson<T>(provider: string, url: string, opts: Reques
   const secrets = opts.secrets ?? [];
   const headers: Record<string, string> = { accept: 'application/json', ...opts.headers };
   if (opts.json !== undefined) headers['content-type'] = 'application/json';
+  if (opts.form) headers['content-type'] = 'application/x-www-form-urlencoded';
+  const sent = opts.json !== undefined ? JSON.stringify(opts.json) : opts.form ? new URLSearchParams(opts.form).toString() : undefined;
 
   for (let attempt = 1; ; attempt++) {
     let res: Response;
     let text: string;
     try {
       res = await fetch(target, {
-        method: opts.method ?? (opts.json !== undefined ? 'POST' : 'GET'),
+        method: opts.method ?? (sent !== undefined ? 'POST' : 'GET'),
         headers,
-        body: opts.json !== undefined ? JSON.stringify(opts.json) : undefined,
+        body: sent,
         signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
       });
       // the timeout covers reading the body too

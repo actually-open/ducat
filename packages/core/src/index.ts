@@ -12,6 +12,7 @@ export * from './proposals';
 export * from './categorizer';
 export * from './merchants';
 export * from './reports';
+export * from './charts';
 export * from './periods';
 export * from './auth';
 export * from './passkeys';
