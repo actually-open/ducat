@@ -9,6 +9,7 @@ import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
 import { createPhoton } from '../src/photon';
+import { walletProvider } from '../src/providers/wallet';
 import type { Inbound } from '../src/spectrum';
 
 let db: core.Db;
@@ -88,6 +89,7 @@ beforeAll(async () => {
   db = await core.connect({ databaseUrl: process.env.TEST_DATABASE_URL });
   await core.migrate(db);
   core.registerProvider(core.demoProvider);
+  core.registerProvider(walletProvider);
   const photon = createPhoton({
     db,
     config: { projectId: undefined, projectSecret: undefined, lineNumber: '+15550100' },
@@ -442,6 +444,17 @@ describe('books over HTTP', () => {
     }
     expect(after.json.connections[0].lastSyncedAt).not.toBeNull();
     expect(after.json.connections[0].accounts).toHaveLength(1);
+  });
+
+  it('takes a crypto wallet through the same connect route as a bank', async () => {
+    const owner = await newOwner();
+    // the address is checked before anything is fetched, so this reaches the wallet provider and stops there
+    const res = await call('POST', `${owner.c}/connections`, {
+      cookie: owner.cookie,
+      body: { provider: 'wallet', credentials: { network: 'base', address: 'not an address' } },
+    });
+    expect(res.status).toBe(400);
+    expect(res.json.error.message).toMatch(/not a Base address/);
   });
 
   it('categorizes a transaction, then refuses to do it twice', async () => {
