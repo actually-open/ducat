@@ -28,7 +28,10 @@ services:
     # Left to Render's default instance size, the smallest paid one. Do not switch this service to
     # the free plan: a free instance sleeps when idle (which drops webhooks and stops the sync
     # loop), cannot be reached over the private network, and skips the pre-deploy command below.
-    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false --filter "@florin/server..."
+    # pnpm is already on Render's build image, and it switches itself to the version package.json
+    # names. Do not add `corepack enable` here: it tries to replace /usr/bin/pnpm, which is
+    # read-only, and the build fails.
+    buildCommand: pnpm install --frozen-lockfile --prod=false --filter "@florin/server..."
     # Schema changes are applied before the new version starts taking requests. If one fails the
     # deploy stops and the version that was running stays up.
     preDeployCommand: pnpm migrate
@@ -92,7 +95,7 @@ services:
     name: ducat-web
     runtime: node
     region: oregon
-    buildCommand: corepack enable && pnpm install --frozen-lockfile --prod=false --filter "@florin/server..." --filter "@florin/web..." && pnpm --filter @florin/web build
+    buildCommand: pnpm install --frozen-lockfile --prod=false --filter "@florin/server..." --filter "@florin/web..." && pnpm --filter @florin/web build
     startCommand: pnpm --filter @florin/server web
     healthCheckPath: /health
     buildFilter:
