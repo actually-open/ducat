@@ -975,7 +975,10 @@ function ConnectionCard({
   onSync: () => void;
   onDisconnect: () => void;
 }) {
-  const { currency, money } = useCompany();
+  const { currency, money, path } = useCompany();
+  const navigate = useNavigate();
+  // an account opens its own transactions, every status, so nothing it holds is hidden behind a tab
+  const openAccount = (accountId: string) => navigate(path(`transactions?tab=all&account=${encodeURIComponent(accountId)}`));
   const failed = connection.status === 'error';
   const syncing = firstSyncRunning(connection);
   return (
@@ -1044,7 +1047,16 @@ function ConnectionCard({
                 const check = balances.find((b) => b.sourceAccountId === a.id);
                 const agrees = check?.difference === 0;
                 return (
-                  <tr key={a.id}>
+                  <tr
+                    key={a.id}
+                    className="row-click"
+                    tabIndex={0}
+                    title={`See the transactions in ${a.name}`}
+                    onClick={() => openAccount(a.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') openAccount(a.id);
+                    }}
+                  >
                     <td className="txn-desc">
                       <span className="txn-title">
                         {a.name}
@@ -1162,10 +1174,12 @@ function ProviderCard({
       });
     });
 
-  // everything but sample data opens its steps first
+  // sample data asks its one question, and "Other banks" goes straight to Plaid's own window, whose first
+  // screen already says what happens; everything else opens its steps first
   const start = () => {
     action.setError(null);
     if (provider.flow === 'instant') void connect();
+    else if (provider.flow === 'plaid_link' && !mark) void startPlaid();
     else setOpen(true);
   };
   const close = () => {
