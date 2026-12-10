@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
@@ -421,6 +421,82 @@ function groupOf(key: string): ProviderGroup {
   return 'other';
 }
 /**
+ * The ways to connect in their sections, each a whole card to click. The Add account pop-up scrolls the list;
+ * the setup step lays it out on the page.
+ */
+function ProviderGroups({
+  listed,
+  csv,
+  onCsv,
+  canPost,
+  scroll = false,
+}: {
+  listed: ReactElement[];
+  csv: boolean;
+  onCsv: () => void;
+  canPost: boolean;
+  scroll?: boolean;
+}) {
+  return (
+    <div className={cx('provider-list', scroll && 'is-scrolling')}>
+      {PROVIDER_GROUPS.map((group) => {
+        const rows = listed.filter((el) => groupOf(String(el.key)) === group.id);
+        const withCsv = group.id === 'other' && csv;
+        if (!rows.length && !withCsv) return null;
+        return (
+          <section key={group.id} className="provider-group">
+            <h3 className="provider-group-title">{group.title}</h3>
+            <div className="provider-grid">
+              {rows}
+              {withCsv && (
+                <div className="provider-row">
+                  <button type="button" className="provider-row-main" disabled={!canPost} onClick={onCsv}>
+                    <ProviderMark provider="csv" />
+                    <span className="provider-row-text">
+                      <span className="provider-name">Import a CSV</span>
+                      <span className="muted small">A statement export, for accounts you cannot connect.</span>
+                    </span>
+                    <Icon name="chevronRight" size={16} className="provider-row-go" />
+                  </button>
+                </div>
+              )}
+            </div>
+          </section>
+        );
+      })}
+    </div>
+  );
+}
+/** The same sections while the choices load: a title, then cards with a mark and two lines, as many as usually come. */
+const SKELETON_GROUPS: [string, number][] = [
+  ['Banks', 6],
+  ['Credit cards', 2],
+  ['Payment processors', 1],
+  ['Wallets and blockchains', 4],
+];
+function ProviderGroupsSkeleton() {
+  return (
+    <div className="provider-list" aria-busy="true" aria-label="Loading">
+      {SKELETON_GROUPS.map(([title, count], g) => (
+        <section key={title} className="provider-group">
+          <h3 className="provider-group-title">{title}</h3>
+          <div className="provider-grid">
+            {Array.from({ length: count }, (_, i) => (
+              <div key={i} className="provider-row-main provider-skeleton">
+                <span className="skeleton provider-skeleton-mark" />
+                <span className="provider-row-text">
+                  <span className="skeleton provider-skeleton-name" style={{ width: `${34 + ((g * 5 + i * 11) % 24)}%` }} />
+                  <span className="skeleton" style={{ width: `${58 + ((g * 7 + i * 13) % 30)}%` }} />
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      ))}
+    </div>
+  );
+}
+/**
  * What a person actually does to connect, one step to a line. The steps and the names in bold were checked
  * against each provider's own help pages on 2026-12-10 (docs.mercury.com getting-started, developer.brex.com
  * authentication, docs.stripe.com keys); they will need another look when those dashboards change.
@@ -813,41 +889,16 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                         Nothing called “{search.trim()}” here. Most other banks and cards connect through <strong>Other banks</strong>.
                       </p>
                     )}
-                    <div className="provider-list">
-                      {PROVIDER_GROUPS.map((group) => {
-                        const rows = listed.filter((el) => groupOf(String(el.key)) === group.id);
-                        const csv = group.id === 'other' && (csvFound || none);
-                        if (!rows.length && !csv) return null;
-                        return (
-                          <section key={group.id} className="provider-group">
-                            <h3 className="provider-group-title">{group.title}</h3>
-                            <div className="provider-grid">
-                              {rows}
-                              {csv && (
-                                <div className="provider-row">
-                                  <button
-                                    type="button"
-                                    className="provider-row-main"
-                                    disabled={!canPost}
-                                    onClick={() => {
-                                      setAdding(false);
-                                      setImporting(true);
-                                    }}
-                                  >
-                                    <ProviderMark provider="csv" />
-                                    <span className="provider-row-text">
-                                      <span className="provider-name">Import a CSV</span>
-                                      <span className="muted small">A statement export, for accounts you cannot connect.</span>
-                                    </span>
-                                    <Icon name="chevronRight" size={16} className="provider-row-go" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                          </section>
-                        );
-                      })}
-                    </div>
+                    <ProviderGroups
+                      scroll
+                      listed={listed}
+                      csv={csvFound || none}
+                      canPost={canPost}
+                      onCsv={() => {
+                        setAdding(false);
+                        setImporting(true);
+                      }}
+                    />
                   </Modal>
                 )}
                 {importModal}
@@ -861,7 +912,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
 
   return (
     <div className="settings">
-      <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
+      <Loadable query={query} skeleton={<ProviderGroupsSkeleton />}>
         {(data) => {
           const active = data.connections.filter((c) => c.status !== 'disconnected');
           return (
@@ -894,21 +945,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
               )}
 
               <SettingsBlock wide={setup} title={setup && active.length === 0 ? undefined : setup ? 'Add another' : 'Add a connection'}>
-                <div className="provider-grid">
-                  {choices(data, active.length > 0, false)}
-                  <div className="provider-card">
-                    <div className="provider-head">
-                      <ProviderMark provider="csv" />
-                      <div>
-                        <p className="provider-name">Import a CSV</p>
-                        <p className="muted small">A statement export, for accounts you cannot connect.</p>
-                      </div>
-                    </div>
-                    <Button size="sm" onClick={() => setImporting(true)} disabled={!canPost} className="provider-connect">
-                      Import
-                    </Button>
-                  </div>
-                </div>
+                <ProviderGroups listed={choices(data, active.length > 0, true)} csv canPost={canPost} onCsv={() => setImporting(true)} />
               </SettingsBlock>
 
               {importModal}
