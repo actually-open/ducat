@@ -287,6 +287,12 @@ export async function syncConnection(
     result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
+    // The provider did not answer, was down, or asked us to slow down: the next scheduled sync will
+    // most likely work, so the connection is not called broken and nobody is told to reconnect.
+    if ((err as { retryable?: unknown } | null)?.retryable === true) {
+      await ctx.db.query(`update connections set last_error = $2 where id = $1`, [connectionId, message]);
+      throw err;
+    }
     await ctx.db.query(`update connections set status = 'error', last_error = $2 where id = $1`, [connectionId, message]);
     if (conn!.status !== 'error') {
       await emit(ctx.db, ctx.companyId, 'connection.error', {

@@ -623,7 +623,7 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/tokens', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
     res.json({
-      mcpUrl: `${deps.apiUrl}/mcp`,
+      mcpUrl: deps.mcpUrl ?? `${deps.apiUrl}/mcp`,
       tokens: await core.listApiTokens(ctx.db, ctx.userId!, ctx.companyId),
     });
   });
@@ -648,7 +648,7 @@ export function companyRoutes(deps: Deps): Router {
       clientName: input.name,
     });
     await core.audit(ctx, 'token.created', 'token', issued.id, { name: input.name, scopes: input.scopes });
-    res.status(201).json({ id: issued.id, token: issued.token, mcpUrl: `${deps.apiUrl}/mcp` });
+    res.status(201).json({ id: issued.id, token: issued.token, mcpUrl: deps.mcpUrl ?? `${deps.apiUrl}/mcp` });
   });
   r.delete('/tokens/:id', requireSession, async (req, res) => {
     const ctx = ctxOf(req);

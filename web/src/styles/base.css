@@ -67,11 +67,11 @@
 /* dark: chosen in the account menu, or the system's own setting (see index.html) */
 :root[data-theme='dark'] {
   color-scheme: dark;
-  --bg: #1e1e1b;
-  --surface: #272723;
-  --surface-2: #2d2d28;
-  --line: #3a3933;
-  --line-strong: #4b4a42;
+  --bg: #121210;
+  --surface: #1a1a17;
+  --surface-2: #20201c;
+  --line: #2c2b27;
+  --line-strong: #3b3a34;
   --text: #f0eee5;
   --text-2: #b5b1a3;
   --text-3: #8f8b7c;
@@ -96,8 +96,8 @@
   --warn: #d5bf90;
   --warn-soft: rgba(213, 191, 144, 0.14);
 
-  --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(240, 238, 229, 0.09);
-  --scrim: rgba(0, 0, 0, 0.55);
+  --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.7), 0 0 0 1px rgba(240, 238, 229, 0.1);
+  --scrim: rgba(0, 0, 0, 0.62);
 }
 
 

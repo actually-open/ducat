@@ -29,6 +29,7 @@ import {
   knownMerchant,
   listAccounts,
   listAudit,
+  listConnections,
   listEvents,
   listPeriods,
   listProposals,
@@ -454,6 +455,41 @@ describe('feeds, categorization and reports', () => {
     await syncConnection(owner, id);
     expect((await balanceCheck(owner)).map((b) => b.ledger)).toEqual([1_300_000, 30_000]);
     expect((await cashSummary(owner, { asOf: '2026-03-31' })).totalCash).toBe(1_000_000);
+  });
+
+  it('lets a passing provider failure go by quietly, and marks a refused one broken once', async () => {
+    let failure: (Error & { retryable?: boolean }) | null = null;
+    registerProvider({
+      id: 'brex',
+      connect: async () => ({ displayName: 'Flaky Bank' }),
+      sync: async () => {
+        if (failure) throw failure;
+        return { accounts: [{ externalId: 'chk', name: 'Checking', kind: 'checking', balance: 0 }], transactions: [], cursor: 'c' };
+      },
+    });
+    const { owner } = await newCompany('Flaky Co');
+    const { id } = await createConnection(owner, { provider: 'brex', credentials: { token: 'x' } });
+    await syncConnection(owner, id);
+    const state = async () => (await listConnections(owner)).find((c) => c.id === id)!;
+    const alerts = async () => (await listEvents(db, owner.companyId, 0, 5000)).filter((e) => e.type === 'connection.error');
+
+    // the bank did not answer in time: it is tried again later, with no text about reconnecting
+    failure = Object.assign(new Error('Flaky Bank did not answer in time. Try again later.'), { retryable: true });
+    await expect(syncConnection(owner, id)).rejects.toThrow(/did not answer/);
+    expect(await state()).toMatchObject({ status: 'active', lastError: 'Flaky Bank did not answer in time. Try again later.' });
+    expect(await alerts()).toHaveLength(0);
+
+    // the key was refused: that needs a person, and they hear about it once
+    failure = new Error('Flaky Bank did not accept these credentials.');
+    await expect(syncConnection(owner, id)).rejects.toThrow();
+    await expect(syncConnection(owner, id)).rejects.toThrow();
+    expect((await state()).status).toBe('error');
+    expect(await alerts()).toHaveLength(1);
+
+    // and it heals on the next sync that works
+    failure = null;
+    await syncConnection(owner, id);
+    expect(await state()).toMatchObject({ status: 'active', lastError: null });
   });
 
   it('suggests categories with no rule, history or model, and learns from one decision', async () => {

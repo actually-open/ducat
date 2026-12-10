@@ -85,7 +85,7 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
     });
   } catch (err) {
     const friendly = FRIENDLY[codeOf(err) ?? ''];
-    if (friendly && err instanceof ProviderError) throw new ProviderError(friendly, err.upstreamStatus, err.body);
+    if (friendly && err instanceof ProviderError) throw new ProviderError(friendly, err.upstreamStatus, err.body, err.retryable);
     throw err;
   }
 }

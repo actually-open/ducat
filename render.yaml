@@ -82,6 +82,11 @@ services:
       # PUBLIC_API_URL defaults to this service's onrender.com address. Set it to your own domain
       # once this service has one.
       #
+      # MCP clients are given https://mcp.books.ducat.tax/mcp. That host is a second custom domain on this
+      # service (Settings, Custom Domains), with a CNAME to its onrender.com address.
+      - key: PUBLIC_MCP_URL
+        value: https://mcp.books.ducat.tax/mcp
+      #
       # Everything below is optional and is added in the Render dashboard when you want the
       # feature. Each is described in .env.example.
       #   Sign in with Google:  GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET

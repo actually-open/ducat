@@ -22,6 +22,8 @@ export interface Deps {
   db: Db;
   webUrl: string;
   apiUrl: string;
+  /** The MCP server's address as clients are told it; defaults to apiUrl + /mcp. */
+  mcpUrl?: string;
   production: boolean;
   /** Sign-in and sign-up attempts allowed per address per minute. Default 20. */
   authAttemptsPerMinute?: number;
