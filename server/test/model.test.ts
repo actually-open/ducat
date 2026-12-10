@@ -201,6 +201,9 @@ describe('assistant', () => {
     expect(answer).toBe('Cash rose over the quarter.');
     expect(statuses).toEqual(['build_chart', 'get_chart_image']);
     expect(requests[0]!.body.system).toContain('build_chart');
+    // OpenRouter keeps no conversation between requests: each one after a tool call carries all of it
+    expect(requests[1]!.body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user']);
+    expect(requests[2]!.body.messages.map((m: { role: string }) => m.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
 
     const built = toolResult(requests[1], 'toolu_c1');
     expect(built).toMatchObject({ title: 'Cash', kind: 'area', unit: 'money', currency: 'USD' });

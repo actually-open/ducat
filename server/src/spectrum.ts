@@ -178,7 +178,10 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
 type Reactable = { react(emoji: string): Promise<{ unsend(): Promise<void> } | undefined> };
 type Typable = { startTyping(): Promise<void>; stopTyping(): Promise<void> };
 
-/** One reaction at a time on the person's text: a new one replaces the last. */
+/**
+ * One reaction at a time on the person's text. iMessage keeps one reaction per person on a message, so a new
+ * one replaces the last by itself; taking the old one off first would show them "removed 👀" each time.
+ */
 export function statusOf(message: Reactable, space: Typable): Status {
   let current: { emoji: string; handle: { unsend(): Promise<void> } | undefined } | null = null;
   // reactions are applied in order, so a slow one is never overtaken by the next
@@ -193,7 +196,6 @@ export function statusOf(message: Reactable, space: Typable): Status {
     react: (emoji) =>
       then(async () => {
         if (current?.emoji === emoji) return;
-        await take();
         current = { emoji, handle: await message.react(emoji) };
       }),
     clear: () => then(take),

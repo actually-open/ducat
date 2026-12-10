@@ -890,7 +890,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     );
     return (
       <>
-        <PageHeader title="Accounts" subtitle="The banks, cards and processors Ducat reads your transactions from." actions={addButton} />
+        <PageHeader title="Accounts" actions={addButton} />
         <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
           {(data) => {
             const active = data.connections.filter((c) => c.status !== 'disconnected');

@@ -29,6 +29,18 @@ const C = {
 /** Several series side by side take these, in this order, never cycled. */
 const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600'];
 
+/** Charts whose figures are money going out, though they are drawn as positive amounts. */
+const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account']);
+
+/** A bar's colour on a one-series chart: green for money in or a gain, red for money out or a loss. */
+const barFill = (spec: ChartSpec, y: number) => (y < 0 || OUTGOING.has(spec.source ?? '') ? C.down : C.up);
+
+/** A series' colour: income and expenses keep green and red; other series take the fixed palette in order. */
+function seriesColor(spec: ChartSpec, i: number): string {
+  if (spec.source === 'income_and_expenses_by_month') return i === 0 ? C.up : C.down;
+  return SERIES[i]!;
+}
+
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
@@ -133,7 +145,7 @@ export function renderChartSvg(spec: ChartSpec): string {
   if (!single) {
     let x = 24;
     for (const [i, s] of spec.series.entries()) {
-      out.push(`<rect x="${x}" y="${top - 13}" width="10" height="10" rx="2" fill="${SERIES[i]}"/>`);
+      out.push(`<rect x="${x}" y="${top - 13}" width="10" height="10" rx="2" fill="${seriesColor(spec, i)}"/>`);
       out.push(text(x + 15, top - 4, s.name, `font-size="12" fill="${C.ink2}"`));
       x += 15 + s.name.length * 6.6 + 18;
     }
@@ -158,7 +170,7 @@ export function renderChartSvg(spec: ChartSpec): string {
       out.push(text(24, cy + 4, name, `font-size="12" fill="${C.ink2}"`));
       const x0 = Math.min(zero, scale(p.y));
       const w = Math.max(1, Math.abs(scale(p.y) - zero));
-      out.push(`<path d="${roundedBar(x0, cy - bh / 2, w, bh, p.y >= 0 ? 'right' : 'left')}" fill="${p.y < 0 ? C.down : C.ink}"/>`);
+      out.push(`<path d="${roundedBar(x0, cy - bh / 2, w, bh, p.y >= 0 ? 'right' : 'left')}" fill="${barFill(spec, p.y)}"/>`);
       out.push(text(Math.max(zero, scale(p.y)) + 8, cy + 4, fmt.compact(p.y), `font-size="11.5" fill="${C.ink}"`));
     }
     out.push(`<line x1="${r1(zero)}" x2="${r1(zero)}" y1="${top - 4}" y2="${bottom + 4}" stroke="${C.base}"/>`);
@@ -185,7 +197,7 @@ export function renderChartSvg(spec: ChartSpec): string {
         out.push(text(x(l.i), bottom + 20, l.text, `font-size="11" fill="${C.muted}" text-anchor="${anchor}"`));
       }
       for (const [si, s] of spec.series.entries()) {
-        const color = single ? tone : SERIES[si]!;
+        const color = single ? tone : seriesColor(spec, si);
         const d = s.points.map((p, i) => `${i ? 'L' : 'M'}${r1(x(i))} ${r1(y(p.y))}`).join('');
         if (single && spec.kind === 'area') {
           out.push(
@@ -211,7 +223,7 @@ export function renderChartSvg(spec: ChartSpec): string {
         for (const [i, p] of s.points.entries()) {
           const bx = left + slot * i + (slot - groupW) / 2 + si * (bw + gap);
           const h = Math.max(1, Math.abs(y(p.y) - zero));
-          const fill = single ? (p.y < 0 ? C.down : C.ink) : SERIES[si]!;
+          const fill = single ? barFill(spec, p.y) : seriesColor(spec, si);
           out.push(`<path d="${roundedBar(bx, p.y >= 0 ? zero - h : zero, bw, h, p.y >= 0 ? 'top' : 'bottom')}" fill="${fill}"/>`);
           if (single && n <= 12) {
             out.push(text(bx + bw / 2, p.y >= 0 ? zero - h - 6 : zero + h + 14, fmt.compact(p.y), `font-size="10.5" fill="${C.ink2}" text-anchor="middle"`));

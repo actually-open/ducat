@@ -273,10 +273,8 @@ export function createPhoton(deps: PhotonDeps) {
       log(`agent failed: ${(err as Error).message}`);
       reply = `${describeError(err)} Try again in a minute.`;
     }
-    if (deps.ask) {
-      quietly('typing', status?.typing(false));
-      quietly('reaction', status?.clear());
-    }
+    // the last reaction stays on their text, saying what the assistant did for this answer
+    if (deps.ask) quietly('typing', status?.typing(false));
     await send(link, reply.slice(0, 3000));
   }
 
