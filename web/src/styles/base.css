@@ -1,7 +1,7 @@
 /* Ducat design tokens, reset, typography and the app shell. */
 
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
 
   /*
    * Brand palette (Figma "Brand guidelines"): Black #1E1E1B, Off white #F7F7F5,
@@ -64,41 +64,42 @@
   --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg: #1e1e1b;
-    --surface: #272723;
-    --surface-2: #2d2d28;
-    --line: #3a3933;
-    --line-strong: #4b4a42;
-    --text: #f0eee5;
-    --text-2: #b5b1a3;
-    --text-3: #8f8b7c;
-    --hover: rgba(240, 238, 229, 0.05);
-    --active: rgba(240, 238, 229, 0.09);
+/* dark: chosen in the account menu, or the system's own setting (see index.html) */
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #1e1e1b;
+  --surface: #272723;
+  --surface-2: #2d2d28;
+  --line: #3a3933;
+  --line-strong: #4b4a42;
+  --text: #f0eee5;
+  --text-2: #b5b1a3;
+  --text-3: #8f8b7c;
+  --hover: rgba(240, 238, 229, 0.05);
+  --active: rgba(240, 238, 229, 0.09);
 
-    --up: #00c805;
-    --down: #ff5a1f;
-    --accent: #f0eee5;
-    --accent-hover: #ffffff;
-    --accent-soft: rgba(213, 191, 144, 0.16);
-    --accent-line: rgba(213, 191, 144, 0.45);
-    --accent-text: #f0eee5;
-    --on-accent: #1e1e1b;
+  --up: #00c805;
+  --down: #ff5a1f;
+  --accent: #f0eee5;
+  --accent-hover: #ffffff;
+  --accent-soft: rgba(213, 191, 144, 0.16);
+  --accent-line: rgba(213, 191, 144, 0.45);
+  --accent-text: #f0eee5;
+  --on-accent: #1e1e1b;
 
-    --pos: #1fd236;
-    --pos-soft: rgba(0, 200, 5, 0.15);
-    --ok: #1fd236;
-    --ok-soft: rgba(0, 200, 5, 0.15);
-    --neg: #ff6a33;
-    --neg-soft: rgba(255, 80, 0, 0.16);
-    --warn: #d5bf90;
-    --warn-soft: rgba(213, 191, 144, 0.14);
+  --pos: #1fd236;
+  --pos-soft: rgba(0, 200, 5, 0.15);
+  --ok: #1fd236;
+  --ok-soft: rgba(0, 200, 5, 0.15);
+  --neg: #ff6a33;
+  --neg-soft: rgba(255, 80, 0, 0.16);
+  --warn: #d5bf90;
+  --warn-soft: rgba(213, 191, 144, 0.14);
 
-    --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(240, 238, 229, 0.09);
-    --scrim: rgba(0, 0, 0, 0.55);
-  }
+  --shadow-pop: 0 14px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(240, 238, 229, 0.09);
+  --scrim: rgba(0, 0, 0, 0.55);
 }
+
 
 *,
 *::before,
@@ -390,10 +391,10 @@ td.num {
   font-size: 15px;
 }
 .switcher-in-bar .switcher-avatar {
-  width: 28px;
-  height: 28px;
+  width: 24px;
+  height: 24px;
   border-radius: 50%;
-  font-size: 11px;
+  font-size: 10px;
 }
 /* only while the sidebar is folded */
 .switcher-below {
@@ -515,38 +516,64 @@ td.num {
 
 /* the number to text Ducat, at the foot of the sidebar */
 .side-text {
+  /* Messages green, so the way to text Ducat stands out from the rest of the sidebar */
+  --messages: linear-gradient(180deg, #4cd964 0%, #1fb84a 100%);
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 4px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+  padding: 6px;
+  border-radius: 18px;
+  /* a band of light sweeps across the green now and then */
+  background:
+    linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 0.38) 50%, transparent 60%) 150% 0 / 250% 100% no-repeat,
+    var(--messages);
+  animation: side-text-shimmer 4.5s var(--ease) infinite;
+  box-shadow:
+    0 1px 2px rgb(16 120 44 / 0.25),
+    inset 0 1px 0 rgb(255 255 255 / 0.25);
+}
+@keyframes side-text-shimmer {
+  0%,
+  55% {
+    background-position:
+      150% 0,
+      0 0;
+  }
+  100% {
+    background-position:
+      -50% 0,
+      0 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .side-text {
+    animation: none;
+  }
 }
 .side-text-main {
   flex: 1;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 5px 6px 5px 5px;
-  border-radius: 10px;
-  color: var(--text);
+  gap: 12px;
+  padding: 6px 8px 6px 6px;
+  border-radius: 13px;
+  color: #fff;
   text-decoration: none;
   transition: background 0.12s var(--ease);
 }
 .side-text-main:hover {
-  background: var(--hover);
+  background: rgb(255 255 255 / 0.14);
 }
 .side-text-icon {
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  /* the green of the Messages icon: it is what says "iMessage" at a glance */
-  background: linear-gradient(180deg, #5ef27a 0%, #12c035 100%);
+  width: 40px;
+  height: 40px;
+  border-radius: 11px;
+  /* a white bubble on the green card; the green tile comes back when the sidebar is folded */
+  background: rgb(255 255 255 / 0.22);
   color: #fff;
 }
 .side-text-text {
@@ -556,30 +583,18 @@ td.num {
   line-height: 1.25;
 }
 .side-text-title {
-  font-size: 13.5px;
-  font-weight: 600;
+  font-size: 15px;
+  font-weight: 650;
 }
 .side-text-number {
   overflow: hidden;
-  color: var(--text-2);
-  font-size: 12.5px;
+  color: rgb(255 255 255 / 0.86);
+  font-size: 13.5px;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.side-text-copy {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  color: var(--text-3);
-}
-.side-text-copy:hover {
-  background: var(--hover);
-  color: var(--text);
-}
+
 
 
 /* ---- the header: search, and the person signed in at the far end ---- */
@@ -778,15 +793,21 @@ td.num {
   .is-collapsed .side-text {
     justify-content: center;
     padding: 0;
-    border-color: transparent;
     background: none;
+    box-shadow: none;
+    animation: none;
+  }
+  .is-collapsed .side-text-icon {
+    background: var(--messages);
+  }
+  .is-collapsed .side-text-main:hover {
+    background: var(--hover);
   }
   .is-collapsed .side-text-main {
     flex: none;
     padding: 4px;
   }
-  .is-collapsed .side-text-text,
-  .is-collapsed .side-text-copy {
+  .is-collapsed .side-text-text {
     display: none;
   }
   .is-collapsed .nav-item {
@@ -937,6 +958,47 @@ td.num {
   margin: 6px 0;
   background: var(--line);
 }
+/* the theme switch: three segments under a small label */
+.menu-theme {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 6px 8px 4px;
+}
+.menu-theme-label {
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 550;
+}
+.menu-theme-options {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+.menu-theme-option {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  border-radius: 7px;
+  color: var(--text-2);
+  font-size: 12.5px;
+  transition:
+    background 0.12s var(--ease),
+    color 0.12s var(--ease);
+}
+.menu-theme-option:hover {
+  color: var(--text);
+}
+.menu-theme-option.is-active {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.12);
+  color: var(--text);
+}
 
 /* ---- sign-in and other full-page cards ---- */
 
@@ -981,6 +1043,18 @@ td.num {
 .auth-switch .link {
   color: var(--accent-text);
   font-weight: 500;
+}
+.auth-legal {
+  margin-top: 14px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  line-height: 1.5;
+  text-align: center;
+}
+.auth-legal a {
+  color: var(--text-2);
+  text-decoration: underline;
+  text-underline-offset: 2px;
 }
 .auth-switch a:hover {
   text-decoration: underline;

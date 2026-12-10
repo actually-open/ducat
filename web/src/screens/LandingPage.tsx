@@ -546,6 +546,12 @@ export function LandingPage() {
           <Link className="lp-link" to="/signup">
             Create an account
           </Link>
+          <Link className="lp-link" to="/privacy">
+            Privacy
+          </Link>
+          <Link className="lp-link" to="/terms">
+            Terms
+          </Link>
         </span>
         <span className="lp-fine">© {new Date().getFullYear()} Ducat. Ducat keeps your books. It isn't tax or accounting advice.</span>
       </footer>

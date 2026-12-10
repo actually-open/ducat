@@ -13,6 +13,8 @@ import { ProposalDetail, Proposals } from './screens/Proposals';
 import { Reports } from './screens/Reports';
 import { ApiKeys } from './screens/ApiKeys';
 import { Taxes } from './screens/Taxes';
+import { Privacy, Terms } from './screens/Legal';
+import { BuildOwn } from './screens/BuildOwn';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
@@ -139,6 +141,11 @@ export function App() {
       <Route path="/oauth/consent" element={<OAuthConsent />} />
       {/* an invitation link: open to anyone holding it, signed in or not */}
       <Route path="/invite/:token" element={<AcceptInvite />} />
+      {/* the legal pages, for anyone; Awaken's addresses lead to them too */}
+      <Route path="/privacy" element={<Privacy />} />
+      <Route path="/terms" element={<Terms />} />
+      <Route path="/legal/privacy" element={<Navigate to="/privacy" replace />} />
+      <Route path="/legal/terms" element={<Navigate to="/terms" replace />} />
       {/* The front page for a visitor. Someone signed in goes on to their books from the same address. */}
       {!session && <Route path="/" element={<LandingPage />} />}
       <Route element={<RequireSession />}>
@@ -164,6 +171,7 @@ export function App() {
           <Route path="close/:month" element={<Close />} />
           <Route path="api-keys" element={<ApiKeys />} />
           <Route path="taxes" element={<Taxes />} />
+          <Route path="build" element={<BuildOwn />} />
           <Route path="settings" element={<Settings />} />
           <Route path="settings/:section" element={<Settings />} />
           <Route path="*" element={<NotFound inShell />} />

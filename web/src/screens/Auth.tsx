@@ -297,6 +297,9 @@ export function Signup() {
         <p className="auth-switch">
           Already have an account? <Link to={`/login${query}`}>Sign in</Link>
         </p>
+        <p className="auth-legal">
+          By continuing you agree to Ducat’s <Link to="/terms">Terms of Service</Link> and <Link to="/privacy">Privacy Policy</Link>.
+        </p>
       </AuthLayout>
     );
   }

@@ -64,11 +64,11 @@
   background: var(--neg);
   color: #fff;
 }
-@media (prefers-color-scheme: dark) {
-  .btn-danger {
-    color: #17090a;
-  }
+/* dark: chosen in the account menu, or the system's own setting (see index.html) */
+:root[data-theme='dark'] .btn-danger {
+  color: #17090a;
 }
+
 .btn-danger:hover:not(:disabled) {
   filter: brightness(0.93);
 }
