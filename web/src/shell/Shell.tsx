@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { client, errorMessage } from '../lib/api';
 import { initials } from '../lib/format';
-import { useAction } from '../lib/hooks';
+import { useAction, useQuery } from '../lib/hooks';
+import { formatPhone } from '../lib/phone';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Popover } from '../ui/AccountPicker';
-import { Icon, type IconName, Wordmark } from '../ui/Icon';
+import { Icon, type IconName, Mark } from '../ui/Icon';
 import { Modal, useToast } from '../ui/overlay';
 import { Button, cx, Field, FormError, IconButton, Input, Kbd } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
@@ -34,6 +35,23 @@ interface NavItem {
   countLabel?: string;
 }
 
+const COLLAPSED_KEY = 'ducat.sidebar.collapsed';
+const MORE_KEY = 'ducat.sidebar.more';
+const readFlag = (key: string): boolean => {
+  try {
+    return localStorage.getItem(key) === '1';
+  } catch {
+    return false;
+  }
+};
+const readCollapsed = (): boolean => {
+  try {
+    return localStorage.getItem(COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+};
+
 export function Shell() {
   const { company, path } = useCompany();
   const { session, signOut } = useSession();
@@ -48,9 +66,20 @@ export function Shell() {
   const [creating, setCreating] = useState(false);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [userOpen, setUserOpen] = useState(false);
-  // on a narrow screen the sidebar is a slide-over, opened from the top bar
+  // on a narrow screen the sidebar is a slide-over, opened from the header
   const [navOpen, setNavOpen] = useState(false);
-  const switcherRef = useRef<HTMLButtonElement>(null);
+  // on a wide one it can fold down to its icons; the choice is remembered on this device
+  const [collapsed, setCollapsed] = useState(() => readCollapsed());
+  const toggleCollapsed = () =>
+    setCollapsed((was) => {
+      try {
+        localStorage.setItem(COLLAPSED_KEY, was ? '0' : '1');
+      } catch {
+        // private browsing: the choice lasts until the page is closed
+      }
+      return !was;
+    });
+  const [switcherAnchor, setSwitcherAnchor] = useState<HTMLElement | null>(null);
   const userRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
 
@@ -94,56 +123,107 @@ export function Shell() {
     {
       to: path('transactions'),
       label: 'Transactions',
-      icon: 'inbox',
+      icon: 'transactions',
       count: company.counts.needs_review,
       countLabel: 'waiting for review',
     },
-    {
-      to: path('proposals'),
-      label: 'Proposals',
-      icon: 'proposals',
-      count: company.counts.openProposals,
-      countLabel: 'open',
-    },
-    { to: path('ledger'), label: 'Ledger', icon: 'ledger' },
     { to: path('accounts'), label: 'Accounts', icon: 'accounts' },
     { to: path('reports'), label: 'Reports', icon: 'reports' },
-    { to: path('rules'), label: 'Rules', icon: 'rules' },
-    { to: path('close'), label: 'Close', icon: 'close' },
+    { to: path('taxes'), label: 'Taxes', icon: 'taxes' },
+    { to: path('api-keys'), label: 'API keys', icon: 'code' },
+    { to: path('settings'), label: 'Settings', icon: 'settings' },
   ];
+  // what the bookkeeping is made of, for the days someone needs it: folded away under "More"
+  const more: NavItem[] = [
+    { to: path('chart'), label: 'Chart of accounts', icon: 'chart' },
+    { to: path('ledger'), label: 'Ledger', icon: 'ledger' },
+  ];
+  const inMore = more.some((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
+  const [moreOpen, setMoreOpen] = useState(() => inMore || readFlag(MORE_KEY));
+  useEffect(() => {
+    if (inMore) setMoreOpen(true);
+  }, [inMore]);
+  const toggleMore = () =>
+    setMoreOpen((was) => {
+      try {
+        localStorage.setItem(MORE_KEY, was ? '0' : '1');
+      } catch {
+        // private browsing: the choice lasts until the page is closed
+      }
+      return !was;
+    });
+  // A slow website's icon is still being fetched when the company is saved: look again a few times until it is here.
+  const { api, setCompany } = useCompany();
+  const awaitingIcon = !!company.website && !company.icon;
+  useEffect(() => {
+    if (!awaitingIcon) return;
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries += 1;
+      if (tries >= 8) clearInterval(timer);
+      void api
+        .get()
+        .then((fresh) => {
+          if (fresh.icon) setCompany(fresh);
+        })
+        .catch(() => {});
+    }, 4000);
+    return () => clearInterval(timer);
+  }, [awaitingIcon, company.website, api, setCompany]);
+
+  const userName = session?.user.name ?? '';
+  const go = (to: string) => () => {
+    setUserOpen(false);
+    navigate(to);
+  };
 
   const companies = session?.companies ?? [];
+  /** The company and the menu to change it; drawn in the top bar, or under it while the sidebar is folded. */
+  const switcherButton = (place: string) => (
+    <button
+      type="button"
+      className={cx('switcher', place)}
+      aria-haspopup="menu"
+      aria-expanded={switcherOpen}
+      title={collapsed ? company.name : undefined}
+      onClick={(e) => {
+        setSwitcherAnchor(e.currentTarget);
+        setSwitcherOpen((o) => !o);
+      }}
+    >
+      <CompanyAvatar name={company.name} icon={company.icon} />
+      <span className="switcher-name">{company.name}</span>
+      <Icon name="chevronsUpDown" size={15} />
+    </button>
+  );
   const closeSwitcher = useCallback(() => setSwitcherOpen(false), []);
   const closeUser = useCallback(() => setUserOpen(false), []);
 
   return (
     <ShellContext.Provider value={actions}>
-      <div className={cx('shell', navOpen && 'is-nav-open')}>
-        <header className="topbar">
-          <IconButton icon="menu" label="Open menu" size={20} aria-expanded={navOpen} onClick={() => setNavOpen(true)} />
-          <Wordmark />
-          <IconButton icon="search" label="Search" size={18} onClick={() => setPaletteOpen(true)} />
-        </header>
+      <div className={cx('shell', navOpen && 'is-nav-open', collapsed && 'is-collapsed')}>
         <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
         <nav className="sidebar" aria-label="Main">
           <div className="sidebar-top">
-            <div className="sidebar-brand">
-              <Wordmark />
+            {/* a bar as tall as the header: the mark in a square of its own, then the company, as Render lays it out */}
+            <div className="sidebar-bar">
+              <Link to={path()} className="sidebar-logo" aria-label="Home">
+                <Mark size={22} />
+              </Link>
+              {switcherButton('switcher-in-bar')}
+              <IconButton
+                className="sidebar-collapse"
+                icon="sidebar"
+                size={18}
+                label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-pressed={collapsed}
+                onClick={toggleCollapsed}
+              />
             </div>
-            <button
-              ref={switcherRef}
-              type="button"
-              className="switcher"
-              aria-haspopup="menu"
-              aria-expanded={switcherOpen}
-              onClick={() => setSwitcherOpen((o) => !o)}
-            >
-              <span className="switcher-avatar">{initials(company.name)}</span>
-              <span className="switcher-name">{company.name}</span>
-              <Icon name="chevronDown" size={14} />
-            </button>
+            {/* folded, the bar has room for the mark only: the company goes under it */}
+            {switcherButton('switcher-below')}
             {switcherOpen && (
-              <Popover anchor={switcherRef.current} onClose={closeSwitcher} width={260}>
+              <Popover anchor={switcherAnchor} onClose={closeSwitcher} width={260}>
                 <div className="menu" role="menu">
                   <p className="menu-label">Companies</p>
                   {companies.map((c) => (
@@ -157,7 +237,7 @@ export function Shell() {
                         if (c.id !== company.id) navigate(`/c/${c.id}`);
                       }}
                     >
-                      <span className="switcher-avatar">{initials(c.name)}</span>
+                      <CompanyAvatar name={c.name} icon={c.id === company.id ? company.icon : c.icon} />
                       <span className="menu-item-text">
                         <span>{c.name}</span>
                         <span className="menu-item-detail">{c.role}</span>
@@ -181,21 +261,18 @@ export function Shell() {
                 </div>
               </Popover>
             )}
-
-            <button type="button" className="sidebar-search" onClick={() => setPaletteOpen(true)}>
-              <Icon name="search" size={15} />
-              <span>Search</span>
-              <span className="sidebar-search-keys">
-                <Kbd>{MOD_KEY}</Kbd>
-                <Kbd>K</Kbd>
-              </span>
-            </button>
           </div>
 
           <div className="sidebar-nav">
             {nav.map((item) => (
-              <NavLink key={item.to} to={item.to} end={item.end} className={({ isActive }) => cx('nav-item', isActive && 'is-active')}>
-                <Icon name={item.icon} size={17} />
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.end}
+                title={collapsed ? item.label : undefined}
+                className={({ isActive }) => cx('nav-item', isActive && 'is-active')}
+              >
+                <Icon name={item.icon} size={20} />
                 <span className="nav-label">{item.label}</span>
                 {!!item.count && (
                   <span className="nav-count" aria-label={`${item.count} ${item.countLabel ?? ''}`}>
@@ -204,34 +281,77 @@ export function Shell() {
                 )}
               </NavLink>
             ))}
+            <button type="button" className="nav-item nav-more" aria-expanded={moreOpen} onClick={toggleMore}>
+              <Icon name="more" size={20} strokeWidth={2.6} />
+              <span className="nav-label">More</span>
+              <Icon name="chevronDown" size={14} className="nav-more-chevron" />
+            </button>
+            {/* folded to icons there is no "More" to open, so what is under it is simply shown */}
+            {(moreOpen || collapsed) && (
+              <div className="nav-sub">
+                {more.map((item) => (
+                  <NavLink key={item.to} to={item.to} title={collapsed ? item.label : undefined} className={({ isActive }) => cx('nav-item', isActive && 'is-active')}>
+                    <Icon name={item.icon} size={20} />
+                    <span className="nav-label">{item.label}</span>
+                  </NavLink>
+                ))}
+              </div>
+            )}
           </div>
 
           <div className="sidebar-bottom">
-            <button type="button" className="nav-item nav-ask" onClick={() => actions.ask()}>
-              <Icon name="sparkle" size={17} />
-              <span className="nav-label">Ask Ducat</span>
+            <TextDucat />
+          </div>
+        </nav>
+
+        <div className="shell-body">
+          <header className="header">
+            <IconButton className="header-menu" icon="menu" label="Open menu" size={20} aria-expanded={navOpen} onClick={() => setNavOpen(true)} />
+            <button type="button" className="header-search" onClick={() => setPaletteOpen(true)}>
+              <Icon name="search" size={15} />
+              <span>Search</span>
+              <span className="header-search-keys">
+                <Kbd>{MOD_KEY}</Kbd>
+                <Kbd>K</Kbd>
+              </span>
             </button>
-            <NavLink to={path('settings')} className={({ isActive }) => cx('nav-item', isActive && 'is-active')}>
-              <Icon name="settings" size={17} />
-              <span className="nav-label">Settings</span>
-            </NavLink>
             <button
               ref={userRef}
               type="button"
               className="user-button"
               aria-haspopup="menu"
               aria-expanded={userOpen}
+              aria-label={`Account: ${userName}`}
               onClick={() => setUserOpen((o) => !o)}
             >
-              <span className="user-avatar">{initials(session?.user.name ?? '')}</span>
-              <span className="user-text">
-                <span className="user-name">{session?.user.name}</span>
-                <span className="user-email">{session?.user.email}</span>
-              </span>
+              <span className="user-avatar">{initials(userName)}</span>
+              <span className="user-name">{userName}</span>
+              <Icon name="chevronDown" size={14} />
             </button>
             {userOpen && (
-              <Popover anchor={userRef.current} onClose={closeUser} width={220}>
+              <Popover anchor={userRef.current} onClose={closeUser} width={250}>
                 <div className="menu" role="menu">
+                  <div className="menu-profile">
+                    <span className="user-avatar">{initials(userName)}</span>
+                    <span className="menu-item-text">
+                      <span>{userName}</span>
+                      <span className="menu-item-detail">{session?.user.email}</span>
+                    </span>
+                  </div>
+                  <div className="menu-divider" />
+                  <button type="button" role="menuitem" className="menu-item" onClick={go(path('settings/profile'))}>
+                    <Icon name="user" size={15} />
+                    <span>Profile</span>
+                  </button>
+                  <button type="button" role="menuitem" className="menu-item" onClick={go(path('settings'))}>
+                    <Icon name="settings" size={15} />
+                    <span>Settings</span>
+                  </button>
+                  <button type="button" role="menuitem" className="menu-item" onClick={go(path('settings/signin'))}>
+                    <Icon name="shield" size={15} />
+                    <span>Sign-in and security</span>
+                  </button>
+                  <div className="menu-divider" />
                   <button
                     type="button"
                     role="menuitem"
@@ -252,14 +372,13 @@ export function Shell() {
                 </div>
               </Popover>
             )}
-          </div>
-        </nav>
-
-        <main className="main" ref={mainRef} id="main">
-          <div className="main-inner">
-            <Outlet />
-          </div>
-        </main>
+          </header>
+          <main className="main" ref={mainRef} id="main">
+            <div className="main-inner">
+              <Outlet />
+            </div>
+          </main>
+        </div>
       </div>
 
       {paletteOpen && <CommandPalette onClose={() => setPaletteOpen(false)} />}
@@ -277,19 +396,99 @@ export function Shell() {
   );
 }
 
+/** A company's tile: the icon from its website when it has one, its initials otherwise. */
+/** A filled speech bubble, as on the Messages icon. */
+const Bubble = () => (
+  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
+    <path fill="currentColor" d="M12 4.500c-4.700 0-8.500 3.100-8.500 7 0 2.200 1.200 4.100 3.100 5.400-.200 1-.700 2-1.500 2.800 1.600-.100 3-.700 4.100-1.600.900.200 1.800.400 2.800.400 4.700 0 8.500-3.100 8.500-7s-3.800-7-8.500-7z" />
+  </svg>
+);
+
+/**
+ * The number to text Ducat, at the foot of the sidebar. With a phone linked it opens Messages on that
+ * number; until then it leads to where a phone is linked.
+ */
+function TextDucat() {
+  const { api, company, path } = useCompany();
+  const location = useLocation();
+  // linking happens in settings: look again on the way in and out of it
+  const inSettings = location.pathname.includes('/settings');
+  const query = useQuery(() => api.messaging(), [api, inSettings], company.features.messaging);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const timer = setTimeout(() => setCopied(false), 1600);
+    return () => clearTimeout(timer);
+  }, [copied]);
+
+  const data = query.data;
+  if (!company.features.messaging || !data?.configured) return null;
+  const number = data.textTo;
+  const linked = data.links.some((l) => l.status === 'linked');
+  const body = (
+    <>
+      <span className="side-text-icon">
+        <Bubble />
+      </span>
+      <span className="side-text-text">
+        <span className="side-text-title">Text Ducat</span>
+        <span className="side-text-number">{number ? formatPhone(number) : 'Link your phone'}</span>
+      </span>
+    </>
+  );
+  return (
+    <div className="side-text">
+      {linked && number ? (
+        <a className="side-text-main" href={`sms:${number}`} title={`Text Ducat at ${formatPhone(number)}`}>
+          {body}
+        </a>
+      ) : (
+        <NavLink className="side-text-main" to={path('settings/imessage')} title="Link your phone to text Ducat">
+          {body}
+        </NavLink>
+      )}
+      {number && (
+        <button
+          type="button"
+          className="side-text-copy"
+          aria-label={copied ? 'Copied' : 'Copy the number'}
+          title={copied ? 'Copied' : 'Copy the number'}
+          onClick={() => void navigator.clipboard.writeText(number).then(() => setCopied(true)).catch(() => {})}
+        >
+          <Icon name={copied ? 'check' : 'copy'} size={15} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function CompanyAvatar({ name, icon }: { name: string; icon?: string | null }) {
+  // an icon that will not draw falls back to the initials
+  const [broken, setBroken] = useState<string | null>(null);
+  if (icon && broken !== icon) {
+    return (
+      <span className="switcher-avatar has-icon">
+        <img src={icon} alt="" onError={() => setBroken(icon)} />
+      </span>
+    );
+  }
+  return <span className="switcher-avatar">{initials(name)}</span>;
+}
+
 export function NewCompanyModal({ onClose }: { onClose: () => void }) {
   const { refresh } = useSession();
   const navigate = useNavigate();
   const [name, setName] = useState('');
-  const [demo, setDemo] = useState(false);
+  const [website, setWebsite] = useState('');
   const action = useAction();
 
   const submit = () =>
     action.run(async () => {
-      const company = await client.createCompany(name.trim(), demo);
+      const company = await client.createCompany(name.trim(), website.trim() || undefined);
       await refresh();
       onClose();
-      navigate(`/c/${company.id}`);
+      // a new company starts with the same setup steps as the first one
+      navigate(`/setup/${company.id}/banks`);
     });
 
   return (
@@ -303,7 +502,7 @@ export function NewCompanyModal({ onClose }: { onClose: () => void }) {
             Cancel
           </Button>
           <Button variant="primary" form="new-company" type="submit" busy={action.busy} disabled={!name.trim()}>
-            {demo ? 'Create with sample data' : 'Create company'}
+            Create company
           </Button>
         </>
       }
@@ -319,14 +518,9 @@ export function NewCompanyModal({ onClose }: { onClose: () => void }) {
         <Field label="Company name">
           <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme, Inc." maxLength={120} data-autofocus />
         </Field>
-        <label className="check-row">
-          <input type="checkbox" className="checkbox" checked={demo} onChange={(e) => setDemo(e.target.checked)} />
-          <span>
-            <span className="check-row-title">Fill it with sample data</span>
-            <span className="check-row-detail">Three months of made-up bank activity, so you can explore before connecting anything.</span>
-          </span>
-        </label>
-        {action.busy && demo && <p className="muted small">Building three months of activity. This takes a few seconds.</p>}
+        <Field label="Website" hint="Optional. Ducat uses its icon as the company’s logo.">
+          <Input value={website} onChange={(e) => setWebsite(e.target.value)} placeholder="acme.com" maxLength={300} inputMode="url" autoCapitalize="none" spellCheck={false} />
+        </Field>
         <FormError message={action.error} />
       </form>
     </Modal>

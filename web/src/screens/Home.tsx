@@ -1,14 +1,14 @@
-import { Link, useNavigate } from 'react-router-dom';
+import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { isoToday } from '@florin/shared';
 import type { AuditEvent } from '@florin/shared';
-import { client } from '../lib/api';
-import { auditActionLabel, channelLabel, monthLabel, plural, timeAgo } from '../lib/format';
-import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
+import { auditActionLabel, channelLabel, monthLabel, plural, splitAccountName, timeAgo } from '../lib/format';
+import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
-import { CashTrendChart, InOutBars } from '../ui/charts';
+import { CashTrendChart } from '../ui/charts';
 import { Icon, type IconName } from '../ui/Icon';
-import { BigMoney, Button, Card, cx, EmptyState, FormError, LinkButton, Loadable, Money, PageHeader, SkeletonRows } from '../ui/primitives';
+import { BigMoney, Card, cx, EmptyState, LinkButton, Loadable, Money, PageHeader, SkeletonRows } from '../ui/primitives';
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -17,6 +17,14 @@ function greeting(): string {
   if (hour < 18) return 'Good afternoon';
   return 'Good evening';
 }
+
+/** How far back the cash chart can look, out of the 90 days the report carries. */
+const RANGES = [
+  { key: '1W', days: 7, label: 'Past week', since: 'a week ago' },
+  { key: '1M', days: 30, label: 'Past month', since: 'a month ago' },
+  { key: '3M', days: 90, label: 'Past 3 months', since: '3 months ago' },
+] as const;
+type RangeKey = (typeof RANGES)[number]['key'];
 
 const ACTOR_ICON: Record<string, IconName> = { user: 'check', agent: 'sparkle', rule: 'rules', system: 'refresh' };
 
@@ -44,6 +52,9 @@ export function Home() {
   const { api, company, currency, money, path, versions } = useCompany();
   const { session } = useSession();
   useDocumentTitle(company.name);
+  const [range, setRange] = useState<RangeKey>('3M');
+  const [pointed, setPointed] = useState<{ date: string; cash: number } | null>(null);
+  const [showEmpty, setShowEmpty] = useState(false);
 
   const cash = useQuery(() => api.reports.cash(), [api, versions.entries, versions.transactions]);
   const connections = useQuery(() => api.connections(), [api, versions.connections, versions.transactions, versions.entries]);
@@ -92,7 +103,7 @@ export function Home() {
         tone: 'neg',
         title: `${c.displayName} stopped syncing`,
         detail: c.lastError ?? undefined,
-        to: path('settings/connections'),
+        to: path('accounts'),
       });
     }
   }
@@ -104,128 +115,203 @@ export function Home() {
         tone: 'warn',
         title: `${b.name} is off by ${money(Math.abs(b.difference))}`,
         detail: `The bank reports ${money(b.reported ?? 0)}; the ledger plus unposted activity comes to ${money(b.ledger + b.unposted)}.`,
-        to: path('settings/connections'),
+        to: path('accounts'),
       });
     }
   }
 
   return (
     <>
-      <PageHeader title={`${greeting()}${firstName ? `, ${firstName}` : ''}`} subtitle={today} />
+      <PageHeader
+        title={`${greeting()}${firstName ? `, ${firstName}` : ''}`}
+        subtitle={today}
+        actions={
+          <Link to={path('api-keys')} className="home-own">
+            <span className="home-own-icon">
+              <Icon name="hammer" size={17} />
+            </span>
+            <span className="home-own-text">
+              <span className="home-own-ask">Don’t like our dashboard?</span>
+              <span className="home-own-do">Build your own</span>
+            </span>
+            <Icon name="chevronRight" size={15} className="faint" />
+          </Link>
+        }
+      />
 
-      <Card className="cash-card">
-        <Loadable query={cash} skeleton={<div className="skeleton-block" style={{ height: 320 }} />}>
-          {(c) => {
-            const first = c.trend[0];
-            const change = first ? c.totalCash - first.cash : 0;
-            return (
-              <>
-                <div className="cash-head">
-                  <div>
-                    <p className="stat-label">Total cash</p>
-                    <BigMoney value={c.totalCash} currency={currency} />
-                    {first && (
-                      <p className="cash-change">
-                        <span className={cx('num', change > 0 && 'pos')}>{money(change, { sign: true })}</span>
-                        <span className="muted"> over the last 90 days</span>
-                      </p>
-                    )}
-                    {c.cashTransactionsInReview > 0 && (
-                      <p className="cash-note">
-                        What your banks hold today.{' '}
+      <div className="home-top">
+        <Card className="home-cash">
+          <Loadable query={cash} skeleton={<div className="skeleton-block" style={{ height: 380 }} />}>
+            {(c) => {
+              const span = RANGES.find((r) => r.key === range) ?? RANGES[RANGES.length - 1]!;
+              const shown = c.trend.slice(-(span.days + 1));
+              const first = shown[0];
+              // the day under the pointer, when there is one, is what the figures above the chart describe
+              const at = pointed && shown.some((p) => p.date === pointed.date) ? pointed : null;
+              const value = at ? at.cash : c.totalCash;
+              const change = first ? value - first.cash : 0;
+              const percent = first && first.cash > 0 ? (change / first.cash) * 100 : null;
+              // the colour follows the whole span, as the line does, not the day being pointed at
+              const down = first !== undefined && c.totalCash < first.cash;
+              return (
+                <div className={down ? 'tone-down' : 'tone-up'}>
+                  <p className="stat-label">Cash</p>
+                  <BigMoney value={value} currency={currency} />
+                  {first && (
+                    <p className="home-cash-change">
+                      <span className={cx('home-delta', change > 0 && 'is-up', change < 0 && 'is-down')} title={change > 0 ? 'Up' : change < 0 ? 'Down' : undefined}>
+                        {change !== 0 && (
+                          <svg className="home-delta-arrow" width="9" height="8" viewBox="0 0 9 8" aria-hidden="true">
+                            <path d="M4.5 0 9 8H0Z" />
+                          </svg>
+                        )}
+                        <span className="num">
+                          {money(Math.abs(change))}
+                          {percent != null && ` (${Math.abs(percent).toFixed(2)}%)`}
+                        </span>
+                      </span>
+                      <span className="home-cash-span">{at ? `since ${span.since}` : span.label}</span>
+                    </p>
+                  )}
+                  <CashTrendChart points={shown} currency={currency} height={250} onHover={setPointed} />
+                  {c.trend.length > 31 && (
+                    <div className="range-tabs" role="radiogroup" aria-label="How far back the chart goes">
+                      {RANGES.map((r) => (
+                        <button key={r.key} type="button" role="radio" aria-checked={r.key === range} className={cx('range-tab', r.key === range && 'is-active')} onClick={() => setRange(r.key)}>
+                          {r.key}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {c.cashTransactionsInReview > 0 && (
+                    <p className="home-cash-note">
+                      <Icon name="info" size={14} />
+                      <span>
+                        This is what your banks hold today. It counts{' '}
                         <Link to={path('transactions')} className="link">
-                          {plural(c.cashTransactionsInReview, 'bank transaction')}
+                          {plural(c.cashTransactionsInReview, 'transaction')} still in review
                         </Link>{' '}
-                        ({money(c.cashNotYetPosted, { sign: true })} net) {c.cashTransactionsInReview === 1 ? 'is' : 'are'} still in review, so not in the ledger yet.
-                      </p>
-                    )}
-                  </div>
-                  <div className="cash-accounts">
-                    {c.accounts.map((a) => (
-                      <Link key={a.accountId} to={path(`accounts/${a.accountId}`)} className="cash-account">
-                        <span className="cash-account-name">{a.name}</span>
-                        <Money value={a.balance} currency={currency} />
-                      </Link>
-                    ))}
-                  </div>
+                        ({money(c.cashNotYetPosted, { sign: true })} net).
+                      </span>
+                    </p>
+                  )}
                 </div>
-                <CashTrendChart points={c.trend} currency={currency} />
-              </>
-            );
-          }}
-        </Loadable>
-      </Card>
+              );
+            }}
+          </Loadable>
+        </Card>
 
-      <div className="grid grid-3">
-        <Card title={`In and out, ${monthLabel(isoToday().slice(0, 7)).split(' ')[0]}`}>
-          <Loadable query={cash} rows={2}>
-            {(c) => (
-              <>
-                <InOutBars moneyIn={c.thisMonth.moneyIn} moneyOut={c.thisMonth.moneyOut} currency={currency} />
-                <div className="stat-foot">
-                  <span className="muted">Net this month</span>
-                  <Money value={c.thisMonth.net} currency={currency} colored sign />
-                </div>
-              </>
-            )}
-          </Loadable>
-        </Card>
-        <Card title="Runway">
-          <Loadable query={cash} rows={2}>
-            {(c) => (
-              <>
-                <p className="stat-value">
-                  {c.runwayMonths != null
-                    ? c.runwayMonths >= 36
-                      ? '3+ years'
-                      : `${c.runwayMonths.toFixed(1)} months`
-                    : c.averageMonthlyNet < 0
-                      ? 'Out of cash'
-                      : c.averageMonthlyNet === 0
-                        ? 'Too early to say'
-                        : 'Not burning'}
-                </p>
-                <p className="muted stat-note">
-                  {c.runwayMonths != null
-                    ? 'At the average burn of the last three full months.'
-                    : c.averageMonthlyNet < 0
-                      ? 'Cash is at or below zero while money is still going out.'
-                      : c.averageMonthlyNet === 0
-                        ? 'There is no full month of activity to average yet.'
-                        : 'Cash has grown on average over the last three full months.'}
-                  {c.cashTransactionsInReview > 0 && ' Provisional: a deposit still in review counts as income unless it is suggested as money raised or borrowed.'}
-                </p>
-                <div className="stat-foot">
-                  <span className="muted">{c.averageMonthlyNet < 0 ? 'Average monthly burn' : 'Average monthly net'}</span>
-                  <Money value={c.averageMonthlyNet < 0 ? -c.averageMonthlyNet : c.averageMonthlyNet} currency={currency} colored={c.averageMonthlyNet > 0} sign={c.averageMonthlyNet > 0} />
-                </div>
-              </>
-            )}
-          </Loadable>
-        </Card>
-        <Card title="Cards owed">
-          <Loadable query={cash} rows={2}>
-            {(c) => (
-              <>
-                <p className="stat-value num">{money(Math.abs(c.creditCardsOwed))}</p>
-                <p className="muted stat-note">
-                  {c.creditCardsOwed > 0
-                    ? c.cardsNotYetPosted > 0
-                      ? `Across credit cards. Includes ${money(c.cardsNotYetPosted)} still in review, so not in the ledger yet.`
-                      : 'Across credit cards.'
-                    : c.creditCardsOwed < 0
-                      ? 'In credit: payments are ahead of the charges.'
-                      : 'Nothing owed on credit cards.'}
-                </p>
-                <div className="stat-foot">
-                  <span className="muted">Cash after cards</span>
-                  <Money value={c.totalCash - c.creditCardsOwed} currency={currency} />
-                </div>
-              </>
-            )}
+        <Card
+          title="Accounts"
+          flush
+          className="home-accounts-card"
+          actions={
+            <Link to={path('accounts')} className="card-link">
+              Manage
+            </Link>
+          }
+        >
+          <Loadable query={cash} rows={4}>
+            {(c) => {
+              const sorted = [...c.accounts].sort((x, y) => y.balance - x.balance);
+              const holding = sorted.filter((a) => a.balance !== 0);
+              const empty = sorted.filter((a) => a.balance === 0);
+              // with nothing in any of them there is nothing to fold away
+              const rows = holding.length === 0 || showEmpty ? sorted : holding;
+              if (sorted.length === 0) {
+                return (
+                  <EmptyState icon="bank" title="No bank accounts yet" action={<LinkButton to={path('accounts')} size="sm">Add account</LinkButton>}>
+                    Link a bank and its balance shows here.
+                  </EmptyState>
+                );
+              }
+              return (
+                <>
+                  <ul className="home-accounts">
+                    {rows.map((a) => {
+                      const { base, mask } = splitAccountName(a.name);
+                      const share = c.totalCash > 0 ? Math.max(0, Math.min(1, a.balance / c.totalCash)) : 0;
+                      return (
+                        <li key={a.accountId}>
+                          <Link to={path(`chart/${a.accountId}`)} className="home-account">
+                            <span className="home-account-line">
+                              <span className="home-account-name">
+                                {base}
+                                {mask && <span className="home-account-mask">{mask}</span>}
+                              </span>
+                              <Money value={a.balance} currency={currency} muted={a.balance === 0} />
+                            </span>
+                            {a.balance > 0 && (
+                              <span className="home-account-bar" aria-hidden="true">
+                                <span style={{ width: `${Math.max(2, share * 100)}%` }} />
+                              </span>
+                            )}
+                          </Link>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {holding.length > 0 && empty.length > 0 && (
+                    <button type="button" className="home-accounts-more" aria-expanded={showEmpty} onClick={() => setShowEmpty((v) => !v)}>
+                      {showEmpty ? 'Hide' : 'Show'} {plural(empty.length, 'empty account')}
+                    </button>
+                  )}
+                </>
+              );
+            }}
           </Loadable>
         </Card>
       </div>
+
+      <Loadable query={cash} skeleton={<div className="home-stats">{[0, 1, 2, 3].map((i) => <div key={i} className="home-stat skeleton-block" style={{ height: 104 }} />)}</div>}>
+        {(c) => {
+          const month = monthLabel(isoToday().slice(0, 7)).split(' ')[0];
+          const burn = c.averageMonthlyNet;
+          const runway =
+            c.runwayMonths != null ? (c.runwayMonths >= 36 ? '3+ years' : `${c.runwayMonths.toFixed(1)} months`) : burn < 0 ? 'Out of cash' : burn === 0 ? 'Too early to say' : 'Not burning';
+          const runwayHow =
+            'From the average of the last three full months, leaving out money raised or borrowed.' +
+            (c.cashTransactionsInReview > 0 ? ' Provisional: a deposit still in review counts as income unless it is suggested as money raised or borrowed.' : '');
+          return (
+            <div className="home-stats">
+              <div className="home-stat">
+                <p className="stat-label">Money in</p>
+                <p className="home-stat-value num">{money(Math.abs(c.thisMonth.moneyIn))}</p>
+                <p className="home-stat-sub">{month} so far</p>
+              </div>
+              <div className="home-stat">
+                <p className="stat-label">Money out</p>
+                <p className="home-stat-value num">{money(Math.abs(c.thisMonth.moneyOut))}</p>
+                <p className="home-stat-sub">
+                  Net <Money value={c.thisMonth.net} currency={currency} colored sign className={c.thisMonth.net < 0 ? 'neg' : undefined} />
+                </p>
+              </div>
+              <div className="home-stat" title={runwayHow}>
+                <p className="stat-label">Runway</p>
+                <p className="home-stat-value">{runway}</p>
+                <p className="home-stat-sub">
+                  {burn < 0 ? <>Burning <span className="num">{money(-burn)}</span> a month</> : burn > 0 ? <>Up <span className="num">{money(burn)}</span> a month</> : 'No full month to average yet'}
+                </p>
+              </div>
+              <div className="home-stat">
+                <p className="stat-label">Cards owed</p>
+                <p className="home-stat-value num">{money(Math.abs(c.creditCardsOwed))}</p>
+                <p className="home-stat-sub">
+                  {c.creditCardsOwed > 0 ? (
+                    <>
+                      <span className="num">{money(c.totalCash - c.creditCardsOwed)}</span> cash after cards
+                    </>
+                  ) : c.creditCardsOwed < 0 ? (
+                    'In credit: payments are ahead'
+                  ) : (
+                    'Nothing owed'
+                  )}
+                </p>
+              </div>
+            </div>
+          );
+        }}
+      </Loadable>
 
       <div className="grid grid-2">
         <Card title="Needs your attention" flush>
@@ -304,31 +390,21 @@ export function Home() {
   );
 }
 
-/** A brand-new company with nothing in it: offer the three ways to begin. */
+/** A brand-new company with nothing in it: offer the two ways to begin. */
 function GetStarted() {
   const { company, path } = useCompany();
-  const { refresh } = useSession();
-  const navigate = useNavigate();
-  const action = useAction();
-
-  const loadDemo = () =>
-    action.run(async () => {
-      const demo = await client.createCompany(`${company.name} (demo)`.slice(0, 120), true);
-      await refresh();
-      navigate(`/c/${demo.id}`);
-    });
 
   return (
     <>
       <PageHeader title={`Welcome to ${company.name}`} />
-      <div className="grid grid-3 start-grid">
+      <div className="grid grid-2 start-grid">
         <Card className="start-card">
           <span className="start-icon">
             <Icon name="bank" size={20} />
           </span>
           <h2 className="start-title">Connect a bank</h2>
           <p className="muted">Link a bank, card or payment processor. Transactions arrive on their own and Ducat suggests a category for each.</p>
-          <LinkButton to={path('settings/connections')} variant="primary" icon="plug">
+          <LinkButton to={path('accounts')} variant="primary" icon="plug">
             Connect a bank
           </LinkButton>
         </Card>
@@ -338,23 +414,9 @@ function GetStarted() {
           </span>
           <h2 className="start-title">Import a CSV</h2>
           <p className="muted">Have a statement export? Paste it or upload the file and Ducat reads the dates, descriptions and amounts.</p>
-          <LinkButton to={path('settings/connections?import=1')} icon="arrowRight">
+          <LinkButton to={path('accounts?import=1')} icon="arrowRight">
             Import a statement
           </LinkButton>
-        </Card>
-        <Card className="start-card">
-          <span className="start-icon">
-            <Icon name="sparkle" size={20} />
-          </span>
-          <h2 className="start-title">Load demo data</h2>
-          <p className="muted">
-            Look around first. This creates a separate company, “{company.name} (demo)”, with three months of made-up activity, so your real books
-            stay clean.
-          </p>
-          <Button onClick={() => void loadDemo()} busy={action.busy}>
-            {action.busy ? 'Building demo company' : 'Load demo data'}
-          </Button>
-          <FormError message={action.error} />
         </Card>
       </div>
       <Card className="start-more" title="Once transactions are in">
@@ -364,7 +426,7 @@ function GetStarted() {
             <span>
               <strong>Let Claude do the first pass.</strong> Connect Claude to these books and it proposes a category for everything waiting; you
               approve the batch.{' '}
-              <Link to={path('settings/agents')} className="link">
+              <Link to={path('api-keys')} className="link">
                 Set up Claude
               </Link>
             </span>

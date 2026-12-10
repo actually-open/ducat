@@ -34,6 +34,18 @@ export interface CompanySummary {
   role: Role;
   baseCurrency: string;
   postingPolicy: string;
+  website: string | null;
+  /** The icon found on the company's website, as a data URL; null when there is none. */
+  icon: string | null;
+}
+
+/** A person changes the name the app shows for them. */
+export async function renameUser(db: Db, userId: string, name: string): Promise<User> {
+  const trimmed = name.trim();
+  if (!trimmed) fail('validation', 'Enter your name.');
+  const [user] = await db.query<User>(`update users set name = $2 where id = $1 returning id, email, name`, [userId, trimmed.slice(0, 120)]);
+  if (!user) fail('not_found', 'That account no longer exists.');
+  return user;
 }
 
 export async function signUp(db: Db, input: { email: string; name: string; password: string }): Promise<User> {
@@ -293,12 +305,105 @@ export async function listApiTokens(
   }));
 }
 
-export async function createCompany(db: Db, userId: string, input: { name: string }): Promise<CompanySummary> {
+/**
+ * A new company starts on auto_all, "Ducat handles everything": transactions go into the books with the best
+ * category there is and the owner corrects what is wrong. The owner can choose otherwise while setting up or
+ * in Settings. (The column's own default, review_all, is only what a row made some other way would get.)
+ */
+export const STARTING_POLICY = 'auto_all';
+
+/**
+ * A company's website as it is kept: https unless http was typed, the host in lower case, no path.
+ * "Awaken.tax/pricing" becomes "https://awaken.tax". Anything that is not a web address is refused.
+ */
+export function normalizeWebsite(input: string): string {
+  const typed = input.trim();
+  let url: URL | null = null;
+  try {
+    url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(typed) ? typed : `https://${typed}`);
+  } catch {
+    url = null;
+  }
+  const host = url?.hostname ?? '';
+  if (!url || !['http:', 'https:'].includes(url.protocol) || url.username || url.password || !/^[a-z0-9-]+(\.[a-z0-9-]+)+$/i.test(host)) {
+    fail('validation', 'Enter a website like acme.com.');
+  }
+  return `${url.protocol}//${url.host.toLowerCase()}`;
+}
+
+/** Set or clear a company's website. The icon belonged to the old one, so it goes. */
+export async function setCompanyWebsite(db: Db, companyId: string, website: string | null): Promise<void> {
+  await db.query(`update companies set settings = (settings - 'website' - 'icon') || $2::jsonb where id = $1`, [
+    companyId,
+    JSON.stringify(website ? { website } : {}),
+  ]);
+}
+
+/** The longest description of a business that is kept. */
+export const ABOUT_MAX = 1500;
+
+/** What the company does, in a few sentences: read off its website, or written by its owner. */
+export interface CompanyAbout {
+  text: string;
+  /** 'website' when Ducat wrote it from the company's site, 'owner' once a person has written or changed it. */
+  source: 'website' | 'owner';
+  /** When it was written, as an ISO timestamp. */
+  at: string;
+}
+
+/**
+ * Keep what was learned about a company from its website. Reading a site takes a while, so it is only
+ * kept if the website is still the same, and it never replaces what an owner wrote themselves unless
+ * they asked for the site to be read again (`replaceOwners`).
+ */
+export async function setCompanyAboutFromWebsite(db: Db, companyId: string, website: string, text: string, replaceOwners = false): Promise<boolean> {
+  const about: CompanyAbout = { text: text.trim().slice(0, ABOUT_MAX), source: 'website', at: new Date().toISOString() };
+  if (!about.text) return false;
+  const rows = await db.query(
+    `update companies set settings = settings || jsonb_build_object('about', $3::jsonb)
+      where id = $1 and settings->>'website' = $2 and ($4 or coalesce(settings->'about'->>'source', 'website') <> 'owner')
+      returning id`,
+    [companyId, website, JSON.stringify(about), replaceOwners],
+  );
+  return rows.length > 0;
+}
+
+/** An owner writes, corrects or clears the description of their business. */
+export async function setCompanyAbout(ctx: Ctx, text: string | null): Promise<void> {
+  if (ctx.actor.kind !== 'user' || ctx.role !== 'owner') fail('forbidden', 'Only an owner can change company settings.');
+  const trimmed = text?.trim() ?? '';
+  if (trimmed.length > ABOUT_MAX) fail('validation', `Keep the description under ${ABOUT_MAX} characters.`);
+  if (!trimmed) {
+    await ctx.db.query(`update companies set settings = settings - 'about' where id = $1`, [ctx.companyId]);
+    return;
+  }
+  const about: CompanyAbout = { text: trimmed, source: 'owner', at: new Date().toISOString() };
+  await ctx.db.query(`update companies set settings = settings || jsonb_build_object('about', $2::jsonb) where id = $1`, [ctx.companyId, JSON.stringify(about)]);
+}
+
+/**
+ * Keep the icon found on a company's website: an image as a data URL, already checked by whoever
+ * fetched it. Finding one can take a while, so it is only kept if the website is still the same.
+ */
+export async function setCompanyIcon(db: Db, companyId: string, website: string, icon: string): Promise<void> {
+  await db.query(`update companies set settings = settings || jsonb_build_object('icon', $3::text) where id = $1 and settings->>'website' = $2`, [
+    companyId,
+    website,
+    icon,
+  ]);
+}
+
+export async function createCompany(
+  db: Db,
+  userId: string,
+  input: { name: string; website?: string | null; postingPolicy?: 'review_all' | 'auto_confident' | 'auto_all' },
+): Promise<CompanySummary> {
   if (!input.name?.trim()) fail('validation', 'Give the company a name.');
+  const website = input.website?.trim() ? normalizeWebsite(input.website) : null;
   return db.tx(async (tx) => {
     const [company] = await tx.query<Record<string, any>>(
-      `insert into companies (name) values ($1) returning *`,
-      [input.name.trim()],
+      `insert into companies (name, posting_policy, settings) values ($1, $2, $3::jsonb) returning *`,
+      [input.name.trim(), input.postingPolicy ?? STARTING_POLICY, JSON.stringify(website ? { website } : {})],
     );
     await tx.query(`insert into memberships (user_id, company_id, role) values ($1, $2, 'owner')`, [
       userId,
@@ -311,13 +416,16 @@ export async function createCompany(db: Db, userId: string, input: { name: strin
       role: 'owner' as Role,
       baseCurrency: company!.base_currency,
       postingPolicy: company!.posting_policy,
+      website,
+      icon: null,
     };
   });
 }
 
 export async function listCompanies(db: Db, userId: string): Promise<CompanySummary[]> {
   const rows = await db.query<Record<string, any>>(
-    `select c.id, c.name, c.base_currency, c.posting_policy, m.role
+    `select c.id, c.name, c.base_currency, c.posting_policy, m.role,
+            c.settings->>'website' as website, c.settings->>'icon' as icon
        from memberships m join companies c on c.id = m.company_id
       where m.user_id = $1 order by c.created_at`,
     [userId],
@@ -328,6 +436,8 @@ export async function listCompanies(db: Db, userId: string): Promise<CompanySumm
     role: r.role,
     baseCurrency: r.base_currency,
     postingPolicy: r.posting_policy,
+    website: r.website ?? null,
+    icon: r.icon ?? null,
   }));
 }
 
@@ -391,10 +501,23 @@ export async function getCompany(ctx: Ctx): Promise<{
   fiscalYearStartMonth: number;
   reportingBasis: string;
   postingPolicy: string;
+  website: string | null;
+  /** The icon found on the company's website, as a data URL. */
+  icon: string | null;
+  /** What the company does, for the categorizer and the assistant; null until it is known. */
+  about: CompanyAbout | null;
   settings: CompanySettings;
 }> {
   const [r] = await ctx.db.query<Record<string, any>>(`select * from companies where id = $1`, [ctx.companyId]);
   if (!r) fail('not_found', 'Company not found.');
+  // the website, its icon and what was learned from it are kept with the settings, and handed out beside them
+  // invitations live there too, and are never handed out with the settings
+  const { website = null, icon = null, about = null, invites: _invites, ...settings } = (r!.settings ?? {}) as CompanySettings & {
+    website?: string;
+    icon?: string;
+    about?: CompanyAbout;
+    invites?: unknown;
+  };
   return {
     id: r!.id,
     name: r!.name,
@@ -402,7 +525,10 @@ export async function getCompany(ctx: Ctx): Promise<{
     fiscalYearStartMonth: r!.fiscal_year_start_month,
     reportingBasis: r!.reporting_basis,
     postingPolicy: r!.posting_policy,
-    settings: r!.settings ?? {},
+    website,
+    icon,
+    about: about && typeof about.text === 'string' && about.text.trim() ? about : null,
+    settings,
   };
 }
 

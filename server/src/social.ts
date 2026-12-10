@@ -2,7 +2,7 @@ import { createHash, createPrivateKey, createPublicKey, type JsonWebKey, randomB
 import { type Request, type Response, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
-import { body, type Deps, setSessionCookie } from './http';
+import { appRedirect as appLink, body, type Deps, setSessionCookie, withParams } from './http';
 
 /**
  * Sign-in with Google or Apple (OpenID Connect, authorization-code flow).
@@ -252,15 +252,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
       ...(provider?.postsCallback ? ['SameSite=None', 'Secure'] : ['SameSite=Lax', ...(deps.production ? ['Secure'] : [])]),
     ].join('; ');
 
-  /** The phone app's own scheme, or Expo Go's while developing. */
-  const appRedirect = (value: unknown): string | null => {
-    if (typeof value !== 'string' || value.length > 300) return null;
-    if (value.startsWith(`${scheme}://`)) return value;
-    return !deps.production && value.startsWith('exp://') ? value : null;
-  };
-
-  const withParams = (url: string, params: Record<string, string>): string =>
-    `${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams(params)}`;
+  const appRedirect = (value: unknown): string | null => appLink(value, deps.production, scheme);
 
   /** Send the person back to wherever the sign-in began, saying why it stopped. */
   const giveUp = (res: Response, pending: Pick<Pending, 'client' | 'redirect'> | null, code: SocialError['code'], provider: string): void => {
@@ -357,9 +349,26 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
         throw err;
       }
 
-      if (pending.client === 'mobile' && pending.redirect && pending.challenge) {
-        const code = await core.createHandoff(deps.db, result.user.id, pending.challenge);
-        res.redirect(303, withParams(pending.redirect, { code, ...(result.linked ? { linked: id } : {}) }));
+      const toApp = pending.client === 'mobile' && pending.redirect && pending.challenge;
+      // An account with a security key is asked for it here too. The web app's verify page takes over, and
+      // sends the person on to where this sign-in was headed: the page they wanted, or back into the phone app.
+      if (await core.needsSecondStep(deps.db, result.user.id)) {
+        const ticket = await core.createStep(deps.db, {
+          purpose: 'second_step',
+          userId: result.user.id,
+          data: {
+            via: id,
+            ...(result.linked ? { linked: id } : {}),
+            ...(toApp ? { redirect: pending.redirect!, handoff: pending.challenge! } : { next: pending.next }),
+          },
+        });
+        res.redirect(303, `${deps.webUrl}/login/verify#ticket=${ticket}`);
+        return;
+      }
+
+      if (toApp) {
+        const code = await core.createHandoff(deps.db, result.user.id, pending.challenge!);
+        res.redirect(303, withParams(pending.redirect!, { code, ...(result.linked ? { linked: id } : {}) }));
         return;
       }
       const session = await core.issueToken(deps.db, {

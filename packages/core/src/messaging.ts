@@ -18,6 +18,8 @@ export interface LinkSettings {
   /** Only text about movements at or above this amount, in minor units. */
   minAmount?: number;
   mutedMerchants?: string[];
+  /** The number this phone texts to reach Ducat, when it was given one of its own. Set by the server. */
+  textTo?: string;
 }
 
 export interface MessagingLink {
@@ -122,6 +124,15 @@ export async function updateLinkSettings(ctx: Ctx, id: string, patch: LinkSettin
   );
   if (!row) fail('not_found', 'No such link.');
   return toLink(row!);
+}
+
+/** Remember the number a phone texts to reach Ducat: on a shared line each phone is given its own. */
+export async function setLinkTextTo(ctx: Ctx, id: string, textTo: string): Promise<void> {
+  await ctx.db.query(
+    `update messaging_links set settings = settings || jsonb_build_object('textTo', $4::text)
+      where company_id = $1 and id = $2 and user_id = $3`,
+    [ctx.companyId, id, ctx.userId ?? null, textTo],
+  );
 }
 
 /** Find the code in a first text and bind that sender to the user who created it. */

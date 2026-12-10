@@ -15,7 +15,7 @@ const STATUS_TONE: Record<PeriodStatus, Tone> = { open: 'neutral', soft_closed: 
 
 /** Where each checklist step is worked on. */
 const STEP_LINK: Record<string, { to: (p: Period) => string; label: string }> = {
-  feeds: { to: () => 'settings/connections', label: 'Connections' },
+  feeds: { to: () => 'accounts', label: 'Accounts' },
   review_queue: { to: (p) => `transactions?from=${p.start}&to=${p.end}`, label: 'Review inbox' },
   proposals: { to: () => 'proposals', label: 'Proposals' },
   suspense: { to: (p) => `reports/trial-balance?asOf=${p.end}`, label: 'Trial balance' },

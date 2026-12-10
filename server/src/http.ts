@@ -1,13 +1,18 @@
+import type { Researcher } from './research';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import {
+  ALL_SCOPES,
   type Channel,
   type Ctx,
   ctxFromToken,
   type Db,
   FlorinError,
+  issueToken,
+  listCompanies,
   type ModelSuggester,
   resolveToken,
   type ResolvedToken,
+  type User,
 } from '@florin/core';
 import { ZodError, type ZodType } from 'zod';
 import type { Ask } from './model';
@@ -20,14 +25,23 @@ export interface Deps {
   production: boolean;
   /** Sign-in and sign-up attempts allowed per address per minute. Default 20. */
   authAttemptsPerMinute?: number;
+  /**
+   * The domain passkeys and security keys are bound to. Default: the web app's host. A key made for one
+   * domain does not work on another, so set this to the registrable domain before moving the app to a subdomain of it.
+   */
+  passkeyRpId?: string;
+  /** Finds the icon on a company's website and returns it as a data URL; null when there is none worth keeping. */
+  fetchIcon?: (website: string) => Promise<string | null>;
+  /** Reads a company's website and says what the business does, in a few sentences; null when it learns nothing. */
+  research?: Researcher;
   model: ModelSuggester | null;
   /** Answers a question with the agent loop; null when no model is configured. */
   ask: Ask | null;
   messaging: {
     configured: boolean;
     lineNumber: string | null;
-    /** Reserve the number a handle should text; null when Photon cannot say. */
-    assign: (handle: string, key: string) => Promise<string | null>;
+    /** The number a phone should text; null when Photon cannot say. */
+    assign: (handle: string) => Promise<string | null>;
   };
 }
 
@@ -74,6 +88,55 @@ export function setSessionCookie(res: Response, token: string, production: boole
 
 export function clearSessionCookie(res: Response): void {
   res.append('Set-Cookie', `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`);
+}
+
+export const isMobile = (req: Request): boolean => req.headers['x-florin-client'] === 'mobile';
+
+/**
+ * Sign `user` in: a new session, as an httpOnly cookie for a browser and as a token in the answer for the
+ * phone app, which keeps it in the keychain. Returns what the client is told.
+ */
+export async function openSession(deps: Deps, req: Request, res: Response, user: User): Promise<Record<string, unknown>> {
+  const session = await issueToken(deps.db, {
+    userId: user.id,
+    kind: 'session',
+    scopes: ALL_SCOPES,
+    name: isMobile(req) ? 'Mobile app' : 'Web',
+    ttlSeconds: 60 * 60 * 24 * 30,
+  });
+  if (!isMobile(req)) setSessionCookie(res, session.token, deps.production);
+  return {
+    user,
+    companies: await listCompanies(deps.db, user.id),
+    ...(isMobile(req) ? { token: session.token } : {}),
+  };
+}
+
+/** A link back into the phone app: its own scheme, or Expo Go's while developing. Anything else is refused. */
+export function appRedirect(value: unknown, production: boolean, scheme = 'florin'): string | null {
+  if (typeof value !== 'string' || value.length > 300) return null;
+  if (value.startsWith(`${scheme}://`)) return value;
+  return !production && value.startsWith('exp://') ? value : null;
+}
+
+export const withParams = (url: string, params: Record<string, string>): string =>
+  `${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams(params)}`;
+
+/** A small fixed-window limiter for sign-in and sign-up. In-memory: one process. */
+export function rateLimit(max: number, windowMs: number): RequestHandler {
+  const hits = new Map<string, { n: number; reset: number }>();
+  return (req, _res, next) => {
+    const key = req.ip ?? 'unknown';
+    const now = Date.now();
+    const hit = hits.get(key);
+    if (!hit || hit.reset < now) {
+      hits.set(key, { n: 1, reset: now + windowMs });
+      if (hits.size > 10_000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+    } else if (++hit.n > max) {
+      throw new FlorinError('rate_limited', 'Too many attempts. Wait a minute and try again.');
+    }
+    next();
+  };
 }
 
 /** Resolve the caller from a bearer token (mobile, API) or the session cookie (web). */

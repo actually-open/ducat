@@ -31,6 +31,8 @@ export const env = {
   dataDir: process.env.FLORIN_DATA_DIR ?? join(root, '.data', 'pglite'),
   apiUrl: (process.env.PUBLIC_API_URL ?? hosted ?? `http://localhost:${port}`).replace(/\/$/, ''),
   webUrl: (process.env.PUBLIC_WEB_URL ?? hosted ?? 'http://localhost:5173').replace(/\/$/, ''),
+  /** The domain passkeys and security keys are bound to, when it is not the web app's own host. */
+  passkeyRpId: process.env.PASSKEY_RP_ID || undefined,
   /** The built web app. In production the API serves it, so the app and its API share one origin. */
   webDir: join(root, 'web', 'dist'),
   /** Sign-in with Google or Apple. A provider is offered only when all of its values are set. */
@@ -49,12 +51,12 @@ export const env = {
           }
         : undefined,
   },
+  /** iMessage through Photon Stable (Spectrum). The names are the ones Photon's SDK and dashboard use. */
   photon: {
-    apiKey: process.env.PHOTON_API_KEY || undefined,
-    projectId: process.env.PHOTON_PROJECT_ID || undefined,
-    webhookSecret: process.env.PHOTON_WEBHOOK_SECRET || undefined,
-    agentId: process.env.PHOTON_AGENT_ID || undefined,
-    lineNumber: process.env.PHOTON_LINE_NUMBER || undefined,
+    projectId: process.env.SPECTRUM_PROJECT_ID || undefined,
+    projectSecret: process.env.SPECTRUM_PROJECT_SECRET || undefined,
+    /** A dedicated line's number, shown in Settings. A shared line gives each phone its own. */
+    lineNumber: process.env.SPECTRUM_LINE_NUMBER || undefined,
   },
 };
 

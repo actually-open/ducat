@@ -166,7 +166,7 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
           key: `conn-${event.payload?.connectionId}`,
           title: `${event.payload?.displayName ?? 'A connection'} stopped syncing`,
           body: typeof event.payload?.error === 'string' ? event.payload.error : undefined,
-          action: { label: 'Connections', to: latest.current.path('settings/connections') },
+          action: { label: 'Accounts', to: latest.current.path('accounts') },
         });
       }
       if (type === 'balance.low' && event) {

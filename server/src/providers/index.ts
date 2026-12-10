@@ -5,6 +5,7 @@ import { brexProvider } from './brex';
 import { mercuryProvider } from './mercury';
 import { createLinkToken, plaidConfig, plaidProvider } from './plaid';
 import { stripeProvider } from './stripe';
+import { chainReadiness, WALLET_CHAINS, walletProvider } from './wallet';
 import { providerWebhooks as webhookRouter } from './webhooks';
 
 /**
@@ -21,6 +22,8 @@ export interface ProviderInfo {
   fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string }[];
   available: boolean;
   note?: string;
+  /** For wallets: the chains, each shown as a choice of its own. */
+  networks?: { id: string; name: string; available: boolean; note?: string }[];
 }
 
 const INFO: Omit<ProviderInfo, 'available'>[] = [
@@ -75,6 +78,16 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
     fields: [],
   },
   {
+    id: 'wallet',
+    name: 'Crypto wallet',
+    description: 'A wallet address on Ethereum, Base, Hyperliquid or Solana, read from Etherscan or Solscan.',
+    flow: 'credentials',
+    fields: [
+      { key: 'network', label: 'Network', secret: false },
+      { key: 'address', label: 'Wallet address', secret: false, placeholder: '0x… or a Solana address', help: 'Only the public address. Ducat never asks for a seed phrase or private key.' },
+    ],
+  },
+  {
     id: 'demo',
     name: 'Sample data',
     description: 'Three months of made-up bank and card transactions, for trying Ducat out. Not for books you will keep.',
@@ -85,11 +98,18 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
 
 export function providerInfo(): ProviderInfo[] {
   const registered = new Set(core.availableProviders());
-  return INFO.map((info) => ({
-    ...info,
-    available: registered.has(info.id),
-    ...(registered.has(info.id) ? {} : { note: 'Not set up on this server.' }),
-  }));
+  return INFO.map((info) => {
+    if (info.id === 'wallet') {
+      const networks = WALLET_CHAINS.map((c) => ({ id: c.id, name: c.name, ...chainReadiness(c) }));
+      const any = networks.some((n) => n.available);
+      return { ...info, networks, available: any, ...(any ? {} : { note: 'Needs ETHERSCAN_API_KEY or SOLSCAN_API_KEY on the server.' }) };
+    }
+    return {
+      ...info,
+      available: registered.has(info.id),
+      ...(registered.has(info.id) ? {} : { note: 'Not set up on this server.' }),
+    };
+  });
 }
 
 /**
@@ -101,6 +121,8 @@ export function registerProviders(): void {
   core.registerProvider(mercuryProvider);
   core.registerProvider(brexProvider);
   core.registerProvider(stripeProvider);
+  // always there: each chain says for itself whether its explorer key is set
+  core.registerProvider(walletProvider);
   if (plaidConfig()) core.registerProvider(plaidProvider);
 }
 

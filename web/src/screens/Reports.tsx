@@ -33,7 +33,7 @@ export function Reports() {
     const rest = new URLSearchParams(params);
     rest.delete('accountId');
     const qs = rest.toString();
-    return <Navigate to={accountId ? path(`accounts/${accountId}${qs ? `?${qs}` : ''}`) : path('accounts')} replace />;
+    return <Navigate to={accountId ? path(`chart/${accountId}${qs ? `?${qs}` : ''}`) : path('chart')} replace />;
   }
   if (!REPORTS.some((r) => r.key === report)) return <Navigate to={path('reports/profit-and-loss')} replace />;
   const current = report as ReportKey;
@@ -70,7 +70,7 @@ function Drill({
   if (blankZero && value === 0) return <span className="num faint">—</span>;
   if (!accountId) return <Money value={value} currency={currency} className={strong ? 'strong' : undefined} />;
   return (
-    <Link to={path(`accounts/${accountId}?from=${from}&to=${to}`)} className={cx('drill', strong && 'strong')} title="See the lines behind this amount">
+    <Link to={path(`chart/${accountId}?from=${from}&to=${to}`)} className={cx('drill', strong && 'strong')} title="See the lines behind this amount">
       <Money value={value} currency={currency} />
     </Link>
   );
@@ -242,7 +242,7 @@ function ProfitAndLossReport() {
         refreshing={query.refreshing}
       >
         {data && empty ? (
-          <EmptyState icon="reports" title="No income or expenses in this period">
+          <EmptyState columns={['Account', 'Amount']} icon="reports" title="No income or expenses in this period">
             Choose a different range, or categorize some transactions first.
           </EmptyState>
         ) : data ? (
@@ -507,7 +507,7 @@ function TrialBalanceReport() {
         }
       >
         {data && data.rows.length === 0 ? (
-          <EmptyState icon="reports" title="No balances as of this date">
+          <EmptyState columns={['Account', 'Type', 'Debit', 'Credit']} icon="reports" title="No balances as of this date">
             Nothing had been posted yet.
           </EmptyState>
         ) : data ? (
@@ -634,7 +634,7 @@ function CashReport() {
           <div className="grid grid-2 cash-split">
             <Card flush title="Cash accounts">
               {data.accounts.length === 0 ? (
-                <EmptyState icon="bank" title="No cash accounts yet">
+                <EmptyState columns={['Account', 'Balance']} icon="bank" title="No cash accounts yet">
                   Connect a bank to see balances here.
                 </EmptyState>
               ) : (

@@ -40,7 +40,8 @@ beforeAll(async () => {
   await core.migrate(db);
   core.registerProvider(core.demoProvider);
   const user = await core.signUp(db, { email: 'model@example.test', name: 'Mo', password: 'correct-horse-battery' });
-  const company = await core.createCompany(db, user.id, { name: 'Model Co' });
+  // review_all, so transactions wait for a suggestion instead of posting as they arrive
+  const company = await core.createCompany(db, user.id, { name: 'Model Co', postingPolicy: 'review_all' });
   ctx = {
     db,
     companyId: company.id,
@@ -55,6 +56,29 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await db.close();
+});
+
+describe('what the company does', () => {
+  it('is handed to the model by the categorizer once it is known', async () => {
+    const seen: core.ModelRequest[] = [];
+    const model: core.ModelSuggester = {
+      suggest: async (request) => {
+        seen.push(request);
+        return [];
+      },
+    };
+    const { transactions } = await core.listTransactions(ctx, { status: ['needs_review'], limit: 200 });
+    await core.categorizeTransactions(ctx, transactions.map((t) => t.id), { model, quiet: true });
+    expect(seen.length).toBeGreaterThan(0);
+    expect(seen[0]!.companyAbout ?? null).toBeNull();
+
+    await core.setCompanyAbout(ctx, 'Model Co sells scale models to hobby shops.');
+    expect((await core.getCompany(ctx)).about).toMatchObject({ text: 'Model Co sells scale models to hobby shops.', source: 'owner' });
+    seen.length = 0;
+    await core.categorizeTransactions(ctx, transactions.map((t) => t.id), { model, quiet: true });
+    expect(seen[0]!.companyAbout).toBe('Model Co sells scale models to hobby shops.');
+    await core.setCompanyAbout(ctx, null);
+  });
 });
 
 describe('client', () => {
@@ -114,6 +138,7 @@ describe('categorizer', () => {
     ];
     const out = await createSuggester(client, config).suggest({
       companyName: 'Model Co',
+      companyAbout: 'Model Co sells scale models to hobby shops.',
       accounts: accounts.map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type })),
       transactions: [one!, two!].map((t) => ({
         id: t.id,
@@ -129,6 +154,8 @@ describe('categorizer', () => {
     expect(out).toHaveLength(1);
     expect(out[0]!.transactionId).toBe(one!.id);
     expect(out[0]!.confidence).toBe(1);
+    // what the company does goes in beside its name, so it can decide the category
+    expect(requests[0]!.body.messages[0].content[0].text).toContain('About the company (from its website or its owner):\nModel Co sells scale models to hobby shops.');
 
     const req = requests[0]!;
     expect(req.body.model).toBe('anthropic/claude-opus-5.5');

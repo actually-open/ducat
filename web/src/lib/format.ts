@@ -147,6 +147,7 @@ const KINDS: Record<string, string> = {
   credit_card: 'Credit card',
   processor: 'Payment processor',
   other: 'Other',
+  wallet: 'Crypto wallet',
 };
 export const sourceKindLabel = (kind: string): string => KINDS[kind] ?? humanize(kind);
 
@@ -174,6 +175,8 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'rule.deleted': 'Deleted a rule',
   'transaction.excluded': 'Excluded a transaction',
   'transaction.restored': 'Restored a transaction',
+  'transaction.onchain_set': 'Set a transaction’s network or hash',
+  'transaction.onchain_cleared': 'Removed a transaction’s network and hash',
   'token.created': 'Created an access token',
   'token.revoked': 'Revoked an access token',
   'oauth.granted': 'Connected an app',
@@ -214,3 +217,14 @@ export const initials = (name: string): string =>
     .slice(0, 2)
     .map((w) => w[0]?.toUpperCase() ?? '')
     .join('') || '?';
+
+/**
+ * A bank account's name and the last digits of its number, apart. Some names carry the digits twice
+ * ("Mercury Checking ••5575 ••5575"); they are given once.
+ */
+export function splitAccountName(name: string): { base: string; mask: string | null } {
+  const found = /^(.*?)((?:\s*••\s?\d{2,6})+)\s*$/.exec(name);
+  if (!found || !found[1]!.trim()) return { base: name, mask: null };
+  const masks = found[2]!.match(/••\s?\d{2,6}/g) ?? [];
+  return { base: found[1]!.trim(), mask: masks[masks.length - 1] ?? null };
+}

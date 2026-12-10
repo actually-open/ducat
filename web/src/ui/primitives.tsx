@@ -189,18 +189,35 @@ export function Card({
   );
 }
 
+/** How wide each placeholder bar is, as a share of its cell; rows differ so it reads as data, not stripes. */
+const GHOST_ROWS = [
+  [62, 80, 48, 70],
+  [48, 58, 66, 52],
+  [70, 72, 40, 64],
+  [54, 64, 58, 46],
+  [66, 50, 52, 60],
+  [44, 76, 62, 56],
+];
+const NUMERIC = new Set(['Amount', 'Debit', 'Credit', 'Balance', 'Total', 'Running total', 'Matches']);
+
+/**
+ * What a list shows when it has nothing in it. Given a table's `columns`, the message sits over a faint
+ * placeholder of that table, so the page shows what will be here once there is something.
+ */
 export function EmptyState({
   icon = 'check',
   title,
   children,
   action,
+  columns,
 }: {
   icon?: IconName;
   title: string;
   children?: ReactNode;
   action?: ReactNode;
+  columns?: string[];
 }) {
-  return (
+  const message = (
     <div className="empty">
       <span className="empty-icon">
         <Icon name={icon} size={18} />
@@ -208,6 +225,34 @@ export function EmptyState({
       <p className="empty-title">{title}</p>
       {children && <p className="empty-body">{children}</p>}
       {action && <div className="empty-action">{action}</div>}
+    </div>
+  );
+  if (!columns) return message;
+  return (
+    <div className="empty-table">
+      <table className="table empty-table-ghost" aria-hidden="true">
+        <thead>
+          <tr>
+            {columns.map((label, i) => (
+              <th key={i} className={NUMERIC.has(label) ? 'num' : undefined}>
+                {label}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {GHOST_ROWS.map((widths, row) => (
+            <tr key={row}>
+              {columns.map((label, i) => (
+                <td key={i} className={NUMERIC.has(label) ? 'num' : undefined}>
+                  <span className="ghost-bar" style={{ width: `${widths[i % widths.length]}%` }} />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="empty-table-over">{message}</div>
     </div>
   );
 }

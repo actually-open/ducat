@@ -50,7 +50,9 @@ describe('TypeORM migrations', () => {
   });
 
   it('rolls a failed migration back completely', async () => {
-    // Replay the latest migration against a schema that already has its tables. Its first
+    // Step the wallets migration back, so the passkeys one is the latest again.
+    await revertLastMigration(db);
+    // Replay the passkeys migration against a schema that already has its tables. Its first
     // statement (dropping NOT NULL on the password) succeeds and a later one fails, so a
     // complete rollback leaves the column as it was and records nothing.
     const nullable = async (): Promise<string> =>
@@ -61,6 +63,7 @@ describe('TypeORM migrations', () => {
     await db.exec(`alter table users alter column password_hash set not null`);
     await expect(migrate(db)).rejects.toThrow(/already exists/);
     expect(await nullable()).toBe('NO');
-    expect(await db.query(`select 1 from migrations`)).toHaveLength(migrations.length - 1);
+    // neither the passkeys migration nor the wallets one after it is recorded
+    expect(await db.query(`select 1 from migrations`)).toHaveLength(migrations.length - 2);
   });
 });

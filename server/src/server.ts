@@ -6,7 +6,9 @@ import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
 import type { Deps } from './http';
 import { mcpRouter } from './mcp';
-import { createAsk, createClient, createSuggester, DEFAULT_MODEL } from './model';
+import { createIconFetcher, createPageFetcher } from './favicon';
+import { createAsk, createClient, createDescriber, createSuggester, DEFAULT_MODEL } from './model';
+import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton } from './photon';
 import { registerProviders, providerWebhooks } from './providers';
@@ -31,6 +33,9 @@ const deps: Deps = {
   webUrl: env.webUrl,
   apiUrl: env.apiUrl,
   production: env.production,
+  passkeyRpId: env.passkeyRpId,
+  fetchIcon: createIconFetcher(),
+  research: createResearcher(createPageFetcher(), client ? createDescriber(client, config) : null),
   model,
   ask,
   messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
@@ -47,7 +52,7 @@ if (!env.production && process.env.FLORIN_SEED_DEMO !== 'off') {
 const webDir = env.production && existsSync(join(env.webDir, 'index.html')) ? env.webDir : undefined;
 
 const app = createApp(deps, {
-  root: [oauthRouter(deps), mcpRouter(deps), photon.router, providerWebhooks(deps), socialRouter(deps, env.social)],
+  root: [oauthRouter(deps), mcpRouter(deps), providerWebhooks(deps), socialRouter(deps, env.social)],
   api: [oauthConsentRouter(deps)],
   webDir,
 });
@@ -59,17 +64,19 @@ const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
   console.log(`  model:    ${client ? config.model : 'not configured (rules and history only)'}`);
-  console.log(`  iMessage: ${photon.configured ? 'Photon configured' : 'not configured'}`);
+  console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
+  console.log(`  passkeys: bound to ${env.passkeyRpId ?? new URL(env.webUrl).hostname}`);
   console.log(`  MCP:      ${env.apiUrl}/mcp`);
   if (env.production) console.log(`  web app:  ${webDir ? `served from ${webDir}` : 'not built, so not served here'}`);
 });
 
 const shutdown = async (): Promise<void> => {
-  photon.stop();
   stopSync();
   server.close();
+  // closing Photon's connection is a network call; do not let it hold up the exit
+  await Promise.race([photon.stop().catch(() => {}), new Promise((r) => setTimeout(r, 3000).unref())]);
   await db.close();
   process.exit(0);
 };

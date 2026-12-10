@@ -25,6 +25,7 @@ import {
   findTransferCandidates,
   listTransactions,
   reviewCounts,
+  setTransactionOnchain,
   type SourceTransaction,
 } from './transactions';
 
@@ -72,6 +73,9 @@ const txnView = (t: SourceTransaction) => ({
   pending: t.pending,
   category: t.category.map((c) => `${c.accountCode} ${c.accountName}`),
   entry_id: t.entryId,
+  onchain: t.onchain
+    ? { network: t.onchain.networkName, transaction_hash: t.onchain.hash, explorer_url: t.onchain.explorerUrl }
+    : null,
   suggestion: t.suggestion
     ? {
         method: t.suggestion.method,
@@ -778,7 +782,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'import_csv',
     title: 'Import a bank CSV',
     description:
-      'Import transactions from CSV text with a header row (date, description, and amount or debit/credit). They land in the review queue. Importing the same rows twice changes nothing.',
+      'Import transactions from CSV text with a header row (date, description, and amount or debit/credit). For a wallet or exchange export, optional "network" and "tx hash" columns are kept and link each row to a block explorer. They land in the review queue. Importing the same rows twice changes nothing.',
     scope: 'propose',
     input: {
       account_name: z.string().min(1).describe('Name of the bank account or card the file is from.'),
@@ -838,6 +842,20 @@ export const TOOLS: ToolDef<any>[] = [
           explanation: i.reasoning ? `${ctx.actor.label}: ${i.reasoning}` : null,
         }),
       ),
+  }),
+  tool({
+    name: 'set_transaction_onchain',
+    title: 'Set a transaction\'s network and hash',
+    description:
+      'Record which blockchain a transaction happened on and its transaction hash, so it links to a block explorer. Give either or both; give neither to clear it. Needs the ledger:post scope.',
+    scope: 'post',
+    input: {
+      transaction_id: uuid('The transaction.'),
+      network: z.string().max(40).optional().describe('The chain, e.g. ethereum, base, arbitrum, solana, bitcoin.'),
+      transaction_hash: z.string().max(128).optional().describe('The transaction hash, signature or txid.'),
+    },
+    run: async (ctx, i) =>
+      txnView(await setTransactionOnchain(ctx, i.transaction_id, i.network || i.transaction_hash ? { network: i.network, hash: i.transaction_hash } : null)),
   }),
   tool({
     name: 'post_journal_entry',

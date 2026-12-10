@@ -72,6 +72,22 @@ export interface Entry {
   lines: EntryLine[];
 }
 
+// ---- from core/onchain.ts
+
+/** Where a transaction sits on a chain, and the link to see it there. */
+export interface OnchainRef {
+  /** Canonical network id such as 'ethereum', 'base', 'solana', 'bitcoin'; null when only a hash is known. */
+  network: string | null;
+  /** Display name, e.g. 'Ethereum'; null when network is null. */
+  networkName: string | null;
+  /** The transaction hash / signature / txid; null when only the network is known. */
+  hash: string | null;
+  /** Full link to the transaction on a block explorer, or null when no trustworthy link can be made. */
+  explorerUrl: string | null;
+  /** e.g. 'Etherscan'; null when explorerUrl is null. */
+  explorerName: string | null;
+}
+
 // ---- from core/transactions.ts
 
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
@@ -107,6 +123,8 @@ export interface SourceTransaction {
   suggestion: Suggestion | null;
   /** The account(s) this was categorized to, once posted. */
   category: { accountId: string; accountName: string; accountCode: string }[];
+  /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
+  onchain: OnchainRef | null;
 }
 
 export interface TransferCandidate {
@@ -321,9 +339,9 @@ export interface CloseStep {
 
 // ---- from core/connections.ts
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'plaid' | 'csv' | 'demo';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'plaid' | 'csv' | 'demo' | 'wallet';
 
-export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other';
+export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
 export interface SourceAccount {
   id: string;
@@ -364,6 +382,8 @@ export interface BalanceCheck {
 export interface SyncOutcome extends CategorizeResult {
   connectionId: string;
   newTransactions: number;
+  /** Set when a new connection's first sync is still running and the counts are not in yet. */
+  syncing?: boolean;
 }
 
 // ---- from core/categorizer.ts
@@ -397,6 +417,9 @@ export interface CompanySummary {
   role: Role;
   baseCurrency: string;
   postingPolicy: string;
+  website: string | null;
+  /** The icon found on the company's website, as a data URL; null when there is none. */
+  icon: string | null;
 }
 
 export interface CompanySettings {
@@ -406,6 +429,15 @@ export interface CompanySettings {
   lowBalance?: number;
   /** Largest proposal (minor units) that may be approved by replying to a text. */
   messageApprovalLimit?: number;
+}
+
+/** What the company does, in a few sentences: read off its website, or written by its owner. */
+export interface CompanyAbout {
+  text: string;
+  /** 'website' when Ducat wrote it from the company's site, 'owner' once a person has written or changed it. */
+  source: 'website' | 'owner';
+  /** When it was written, as an ISO timestamp. */
+  at: string;
 }
 
 // ---- from core/messaging.ts
@@ -425,6 +457,8 @@ export interface LinkSettings {
   /** Only text about movements at or above this amount, in minor units. */
   minAmount?: number;
   mutedMerchants?: string[];
+  /** The number this phone texts to reach Ducat, when it was given one of its own. Set by the server. */
+  textTo?: string;
 }
 
 export interface MessagingLink {
@@ -438,6 +472,42 @@ export interface MessagingLink {
   spaceId: string | null;
   settings: LinkSettings;
   linkedAt: string | null;
+}
+
+// ---- from core/members.ts
+
+/**
+ * The people who keep a company's books, and the invitations that bring more of them in.
+ *
+ * An invitation is a link with a secret in it, made by an owner for one email address. Only a hash of the
+ * secret is kept, with the company's settings (so no table of its own), and the link works once, for a
+ * person signed in with that address, until it expires. Ducat does not send email: the owner sends the link.
+ */
+
+export interface Member {
+  userId: string;
+  name: string;
+  email: string;
+  role: Role;
+  joinedAt: string;
+}
+
+export interface Invite {
+  id: string;
+  email: string;
+  role: Role;
+  invitedBy: string;
+  createdAt: string;
+  expiresAt: string;
+}
+
+/** What someone holding an invitation link is shown before they accept it. */
+export interface InvitePreview {
+  companyName: string;
+  email: string;
+  role: Role;
+  invitedBy: string;
+  expiresAt: string;
 }
 
 // ---- from core/audit.ts

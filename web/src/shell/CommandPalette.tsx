@@ -71,13 +71,14 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     };
     const nav: Item[] = [
       { id: 'home', group: 'Go to', icon: 'home', label: 'Home', keywords: 'dashboard cash overview', run: go(path()) },
-      { id: 'inbox', group: 'Go to', icon: 'inbox', label: 'Review inbox', keywords: 'transactions needs review categorize', run: go(path('transactions')) },
-      { id: 'posted', group: 'Go to', icon: 'inbox', label: 'Posted transactions', keywords: 'transactions categorized', run: go(path('transactions?tab=posted')) },
-      { id: 'all-txn', group: 'Go to', icon: 'inbox', label: 'All transactions', keywords: 'bank card feed', run: go(path('transactions?tab=all')) },
+      { id: 'inbox', group: 'Go to', icon: 'transactions', label: 'Review inbox', keywords: 'transactions needs review categorize', run: go(path('transactions')) },
+      { id: 'posted', group: 'Go to', icon: 'transactions', label: 'Posted transactions', keywords: 'transactions categorized', run: go(path('transactions?tab=posted')) },
+      { id: 'all-txn', group: 'Go to', icon: 'transactions', label: 'All transactions', keywords: 'bank card feed', run: go(path('transactions?tab=all')) },
       { id: 'proposals', group: 'Go to', icon: 'proposals', label: 'Proposals', keywords: 'agents claude approve review', run: go(path('proposals')) },
       { id: 'ledger', group: 'Go to', icon: 'ledger', label: 'Ledger', keywords: 'journal entries', run: go(path('ledger')) },
       { id: 'new-entry', group: 'Go to', icon: 'plus', label: 'New journal entry', keywords: 'post manual debit credit', run: go(path('ledger/new')) },
-      { id: 'accounts', group: 'Go to', icon: 'accounts', label: 'Chart of accounts', keywords: 'accounts balances general ledger', run: go(path('accounts')) },
+      { id: 'accounts', group: 'Go to', icon: 'accounts', label: 'Accounts', keywords: 'bank card link connect connections plaid mercury brex stripe csv import sync', run: go(path('accounts')) },
+      { id: 'chart', group: 'Go to', icon: 'chart', label: 'Chart of accounts', keywords: 'accounts balances general ledger categories', run: go(path('chart')) },
       { id: 'pnl', group: 'Go to', icon: 'reports', label: 'Profit and loss', keywords: 'report income statement p&l', run: go(path('reports/profit-and-loss')) },
       { id: 'bs', group: 'Go to', icon: 'reports', label: 'Balance sheet', keywords: 'report assets liabilities equity', run: go(path('reports/balance-sheet')) },
       { id: 'tb', group: 'Go to', icon: 'reports', label: 'Trial balance', keywords: 'report debits credits', run: go(path('reports/trial-balance')) },
@@ -85,8 +86,9 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       { id: 'rules', group: 'Go to', icon: 'rules', label: 'Rules', keywords: 'auto categorize automation', run: go(path('rules')) },
       { id: 'close', group: 'Go to', icon: 'close', label: 'Close the books', keywords: 'period lock month end', run: go(path('close')) },
       { id: 'settings', group: 'Go to', icon: 'settings', label: 'Company settings', keywords: 'posting policy alerts', run: go(path('settings')) },
-      { id: 'connections', group: 'Go to', icon: 'plug', label: 'Connections', keywords: 'bank plaid mercury brex stripe csv import sync', run: go(path('settings/connections')) },
-      { id: 'agents', group: 'Go to', icon: 'key', label: 'Claude and agents', keywords: 'mcp token api oauth', run: go(path('settings/agents')) },
+      { id: 'agents', group: 'Go to', icon: 'code', label: 'API keys', keywords: 'mcp token claude agents codex cursor oauth connect', run: go(path('api-keys')) },
+      { id: 'profile', group: 'Go to', icon: 'user', label: 'Profile', keywords: 'name email account me', run: go(path('settings/profile')) },
+      { id: 'signin', group: 'Go to', icon: 'shield', label: 'Sign-in and security', keywords: 'passkey security key password 2fa', run: go(path('settings/signin')) },
       { id: 'imessage', group: 'Go to', icon: 'message', label: 'iMessage', keywords: 'phone text sms photon', run: go(path('settings/imessage')) },
     ];
     for (const c of session?.companies ?? []) {

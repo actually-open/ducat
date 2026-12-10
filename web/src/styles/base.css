@@ -9,32 +9,43 @@
    * Roughly 61% beige ground, 21% off-white surfaces, 18% black. Gold is the
    * only highlight. The text greys and the two money colours are derived: the
    * palette has no legible secondary text and no semantic colours.
+   *
+   * Inside the app the beiges are toned down to a warm near-white: at full strength, across a whole
+   * screen of tables and figures, the cream read as yellow. The front page and the sign-in pages
+   * (landing.css, brand.css) keep the guideline values.
    */
-  --bg: #f0eee5;
-  --surface: #f7f7f5;
-  --surface-2: #f3f1ea;
-  --line: #dedbcf;
-  --line-strong: #cdc9ba;
+  --bg: #f5f4f1;
+  --surface: #fcfcfb;
+  --surface-2: #f7f6f3;
+  --line: #e6e4de;
+  --line-strong: #d5d2ca;
   --text: #1e1e1b;
-  --text-2: #5e5c52;
-  --text-3: #8a8777;
+  --text-2: #5d5c56;
+  --text-3: #8b8980;
   --hover: rgba(30, 30, 27, 0.045);
   --active: rgba(30, 30, 27, 0.08);
 
   --accent: #1e1e1b;
   --accent-hover: #34342f;
-  --accent-soft: #ebe1c8;
+  --accent-soft: #efe8d8;
   --accent-line: #d5bf90;
   --accent-text: #1e1e1b;
   --on-accent: #f7f7f5;
   --gold: #d5bf90;
 
-  --pos: #5f6628;
-  --pos-soft: #e6e6cf;
-  --neg: #6b2a2e;
-  --neg-soft: #edd9d6;
+  /* money up and money down: a bright green and a warm red, the pair a brokerage app uses */
+  --pos: #0a9c35;
+  --pos-soft: #e2f6e4;
+  /* the same green for "this is on and working": status badges and finished steps */
+  --ok: #0a9c35;
+  --ok-soft: #e2f6e4;
+  --neg: #e2410b;
+  --neg-soft: #ffe8de;
+  /* a chart's line is drawn a shade brighter than text can be read in */
+  --up: #00c805;
+  --down: #ff5000;
   --warn: #71633a;
-  --warn-soft: #efe5c9;
+  --warn-soft: #f1e9d3;
 
   --shadow-pop: 0 10px 32px rgba(30, 30, 27, 0.12), 0 0 0 1px rgba(30, 30, 27, 0.08);
   --scrim: rgba(30, 30, 27, 0.36);
@@ -42,7 +53,9 @@
   --radius: 16px;
   --radius-sm: 10px;
   --row: 52px;
-  --sidebar-w: 236px;
+  --sidebar-w: 264px;
+  /* how far the header and the page sit in from the edges of the main column */
+  --gutter: 28px;
 
   /* Inter for the interface; Ashcroft for headlines, with the guideline's fallback until its files are added. */
   --font: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
@@ -64,6 +77,8 @@
     --hover: rgba(240, 238, 229, 0.05);
     --active: rgba(240, 238, 229, 0.09);
 
+    --up: #00c805;
+    --down: #ff5a1f;
     --accent: #f0eee5;
     --accent-hover: #ffffff;
     --accent-soft: rgba(213, 191, 144, 0.16);
@@ -71,10 +86,12 @@
     --accent-text: #f0eee5;
     --on-accent: #1e1e1b;
 
-    --pos: #b9bf7a;
-    --pos-soft: rgba(185, 191, 122, 0.14);
-    --neg: #d9958c;
-    --neg-soft: rgba(217, 149, 140, 0.14);
+    --pos: #1fd236;
+    --pos-soft: rgba(0, 200, 5, 0.15);
+    --ok: #1fd236;
+    --ok-soft: rgba(0, 200, 5, 0.15);
+    --neg: #ff6a33;
+    --neg-soft: rgba(255, 80, 0, 0.16);
     --warn: #d5bf90;
     --warn-soft: rgba(213, 191, 144, 0.14);
 
@@ -308,8 +325,9 @@ td.num {
 .sidebar {
   display: flex;
   flex-direction: column;
-  gap: 18px;
-  padding: 18px 12px 12px;
+  gap: 22px;
+  /* no top inset: the bar at the top meets the window's edge, like the header */
+  padding: 0 16px 16px;
   border-right: 1px solid var(--line);
   background: var(--bg);
   min-height: 0;
@@ -319,26 +337,67 @@ td.num {
 .sidebar-top {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 14px;
 }
 
-.sidebar-brand {
-  padding: 2px 8px 8px;
+/* the top bar of the sidebar: as tall as the header beside it and ruled off with it, so the two read as one bar.
+   The mark has a square of its own, then the company and the menu that changes it, then the button that folds the sidebar. */
+.sidebar-bar {
+  display: flex;
+  align-items: stretch;
+  flex: none;
+  height: 52px;
+  margin: 0 -16px;
+  border-bottom: 1px solid var(--line);
+}
+.sidebar-logo {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 58px;
+  border-right: 1px solid var(--line);
+  color: var(--text);
+}
+.sidebar-logo:hover {
+  background: var(--hover);
+}
+.sidebar .sidebar-collapse {
+  align-self: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-right: 8px;
+  border-radius: 9px;
 }
 
 .switcher {
   display: flex;
   align-items: center;
-  gap: 9px;
-  width: 100%;
-  padding: 7px 8px;
-  border-radius: var(--radius-sm);
-  border: 1px solid var(--line);
-  background: var(--surface);
-  transition: border-color 0.12s var(--ease);
+  gap: 10px;
+  min-width: 0;
+  transition: background-color 0.12s var(--ease);
 }
-.switcher:hover {
-  border-color: var(--line-strong);
+.switcher-in-bar {
+  flex: 1;
+  height: 100%;
+  padding: 0 8px 0 14px;
+}
+.switcher-in-bar:hover,
+.switcher-in-bar[aria-expanded='true'] {
+  background: var(--hover);
+}
+.switcher-in-bar .switcher-name {
+  font-size: 15px;
+}
+.switcher-in-bar .switcher-avatar {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  font-size: 11px;
+}
+/* only while the sidebar is folded */
+.switcher-below {
+  display: none;
 }
 .switcher > .icon {
   color: var(--text-3);
@@ -347,14 +406,24 @@ td.num {
   display: grid;
   place-items: center;
   flex: none;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
   background: var(--accent-soft);
   color: var(--accent-text);
   font-size: 10.5px;
   font-weight: 650;
   letter-spacing: 0.01em;
+}
+.switcher-avatar.has-icon {
+  background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+}
+.switcher-avatar.has-icon img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
 }
 .switcher-name {
   flex: 1;
@@ -365,46 +434,21 @@ td.num {
   font-weight: 550;
 }
 
-.sidebar-search {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  width: 100%;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: var(--radius-sm);
-  color: var(--text-3);
-  transition: background 0.12s var(--ease);
-}
-.sidebar-search:hover {
-  background: var(--hover);
-  color: var(--text-2);
-}
-.sidebar-search > span:first-of-type {
-  flex: 1;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.sidebar-search-keys {
-  display: inline-flex;
-  gap: 2px;
-}
-
 .sidebar-nav {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
   flex: 1;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   width: 100%;
-  height: 34px;
-  padding: 0 8px;
+  height: 40px;
+  padding: 0 10px;
+  font-size: 14.5px;
   border-radius: var(--radius-sm);
   color: var(--text-2);
   font-weight: 500;
@@ -442,28 +486,174 @@ td.num {
   font-variant-numeric: tabular-nums;
   text-align: center;
 }
-.nav-ask .icon {
-  color: var(--accent);
-}
-
 .sidebar-bottom {
   display: flex;
   flex-direction: column;
   gap: 1px;
 }
 
-.user-button {
+/* "More": a row that opens onto the pages needed less often */
+.nav-more .nav-label {
+  flex: 1;
+  text-align: left;
+}
+.nav-more-chevron {
+  color: var(--text-3);
+  transition: transform 0.15s var(--ease);
+}
+.nav-more[aria-expanded='false'] .nav-more-chevron {
+  transform: rotate(-90deg);
+}
+.nav-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-left: 19px;
+  padding-left: 9px;
+  border-left: 1px solid var(--line);
+}
+
+/* the number to text Ducat, at the foot of the sidebar */
+.side-text {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.side-text-main {
+  flex: 1;
+  min-width: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  width: 100%;
-  margin-top: 8px;
-  padding: 10px 8px 6px;
-  border-top: 1px solid var(--line);
-  border-radius: 0 0 var(--radius-sm) var(--radius-sm);
+  padding: 5px 6px 5px 5px;
+  border-radius: 10px;
+  color: var(--text);
+  text-decoration: none;
+  transition: background 0.12s var(--ease);
 }
-.user-button:hover .user-name {
-  color: var(--accent-text);
+.side-text-main:hover {
+  background: var(--hover);
+}
+.side-text-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  /* the green of the Messages icon: it is what says "iMessage" at a glance */
+  background: linear-gradient(180deg, #5ef27a 0%, #12c035 100%);
+  color: #fff;
+}
+.side-text-text {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.25;
+}
+.side-text-title {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.side-text-number {
+  overflow: hidden;
+  color: var(--text-2);
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.side-text-copy {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
+  color: var(--text-3);
+}
+.side-text-copy:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+
+/* ---- the header: search, and the person signed in at the far end ---- */
+
+.shell-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: none;
+  height: 52px;
+  /* the same inset as the page under it, so the search lines up with the page's left edge */
+  padding: 0 var(--gutter);
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.header .header-menu {
+  display: none;
+}
+.header-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 380px;
+  min-width: 0;
+  height: 34px;
+  padding: 0 8px 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--text-3);
+  transition:
+    border-color 0.12s var(--ease),
+    color 0.12s var(--ease);
+}
+.header-search:hover {
+  border-color: var(--line-strong);
+  color: var(--text-2);
+}
+.header-search > span:first-of-type {
+  flex: 1;
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.header-search-keys {
+  display: inline-flex;
+  gap: 2px;
+}
+
+.user-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+  max-width: 240px;
+  margin-left: auto;
+  padding: 4px 8px 4px 4px;
+  border-radius: 999px;
+  transition: background 0.12s var(--ease);
+}
+.user-button:hover,
+.user-button[aria-expanded='true'] {
+  background: var(--hover);
+}
+.user-button > .icon {
+  flex: none;
+  color: var(--text-3);
 }
 .user-avatar {
   display: grid;
@@ -477,36 +667,39 @@ td.num {
   font-size: 11px;
   font-weight: 600;
 }
-.user-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  line-height: 1.3;
-}
 .user-name {
   font-weight: 550;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: color 0.12s var(--ease);
 }
-.user-email {
-  color: var(--text-3);
-  font-size: 12px;
+.menu-profile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+}
+.menu-profile .menu-item-text {
+  min-width: 0;
+}
+.menu-profile .menu-item-text > span {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.menu-profile .menu-item-text > span:first-child {
+  font-weight: 600;
+}
 
 .main {
+  flex: 1;
   min-width: 0;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-gutter: stable;
 }
 .main-inner {
-  max-width: 1180px;
-  margin: 0 auto;
-  padding: 38px 44px 96px;
+  padding: 30px var(--gutter) 96px;
 }
 
 .fullscreen-state {
@@ -519,34 +712,143 @@ td.num {
 
 @media (max-width: 1180px) {
   :root {
-    --sidebar-w: 208px;
+    --sidebar-w: 232px;
+    --gutter: 24px;
   }
   .main-inner {
-    padding: 30px 28px 80px;
+    padding-bottom: 80px;
   }
 }
 
-/* ---- narrow screens: the sidebar becomes a slide-over under a top bar ---- */
+/* ---- the sidebar folded down to its icons ---- */
 
-.topbar,
+@media (min-width: 761px) {
+  .shell.is-collapsed {
+    --sidebar-w: 70px;
+  }
+  .is-collapsed .sidebar {
+    padding-inline: 15px;
+    overflow-x: hidden;
+  }
+  /* folded, the bar is the mark's square alone: pointing at it turns it into the button that unfolds */
+  .is-collapsed .sidebar-bar {
+    position: relative;
+    margin: 0 -15px;
+  }
+  .is-collapsed .sidebar-logo {
+    flex: 1;
+    width: auto;
+    border-right: 0;
+    transition: opacity 0.12s var(--ease);
+  }
+  .is-collapsed .switcher-in-bar {
+    display: none;
+  }
+  .is-collapsed .sidebar .sidebar-collapse {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    margin: 0;
+    transform: translate(-50%, -50%);
+    opacity: 0;
+  }
+  .is-collapsed .sidebar-bar:hover .sidebar-collapse,
+  .is-collapsed .sidebar .sidebar-collapse:focus-visible {
+    opacity: 1;
+  }
+  .is-collapsed .sidebar-bar:hover .sidebar-logo,
+  .is-collapsed .sidebar-bar:has(.sidebar-collapse:focus-visible) .sidebar-logo {
+    opacity: 0;
+  }
+  .is-collapsed .switcher-below {
+    display: flex;
+    justify-content: center;
+    padding: 7px 0;
+    border-radius: var(--radius-sm);
+  }
+  .is-collapsed .switcher-below:hover {
+    background: var(--hover);
+  }
+  .is-collapsed .switcher-below .switcher-name,
+  .is-collapsed .switcher-below > .icon,
+  .is-collapsed .nav-label {
+    display: none;
+  }
+  /* folded, only the green bubble is left */
+  .is-collapsed .side-text {
+    justify-content: center;
+    padding: 0;
+    border-color: transparent;
+    background: none;
+  }
+  .is-collapsed .side-text-main {
+    flex: none;
+    padding: 4px;
+  }
+  .is-collapsed .side-text-text,
+  .is-collapsed .side-text-copy {
+    display: none;
+  }
+  .is-collapsed .nav-item {
+    position: relative;
+    justify-content: center;
+    padding: 0;
+  }
+  .is-collapsed .nav-more {
+    display: none;
+  }
+  .is-collapsed .nav-sub {
+    margin: 6px 0 0;
+    padding: 9px 0 0;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  /* the number has no room: a dot says something is waiting */
+  .is-collapsed .nav-count {
+    position: absolute;
+    top: 7px;
+    right: 7px;
+    min-width: 0;
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    overflow: hidden;
+    background: var(--accent);
+    color: transparent;
+  }
+}
+
+/* ---- narrow screens: the sidebar becomes a slide-over, opened from the header ---- */
+
 .nav-scrim {
   display: none;
 }
 
 @media (max-width: 760px) {
   .shell {
-    display: flex;
-    flex-direction: column;
+    display: block;
   }
-  .topbar {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    flex: none;
-    height: 52px;
+  .shell-body {
+    height: 100%;
+  }
+  .header {
     padding: 0 10px;
-    border-bottom: 1px solid var(--line);
-    background: var(--bg);
+    gap: 8px;
+  }
+  .header .header-menu {
+    display: inline-grid;
+  }
+  .header-search {
+    flex: 1;
+  }
+  .header-search-keys,
+  .user-name,
+  .user-button > .icon,
+  .sidebar .sidebar-collapse {
+    display: none;
+  }
+  .user-button {
+    padding: 4px;
   }
   .sidebar {
     position: fixed;
@@ -571,13 +873,6 @@ td.num {
     inset: 0;
     z-index: 39;
     background: var(--scrim);
-  }
-  .sidebar-search-keys {
-    display: none;
-  }
-  .main {
-    flex: 1;
-    min-height: 0;
   }
   .main-inner {
     padding: 20px 16px 72px;
@@ -786,4 +1081,35 @@ td.num {
 .consent-actions:has(> :only-child) {
   grid-template-columns: 1fr;
   margin-top: 16px;
+}
+
+/* Sign in with a passkey, under the email form; and the step that asks for a security key */
+.btn-passkey {
+  height: 40px;
+  margin-top: 10px;
+}
+.key-prompt {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin: 0 auto 20px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.auth-card > .btn-block {
+  height: 40px;
+}
+.auth-card > .form-error {
+  margin-bottom: 12px;
+}
+.input-code {
+  font-family: var(--mono);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.input-code::placeholder {
+  letter-spacing: 0.06em;
 }

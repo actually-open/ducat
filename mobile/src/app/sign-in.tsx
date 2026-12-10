@@ -82,6 +82,18 @@ export default function SignIn() {
     }
     setLeaving(null);
   };
+  const [passkey, setPasskey] = useState(false);
+  const withPasskey = async () => {
+    if (busy || leaving || passkey) return;
+    setError(null);
+    setPasskey(true);
+    try {
+      await session.signInWithPasskey();
+    } catch (err) {
+      setError(describeError(err));
+    }
+    setPasskey(false);
+  };
   const passwordRef = useRef<TextInputInstance>(null);
 
   const ready = email.trim().length > 0 && password.length > 0;
@@ -91,8 +103,8 @@ export default function SignIn() {
     setBusy(true);
     setError(null);
     try {
-      await session.signIn({ email, password });
-      // the root layout swaps this screen out once the session is set
+      // the root layout swaps this screen out once the session is set; false means the key step was closed
+      if (!(await session.signIn({ email, password }))) setBusy(false);
     } catch (err) {
       setError(describeError(err));
       setBusy(false);
@@ -166,7 +178,18 @@ export default function SignIn() {
               onSubmitEditing={submit}
             />
 
-            <Button label="Sign in with email" onPress={submit} loading={busy} disabled={!ready || leaving !== null} style={{ marginTop: space.sm }} />
+            <Button label="Sign in with email" onPress={submit} loading={busy} disabled={!ready || leaving !== null || passkey} style={{ marginTop: space.sm }} />
+            {/* Ducat's passkey page opens in a browser sheet, which needs the app's own link scheme to come back to */}
+            {Platform.OS !== 'web' ? (
+              <Button
+                variant="secondary"
+                label="Sign in with a passkey"
+                onPress={() => void withPasskey()}
+                loading={passkey}
+                disabled={busy || leaving !== null}
+                accessibilityHint="Opens a browser sheet where you choose your passkey."
+              />
+            ) : null}
           </View>
         </ScrollView>
       </KeyboardAvoidingView>

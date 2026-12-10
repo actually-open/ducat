@@ -26,7 +26,7 @@ services:
     # Both services must be in the same region, or ducat-web cannot reach this one privately.
     region: oregon
     # Left to Render's default instance size, the smallest paid one. Do not switch this service to
-    # the free plan: a free instance sleeps when idle (which drops webhooks and stops the sync
+    # the free plan: a free instance sleeps when idle (which drops webhooks and texts and stops the sync
     # loop), cannot be reached over the private network, and skips the pre-deploy command below.
     # pnpm is already on Render's build image, and it switches itself to the version package.json
     # names. Do not add `corepack enable` here: it tries to replace /usr/bin/pnpm, which is
@@ -86,10 +86,13 @@ services:
       # feature. Each is described in .env.example.
       #   Sign in with Google:  GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
       #   Sign in with Apple:   APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
-      #   iMessage via Photon:  PHOTON_API_KEY, PHOTON_PROJECT_ID, PHOTON_WEBHOOK_SECRET,
-      #                         PHOTON_AGENT_ID, PHOTON_LINE_NUMBER
+      #   iMessage via Photon:  SPECTRUM_PROJECT_ID, SPECTRUM_PROJECT_SECRET (a project of its
+      #                         own, not the one a local server uses), SPECTRUM_LINE_NUMBER
+      #   Passkeys:             PASSKEY_RP_ID, only to bind keys to a parent domain (see the README)
       #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
       #                         MERCURY_WEBHOOK_SECRET
+      #   Crypto wallets:       ETHERSCAN_API_KEY (Ethereum, Base, Hyperliquid), SOLSCAN_API_KEY
+      #                         (Solana), COINGECKO_API_KEY (prices)
 
   - type: web
     name: ducat-web

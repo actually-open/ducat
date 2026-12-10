@@ -51,6 +51,19 @@ The sign-in and sign-up pages offer "Continue with Google", "Continue with Apple
 
 The first sign-in with a provider creates the account. If an account with that email already exists, the provider is joined to it only when the provider confirms the address is verified, and at that moment the account's password is removed and its other sessions end: Ducat does not verify email addresses itself, so a password on the account may have been set by someone who does not own the address. The phone app signs in through a browser sheet and receives a one-time code that only it can redeem (the code is bound to a secret the app made before opening the sheet).
 
+### Passkeys and security keys
+
+Under **Settings · Sign-in** a person can add either kind of key to their own account. Both are WebAuthn: the device or hardware key holds the private half, and Ducat stores only the public key.
+
+- **A passkey** signs in by itself, from "Sign in with a passkey" on the sign-in page, with no email or password. The device checks a fingerprint, face or PIN each time, so nothing else is asked.
+- **A security key** (a YubiKey or any FIDO key) is a second step. While an account has one, signing in with a password, Google or Apple also asks for a key. A passkey answers that step too. Ten single-use recovery codes are handed over with the first key, for the day the key is not at hand; only their hashes are stored. Removing the last security key turns the second step off.
+
+Keys are bound to one domain: the host of `PUBLIC_WEB_URL`, or `PASSKEY_RP_ID` when that is set. **A key made for one domain does not work on another**, so settle the app's address before people add keys. To keep keys working across a later move to a subdomain, set `PASSKEY_RP_ID` to the registrable domain first (`ducat.example` for an app at `app.ducat.example`). They need HTTPS, or `localhost` while developing.
+
+The phone app cannot talk to a key itself. It opens the web app's page for the step in the system browser and gets its session back as the same single-use code that sign-in with Google or Apple uses. Keys are added and removed on the web.
+
+There is no account recovery by email. Someone who loses every key and every recovery code is locked out until the `webauthn_credentials` rows for their account are removed by hand.
+
 ## What is where
 
 | Path | What it is |
@@ -89,14 +102,16 @@ With OAuth: the server implements OAuth 2.1 with dynamic client registration and
 
 ## iMessage (Photon)
 
-Create a project at https://photon.codes, add a webhook pointing at `https://YOUR_API/webhooks/photon`, and set `PHOTON_API_KEY`, `PHOTON_PROJECT_ID` and `PHOTON_WEBHOOK_SECRET`. Then in Settings, iMessage, enter your number; Ducat shows a code to text to the line. After that:
+Create a project on Photon Stable ("Spectrum") at https://app.photon.codes, turn on iMessage for it, and set `SPECTRUM_PROJECT_ID` and `SPECTRUM_PROJECT_SECRET` from its Settings page. Then in Settings, iMessage, enter your number; Ducat shows a code and the number to text it to. After that:
 
 - Ducat texts you when a transaction needs explaining, when a large amount moves, when an agent proposes something, when a balance runs low, or when a bank connection breaks.
 - You can ask anything about the books, and reply to an alert to have the category proposed.
 - Replying "approve" approves a proposal, up to the company's limit for approving by text. That check and the "did they actually say yes" check are in code, not left to the model.
 - `STOP` pauses alerts, `START` resumes, `UNLINK` disconnects the phone.
 
-A shared Photon line can only text someone who has texted it first, which is why linking starts with you sending the code.
+Ducat only answers into a conversation the person started, which is why linking begins with you texting the code. On a shared line (Photon's Free and Pro plans) each phone is given its own number to text, and the plan limits how many people can link; on a dedicated line everyone texts the same number, which you can show in Settings with `SPECTRUM_LINE_NUMBER`.
+
+The server holds one connection to Photon for texts in both directions (Photon has no HTTP call for sending), so there is no webhook to register and it works the same on `localhost`. To try it locally, put a project's two values in `.env`, restart the server, and text the number Settings shows. **Give each environment its own Photon project**: two servers on one project would each answer every text. The code is in `server/src/spectrum.ts` (the connection) and `server/src/photon.ts` (what Ducat does with a text).
 
 ## Bank and payment feeds
 

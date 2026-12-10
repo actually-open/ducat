@@ -1,15 +1,21 @@
 import { useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { Accounts, AccountLedger } from './screens/Accounts';
+import { BankAccounts } from './screens/BankAccounts';
 import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
 import { Close } from './screens/Close';
 import { Home } from './screens/Home';
+import { AppPasskeyPage, VerifyPage } from './screens/KeyStep';
+import { AcceptInvite } from './screens/People';
 import { LandingPage } from './screens/LandingPage';
 import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
 import { ProposalDetail, Proposals } from './screens/Proposals';
 import { Reports } from './screens/Reports';
+import { ApiKeys } from './screens/ApiKeys';
+import { Taxes } from './screens/Taxes';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
+import { Setup } from './screens/Setup';
 import { Transactions } from './screens/Transactions';
 import { Shell } from './shell/Shell';
 import { CompanyProvider } from './state/company';
@@ -70,6 +76,23 @@ function CompanyRoute() {
   );
 }
 
+/** Setting up a new company: its data without the app's navigation around it. */
+/** A ledger account's page used to live under "accounts", which is the linked banks now: old links still land on it. */
+function MovedToChart() {
+  const { companyId, accountId } = useParams();
+  const { search } = useLocation();
+  return <Navigate to={`/c/${companyId}/chart/${accountId}${search}`} replace />;
+}
+
+function SetupRoute() {
+  const { companyId = '' } = useParams();
+  return (
+    <CompanyProvider key={companyId} companyId={companyId}>
+      <Setup />
+    </CompanyProvider>
+  );
+}
+
 function NotFound({ inShell = false }: { inShell?: boolean }) {
   const { companyId } = useParams();
   const body = (
@@ -110,20 +133,28 @@ export function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/login/verify" element={<VerifyPage />} />
+      <Route path="/login/passkey" element={<AppPasskeyPage />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/oauth/consent" element={<OAuthConsent />} />
+      {/* an invitation link: open to anyone holding it, signed in or not */}
+      <Route path="/invite/:token" element={<AcceptInvite />} />
       {/* The front page for a visitor. Someone signed in goes on to their books from the same address. */}
       {!session && <Route path="/" element={<LandingPage />} />}
       <Route element={<RequireSession />}>
         <Route path="/" element={<Landing />} />
+        <Route path="/setup/:companyId" element={<SetupRoute />} />
+        <Route path="/setup/:companyId/:step" element={<SetupRoute />} />
         <Route path="/c/:companyId" element={<CompanyRoute />}>
           <Route index element={<Home />} />
           <Route path="transactions" element={<Transactions />} />
           <Route path="ledger" element={<Ledger />} />
           <Route path="ledger/new" element={<NewEntry />} />
           <Route path="ledger/:entryId" element={<EntryDetail />} />
-          <Route path="accounts" element={<Accounts />} />
-          <Route path="accounts/:accountId" element={<AccountLedger />} />
+          <Route path="accounts" element={<BankAccounts />} />
+          <Route path="accounts/:accountId" element={<MovedToChart />} />
+          <Route path="chart" element={<Accounts />} />
+          <Route path="chart/:accountId" element={<AccountLedger />} />
           <Route path="reports" element={<Navigate to="profit-and-loss" replace />} />
           <Route path="reports/:report" element={<Reports />} />
           <Route path="proposals" element={<Proposals />} />
@@ -131,6 +162,8 @@ export function App() {
           <Route path="rules" element={<Rules />} />
           <Route path="close" element={<Close />} />
           <Route path="close/:month" element={<Close />} />
+          <Route path="api-keys" element={<ApiKeys />} />
+          <Route path="taxes" element={<Taxes />} />
           <Route path="settings" element={<Settings />} />
           <Route path="settings/:section" element={<Settings />} />
           <Route path="*" element={<NotFound inShell />} />

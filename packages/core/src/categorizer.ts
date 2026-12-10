@@ -19,6 +19,8 @@ export const ASK_BELOW_CONFIDENCE = 0.6;
 
 export interface ModelRequest {
   companyName: string;
+  /** What the company does, when that is known: it decides what a payout, a hosting bill or a contractor is to these books. */
+  companyAbout?: string | null;
   accounts: { id: string; code: string; name: string; type: string }[];
   transactions: {
     id: string;
@@ -141,8 +143,8 @@ export async function categorizeTransactions(
   const result: CategorizeResult = { posted: [], queued: [], needsInput: [] };
   if (txnIds.length === 0) return result;
 
-  const [company] = await ctx.db.query<{ name: string; posting_policy: string }>(
-    `select name, posting_policy from companies where id = $1`,
+  const [company] = await ctx.db.query<{ name: string; posting_policy: string; about: string | null }>(
+    `select name, posting_policy, settings->'about'->>'text' as about from companies where id = $1`,
     [ctx.companyId],
   );
   const policy = company?.posting_policy ?? 'review_all';
@@ -233,6 +235,7 @@ export async function categorizeTransactions(
       try {
         const answers = await opts.model.suggest({
           companyName: company?.name ?? 'the company',
+          companyAbout: company?.about?.trim() || null,
           accounts,
           examples,
           transactions: batch.map((t) => ({
