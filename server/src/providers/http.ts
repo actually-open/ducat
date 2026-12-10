@@ -16,11 +16,18 @@ export class ProviderError extends FlorinError {
   readonly upstreamStatus: number;
   /** The parsed error body, when there was one. */
   readonly body: unknown;
-  constructor(message: string, upstreamStatus = 0, body: unknown = null) {
+  /**
+   * True when trying again later should work: no answer in time, the provider is
+   * down or busy, or it asked us to slow down. Core reads this to keep a passing
+   * failure from marking a connection broken and texting someone to reconnect.
+   */
+  readonly retryable: boolean;
+  constructor(message: string, upstreamStatus = 0, body: unknown = null, retryable = false) {
     super(upstreamStatus === 429 ? 'rate_limited' : 'validation', message);
     this.name = 'ProviderError';
     this.upstreamStatus = upstreamStatus;
     this.body = body;
+    this.retryable = retryable || upstreamStatus === 429 || upstreamStatus >= 500;
   }
 }
 
@@ -132,6 +139,9 @@ export async function requestJson<T>(provider: string, url: string, opts: Reques
         name === 'TimeoutError' || name === 'AbortError'
           ? `${provider} did not answer in time. Try again later.`
           : `Could not reach ${provider}. Try again later.`,
+        0,
+        null,
+        true,
       );
     }
 

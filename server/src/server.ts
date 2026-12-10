@@ -32,6 +32,7 @@ const deps: Deps = {
   db,
   webUrl: env.webUrl,
   apiUrl: env.apiUrl,
+  mcpUrl: env.mcpUrl,
   production: env.production,
   passkeyRpId: env.passkeyRpId,
   fetchIcon: createIconFetcher(),
@@ -68,7 +69,7 @@ const server = app.listen(env.port, () => {
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
   console.log(`  passkeys: bound to ${env.passkeyRpId ?? new URL(env.webUrl).hostname}`);
-  console.log(`  MCP:      ${env.apiUrl}/mcp`);
+  console.log(`  MCP:      ${env.mcpUrl}`);
   if (env.production) console.log(`  web app:  ${webDir ? `served from ${webDir}` : 'not built, so not served here'}`);
 });
 

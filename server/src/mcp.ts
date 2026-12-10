@@ -51,7 +51,9 @@ const rpcError = (code: number, message: string) => ({ jsonrpc: '2.0', error: { 
 
 export function mcpRouter(deps: Deps): Router {
   const r = Router();
-  const metadataUrl = `${deps.apiUrl}/.well-known/oauth-protected-resource/mcp`;
+  // the metadata sits on the host the client called, so a separate MCP host serves its own
+  const mcp = new URL(deps.mcpUrl ?? `${deps.apiUrl}/mcp`);
+  const metadataUrl = `${mcp.origin}/.well-known/oauth-protected-resource${mcp.pathname}`;
 
   // Bearer-only, so any origin may call it: there is no ambient credential to steal.
   r.use('/mcp', (req, res, next) => {

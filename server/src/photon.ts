@@ -341,7 +341,7 @@ export function createPhoton(deps: PhotonDeps) {
           text: `Low balance: ${p.accountName} is at ${core.formatMoney(p.balance ?? 0)}, under your ${core.formatMoney(p.floor ?? 0)} floor.`,
         };
       case 'connection.error':
-        return { text: `${p.displayName ?? 'A bank connection'} stopped syncing: ${p.error}. Reconnect it at ${base}/settings` };
+        return { text: `${p.displayName ?? 'A bank connection'} stopped syncing: ${String(p.error ?? 'it was refused').replace(/[.\s]+$/, '')}. Reconnect it at ${base}/accounts` };
       default:
         return null;
     }

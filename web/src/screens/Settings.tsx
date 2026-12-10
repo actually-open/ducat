@@ -39,8 +39,10 @@ import brexLogo from '../assets/providers/brex.svg';
 import chaseLogo from '../assets/providers/chase.svg';
 import { PeopleSection } from './People';
 import citiLogo from '../assets/providers/citi.svg';
+import meowLogo from '../assets/providers/meow.svg';
 import mercuryLogo from '../assets/providers/mercury.svg';
 import plaidLogo from '../assets/providers/plaid.svg';
+import rampLogo from '../assets/providers/ramp.svg';
 import stripeLogo from '../assets/providers/stripe.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
@@ -384,7 +386,9 @@ const PROVIDER_ICON: Record<string, IconName> = {
 /** Each provider's own mark in its own colours, on a white tile so the dark ones still show in dark mode. */
 const PROVIDER_LOGO: Record<string, string> = {
   mercury: mercuryLogo,
+  meow: meowLogo,
   brex: brexLogo,
+  ramp: rampLogo,
   stripe: stripeLogo,
   stripe_treasury: stripeLogo,
   plaid: plaidLogo,

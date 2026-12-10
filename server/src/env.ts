@@ -31,6 +31,11 @@ export const env = {
   dataDir: process.env.FLORIN_DATA_DIR ?? join(root, '.data', 'pglite'),
   apiUrl: (process.env.PUBLIC_API_URL ?? hosted ?? `http://localhost:${port}`).replace(/\/$/, ''),
   webUrl: (process.env.PUBLIC_WEB_URL ?? hosted ?? 'http://localhost:5173').replace(/\/$/, ''),
+  /**
+   * The address MCP clients are given, on a host of its own in production (https://mcp.books.ducat.tax/mcp).
+   * That host must point at this same service; by default it is the API's own address plus /mcp.
+   */
+  mcpUrl: (process.env.PUBLIC_MCP_URL || `${(process.env.PUBLIC_API_URL ?? hosted ?? `http://localhost:${port}`).replace(/\/$/, '')}/mcp`).replace(/\/$/, ''),
   /** The domain passkeys and security keys are bound to, when it is not the web app's own host. */
   passkeyRpId: process.env.PASSKEY_RP_ID || undefined,
   /** The built web app. In production the API serves it, so the app and its API share one origin. */
