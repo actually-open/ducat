@@ -3899,3 +3899,88 @@ a.setup-step-link:hover .setup-step-dot {
     overflow-x: auto;
   }
 }
+
+/* ---- Changelog: each release with its date in a column of its own ---- */
+.changelog {
+  display: flex;
+  flex-direction: column;
+  max-width: 820px;
+}
+.changelog-release {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 24px;
+  padding: 28px 0;
+  border-top: 1px solid var(--line);
+}
+.changelog-release:first-child {
+  border-top: 0;
+  padding-top: 8px;
+}
+.changelog-date {
+  padding-top: 3px;
+  color: var(--text-3);
+  font-size: 13.5px;
+  font-variant-numeric: tabular-nums;
+}
+.changelog-body h2 {
+  margin: 0;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.changelog-summary {
+  margin: 6px 0 0;
+  color: var(--text-2);
+}
+.changelog-body ul {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin: 16px 0 0;
+  padding-left: 20px;
+  list-style: disc;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.changelog-body li {
+  display: list-item;
+  padding-left: 4px;
+}
+.changelog-body li::marker {
+  color: var(--text-3);
+}
+.changelog-body strong {
+  color: var(--text);
+  font-weight: 600;
+}
+@media (max-width: 760px) {
+  .changelog-release {
+    grid-template-columns: 1fr;
+    gap: 6px;
+  }
+}
+
+/* the key pop-up: below the key, a message that connects Claude with it */
+.connect-prompt {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 20px;
+  padding-top: 18px;
+  border-top: 1px solid var(--line);
+}
+.connect-prompt-title {
+  margin: 0;
+  font-weight: 600;
+}
+.connect-prompt-detail {
+  margin: 0 0 10px;
+  color: var(--text-2);
+  font-size: 13.5px;
+}
+.connect-prompt .code-card-body {
+  max-height: 220px;
+  white-space: pre-wrap;
+  word-break: break-all;
+}

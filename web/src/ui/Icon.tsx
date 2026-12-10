@@ -65,6 +65,11 @@ const PATHS = {
   transactions: 'M4 9.5L19.5 7M15.6 4.5L19.5 7L16.6 10.6M20 14.5L4.5 17M8.4 19.5L4.5 17L7.4 13.4',
   code: 'M8 7.5L3.5 12L8 16.5M16 7.5L20.5 12L16 16.5M13.5 5L10.5 19',
   sidebar: 'M4 5H20V19H4ZM9.5 5V19',
+  /* a notebook: rings down its spine and lines on the page */
+  changelog: 'M6.5 3.5H18.5V20.5H6.5ZM4.5 7.5H8.5M4.5 12H8.5M4.5 16.5H8.5M11.5 8H15.5M11.5 12H15.5M11.5 16H15.5',
+  /* a panel with an arrow folding it away, and the same opening it */
+  panelClose: 'M4 5H20V19H4ZM9.5 5V19M17 12H12.5M14.5 9.5L12 12L14.5 14.5',
+  panelOpen: 'M4 5H20V19H4ZM9.5 5V19M12.5 12H17M14.5 9.5L17 12L14.5 14.5',
   user: 'M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7ZM5 20L7.5 15H16.5L19 20',
   shield: 'M12 3.5L19 6V12.5L12 20.5L5 12.5V6Z',
   globe: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.100-3.500 8.500c-2.400-2.400-3.500-5.300-3.500-8.500s1.100-6.100 3.500-8.500z',
@@ -72,7 +77,7 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-const CUT = new Set<IconName>(['home', 'transactions', 'proposals', 'ledger', 'chart', 'accounts', 'reports', 'code', 'settings', 'search', 'key', 'logout', 'menu', 'sidebar', 'user', 'shield']);
+const CUT = new Set<IconName>(['home', 'transactions', 'proposals', 'ledger', 'chart', 'accounts', 'reports', 'code', 'settings', 'search', 'key', 'logout', 'menu', 'sidebar', 'user', 'shield', 'changelog', 'panelClose', 'panelOpen']);
 
 export function Icon({
   name,

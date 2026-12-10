@@ -1,0 +1,104 @@
+import { useDocumentTitle } from '../lib/hooks';
+import { PageHeader } from '../ui/primitives';
+
+interface Release {
+  /** ISO date, shown as "December 10, 2026" */
+  date: string;
+  title: string;
+  summary?: string;
+  items: { title: string; detail: string }[];
+}
+
+/** Newest first. One entry per release people would notice; fixes nobody saw are left out. */
+const RELEASES: Release[] = [
+  {
+    date: '2026-12-10',
+    title: 'Meow, Stripe Treasury and Ramp',
+    summary: 'Three more places your money lives, read with an API key, and charts you can get by text.',
+    items: [
+      { title: 'Meow', detail: 'Business checking and treasury accounts, with an API key from Meow.' },
+      { title: 'Stripe Treasury', detail: 'Financial accounts held at Stripe, including those of a connected account.' },
+      { title: 'Ramp', detail: 'Corporate card spending, payments to Ramp and cash back, from a Ramp developer app.' },
+      { title: 'Charts by iMessage', detail: 'Ask Ducat for a chart of spending, cash or anything in your books, and it texts back a picture.' },
+      { title: 'Quieter sync failures', detail: 'A bank that is briefly slow or down is tried again on its own; you only hear about it when it needs you to reconnect.' },
+      { title: 'Darker dark mode', detail: 'A deeper background, with cards and lines to match.' },
+      { title: 'A new sidebar foot', detail: 'Text Ducat sits above Changelog and Collapse at the bottom of the sidebar.' },
+    ],
+  },
+  {
+    date: '2026-12-10',
+    title: 'Connect your banks',
+    items: [
+      { title: 'Add account in sections', detail: 'Banks, credit cards, payment processors, and wallets and blockchains, with search across them all.' },
+      { title: 'Other banks', detail: 'Opens Plaid straight away, for thousands of banks and cards.' },
+      { title: 'Accounts open their transactions', detail: 'Click a bank account to see what moved through it.' },
+    ],
+  },
+  {
+    date: '2026-12-10',
+    title: 'Taxes, crypto wallets and people',
+    items: [
+      { title: 'Taxes', detail: 'Ducat prepares your return from the books, and an enrolled professional files it. The page shows what still needs review.' },
+      { title: 'Crypto wallets', detail: 'Ethereum, Base, Hyperliquid and Solana, priced on the day of each transaction, with network fees kept separate.' },
+      { title: 'On-chain details', detail: 'Record a transaction’s network and hash, with a link to the block explorer.' },
+      { title: 'People', detail: 'Invite your team by link, as an owner, accountant or viewer.' },
+      { title: 'Passkeys and security keys', detail: 'Sign in with a passkey, or require a hardware key as a second step.' },
+      { title: 'Build your own', detail: 'Have Claude build the dashboard you want from your live books.' },
+      { title: 'Light, dark or system', detail: 'Choose a theme from the account menu.' },
+    ],
+  },
+  {
+    date: '2026-12-10',
+    title: 'A new look',
+    items: [
+      { title: 'Sign in and sign up', detail: 'New pages, with Google, Apple, or an email and password.' },
+      { title: 'A front page', detail: 'Visitors see what Ducat does; people who are signed in go straight to their books.' },
+    ],
+  },
+  {
+    date: '2026-12-08',
+    title: 'Ducat',
+    summary: 'Double-entry accounting that people and AI agents can both work.',
+    items: [
+      { title: 'A real ledger', detail: 'Every number comes from balanced journal entries, with reports for profit and loss, balance sheet and cash.' },
+      { title: 'Review queue', detail: 'New transactions arrive with suggested categories. Post one, or every transaction from the same merchant, in a click.' },
+      { title: 'Ducat in Claude', detail: 'Connect Claude to read your books, propose changes for your approval, or post them when you allow it.' },
+      { title: 'Text Ducat', detail: 'An iMessage agent that tells you when money moves and answers questions about your books.' },
+      { title: 'The iPhone app', detail: 'Review and categorize transactions, and see your cash, from your phone.' },
+      { title: 'Month-end close', detail: 'A checklist that walks each month to closed.' },
+    ],
+  },
+];
+
+const formatDate = (iso: string) =>
+  new Date(`${iso}T12:00:00`).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' });
+
+/** What changed in Ducat lately, newest first. */
+export function Changelog() {
+  useDocumentTitle('Changelog');
+  return (
+    <>
+      <PageHeader title="Changelog" />
+      <div className="changelog">
+        {RELEASES.map((r) => (
+          <article key={`${r.date}-${r.title}`} className="changelog-release">
+            <time className="changelog-date" dateTime={r.date}>
+              {formatDate(r.date)}
+            </time>
+            <div className="changelog-body">
+              <h2>{r.title}</h2>
+              {r.summary && <p className="changelog-summary">{r.summary}</p>}
+              <ul>
+                {r.items.map((item) => (
+                  <li key={item.title}>
+                    <strong>{item.title}.</strong> {item.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </article>
+        ))}
+      </div>
+    </>
+  );
+}

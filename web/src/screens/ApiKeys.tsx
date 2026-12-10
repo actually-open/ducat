@@ -25,6 +25,22 @@ const AGENTS: { key: AgentKey; name: string; detail: string; logo?: string; icon
 const STARTER_PROMPT = 'Use Ducat to tell me how much cash we have, what we spent last month by category, and which transactions still need a category.';
 const KEY_PLACEHOLDER = 'YOUR_API_KEY';
 
+/** A message to paste into Claude that connects it to these books with a new key. */
+function connectPrompt(mcpUrl: string, token: string, companyName: string): string {
+  return [
+    `Connect to Ducat, the accounting system for ${companyName}. It is an MCP server over streamable HTTP.`,
+    '',
+    `MCP server URL: ${mcpUrl}`,
+    `Header: Authorization: Bearer ${token}`,
+    '',
+    'If you are Claude Code, add it by running:',
+    `claude mcp add --transport http ducat ${mcpUrl} --header "Authorization: Bearer ${token}"`,
+    '',
+    'Otherwise add it as an MCP server with that URL and header. Then call get_company and tell me what you can see in the books.',
+    'Treat the key like a password: do not print it again or save it anywhere else.',
+  ].join('\n');
+}
+
 function CodeBlock({ label, value }: { label: string; value: string }) {
   return (
     <div className="code-card">
@@ -280,7 +296,7 @@ export function ApiKeys() {
 
   return (
     <>
-      <PageHeader title="Connect your agent" subtitle="Let Claude or any MCP agent read your books and suggest entries." />
+      <PageHeader title="Connect your agent" />
 
       <section className="agents-section">
         <div className="agents-section-head">
@@ -295,9 +311,7 @@ export function ApiKeys() {
           ) : query.error !== undefined ? (
             <ErrorState error={query.error} onRetry={() => void query.reload()} />
           ) : tokens.length === 0 ? (
-            <EmptyState icon="key" title="No keys yet" columns={['Name', 'Type', 'Access', 'Last used', 'Created']}>
-              Keys you create and apps you allow through the consent screen are listed here.
-            </EmptyState>
+            <EmptyState icon="key" title="No keys yet" columns={['Name', 'Type', 'Access', 'Last used', 'Created']} />
           ) : (
             <div className="table-scroll">
               <table className="table">
@@ -450,6 +464,11 @@ export function ApiKeys() {
           }
         >
           <CopyField value={created.token} secret />
+          <div className="connect-prompt">
+            <p className="connect-prompt-title">Or paste this to Claude</p>
+            <p className="connect-prompt-detail">It has your key and Ducat’s MCP address, and tells Claude how to connect. It works best in Claude Code or another agent that can run commands.</p>
+            <CodeBlock label="Prompt" value={connectPrompt(mcpUrl, created.token, company.name)} />
+          </div>
         </Modal>
       )}
 

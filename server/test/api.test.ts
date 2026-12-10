@@ -1043,7 +1043,8 @@ describe('iMessage through Photon', () => {
     expect(sentImages.length).toBe(images + 1);
     expect(sentImages.at(-1)).toMatchObject({ spaceId: 'any;-;+15550000004', name: 'cash.png' });
     expect(sentTexts.at(-1)!.text).toBe('Here is your cash over the last 90 days.');
-    expect(reactions).toEqual(['👀', 'typing', '📊', '📊', 'stopped typing', 'cleared']);
+    // the last reaction is left on their text
+    expect(reactions).toEqual(['👀', 'typing', '📊', '📊', 'stopped typing']);
 
     // the picture is in the thread the assistant reads next time
     const thread = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });

@@ -15,6 +15,7 @@ import { ApiKeys } from './screens/ApiKeys';
 import { Taxes } from './screens/Taxes';
 import { Privacy, Terms } from './screens/Legal';
 import { BuildOwn } from './screens/BuildOwn';
+import { Changelog } from './screens/Changelog';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
@@ -172,6 +173,7 @@ export function App() {
           <Route path="api-keys" element={<ApiKeys />} />
           <Route path="taxes" element={<Taxes />} />
           <Route path="build" element={<BuildOwn />} />
+          <Route path="changelog" element={<Changelog />} />
           <Route path="settings" element={<Settings />} />
           <Route path="settings/:section" element={<Settings />} />
           <Route path="*" element={<NotFound inShell />} />

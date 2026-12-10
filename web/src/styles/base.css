@@ -362,14 +362,6 @@ td.num {
 .sidebar-logo:hover {
   background: var(--hover);
 }
-.sidebar .sidebar-collapse {
-  align-self: center;
-  flex: none;
-  width: 32px;
-  height: 32px;
-  margin-right: 8px;
-  border-radius: 9px;
-}
 
 .switcher {
   display: flex;
@@ -490,7 +482,24 @@ td.num {
 .sidebar-bottom {
   display: flex;
   flex-direction: column;
+  gap: 12px;
+}
+/* the foot of the sidebar, ruled off edge to edge: Changelog, and folding the sidebar away */
+.sidebar-foot {
+  display: flex;
+  flex-direction: column;
   gap: 1px;
+  margin: 0 -16px -16px;
+  padding: 8px 16px 10px;
+  border-top: 1px solid var(--line);
+}
+.foot-item {
+  height: 36px;
+  font-size: 14px;
+  color: var(--text-3);
+}
+.foot-item .icon {
+  flex: none;
 }
 
 /* "More": a row that opens onto the pages needed less often */
@@ -521,34 +530,11 @@ td.num {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px;
-  border-radius: 18px;
-  /* a band of light sweeps across the green now and then */
-  background:
-    linear-gradient(105deg, transparent 40%, rgb(255 255 255 / 0.38) 50%, transparent 60%) 150% 0 / 250% 100% no-repeat,
-    var(--messages);
-  animation: side-text-shimmer 4.5s var(--ease) infinite;
-  box-shadow:
-    0 1px 2px rgb(16 120 44 / 0.25),
-    inset 0 1px 0 rgb(255 255 255 / 0.25);
-}
-@keyframes side-text-shimmer {
-  0%,
-  55% {
-    background-position:
-      150% 0,
-      0 0;
-  }
-  100% {
-    background-position:
-      -50% 0,
-      0 0;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  .side-text {
-    animation: none;
-  }
+  padding: 4px;
+  border-radius: 16px;
+  /* a shade darker than the sidebar it sits on; the green is kept to the Messages bubble */
+  background: color-mix(in oklab, var(--text) 5%, var(--bg));
+  border: 1px solid var(--line);
 }
 .side-text-main {
   flex: 1;
@@ -557,23 +543,22 @@ td.num {
   align-items: center;
   gap: 12px;
   padding: 6px 8px 6px 6px;
-  border-radius: 13px;
-  color: #fff;
+  border-radius: 12px;
+  color: var(--text);
   text-decoration: none;
   transition: background 0.12s var(--ease);
 }
 .side-text-main:hover {
-  background: rgb(255 255 255 / 0.14);
+  background: var(--hover);
 }
 .side-text-icon {
   flex: none;
   display: grid;
   place-items: center;
-  width: 40px;
-  height: 40px;
-  border-radius: 11px;
-  /* a white bubble on the green card; the green tile comes back when the sidebar is folded */
-  background: rgb(255 255 255 / 0.22);
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--messages);
   color: #fff;
 }
 .side-text-text {
@@ -583,13 +568,13 @@ td.num {
   line-height: 1.25;
 }
 .side-text-title {
-  font-size: 15px;
-  font-weight: 650;
+  font-size: 14.5px;
+  font-weight: 600;
 }
 .side-text-number {
   overflow: hidden;
-  color: rgb(255 255 255 / 0.86);
-  font-size: 13.5px;
+  color: var(--text-3);
+  font-size: 13px;
   font-variant-numeric: tabular-nums;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -759,21 +744,9 @@ td.num {
   .is-collapsed .switcher-in-bar {
     display: none;
   }
-  .is-collapsed .sidebar .sidebar-collapse {
-    position: absolute;
-    top: 50%;
-    left: 50%;
-    margin: 0;
-    transform: translate(-50%, -50%);
-    opacity: 0;
-  }
-  .is-collapsed .sidebar-bar:hover .sidebar-collapse,
-  .is-collapsed .sidebar .sidebar-collapse:focus-visible {
-    opacity: 1;
-  }
-  .is-collapsed .sidebar-bar:hover .sidebar-logo,
-  .is-collapsed .sidebar-bar:has(.sidebar-collapse:focus-visible) .sidebar-logo {
-    opacity: 0;
+  .is-collapsed .sidebar-foot {
+    margin: 0 -15px -16px;
+    padding-inline: 15px;
   }
   .is-collapsed .switcher-below {
     display: flex;
@@ -794,11 +767,7 @@ td.num {
     justify-content: center;
     padding: 0;
     background: none;
-    box-shadow: none;
-    animation: none;
-  }
-  .is-collapsed .side-text-icon {
-    background: var(--messages);
+    border: 0;
   }
   .is-collapsed .side-text-main:hover {
     background: var(--hover);
@@ -865,7 +834,7 @@ td.num {
   .header-search-keys,
   .user-name,
   .user-button > .icon,
-  .sidebar .sidebar-collapse {
+  .foot-collapse {
     display: none;
   }
   .user-button {

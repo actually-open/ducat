@@ -120,7 +120,7 @@ describe('what the assistant is doing, as a reaction', () => {
     expect(emojiFor('list_rules')).toBe('🤔');
   });
 
-  it('keeps one reaction on the text, replacing it only when it changes', async () => {
+  it('keeps one reaction on the text, sending a new one only when it changes and never taking the old one off', async () => {
     const log: string[] = [];
     const message = {
       react: async (emoji: string) => {
@@ -138,7 +138,8 @@ describe('what the assistant is doing, as a reaction', () => {
     await status.clear();
     await status.typing(true);
     await status.typing(false);
-    expect(log).toEqual(['+👀', '-👀', '+💵', '-💵', '+📊', '-📊', 'typing', 'stopped']);
+    // the new reaction replaces the old in iMessage; only clear() takes one off
+    expect(log).toEqual(['+👀', '+💵', '+📊', '-📊', 'typing', 'stopped']);
   });
 
   it('carries on after a reaction fails', async () => {

@@ -213,14 +213,6 @@ export function Shell() {
                 <Mark size={24} />
               </Link>
               {switcherButton('switcher-in-bar')}
-              <IconButton
-                className="sidebar-collapse"
-                icon="sidebar"
-                size={18}
-                label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
-                aria-pressed={collapsed}
-                onClick={toggleCollapsed}
-              />
             </div>
             {/* folded, the bar has room for the mark only: the company goes under it */}
             {switcherButton('switcher-below')}
@@ -303,6 +295,24 @@ export function Shell() {
 
           <div className="sidebar-bottom">
             <TextDucat />
+            {/* ruled off at the very foot: what changed lately, and folding the sidebar away */}
+            <div className="sidebar-foot">
+              <NavLink to={path('changelog')} title={collapsed ? 'Changelog' : undefined} className={({ isActive }) => cx('nav-item', 'foot-item', isActive && 'is-active')}>
+                <Icon name="changelog" size={18} />
+                <span className="nav-label">Changelog</span>
+              </NavLink>
+              <button
+                type="button"
+                className="nav-item foot-item foot-collapse"
+                title={collapsed ? 'Expand' : undefined}
+                aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+                aria-pressed={collapsed}
+                onClick={toggleCollapsed}
+              >
+                <Icon name={collapsed ? 'panelOpen' : 'panelClose'} size={18} />
+                <span className="nav-label">Collapse</span>
+              </button>
+            </div>
           </div>
         </nav>
 
