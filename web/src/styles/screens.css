@@ -1937,6 +1937,9 @@ fieldset:disabled .choice {
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+/* in the pop-up the search stays put and the list under it scrolls */
+.provider-list.is-scrolling {
   max-height: min(64vh, 600px);
   margin: 0 -6px -4px;
   padding: 2px 6px 4px;
@@ -1957,6 +1960,7 @@ fieldset:disabled .choice {
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 12px;
+  background: var(--surface);
   text-align: left;
   transition:
     background 0.12s var(--ease),
@@ -1992,6 +1996,22 @@ fieldset:disabled .choice {
 .provider-row-go {
   flex: none;
   color: var(--text-3);
+}
+/* loading: the same card, a round mark and two lines */
+.provider-skeleton {
+  pointer-events: none;
+}
+.provider-skeleton .provider-row-text {
+  gap: 8px;
+}
+.provider-skeleton-mark {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 9px;
+}
+.provider-skeleton-name {
+  height: 12px;
 }
 .provider-row > .form-error {
   margin: 0 10px 6px;
@@ -3119,7 +3139,20 @@ a.setup-step-link:hover .setup-step-dot {
 }
 /* three across at full width, fewer as the page narrows */
 .setup .provider-grid {
-  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 10px;
+}
+.setup .provider-list {
+  gap: 28px;
+}
+.setup .provider-row-main {
+  min-height: 76px;
+  padding: 14px 16px;
+  border-radius: 14px;
+}
+/* as tall as a row of real cards, where one description takes two lines */
+.setup .provider-skeleton {
+  min-height: 86px;
 }
 .setup-head {
   display: flex;
