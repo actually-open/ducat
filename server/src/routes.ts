@@ -488,7 +488,7 @@ export function companyRoutes(deps: Deps): Router {
     const input = body(
       req,
       z.object({
-        provider: z.enum(['mercury', 'brex', 'stripe', 'plaid', 'demo']),
+        provider: z.enum(['mercury', 'brex', 'stripe', 'plaid', 'demo', 'wallet']),
         credentials: z.record(z.string(), z.string()).default({}),
         displayName: z.string().optional(),
       }),
