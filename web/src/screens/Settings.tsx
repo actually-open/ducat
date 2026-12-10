@@ -403,6 +403,23 @@ const BANKS = [
   { mark: 'wellsfargo', name: 'Wells Fargo', description: 'Checking, savings and cards.', also: 'wf wellsfargo' },
   { mark: 'amex', name: 'American Express', description: 'Business and corporate cards.', also: 'amex' },
 ];
+/** The sections of the Add account list, in order. Crypto sits below the money accounts. */
+const PROVIDER_GROUPS = [
+  { id: 'banks', title: 'Banks' },
+  { id: 'cards', title: 'Credit cards' },
+  { id: 'processors', title: 'Payment processors' },
+  { id: 'chains', title: 'Wallets and blockchains' },
+  { id: 'other', title: 'Other' },
+] as const;
+type ProviderGroup = (typeof PROVIDER_GROUPS)[number]['id'];
+/** Which section a choice goes in, by its key: a provider, a named bank, or a wallet's chain. */
+function groupOf(key: string): ProviderGroup {
+  if (key.startsWith('chain-')) return 'chains';
+  if (key === 'brex' || key === 'amex') return 'cards';
+  if (key === 'stripe') return 'processors';
+  if (key === 'mercury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
+  return 'other';
+}
 /**
  * What a person actually does to connect, one step to a line. The steps and the names in bold were checked
  * against each provider's own help pages on 2026-12-10 (docs.mercury.com getting-started, developer.brex.com
@@ -797,27 +814,39 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                       </p>
                     )}
                     <div className="provider-list">
-                      {listed}
-                      {(csvFound || none) && (
-                      <div className="provider-row">
-                        <button
-                          type="button"
-                          className="provider-row-main"
-                          disabled={!canPost}
-                          onClick={() => {
-                            setAdding(false);
-                            setImporting(true);
-                          }}
-                        >
-                          <ProviderMark provider="csv" />
-                          <span className="provider-row-text">
-                            <span className="provider-name">Import a CSV</span>
-                            <span className="muted small">A statement export, for accounts you cannot connect.</span>
-                          </span>
-                          <Icon name="chevronRight" size={16} className="provider-row-go" />
-                        </button>
-                      </div>
-                      )}
+                      {PROVIDER_GROUPS.map((group) => {
+                        const rows = listed.filter((el) => groupOf(String(el.key)) === group.id);
+                        const csv = group.id === 'other' && (csvFound || none);
+                        if (!rows.length && !csv) return null;
+                        return (
+                          <section key={group.id} className="provider-group">
+                            <h3 className="provider-group-title">{group.title}</h3>
+                            <div className="provider-grid">
+                              {rows}
+                              {csv && (
+                                <div className="provider-row">
+                                  <button
+                                    type="button"
+                                    className="provider-row-main"
+                                    disabled={!canPost}
+                                    onClick={() => {
+                                      setAdding(false);
+                                      setImporting(true);
+                                    }}
+                                  >
+                                    <ProviderMark provider="csv" />
+                                    <span className="provider-row-text">
+                                      <span className="provider-name">Import a CSV</span>
+                                      <span className="muted small">A statement export, for accounts you cannot connect.</span>
+                                    </span>
+                                    <Icon name="chevronRight" size={16} className="provider-row-go" />
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </section>
+                        );
+                      })}
                     </div>
                   </Modal>
                 )}
