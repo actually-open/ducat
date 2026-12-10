@@ -4,6 +4,7 @@ import { Accounts, AccountLedger } from './screens/Accounts';
 import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
 import { Close } from './screens/Close';
 import { Home } from './screens/Home';
+import { LandingPage } from './screens/LandingPage';
 import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
 import { ProposalDetail, Proposals } from './screens/Proposals';
 import { Reports } from './screens/Reports';
@@ -36,7 +37,7 @@ function RequireSession() {
   const location = useLocation();
   if (!session) {
     const here = `${location.pathname}${location.search}`;
-    return <Navigate to={here === '/' || signedOut ? '/login' : `/login?next=${encodeURIComponent(here)}`} replace />;
+    return <Navigate to={signedOut ? '/login' : `/login?next=${encodeURIComponent(here)}`} replace />;
   }
   return (
     <>
@@ -111,6 +112,8 @@ export function App() {
       <Route path="/login" element={<Login />} />
       <Route path="/signup" element={<Signup />} />
       <Route path="/oauth/consent" element={<OAuthConsent />} />
+      {/* The front page for a visitor. Someone signed in goes on to their books from the same address. */}
+      {!session && <Route path="/" element={<LandingPage />} />}
       <Route element={<RequireSession />}>
         <Route path="/" element={<Landing />} />
         <Route path="/c/:companyId" element={<CompanyRoute />}>
