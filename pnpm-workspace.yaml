@@ -9,3 +9,5 @@ minimumReleaseAgeExclude:
 
 allowBuilds:
   esbuild: true
+  # protobufjs (under Photon's SDK) only checks its own CLI version after install
+  protobufjs: false

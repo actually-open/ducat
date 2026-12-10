@@ -13,6 +13,11 @@ import type {
   CategorizeResult,
   SimilarWaiting,
   CloseStep,
+  CompanyAbout,
+  Invite,
+  InvitePreview,
+  Member,
+  Role,
   CompanySettings,
   CompanySummary,
   Connection,
@@ -70,6 +75,42 @@ export interface Session {
   token?: string;
 }
 
+/** The password was right, but the account has a security key: the sign-in waits for it. */
+export interface SecondStep {
+  secondStep: { ticket: string };
+}
+
+/**
+ * How a passkey sign-in or a second step ends: signed in here (with the page a web sign-in was headed for),
+ * or, when the phone app sent the browser, the link that takes the finished sign-in back into the app.
+ */
+export type StepResult = (Session & { next?: string; linked?: string }) | { redirect: string };
+
+export type AccountKeyKind = 'passkey' | 'security_key';
+
+/** A passkey or security key on the signed-in person's account. */
+export interface AccountKey {
+  id: string;
+  kind: AccountKeyKind;
+  name: string;
+  /** Synced by the person's password manager or platform, so it survives a lost device. */
+  backedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+export interface AccountSecurity {
+  hasPassword: boolean;
+  providers: AuthProviderId[];
+  passkeys: AccountKey[];
+  /** While there is one, signing in any other way than with a passkey also asks for a key. */
+  securityKeys: AccountKey[];
+  recoveryCodesLeft: number;
+}
+
+/** WebAuthn options, passed to the browser as they came. */
+export type KeyOptions = Record<string, unknown>;
+
 export type AuthProviderId = 'google' | 'apple';
 
 export interface AuthProvider {
@@ -86,6 +127,11 @@ export interface Company {
   fiscalYearStartMonth: number;
   reportingBasis: string;
   postingPolicy: 'review_all' | 'auto_confident' | 'auto_all';
+  website: string | null;
+  /** The icon found on the company's website, as a data URL; null when there is none. */
+  icon: string | null;
+  /** What the company does, read off its website or written by its owner; it steers the categorizer. */
+  about: CompanyAbout | null;
   settings: CompanySettings;
   role: 'owner' | 'accountant' | 'viewer';
   counts: Record<TxnStatus, number> & { openProposals: number };
@@ -144,6 +190,8 @@ export interface ProviderInfo {
   /** False when the server is missing what this provider needs; show `note`. */
   available: boolean;
   note?: string;
+  /** For wallets: the chains, each shown as a choice of its own. */
+  networks?: { id: string; name: string; available: boolean; note?: string }[];
 }
 
 export interface ApiToken {
@@ -196,13 +244,34 @@ export function createClient(options: ClientOptions = {}) {
   const get = <T>(path: string, query?: Query) => request<T>('GET', path, { query });
   const post = <T>(path: string, body: unknown = {}) => request<T>('POST', path, { body });
   const patch = <T>(path: string, body: unknown) => request<T>('PATCH', path, { body });
+  const put = <T>(path: string, body: unknown) => request<T>('PUT', path, { body });
   const del = (path: string) => request<void>('DELETE', path);
 
   return {
     baseUrl: base,
     signUp: (input: { email: string; name: string; password: string; companyName?: string }) =>
       post<Session>('/auth/signup', input),
-    logIn: (email: string, password: string) => post<Session>('/auth/login', { email, password }),
+    /** A session, or `secondStep` when the account has a security key. */
+    logIn: (email: string, password: string) => post<Session | SecondStep>('/auth/login', { email, password }),
+    /** Begin signing in with a passkey. The phone app's sign-in comes with a ticket; the web app's is given one. */
+    passkeyOptions: (ticket?: string) => post<{ ticket: string; options: KeyOptions }>('/auth/passkey/options', ticket ? { ticket } : {}),
+    passkeyVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/passkey/verify', { ticket, response }),
+    secondStepOptions: (ticket: string) =>
+      post<{ options: KeyOptions; recoveryCodes: boolean; toApp: boolean }>('/auth/second-step/options', { ticket }),
+    secondStepVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/second-step/verify', { ticket, response }),
+    secondStepRecovery: (ticket: string, code: string) => post<StepResult>('/auth/second-step/recovery', { ticket, code }),
+    /** The phone app asks which web page to open in the system browser for a step it cannot do itself. */
+    browserStep: (input: { purpose: 'passkey' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
+      post<{ url: string }>('/auth/browser-step', input),
+    accountSecurity: () => get<AccountSecurity>('/account/security'),
+    keyOptions: (kind: AccountKeyKind) => post<{ ticket: string; options: KeyOptions }>('/account/keys/options', { kind }),
+    /** `recoveryCodes` come once, with the first security key. */
+    addKey: (ticket: string, name: string, response: unknown) =>
+      post<{ credential: AccountKey; recoveryCodes?: string[] }>('/account/keys', { ticket, name, response }),
+    renameKey: (id: string, name: string) => patch<void>(`/account/keys/${id}`, { name }),
+    removeKey: (id: string) => request<{ secondStepEnded: boolean }>('DELETE', `/account/keys/${id}`),
+    /** A new set; the old codes stop working. */
+    newRecoveryCodes: () => post<{ codes: string[] }>('/account/recovery-codes').then((r) => r.codes),
     logOut: () => post<void>('/auth/logout'),
     /** Google and Apple; `enabled` is false until the server has that provider's keys. */
     authProviders: () => get<{ providers: AuthProvider[] }>('/auth/providers').then((r) => r.providers),
@@ -217,8 +286,16 @@ export function createClient(options: ClientOptions = {}) {
     /** The phone app swaps the code its sign-in redirect carried for a session. */
     authHandoff: (code: string, verifier: string) => post<Session>('/auth/handoff', { code, verifier }),
     me: () => get<Session>('/me'),
-    /** demo: true fills the new company with three months of sample activity. */
-    createCompany: (name: string, demo = false) => post<CompanySummary>('/companies', { name, demo }),
+    /** Change the name shown for the signed-in person. */
+    renameMe: (name: string) => patch<User>('/account', { name }),
+    /** With a website, the server looks for its icon and sets it on the company. */
+    createCompany: (name: string, website?: string) => post<CompanySummary>('/companies', { name, ...(website ? { website } : {}) }),
+
+    /** Invitation links: what one offers, and joining the company it is for. */
+    invites: {
+      preview: (token: string) => get<InvitePreview>(`/invites/${encodeURIComponent(token)}`),
+      accept: (token: string) => post<CompanySummary>(`/invites/${encodeURIComponent(token)}/accept`),
+    },
 
     /** OAuth consent for MCP clients such as Claude. */
     oauth: {
@@ -247,10 +324,24 @@ export function createClient(options: ClientOptions = {}) {
         get: () => get<Company>(`${c}/company`),
         update: (body: {
           name?: string;
+          /** Null clears it. A new one makes the server look for its icon again, and read what the business does. */
+          website?: string | null;
+          /** What the business does, in the owner's words. Null or empty clears it. */
+          about?: string | null;
           postingPolicy?: Company['postingPolicy'];
           fiscalYearStartMonth?: number;
           settings?: CompanySettings;
         }) => patch<Company>(`${c}/company`, body),
+        /** Who has access to these books, and (for an owner) who has been invited. */
+        members: () => get<{ members: Member[]; invites: Invite[] }>(`${c}/members`),
+        /** Invite someone by email. The link is in this answer only; Ducat does not send it. */
+        invite: (body: { email: string; role: Role }) => post<{ invite: Invite; url: string }>(`${c}/invites`, body),
+        revokeInvite: (id: string) => del(`${c}/invites/${id}`),
+        setMemberRole: (userId: string, role: Role) => patch<{ members: Member[]; invites: Invite[] }>(`${c}/members/${userId}`, { role }),
+        /** An owner removes someone; anyone can remove themselves to leave. */
+        removeMember: (userId: string) => del(`${c}/members/${userId}`),
+        /** Read the company's website again and rewrite what is known about the business. Takes a few seconds. */
+        researchCompany: () => post<Company>(`${c}/company/research`),
 
         accounts: (query: { asOf?: string; includeInactive?: boolean } = {}) => get<Account[]>(`${c}/accounts`, query),
         createAccount: (body: {
@@ -290,6 +381,11 @@ export function createClient(options: ClientOptions = {}) {
           post<SourceTransaction>(`${c}/transactions/${id}/recategorize`, body),
         exclude: (id: string, reason = '') => post<SourceTransaction>(`${c}/transactions/${id}/exclude`, { reason }),
         restore: (id: string) => post<SourceTransaction>(`${c}/transactions/${id}/restore`),
+        /** Say which blockchain a transaction happened on and its hash. Leave both empty to clear it. */
+        setOnchain: (id: string, body: { network?: string | null; hash?: string | null }) =>
+          put<SourceTransaction>(`${c}/transactions/${id}/onchain`, body),
+        /** The networks with a known block explorer, for a picker. Other names are accepted as typed. */
+        onchainNetworks: () => get<{ id: string; name: string }[]>(`${c}/onchain/networks`),
         acceptSuggestions: (ids: string[]) =>
           post<{
             accepted: string[];
@@ -397,8 +493,9 @@ export function createClient(options: ClientOptions = {}) {
           post<{ id: string; token: string; mcpUrl: string }>(`${c}/tokens`, { name, scopes }),
         revokeToken: (id: string) => del(`${c}/tokens/${id}`),
 
+        /** `textTo` is the number this person texts: the line's own, or the one their linked phone was given. */
         messaging: () =>
-          get<{ configured: boolean; lineNumber: string | null; links: MessagingLink[] }>(`${c}/messaging`),
+          get<{ configured: boolean; lineNumber: string | null; textTo: string | null; links: MessagingLink[] }>(`${c}/messaging`),
         /** Returns a code to text to `textTo` from the phone being linked. */
         startLink: (handle?: string) =>
           post<MessagingLink & { textTo: string | null }>(`${c}/messaging/link`, { handle }),

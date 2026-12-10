@@ -32,6 +32,7 @@ import {
 } from '../ui/primitives';
 
 const PAGE = 50;
+const LEDGER_COLUMNS = ['No.', 'Date', 'Memo', 'Source', 'Posted by', 'Amount'];
 
 /** 'Marketing, Software ← Demo Card': what was debited, then what was credited. */
 function lineSummary(entry: Entry): string {
@@ -114,11 +115,12 @@ export function Ledger() {
           <ErrorState error={list.error} onRetry={() => void list.reload()} />
         ) : entries.length === 0 ? (
           filtered ? (
-            <EmptyState icon="search" title="No entries match these filters">
+            <EmptyState columns={LEDGER_COLUMNS} icon="search" title="No entries match these filters">
               Try a shorter search or a wider date range.
             </EmptyState>
           ) : (
             <EmptyState
+              columns={LEDGER_COLUMNS}
               icon="ledger"
               title="The ledger is empty"
               action={
@@ -296,7 +298,7 @@ function EntryDetailInner({ entryId }: { entryId: string }) {
                   {entry.lines.map((line) => (
                     <tr key={line.id}>
                       <td>
-                        <Link to={path(`accounts/${line.accountId}`)} className="account-link">
+                        <Link to={path(`chart/${line.accountId}`)} className="account-link">
                           <span className="picker-code">{line.accountCode}</span>
                           {line.accountName}
                         </Link>

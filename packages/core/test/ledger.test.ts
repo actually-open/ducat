@@ -24,6 +24,7 @@ import {
   getTransaction,
   hourIn,
   importCsv,
+  ingestTransactions,
   isQuiet,
   knownMerchant,
   listAccounts,
@@ -42,6 +43,7 @@ import {
   rejectProposal,
   reverseEntry,
   setPeriodStatus,
+  setTransactionOnchain,
   signUp,
   suggestForSimilar,
   syncConnection,
@@ -55,7 +57,8 @@ let n = 0;
 async function newCompany(name = 'Acme'): Promise<{ owner: Ctx; agent: Ctx; viewer: Ctx; acct: (code: string) => string }> {
   n += 1;
   const user = await signUp(db, { email: `user${n}@example.com`, name: `User ${n}`, password: 'correct horse battery' });
-  const company = await createCompany(db, user.id, { name });
+  // these tests are about what waits for a person, so they start from the strictest choice, not the default
+  const company = await createCompany(db, user.id, { name, postingPolicy: 'review_all' });
   const owner: Ctx = {
     db,
     companyId: company.id,
@@ -408,6 +411,51 @@ describe('feeds, categorization and reports', () => {
     expect(after.cashNotYetPosted).toBe(reported - stripe.amount);
   });
 
+  it('starts a connected account from what it held before its history begins', async () => {
+    // a bank that hands over only its recent history: the balance is not the sum of what it sent
+    registerProvider({
+      id: 'mercury',
+      connect: async () => ({ displayName: 'Midlife Bank' }),
+      sync: async (_credentials, cursor) => ({
+        accounts: [
+          { externalId: 'chk', name: 'Checking', kind: 'checking', balance: 1_000_000 },
+          { externalId: 'card', name: 'Card', kind: 'credit_card', balance: 50_000 },
+        ],
+        transactions: cursor
+          ? []
+          : [
+              { accountExternalId: 'chk', transaction: { externalId: 'c1', postedDate: '2026-03-10', amount: -400_000, description: 'RENT' } },
+              { accountExternalId: 'chk', transaction: { externalId: 'c2', postedDate: '2026-03-12', amount: 100_000, description: 'CUSTOMER PAYMENT' } },
+              { accountExternalId: 'card', transaction: { externalId: 'k1', postedDate: '2026-03-11', amount: -20_000, description: 'SOFTWARE' } },
+            ],
+        cursor: 'done',
+      }),
+    });
+    const { owner } = await newCompany('Midlife Co');
+    const { id } = await createConnection(owner, { provider: 'mercury', credentials: { token: 'x' } });
+    await syncConnection(owner, id);
+
+    // the books agree with the bank from the first sync, with nothing categorized yet
+    const checks = await balanceCheck(owner);
+    expect(checks.map((b) => b.difference)).toEqual([0, 0]);
+    // checking held 1,300,000 before the rent went out; the card owed 30,000 before the software
+    expect(checks.find((b) => b.kind === 'checking')!.ledger).toBe(1_300_000);
+    expect(checks.find((b) => b.kind === 'credit_card')!.ledger).toBe(30_000);
+
+    const cash = await cashSummary(owner, { asOf: '2026-03-31' });
+    expect(cash.totalCash).toBe(1_000_000);
+    expect(cash.creditCardsOwed).toBe(50_000);
+    expect(cash.trend.find((t) => t.date === '2026-03-09')!.cash).toBe(1_300_000);
+    expect(cash.trend.find((t) => t.date === '2026-03-08')!.cash).toBe(0);
+    // what the account already held is cash, but it is not money that came in this month
+    expect(cash.thisMonth).toMatchObject({ moneyIn: 100_000, moneyOut: 400_000 });
+
+    // syncing again does not post it twice
+    await syncConnection(owner, id);
+    expect((await balanceCheck(owner)).map((b) => b.ledger)).toEqual([1_300_000, 30_000]);
+    expect((await cashSummary(owner, { asOf: '2026-03-31' })).totalCash).toBe(1_000_000);
+  });
+
   it('suggests categories with no rule, history or model, and learns from one decision', async () => {
     const { owner, acct } = await newCompany('Fresh Co');
     const { id } = await createConnection(owner, {
@@ -478,6 +526,82 @@ describe('feeds, categorization and reports', () => {
     const { transactions } = await listTransactions(owner, {});
     expect(transactions.map((t) => t.amount).sort((a, b) => a - b)).toEqual([-2000, -450, -450, 125000]);
     expect(transactions.find((t) => t.amount === -2000)!.description).toBe('Refund "promo"');
+    // nothing about these says they happened on a chain
+    expect(transactions.every((t) => t.onchain === null)).toBe(true);
+  });
+
+  it('keeps the network and hash from a wallet export and links each row to its explorer', async () => {
+    const { owner, viewer } = await newCompany();
+    const evm = `0x${'c0ffee12'.repeat(8)}`;
+    const sol = '5VERv8NMvzbJMEkV8xnrLkEaWRtSz9CosKDYjCJjBRnbJLgp8uirBgmQpjKhoR4tjF3ZpRzrFmBV6UjKdiSZkQUW';
+    const csv = [
+      'Date,Description,Amount,Blockchain,Txn Hash',
+      `2026-04-01,USDC from customer,5000.00,Base,${evm}`,
+      `2026-04-02,Contractor payout,-1200.00,SOL,${sol}`,
+      '2026-04-03,Gas top-up,-15.00,Arbitrum One,',
+      '2026-04-04,Bank fee,-3.00,,',
+    ].join('\n');
+    const first = await importCsv(owner, { accountName: 'Treasury wallet', csv });
+    expect(first.imported).toBe(4);
+    const byAmount = async () => new Map((await listTransactions(owner, {})).transactions.map((t) => [t.amount, t]));
+    let rows = await byAmount();
+    expect(rows.get(500000)!.onchain).toEqual({
+      network: 'base',
+      networkName: 'Base',
+      hash: evm,
+      explorerUrl: `https://basescan.org/tx/${evm}`,
+      explorerName: 'BaseScan',
+    });
+    expect(rows.get(-120000)!.onchain!.explorerUrl).toBe(`https://solscan.io/tx/${sol}`);
+    expect(rows.get(-1500)!.onchain).toEqual({ network: 'arbitrum', networkName: 'Arbitrum', hash: null, explorerUrl: null, explorerName: null });
+    expect(rows.get(-300)!.onchain).toBeNull();
+
+    // the same statement again from a bank-style export with no chain columns: what is known stays known
+    const plain = ['Date,Description,Amount', '2026-04-01,USDC from customer,5000.00', '2026-04-02,Contractor payout,-1200.00'].join('\n');
+    const again = await importCsv(owner, { accountName: 'Treasury wallet', csv: plain });
+    expect(again.imported).toBe(0);
+    rows = await byAmount();
+    expect(rows.get(500000)!.onchain!.explorerUrl).toBe(`https://basescan.org/tx/${evm}`);
+
+    // and a row that came in bare picks its hash up when a later file has it
+    const richer = ['Date,Description,Amount,Network,Hash', `2026-04-04,Bank fee,-3.00,ethereum,${evm}`].join('\n');
+    expect((await importCsv(owner, { accountName: 'Treasury wallet', csv: richer })).imported).toBe(0);
+    rows = await byAmount();
+    expect(rows.get(-300)!.onchain!.explorerUrl).toBe(`https://etherscan.io/tx/${evm}`);
+
+    // set by hand, cleared by hand, and not by someone who can only read
+    const fee = rows.get(-1500)!;
+    const set = await setTransactionOnchain(owner, fee.id, { network: 'arb', hash: evm });
+    expect(set.onchain!.explorerUrl).toBe(`https://arbiscan.io/tx/${evm}`);
+    expect((await setTransactionOnchain(owner, fee.id, null)).onchain).toBeNull();
+    await expect(setTransactionOnchain(owner, fee.id, { hash: 'not a hash' })).rejects.toMatchObject({ code: 'validation' });
+    await expect(setTransactionOnchain(viewer, fee.id, { network: 'base' })).rejects.toBeInstanceOf(FlorinError);
+  });
+
+  it('finds a hash in a bank description, keeps one through settlement, and lets a guess be cleared', async () => {
+    const { owner } = await newCompany();
+    const evm = `0x${'deadbeef'.repeat(8)}`;
+    const { sourceAccountId } = await importCsv(owner, {
+      accountName: 'Exchange',
+      csv: `Date,Description,Amount\n2026-05-01,Withdrawal ${evm},-250.00`,
+    });
+    const [guessed] = (await listTransactions(owner, {})).transactions;
+    expect(guessed!.onchain).toEqual({ network: null, networkName: null, hash: evm, explorerUrl: `https://blockscan.com/tx/${evm}`, explorerName: 'Blockscan' });
+    // cleared means cleared: the description is not read again
+    expect((await setTransactionOnchain(owner, guessed!.id, null)).onchain).toBeNull();
+    expect((await getTransaction(owner, guessed!.id)).onchain).toBeNull();
+
+    // a pending row with a hash settles from a feed that no longer mentions it
+    const pending = await ingestTransactions(owner, sourceAccountId, [
+      { externalId: 'card-1', postedDate: '2026-05-02', amount: -4000, description: 'Swap', pending: true, network: 'ETH', txHash: evm, raw: { id: 'card-1' } },
+    ]);
+    const settled = await ingestTransactions(owner, sourceAccountId, [
+      { externalId: 'card-1', postedDate: '2026-05-03', amount: -4100, description: 'Swap', raw: { id: 'card-1', settled: true } },
+    ]);
+    expect(settled.settled).toEqual(pending.created);
+    const after = await getTransaction(owner, pending.created[0]!);
+    expect(after.amount).toBe(-4100);
+    expect(after.onchain!.explorerUrl).toBe(`https://etherscan.io/tx/${evm}`);
   });
 });
 

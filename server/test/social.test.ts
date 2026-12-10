@@ -6,6 +6,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import type { Deps } from '../src/http';
 import { socialRouter } from '../src/social';
+import { SoftKey } from './softkey';
 
 /**
  * Sign-in with Google, against a stand-in for Google: a key pair of our own,
@@ -242,5 +243,63 @@ describe('sign-in from the phone app', () => {
   it('only returns to the app itself', async () => {
     const res = await get(`/api/auth/google/start?client=mobile&redirect=${encodeURIComponent('https://evil.test/')}&challenge=${challenge}`);
     expect(res.status).toBe(400);
+  });
+});
+
+describe('an account with a security key', () => {
+  const who = { sub: 'g-700', email: 'grace@example.test', email_verified: true, name: 'Grace' };
+  const key = new SoftKey({ origin: 'http://web.test', counts: true });
+  const send = (path: string, body: unknown, cookie?: string) =>
+    fetch(`${base}/api${path}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', ...(cookie ? { cookie } : {}) },
+      body: JSON.stringify(body),
+    });
+  const ticketIn = (location: string): string => {
+    expect(location.startsWith('http://web.test/login/verify#ticket=')).toBe(true);
+    return location.split('#ticket=')[1]!;
+  };
+
+  it('is asked for the key after Google, and is signed in only then', async () => {
+    const first = await signIn(who);
+    const begun = await json(await send('/account/keys/options', { kind: 'security_key' }, first.session));
+    expect((await send('/account/keys', { ticket: begun.ticket, name: 'YubiKey', response: key.create(begun.options) }, first.session)).status).toBe(201);
+
+    const second = await signIn(who, '?next=/c/abc/reports');
+    // Google vouching for the person is no longer enough: no session yet
+    expect(second.session).toBeUndefined();
+    const ticket = ticketIn(second.location);
+
+    const asked = await json(await send('/auth/second-step/options', { ticket }));
+    expect(asked.toApp).toBe(false);
+    const done = await send('/auth/second-step/verify', { ticket, response: key.get(asked.options) });
+    expect(done.status).toBe(201);
+    expect(done.headers.getSetCookie().some((c) => c.startsWith('florin_session='))).toBe(true);
+    // the page they were headed for survives the extra step
+    expect((await json(done)).next).toBe('/c/abc/reports');
+  });
+
+  it('is asked for it on the way into the phone app too', async () => {
+    const verifier = randomBytes(32).toString('base64url');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    person = who;
+    const begun = await start(`?client=mobile&redirect=${encodeURIComponent('florin://auth')}&challenge=${challenge}`);
+    const res = await get(`/api/auth/google/callback?code=abc&state=${begun.state}`, begun.cookie);
+    // not back to the app yet: the web app's page for the key comes first
+    const ticket = ticketIn(res.headers.get('location')!);
+
+    const asked = await json(await send('/auth/second-step/options', { ticket }));
+    expect(asked.toApp).toBe(true);
+    const done = await send('/auth/second-step/verify', { ticket, response: key.get(asked.options) });
+    expect(done.headers.getSetCookie().some((c) => c.startsWith('florin_session='))).toBe(false);
+    const back = new URL((await json(done)).redirect);
+    expect(back.protocol).toBe('florin:');
+    const session = await fetch(`${base}/api/auth/handoff`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-florin-client': 'mobile' },
+      body: JSON.stringify({ code: back.searchParams.get('code'), verifier }),
+    });
+    expect(session.status).toBe(201);
+    expect((await json(session)).user.email).toBe('grace@example.test');
   });
 });

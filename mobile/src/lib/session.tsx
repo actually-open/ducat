@@ -72,7 +72,12 @@ interface SessionValue {
   /** Why the last session ended or could not be restored, for the sign-in screen. */
   notice: string | null;
   lastEmail: string;
-  signIn: (input: { email: string; password: string }) => Promise<void>;
+  /**
+   * Resolves false if the account has a security key and the person closed the browser sheet that asks for it.
+   */
+  signIn: (input: { email: string; password: string }) => Promise<boolean>;
+  /** Opens Ducat's passkey page in a browser sheet. Resolves false if the person closed it. */
+  signInWithPasskey: () => Promise<boolean>;
   /** Opens the provider's sign-in in a browser sheet. Resolves false if the person closed it. */
   signInWithProvider: (provider: AuthProviderId) => Promise<boolean>;
   signOut: () => Promise<void>;
@@ -176,10 +181,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     };
   }, [attempt, adopt, clear]);
 
-  const signIn = useCallback<SessionValue['signIn']>(
-    async (input) => {
-      const email = input.email.trim();
-      const session = await mobileClient().logIn(email, input.password);
+  /** Keep a session the server issued for this app, and show the app. */
+  const keep = useCallback(
+    async (session: Session, email: string) => {
       if (!session.token) throw new Error('The server did not return a session token for this app.');
       token.current = session.token;
       setLastEmail(email);
@@ -189,34 +193,71 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [adopt],
   );
 
+  /**
+   * Run a step in the system browser: sign-in with Google or Apple, or one of Ducat's own pages for a passkey
+   * or a security key, which the app cannot talk to itself. The sheet ends on a link back into the app that
+   * carries a one-time code. Only whoever holds this verifier can swap that code for a session, so another
+   * app that catches the link gets nothing. Resolves null if the person closed the sheet.
+   */
+  const throughBrowser = useCallback(async (start: (redirect: string, challenge: string) => string | Promise<string>) => {
+    const verifier = Array.from(Crypto.getRandomBytes(32), (b) => b.toString(16).padStart(2, '0')).join('');
+    const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
+      encoding: Crypto.CryptoEncoding.BASE64,
+    });
+    const challenge = digest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    const redirect = Linking.createURL('auth');
+    const result = await WebBrowser.openAuthSessionAsync(await start(redirect, challenge), redirect);
+    if (result.type !== 'success') return null;
+    const params = Linking.parse(result.url).queryParams ?? {};
+    const one = (key: string) => (typeof params[key] === 'string' ? (params[key] as string) : null);
+    return { one, verifier };
+  }, []);
+
+  const signIn = useCallback<SessionValue['signIn']>(
+    async (input) => {
+      const email = input.email.trim();
+      const result = await mobileClient().logIn(email, input.password);
+      if (!('secondStep' in result)) {
+        await keep(result, email);
+        return true;
+      }
+      // The account has a security key. Keys answer to the web app's address, so its page asks for the key.
+      const { ticket } = result.secondStep;
+      const back = await throughBrowser(
+        async (redirect, challenge) => (await mobileClient().browserStep({ purpose: 'second_step', ticket, redirect, challenge })).url,
+      );
+      const code = back?.one('code');
+      if (!back || !code) return false;
+      await keep(await mobileClient().authHandoff(code, back.verifier), email);
+      return true;
+    },
+    [keep, throughBrowser],
+  );
+
+  const signInWithPasskey = useCallback<SessionValue['signInWithPasskey']>(async () => {
+    const back = await throughBrowser(
+      async (redirect, challenge) => (await mobileClient().browserStep({ purpose: 'passkey', redirect, challenge })).url,
+    );
+    const code = back?.one('code');
+    if (!back || !code) return false;
+    const session = await mobileClient().authHandoff(code, back.verifier);
+    await keep(session, session.user.email);
+    return true;
+  }, [keep, throughBrowser]);
+
   const signInWithProvider = useCallback<SessionValue['signInWithProvider']>(
     async (provider) => {
-      // The browser sheet ends on a link back into the app carrying a one-time code. Only whoever holds this
-      // verifier can swap that code for a session, so another app that catches the link gets nothing.
-      const verifier = Array.from(Crypto.getRandomBytes(32), (b) => b.toString(16).padStart(2, '0')).join('');
-      const digest = await Crypto.digestStringAsync(Crypto.CryptoDigestAlgorithm.SHA256, verifier, {
-        encoding: Crypto.CryptoEncoding.BASE64,
-      });
-      const challenge = digest.replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-      const redirect = Linking.createURL('auth');
-      const start = mobileClient().authStartUrl(provider, { client: 'mobile', redirect, challenge });
-
-      const result = await WebBrowser.openAuthSessionAsync(start, redirect);
-      if (result.type !== 'success') return false;
-      const params = Linking.parse(result.url).queryParams ?? {};
-      const one = (key: string) => (typeof params[key] === 'string' ? (params[key] as string) : null);
-      const problem = one('error');
+      // an account with a security key is taken past Ducat's page for it on the way back; the code is the same
+      const back = await throughBrowser((redirect, challenge) => mobileClient().authStartUrl(provider, { client: 'mobile', redirect, challenge }));
+      if (!back) return false;
+      const problem = back.one('error');
       if (problem === 'cancelled') return false;
-      const code = one('code');
+      const code = back.one('code');
       if (problem || !code) throw new Error(socialProblem(problem ?? 'failed', provider));
 
-      const session = await mobileClient().authHandoff(code, verifier);
-      if (!session.token) throw new Error('The server did not return a session token for this app.');
-      token.current = session.token;
-      setLastEmail(session.user.email);
-      await Promise.all([setItem(keys.token, session.token), setItem(keys.email, session.user.email)]);
-      adopt(session, await getItem(keys.companyId));
-      if (one('linked')) {
+      const session = await mobileClient().authHandoff(code, back.verifier);
+      await keep(session, session.user.email);
+      if (back.one('linked')) {
         Alert.alert(
           `${PROVIDER_NAMES[provider]} is now how you sign in`,
           "It was joined to the account you already had. That account's password was removed and its other sessions were signed out.",
@@ -224,7 +265,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       return true;
     },
-    [adopt],
+    [keep, throughBrowser],
   );
 
   const signOut = useCallback(async () => {
@@ -267,13 +308,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       notice,
       lastEmail,
       signIn,
+      signInWithPasskey,
       signInWithProvider,
       signOut,
       selectCompany,
       refresh,
       retry,
     }),
-    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithProvider, signOut, selectCompany, refresh, retry],
+    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithPasskey, signInWithProvider, signOut, selectCompany, refresh, retry],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

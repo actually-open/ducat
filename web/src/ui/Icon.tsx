@@ -1,22 +1,32 @@
 import type { CSSProperties } from 'react';
 
-/** Small stroke icons drawn for Ducat on a 24px grid. */
+/**
+ * Small stroke icons drawn for Ducat on a 24px grid. The ones in CUT are the app's own, drawn the way the
+ * phone app draws its tabs: square-cut strokes, each with a line that leans up like the mark.
+ */
 const PATHS = {
-  home: 'M4 11.2 12 4.5l8 6.7V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z',
+  home: 'M4 20V11.5L20 6V20ZM10 20V15H14V20',
   inbox: 'M4 13.5 6.2 6a1.5 1.5 0 0 1 1.4-1h8.8a1.5 1.5 0 0 1 1.4 1L20 13.5M4 13.5V18a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 18v-4.5M4 13.5h4.5l1 2.5h5l1-2.5H20',
-  ledger: 'M6 4h11a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 17 20H6zM6 4v16M9.5 8.5h5.5M9.5 12h5.5M9.5 15.5H13',
-  accounts: 'M4.5 6h15M4.5 10h15M4.5 14h9M4.5 18h6M17 14.5v5M14.5 17h5',
-  reports: 'M5 20V10.5M10 20V4.5M15 20v-7M20 20V8',
-  proposals: 'M7 4.5v9.5a3 3 0 0 0 3 3h7M7 4.5 4.5 7M7 4.5 9.5 7M17 17l-2.5-2.5M17 17l-2.5 2.5M17 4.5v6',
+  // a bound book, its spine down the left
+  ledger: 'M5.5 4H18.5V20H5.5ZM9.5 4V20M13 8.5H15.5M13 12H15.5',
+  // accounts hanging off their parent, the way the chart of accounts lists them
+  chart: 'M4 5.5H20M4 5.5V18.5H8M4 12H8M11.5 12H20M11.5 18.5H20',
+  accounts: 'M4 9.5L12 4.5L20 9.5ZM6.5 13V16.5M12 13V16.5M17.5 13V16.5M4 20H20',
+  reports: 'M4 4V20H20M8 15.5L12 11.5L15 14L20 7.5',
+  // a receipt with a percent on it
+  taxes: 'M6 3.5H18V20.5L15 18.5L12 20.5L9 18.5L6 20.5ZM9.5 14.5L14.5 9.5M9.75 9.75h.01M14.25 14.25h.01',
+  proposals: 'M4 7H20M4 12H20M4 17H12M15 17L17 19L20.5 15',
   rules: 'M5 6.5h8M17 6.5h2M5 12h2M11 12h8M5 17.5h9M18 17.5h1M15 4.5v4M9 10v4M16 15.5v4',
   close: 'M7 10.5V8a5 5 0 0 1 10 0v2.5M6 10.5h12a1 1 0 0 1 1 1V19a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7.5a1 1 0 0 1 1-1zM12 14.5v2',
-  settings: 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM19 12a7 7 0 0 0-.1-1.2l1.8-1.4-1.8-3.1-2.1.9a7 7 0 0 0-2-1.2L14.4 3.8h-3.6l-.4 2.2a7 7 0 0 0-2 1.2l-2.100-.9-1.8 3.100 1.8 1.4a7 7 0 0 0 0 2.400L4.500 14.600l1.800 3.100 2.100-.900a7 7 0 0 0 2 1.200l.400 2.200h3.600l.400-2.200a7 7 0 0 0 2-1.200l2.100.900 1.800-3.100-1.800-1.400A7 7 0 0 0 19 12z',
-  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4',
+  settings: 'M12 3L19.8 7.5V16.5L12 21L4.2 16.5V7.5ZM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6Z',
+  search: 'M11 5a6 6 0 1 0 0 12a6 6 0 0 0 0-12ZM20 20L15.5 15.5',
   sparkle: 'M12 4c.4 3.800 2.200 5.600 6 6-3.800.400-5.600 2.200-6 6-.400-3.800-2.200-5.600-6-6 3.800-.400 5.600-2.200 6-6zM18.500 15.500c.150 1.500.900 2.250 2.400 2.400-1.500.150-2.250.900-2.400 2.400-.150-1.500-.900-2.250-2.400-2.400 1.500-.150 2.250-.900 2.400-2.400z',
   plus: 'M12 5v14M5 12h14',
+  hammer: 'M12.2 4L20 11.8L16.8 15L9 7.2ZM12.9 11.1L4.5 19.5',
   check: 'M5 12.500 10 17.500 19.500 7',
   x: 'M6 6l12 12M18 6 6 18',
   chevronDown: 'M6.500 9.500 12 15l5.500-5.500',
+  chevronsUpDown: 'M8 9.5L12 5.5L16 9.5M8 14.5L12 18.5L16 14.5',
   chevronRight: 'M9.500 6.500 15 12l-5.500 5.500',
   chevronLeft: 'M14.500 6.500 9 12l5.500 5.500',
   arrowRight: 'M5 12h14M13.500 6.500 19 12l-5.500 5.500',
@@ -36,9 +46,9 @@ const PATHS = {
   eyeOff: 'M4 4l16 16M10 6.200A8.500 8.500 0 0 1 12 6c4.500 0 7.500 3.500 8.500 6-.400 1-1.200 2.200-2.300 3.300M14.500 17.500c-.800.300-1.600.500-2.500.500-4.500 0-7.500-3.500-8.500-6 .500-1.300 1.600-2.900 3.200-4.100M10 10a3 3 0 0 0 4 4',
   message: 'M5 5.500h14A1.500 1.500 0 0 1 20.500 7v8.500A1.500 1.500 0 0 1 19 17h-6l-4.500 3.500V17H5a1.500 1.500 0 0 1-1.500-1.500V7A1.500 1.500 0 0 1 5 5.500z',
   plug: 'M9 4v4M15 4v4M6.500 8h11v3.500a5.500 5.500 0 0 1-11 0zM12 17v3.500',
-  key: 'M14.500 14a5 5 0 1 0-4.600-3L4 17v3h3.500v-2.500H10V15l1.700-1.700a5 5 0 0 0 2.800.700zM15.500 8.500v.100',
+  key: 'M8 12.5a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7ZM10.5 13.5L20 4M16.5 7.5L19 10',
   building: 'M5.500 20V5.500A1.500 1.500 0 0 1 7 4h7a1.500 1.500 0 0 1 1.500 1.500V20M15.500 10H18a1.500 1.500 0 0 1 1.500 1.500V20M3.500 20h17M9 8h3M9 11.500h3M9 15h3',
-  logout: 'M14 4.500h3.500A1.500 1.500 0 0 1 19 6v12a1.500 1.500 0 0 1-1.500 1.500H14M10.500 8 6.500 12l4 4M6.500 12H15',
+  logout: 'M14 4.5H19V19.5H14M10.5 8L6.5 12L10.5 16M6.5 12H15',
   send: 'M5 12 19.500 5l-4 14.500-3.500-6zM12 13.500l3-3',
   filter: 'M4.500 6h15M7.500 12h9M10.500 18h3',
   calendar: 'M5.500 6h13A1.500 1.500 0 0 1 20 7.500v11a1.500 1.500 0 0 1-1.500 1.500h-13A1.500 1.500 0 0 1 4 18.500v-11A1.500 1.500 0 0 1 5.500 6zM4 10.500h16M8.500 4v3.500M15.500 4v3.500',
@@ -48,18 +58,25 @@ const PATHS = {
   phone: 'M8.500 3.500h7A1.500 1.500 0 0 1 17 5v14a1.500 1.500 0 0 1-1.500 1.500h-7A1.500 1.500 0 0 1 7 19V5a1.500 1.500 0 0 1 1.500-1.500zM11 17.500h2',
   history: 'M4.500 12a7.500 7.500 0 1 0 2.300-5.400M4.500 4.500v3.600h3.600M12 8v4.300l2.800 1.700',
   more: 'M6 12.010v-.010M12 12.010v-.010M18 12.010v-.010',
-  menu: 'M4.500 7h15M4.500 12h15M4.500 17h15',
+  menu: 'M4 7.5L20 6M4 12H20M4 17H20',
+  transactions: 'M4 9.5L19.5 7M15.6 4.5L19.5 7L16.6 10.6M20 14.5L4.5 17M8.4 19.5L4.5 17L7.4 13.4',
+  code: 'M8 7.5L3.5 12L8 16.5M16 7.5L20.5 12L16 16.5M13.5 5L10.5 19',
+  sidebar: 'M4 5H20V19H4ZM9.5 5V19',
+  user: 'M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7ZM5 20L7.5 15H16.5L19 20',
+  shield: 'M12 3.5L19 6V12.5L12 20.5L5 12.5V6Z',
   globe: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.100-3.500 8.500c-2.400-2.400-3.500-5.300-3.500-8.500s1.100-6.100 3.500-8.500z',
 } as const;
 
 export type IconName = keyof typeof PATHS;
+
+const CUT = new Set<IconName>(['home', 'transactions', 'proposals', 'ledger', 'chart', 'accounts', 'reports', 'code', 'settings', 'search', 'key', 'logout', 'menu', 'sidebar', 'user', 'shield']);
 
 export function Icon({
   name,
   size = 16,
   className,
   style,
-  strokeWidth = 1.6,
+  strokeWidth,
 }: {
   name: IconName;
   size?: number;
@@ -67,6 +84,7 @@ export function Icon({
   style?: CSSProperties;
   strokeWidth?: number;
 }) {
+  const cut = CUT.has(name);
   return (
     <svg
       className={`icon${className ? ` ${className}` : ''}`}
@@ -75,9 +93,9 @@ export function Icon({
       viewBox="0 0 24 24"
       fill="none"
       stroke="currentColor"
-      strokeWidth={name === 'dot' || name === 'more' ? 2.6 : strokeWidth}
-      strokeLinecap="round"
-      strokeLinejoin="round"
+      strokeWidth={name === 'dot' || name === 'more' ? 2.6 : (strokeWidth ?? (cut ? 2 : 1.6))}
+      strokeLinecap={cut ? 'square' : 'round'}
+      strokeLinejoin={cut ? 'miter' : 'round'}
       aria-hidden="true"
       style={style}
     >

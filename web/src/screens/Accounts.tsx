@@ -30,7 +30,7 @@ import {
 } from '../ui/primitives';
 
 export function Accounts() {
-  useDocumentTitle('Accounts');
+  useDocumentTitle('Chart of accounts');
   const { api, versions, currency, canPost, path } = useCompany();
   const navigate = useNavigate();
   const [showInactive, setShowInactive] = useState(false);
@@ -54,7 +54,7 @@ export function Accounts() {
   return (
     <>
       <PageHeader
-        title="Accounts"
+        title="Chart of accounts"
         actions={
           canPost && (
             <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
@@ -96,9 +96,9 @@ export function Accounts() {
                           key={a.id}
                           className={cx('row-click', !a.isActive && 'is-inactive')}
                           tabIndex={0}
-                          onClick={() => navigate(path(`accounts/${a.id}`))}
+                          onClick={() => navigate(path(`chart/${a.id}`))}
                           onKeyDown={(e) => {
-                            if (e.key === 'Enter') navigate(path(`accounts/${a.id}`));
+                            if (e.key === 'Enter') navigate(path(`chart/${a.id}`));
                           }}
                         >
                           <td className="col-code muted">{a.code}</td>
@@ -340,7 +340,7 @@ function AccountLedgerInner({ accountId }: { accountId: string }) {
   if (!account) {
     return (
       <>
-        <PageHeader title="Account" back={{ to: path('accounts'), label: 'Accounts' }} />
+        <PageHeader title="Account" back={{ to: path('chart'), label: 'Chart of accounts' }} />
         <Card>
           <EmptyState icon="search" title="This account does not exist">
             It may belong to another company, or the link may be wrong.
@@ -373,7 +373,7 @@ function AccountLedgerInner({ accountId }: { accountId: string }) {
   return (
     <>
       <PageHeader
-        back={{ to: path('accounts'), label: 'Accounts' }}
+        back={{ to: path('chart'), label: 'Chart of accounts' }}
         title={
           <span className="title-row">
             <span className="muted title-code">{account.code}</span>
@@ -451,7 +451,7 @@ function AccountLedgerInner({ accountId }: { accountId: string }) {
 
           <Card flush className="table-card">
             {!ledger || ledger.lines.length === 0 ? (
-              <EmptyState icon="ledger" title="No activity in this period">
+              <EmptyState columns={['Date', 'Entry', 'Memo', 'Debit', 'Credit', balanceSheet ? 'Balance' : 'Running total']} icon="ledger" title="No activity in this period">
                 Nothing was posted to this account between {fullDay(from === ALL_TIME ? to : from)} and {fullDay(to)}.
               </EmptyState>
             ) : (

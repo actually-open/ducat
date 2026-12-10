@@ -1,10 +1,11 @@
+import type React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
-import type { AccountType, CategorizeBody, SourceTransaction, TransferCandidate } from '@florin/shared';
+import type { AccountType, CategorizeBody, OnchainRef, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
-import { day, decimal, methodLabel, percent, plural, sourceKindLabel, txnStatusLabel } from '../lib/format';
+import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
 import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
@@ -17,6 +18,7 @@ import {
   Card,
   Checkbox,
   ConfidenceMeter,
+  CopyButton,
   cx,
   DebouncedSearch,
   EmptyState,
@@ -46,6 +48,8 @@ const TAB_STATUS: Record<Tab, string | undefined> = {
   all: undefined,
 };
 const PAGE = 50;
+/** How many suggested transfers show before "Show all". */
+const TRANSFERS_SHOWN = 3;
 const isTab = (value: string | null): value is Tab => !!value && value in TAB_STATUS;
 
 const title = (t: SourceTransaction): string => t.merchantName?.trim() || t.description;
@@ -54,6 +58,63 @@ const SPENDING: AccountType[] = ['expense', 'cogs', 'other_expense'];
 const RECEIPTS: AccountType[] = ['income', 'other_income'];
 const leadTypes = (amount: number): AccountType[] => (amount < 0 ? SPENDING : RECEIPTS);
 const pairKey = (c: TransferCandidate): string => `${c.out.id}:${c.in.id}`;
+
+/** One or two letters to stand for whoever the transaction was with, and a colour that stays the same for them. */
+function avatarOf(name: string): { letters: string; hue: number } {
+  const words = name.replace(/[^\p{L}\p{N}\s]/gu, ' ').trim().split(/\s+/).filter(Boolean);
+  const letters = ((words[0]?.[0] ?? '') + (words[1]?.[0] ?? '')).toUpperCase() || '?';
+  let hash = 0;
+  for (const ch of name.toLowerCase()) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0;
+  return { letters, hue: hash % 360 };
+}
+
+function TxnAvatar({ name }: { name: string }) {
+  const { letters, hue } = avatarOf(name);
+  return (
+    <span className="txn-avatar" style={{ '--hue': hue } as React.CSSProperties} aria-hidden="true">
+      {letters}
+    </span>
+  );
+}
+
+/** A hash short enough for a row: its start and its end. */
+const shortHash = (hash: string): string => (hash.length > 18 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash);
+
+/** Where a transaction sits on a chain. A link to the explorer when one can be made, plain text otherwise. */
+function OnchainLink({ onchain }: { onchain: OnchainRef }) {
+  const label = (
+    <>
+      <span className="chain-dot" aria-hidden="true" />
+      {onchain.networkName && <span>{onchain.networkName}</span>}
+      {onchain.hash && <span className="chain-hash">{shortHash(onchain.hash)}</span>}
+    </>
+  );
+  if (!onchain.explorerUrl) return <span className="chain-link">{label}</span>;
+  return (
+    <a
+      className="chain-link"
+      href={onchain.explorerUrl}
+      target="_blank"
+      rel="noreferrer noopener"
+      title={`View on ${onchain.explorerName ?? 'the block explorer'}`}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {label}
+      <Icon name="external" size={12} />
+    </a>
+  );
+}
+
+/** An account the way a row names it: the name, then its last digits set quieter. */
+function AccountName({ name }: { name: string }) {
+  const { base, mask } = splitAccountName(name);
+  return (
+    <>
+      {base}
+      {mask && <span className="account-mask"> {mask}</span>}
+    </>
+  );
+}
 
 export function Transactions() {
   useDocumentTitle('Transactions');
@@ -322,7 +383,7 @@ export function Transactions() {
     (!to || t.date <= to);
   const candidates = (transfers.data ?? []).filter((c) => !dismissed.has(pairKey(c)) && (shows(c.out) || shows(c.in)));
   const [allTransfers, setAllTransfers] = useState(false);
-  const shownCandidates = allTransfers ? candidates : candidates.slice(0, 2);
+  const shownCandidates = allTransfers ? candidates : candidates.slice(0, TRANSFERS_SHOWN);
   const counts = company.counts;
 
   return (
@@ -350,64 +411,67 @@ export function Transactions() {
         ]}
       />
 
-      <div className="toolbar">
-        <DebouncedSearch value={q} onCommit={commitSearch} placeholder="Search merchant or description" width={230} />
-        <Select value={account} onChange={(e) => setParams({ account: e.target.value, page: null })} aria-label="Account">
-          <option value="">All accounts</option>
-          {sourceAccounts.map((a) => (
-            <option key={a.id} value={a.id}>
-              {a.name}
-              {a.mask ? ` ••${a.mask}` : ''}
-            </option>
-          ))}
-        </Select>
-        <label className="date-range">
-          <span className="muted">From</span>
-          <Input type="date" value={from} max={to || undefined} onChange={(e) => setParams({ from: e.target.value, page: null })} aria-label="From date" />
-        </label>
-        <label className="date-range">
-          <span className="muted">to</span>
-          <Input type="date" value={to} min={from || undefined} onChange={(e) => setParams({ to: e.target.value, page: null })} aria-label="To date" />
-        </label>
-        {filtered && (
-          <Button variant="ghost" size="sm" onClick={() => setParams({ q: null, from: null, to: null, account: null, page: null })}>
-            Clear filters
-          </Button>
-        )}
-      </div>
-
       {tab === 'review' && candidates.length > 0 && (
-        <div className="transfer-list">
-          {candidates.length > 1 && (
-            <div className="transfer-summary">
-              <span>
-                <Icon name="swap" size={15} /> {plural(candidates.length, 'pair')} of transactions look like transfers between your own accounts.
-              </span>
-              <span className="transfer-actions">
-                {candidates.length > 2 && (
-                  <Button size="sm" variant="ghost" onClick={() => setAllTransfers((v) => !v)}>
-                    {allTransfers ? 'Show fewer' : `Show all ${candidates.length}`}
-                  </Button>
-                )}
+        <section className="transfers">
+          <header className="transfers-head">
+            <span className="transfers-icon">
+              <Icon name="swap" size={16} />
+            </span>
+            <span className="transfers-text">
+              <span className="transfers-title">{candidates.length === 1 ? 'One pair looks like a transfer' : `${candidates.length} pairs look like transfers`}</span>
+              <span className="transfers-sub">Money moved between your own accounts. Matching books both sides at once.</span>
+            </span>
+            <span className="transfers-actions">
+              {candidates.length > TRANSFERS_SHOWN && (
+                <Button size="sm" variant="ghost" onClick={() => setAllTransfers((v) => !v)}>
+                  {allTransfers ? 'Show fewer' : `Show all ${candidates.length}`}
+                </Button>
+              )}
+              {candidates.length > 1 && (
                 <Button size="sm" variant="primary" onClick={() => void matchAll(candidates)} disabled={candidates.some((c) => busy.has(c.out.id))}>
                   Match all {candidates.length}
                 </Button>
-              </span>
-            </div>
-          )}
-          {shownCandidates.map((c) => (
-            <TransferCard
-              key={pairKey(c)}
-              candidate={c}
-              busy={busy.has(c.out.id) || busy.has(c.in.id)}
-              onMatch={() => void match(c)}
-              onDismiss={() => setDismissed((d) => new Set([...d, pairKey(c)]))}
-            />
-          ))}
-        </div>
+              )}
+            </span>
+          </header>
+          <ul className="transfers-list">
+            {shownCandidates.map((c) => (
+              <TransferRow
+                key={pairKey(c)}
+                candidate={c}
+                busy={busy.has(c.out.id) || busy.has(c.in.id)}
+                onMatch={() => void match(c)}
+                onDismiss={() => setDismissed((d) => new Set([...d, pairKey(c)]))}
+              />
+            ))}
+          </ul>
+        </section>
       )}
 
       <Card flush className="table-card">
+        <div className="txn-filters">
+          <DebouncedSearch value={q} onCommit={commitSearch} placeholder="Search merchant or description" width={280} />
+          <Select value={account} onChange={(e) => setParams({ account: e.target.value, page: null })} aria-label="Account">
+            <option value="">All accounts</option>
+            {sourceAccounts.map((a) => (
+              <option key={a.id} value={a.id}>
+                {a.name}
+                {a.mask && !a.name.includes(a.mask) ? ` ••${a.mask}` : ''}
+              </option>
+            ))}
+          </Select>
+          <span className="txn-dates">
+            <Input type="date" value={from} max={to || undefined} onChange={(e) => setParams({ from: e.target.value, page: null })} aria-label="From date" />
+            <Icon name="arrowRight" size={14} className="faint" />
+            <Input type="date" value={to} min={from || undefined} onChange={(e) => setParams({ to: e.target.value, page: null })} aria-label="To date" />
+          </span>
+          {filtered && (
+            <Button variant="ghost" size="sm" icon="x" onClick={() => setParams({ q: null, from: null, to: null, account: null, page: null })}>
+              Clear
+            </Button>
+          )}
+          <span className="txn-filters-count">{list.data ? plural(total, 'transaction') : ''}</span>
+        </div>
         {selected.size > 0 && (
           <div className="bulk-bar">
             <span className="bulk-count">{plural(selected.size, 'transaction')} selected</span>
@@ -439,7 +503,7 @@ export function Transactions() {
         ) : list.error !== undefined ? (
           <ErrorState error={list.error} onRetry={() => void list.reload()} />
         ) : rows.length === 0 ? (
-          <TransactionsEmpty tab={tab} filtered={filtered} connectTo={path('settings/connections')} />
+          <TransactionsEmpty tab={tab} filtered={filtered} connectTo={path('accounts')} />
         ) : (
           <div className={cx('table-scroll', list.refreshing && 'is-refreshing')}>
             <table className="table txn-table">
@@ -481,14 +545,32 @@ export function Transactions() {
                     )}
                     <td className="col-date muted nowrap">{day(t.date)}</td>
                     <td className="txn-desc">
-                      <span className="txn-title">{title(t)}</span>
-                      {t.merchantName && t.description.toLowerCase() !== t.merchantName.toLowerCase() && <span className="txn-sub">{t.description}</span>}
-                      {t.pending && <Badge>Pending</Badge>}
+                      <span className="txn-who">
+                        <TxnAvatar name={title(t)} />
+                        <span className="txn-who-text">
+                          <span className="txn-title">
+                            {title(t)}
+                            {t.pending && <Badge>Pending</Badge>}
+                          </span>
+                          {(() => {
+                            const described = !!t.merchantName && t.description.toLowerCase() !== t.merchantName.toLowerCase();
+                            if (!described && !t.onchain) return null;
+                            return (
+                              <span className="txn-sub">
+                                {t.onchain && <OnchainLink onchain={t.onchain} />}
+                                {described && <span className="txn-sub-text">{t.description}</span>}
+                              </span>
+                            );
+                          })()}
+                        </span>
+                      </span>
                     </td>
                     <td className="col-account">
-                      <span className="account-chip">
+                      <span className="account-chip" title={t.sourceAccountName}>
                         <Icon name={t.sourceAccountKind === 'credit_card' ? 'card' : 'bank'} size={14} />
-                        <span className="account-chip-name">{t.sourceAccountName}</span>
+                        <span className="account-chip-name">
+                          <AccountName name={t.sourceAccountName} />
+                        </span>
                       </span>
                     </td>
                     <td className="col-category" onClick={(e) => e.stopPropagation()}>
@@ -504,7 +586,7 @@ export function Transactions() {
                       />
                     </td>
                     <td className="num col-amount">
-                      <Money value={t.amount} currency={t.currency || currency} colored />
+                      <Money value={t.amount} currency={t.currency || currency} colored sign={t.amount > 0} className="txn-amount" />
                     </td>
                     <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                       {t.status === 'needs_review' && canPost && (
@@ -550,36 +632,38 @@ export function Transactions() {
 }
 
 function TransactionsEmpty({ tab, filtered, connectTo }: { tab: Tab; filtered: boolean; connectTo: string }) {
+  const columns = ['Date', 'Description', 'Account', tab === 'review' ? 'Suggested category' : 'Category', 'Amount'];
   if (filtered) {
     return (
-      <EmptyState icon="search" title="No transactions match these filters">
+      <EmptyState columns={columns} icon="search" title="No transactions match these filters">
         Try a shorter search or a wider date range.
       </EmptyState>
     );
   }
   if (tab === 'review') {
     return (
-      <EmptyState icon="check" title="Inbox zero">
+      <EmptyState columns={columns} icon="check" title="Inbox zero">
         Every transaction has a category. New activity from your connections will land here.
       </EmptyState>
     );
   }
   if (tab === 'proposed') {
     return (
-      <EmptyState icon="proposals" title="No transactions have open proposals">
+      <EmptyState columns={columns} icon="proposals" title="No transactions have open proposals">
         When an agent proposes a category for a transaction, it waits here until someone approves or rejects it.
       </EmptyState>
     );
   }
   if (tab === 'excluded') {
     return (
-      <EmptyState icon="eyeOff" title="Nothing is excluded">
+      <EmptyState columns={columns} icon="eyeOff" title="Nothing is excluded">
         Excluded transactions are kept out of the books, for example duplicates or personal charges.
       </EmptyState>
     );
   }
   return (
     <EmptyState
+      columns={columns}
       icon="bank"
       title={tab === 'posted' ? 'Nothing has been posted yet' : 'No transactions yet'}
       action={
@@ -682,7 +766,8 @@ function CategoryCell({
   );
 }
 
-function TransferCard({
+/** One suggested transfer on a line: how much, from where to where, when, and the two things to do about it. */
+function TransferRow({
   candidate,
   busy,
   onMatch,
@@ -694,44 +779,108 @@ function TransferCard({
   onDismiss: () => void;
 }) {
   const { currency } = useCompany();
-  const side = (t: SourceTransaction) => (
-    <div className="transfer-side">
-      <Money value={t.amount} currency={t.currency || currency} colored className="transfer-amount" />
-      <span className="transfer-meta">
-        {t.sourceAccountName} · {day(t.date)}
-      </span>
-      <span className="transfer-desc">{title(t)}</span>
-    </div>
-  );
+  const { out, in: into } = candidate;
   return (
-    <div className="transfer-card">
-      <div className="transfer-head">
-        <span className="transfer-label">
-          <Icon name="swap" size={15} />
-          These two look like a transfer
-          <span className="muted">
-            {candidate.daysApart === 0 ? ' · same day' : ` · ${plural(candidate.daysApart, 'day')} apart`}
-          </span>
+    <li className={cx('transfer-row', busy && 'is-busy')}>
+      <Money value={Math.abs(out.amount)} currency={out.currency || currency} className="transfer-row-amount" />
+      <span className="transfer-row-route" title={`${title(out)} → ${title(into)}`}>
+        <span className="transfer-row-account">
+          <AccountName name={out.sourceAccountName} />
         </span>
-        <span className="transfer-actions">
-          <Button size="sm" variant="ghost" onClick={onDismiss} disabled={busy}>
-            Not a transfer
-          </Button>
-          <Button size="sm" variant="primary" onClick={onMatch} busy={busy}>
-            Match as transfer
-          </Button>
+        <Icon name="arrowRight" size={14} className="faint" />
+        <span className="transfer-row-account">
+          <AccountName name={into.sourceAccountName} />
         </span>
-      </div>
-      <div className="transfer-pair">
-        {side(candidate.out)}
-        <Icon name="arrowRight" size={16} className="faint" />
-        {side(candidate.in)}
-      </div>
-    </div>
+      </span>
+      <span className="transfer-row-when">
+        {day(out.date)}
+        {candidate.daysApart === 0 ? '' : ` · ${plural(candidate.daysApart, 'day')} apart`}
+      </span>
+      <span className="transfer-row-actions">
+        <Button size="sm" variant="ghost" onClick={onDismiss} disabled={busy}>
+          Not a transfer
+        </Button>
+        <Button size="sm" onClick={onMatch} busy={busy}>
+          Match
+        </Button>
+      </span>
+    </li>
   );
 }
 
 // ------------------------------------------------------------------ detail drawer
+
+/** Say which chain a transaction happened on and give its hash, so the drawer and the row can link to it. */
+function OnchainEditor({ txn }: { txn: SourceTransaction }) {
+  const { api, invalidate } = useCompany();
+  const toast = useToast();
+  const [open, setOpen] = useState(false);
+  const [network, setNetwork] = useState(txn.onchain?.network ?? '');
+  const [hash, setHash] = useState(txn.onchain?.hash ?? '');
+  const networks = useQuery(() => api.onchainNetworks(), [api], open);
+  const action = useAction();
+  const known = networks.data ?? [];
+  // a network typed by an import that the list does not have is still offered, so saving does not lose it
+  const extra = network && !known.some((n) => n.id === network) ? [{ id: network, name: txn.onchain?.networkName ?? network }] : [];
+
+  const save = (body: { network: string | null; hash: string | null }, done: string) =>
+    action.run(async () => {
+      await api.setOnchain(txn.id, body);
+      invalidate('transactions');
+      toast({ tone: 'success', key: 'txn', title: done });
+      setOpen(false);
+    });
+
+  if (!open) {
+    return (
+      <button type="button" className="onchain-add" onClick={() => setOpen(true)}>
+        <Icon name={txn.onchain ? 'external' : 'plus'} size={14} />
+        {txn.onchain ? 'Change the network or hash' : 'This happened on a blockchain'}
+      </button>
+    );
+  }
+  return (
+    <section className="form onchain-form">
+      <div className="section-head">
+        <span className="section-label">On-chain</span>
+      </div>
+      <Field label="Network" optional>
+        <Select value={network} onChange={(e) => setNetwork(e.target.value)}>
+          <option value="">Not sure</option>
+          {[...extra, ...known].map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.name}
+            </option>
+          ))}
+        </Select>
+      </Field>
+      <Field label="Transaction hash" optional>
+        <Input value={hash} onChange={(e) => setHash(e.target.value)} placeholder="0x… or a signature" spellCheck={false} autoCapitalize="off" autoCorrect="off" className="mono" />
+      </Field>
+      <FormError message={action.error} />
+      <div className="onchain-form-actions">
+        {txn.onchain && (
+          <Button variant="ghost" size="sm" disabled={action.busy} onClick={() => void save({ network: null, hash: null }, 'On-chain details removed')}>
+            Remove
+          </Button>
+        )}
+        <span className="spacer" />
+        <Button size="sm" disabled={action.busy} onClick={() => setOpen(false)}>
+          Cancel
+        </Button>
+        <Button
+          size="sm"
+          variant="primary"
+          busy={action.busy}
+          disabled={!network && !hash.trim()}
+          onClick={() => void save({ network: network || null, hash: hash.trim() || null }, 'On-chain details saved')}
+        >
+          Save
+        </Button>
+      </div>
+    </section>
+  );
+}
 
 interface SplitLine {
   key: number;
@@ -896,6 +1045,26 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
               { label: 'Account', value: `${txn.sourceAccountName} · ${sourceKindLabel(txn.sourceAccountKind)}` },
               { label: 'Bank description', value: txn.description },
               ...(txn.merchantName ? [{ label: 'Merchant', value: txn.merchantName }] : []),
+              ...(txn.onchain?.networkName ? [{ label: 'Network', value: txn.onchain.networkName }] : []),
+              ...(txn.onchain?.hash
+                ? [
+                    {
+                      label: 'Transaction hash',
+                      value: (
+                        <span className="fact-hash">
+                          <code title={txn.onchain.hash}>{shortHash(txn.onchain.hash)}</code>
+                          <CopyButton text={txn.onchain.hash} label="Copy" />
+                          {txn.onchain.explorerUrl && (
+                            <a href={txn.onchain.explorerUrl} target="_blank" rel="noreferrer noopener" className="link fact-hash-link">
+                              View on {txn.onchain.explorerName ?? 'explorer'}
+                              <Icon name="external" size={12} />
+                            </a>
+                          )}
+                        </span>
+                      ),
+                    },
+                  ]
+                : []),
               ...(posted && txn.category.length
                 ? [{ label: 'Category', value: txn.category.map((c) => `${c.accountCode} ${c.accountName}`).join(', ') }]
                 : []),
@@ -913,6 +1082,8 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                 : []),
             ]}
           />
+
+          {canPost && <OnchainEditor txn={txn} />}
 
           {txn.status === 'proposed' && (
             <Notice tone="accent" title="An agent has proposed how to book this" action={<Link className="btn btn-secondary btn-sm" to={path('proposals')}><span>Review proposals</span></Link>}>

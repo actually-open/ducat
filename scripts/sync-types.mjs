@@ -13,6 +13,7 @@ const WANTED = {
   'ctx.ts': ['ActorKind', 'Channel', 'Role', 'Scope'],
   'accounts.ts': ['AccountType', 'Account'],
   'entries.ts': ['SourceType', 'EntryLine', 'Entry'],
+  'onchain.ts': ['OnchainRef'],
   'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'TransferCandidate'],
   'rules.ts': ['RuleConditions', 'RuleActions', 'Rule'],
   'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'Proposal'],
@@ -20,8 +21,9 @@ const WANTED = {
   'periods.ts': ['PeriodStatus', 'Period', 'CloseStep'],
   'connections.ts': ['ProviderId', 'SourceKind', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
   'categorizer.ts': ['CategorizeResult', 'SimilarWaiting'],
-  'auth.ts': ['User', 'CompanySummary', 'CompanySettings'],
+  'auth.ts': ['User', 'CompanySummary', 'CompanySettings', 'CompanyAbout'],
   'messaging.ts': ['LinkSettings', 'MessagingLink'],
+  'members.ts': ['Member', 'Invite', 'InvitePreview'],
   'audit.ts': ['AuditEvent', 'EventType', 'FlorinEvent'],
 };
 

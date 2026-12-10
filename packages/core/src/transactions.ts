@@ -3,6 +3,7 @@ import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
 import { assertDate } from './money';
+import { detectOnchain, isSaneHash, normalizeNetwork, onchainRef, type OnchainRef } from './onchain';
 
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
 
@@ -37,6 +38,8 @@ export interface SourceTransaction {
   suggestion: Suggestion | null;
   /** The account(s) this was categorized to, once posted. */
   category: { accountId: string; accountName: string; accountCode: string }[];
+  /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
+  onchain: OnchainRef | null;
 }
 
 /** What a provider hands us for one transaction. */
@@ -50,6 +53,50 @@ export interface IncomingTransaction {
   merchantName?: string | null;
   pending?: boolean;
   raw?: unknown;
+  /** The blockchain this happened on, as the provider or file names it ("ethereum", "ETH", "Arbitrum One"). */
+  network?: string | null;
+  /** The transaction's hash, signature or txid on that chain. */
+  txHash?: string | null;
+}
+
+/**
+ * The on-chain reference lives inside the provider's raw payload under this key, so it needs no column of
+ * its own. A null there means "looked at and there is none": nothing is then guessed from the description.
+ */
+const ONCHAIN_KEY = '_onchain';
+type StoredOnchain = { network: string | null; hash: string | null };
+
+/** What to keep of a network and hash as they arrive: the network by its canonical id, and only a believable hash. */
+function storedOnchain(network: string | null | undefined, hash: string | null | undefined): StoredOnchain | null {
+  const typed = network?.trim().slice(0, 40) || null;
+  const h = hash?.trim() || null;
+  const kept = h && isSaneHash(h) ? h : null;
+  if (!typed && !kept) return null;
+  return { network: typed ? (normalizeNetwork(typed) ?? typed) : null, hash: kept };
+}
+
+/** The provider's payload with the on-chain reference folded in; a payload that is not an object is kept under `value`. */
+function rawWith(raw: unknown, onchain: StoredOnchain | null | undefined): unknown {
+  if (onchain === undefined) return raw ?? null;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ...(raw as Record<string, unknown>), [ONCHAIN_KEY]: onchain };
+  return raw == null ? { [ONCHAIN_KEY]: onchain } : { [ONCHAIN_KEY]: onchain, value: raw };
+}
+
+/** Set the reference on a stored row, whatever shape its payload has. */
+const SET_ONCHAIN_SQL = `
+  update source_transactions
+     set raw = case when jsonb_typeof(raw) = 'object' then raw || jsonb_build_object('${ONCHAIN_KEY}', $2::jsonb)
+                    when raw is null or jsonb_typeof(raw) = 'null' then jsonb_build_object('${ONCHAIN_KEY}', $2::jsonb)
+                    else jsonb_build_object('${ONCHAIN_KEY}', $2::jsonb, 'value', raw) end
+   where id = $1`;
+
+function onchainOf(r: Record<string, any>): OnchainRef | null {
+  const raw = r.raw;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw) && ONCHAIN_KEY in raw) {
+    const stored = raw[ONCHAIN_KEY] as StoredOnchain | null;
+    return stored ? onchainRef(stored) : null;
+  }
+  return onchainRef(detectOnchain(`${r.description ?? ''} ${r.external_id ?? ''}`));
 }
 
 const TXN_SELECT = `
@@ -78,6 +125,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   entryId: r.entry_id,
   suggestion: r.suggestion ?? null,
   category: r.entry_id ? (r.category ?? []) : [],
+  onchain: onchainOf(r),
 });
 
 export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {
@@ -160,12 +208,16 @@ export async function ingestTransactions(
     for (const t of incoming) {
       assertDate(t.postedDate, 'postedDate');
       if (!Number.isInteger(t.amount) || t.amount === 0) continue;
-      const [existing] = await tx.query<{ id: string; pending: boolean; status: TxnStatus }>(
-        `select id, pending, status from source_transactions where source_account_id = $1 and external_id = $2`,
+      const [existing] = await tx.query<{ id: string; pending: boolean; status: TxnStatus; onchain: StoredOnchain | null; onchain_type: string | null }>(
+        `select id, pending, status, raw->'${ONCHAIN_KEY}' as onchain, jsonb_typeof(raw->'${ONCHAIN_KEY}') as onchain_type
+           from source_transactions where source_account_id = $1 and external_id = $2`,
         [sourceAccountId, t.externalId],
       );
       const pending = t.pending ?? false;
+      const onchain = storedOnchain(t.network, t.txHash);
       if (existing) {
+        // what is already known about its chain outlives a feed that says nothing about it
+        const kept = onchain ?? (existing.onchain_type ? existing.onchain : undefined);
         if (existing.pending && !pending && existing.status === 'pending') {
           await tx.query(
             `update source_transactions
@@ -178,10 +230,13 @@ export async function ingestTransactions(
               t.postedDate,
               t.description,
               t.merchantName ?? null,
-              JSON.stringify(t.raw ?? null),
+              JSON.stringify(rawWith(t.raw, kept)),
             ],
           );
           settled.push(existing.id);
+        } else if (onchain && !existing.onchain_type) {
+          // the same row imported again, this time with its network or hash: worth keeping
+          await tx.query(SET_ONCHAIN_SQL, [existing.id, JSON.stringify(onchain)]);
         }
         continue;
       }
@@ -203,7 +258,7 @@ export async function ingestTransactions(
           t.merchantName ?? null,
           pending,
           pending ? 'pending' : 'needs_review',
-          JSON.stringify(t.raw ?? null),
+          JSON.stringify(rawWith(t.raw, onchain ?? undefined)),
         ],
       );
       created.push(row!.id);
@@ -364,6 +419,29 @@ export async function restoreTransaction(ctx: Ctx, txnId: string): Promise<Sourc
       where company_id = $1 and id = $2 and status = 'excluded'`,
     [ctx.companyId, txnId],
   );
+  return getTransaction(ctx, txnId);
+}
+
+/**
+ * Say which chain a transaction happened on and what its hash is, or clear it with null. Clearing is
+ * remembered, so a hash that was only guessed from the description stays gone.
+ */
+export async function setTransactionOnchain(
+  ctx: Ctx,
+  txnId: string,
+  input: { network?: string | null; hash?: string | null } | null,
+): Promise<SourceTransaction> {
+  requirePost(ctx);
+  await getTransaction(ctx, txnId);
+  const network = input?.network?.trim() || null;
+  const hash = input?.hash?.trim() || null;
+  if (network && network.length > 40) fail('validation', 'That network name is too long.');
+  if (hash && !isSaneHash(hash)) {
+    fail('validation', 'That does not look like a transaction hash: it should be one run of 16 to 128 letters and digits, with no spaces.');
+  }
+  const stored = storedOnchain(network, hash);
+  await ctx.db.query(SET_ONCHAIN_SQL, [txnId, JSON.stringify(stored)]);
+  await audit(ctx, stored ? 'transaction.onchain_set' : 'transaction.onchain_cleared', 'transaction', txnId, stored ?? undefined);
   return getTransaction(ctx, txnId);
 }
 

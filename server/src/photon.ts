@@ -1,21 +1,28 @@
 import * as core from '@florin/core';
-import { Router } from 'express';
-import { Webhook } from 'standardwebhooks';
 import { z } from 'zod';
 import type { Env } from './env';
 import { type Ask, describeError } from './model';
+import { type Inbound, type Line, spectrumLine } from './spectrum';
 
 /**
- * iMessage through Photon. Inbound texts arrive on a signed webhook; outbound
- * texts are alerts drained from the event outbox and replies from the agent.
+ * iMessage through Photon. Inbound texts arrive on the connection held in
+ * spectrum.ts; outbound texts are alerts drained from the event outbox and
+ * replies from the agent.
  *
- * A shared Photon line can only text someone who has texted it first, which is
- * why linking starts with the owner sending a code.
+ * Ducat only ever answers into a conversation the person started, which is
+ * why linking begins with the owner texting a code.
  */
 
-const PHOTON_API = 'https://api.photon.codes';
 /** Outbound texts per linked phone per day, replies and alerts together. */
 const DAILY_CAP = 150;
+
+/** What Ducat says when a phone is linked: a few short texts, each sent as its own message. */
+export const welcome = (companyName: string): string[] => [
+  'Hello, this is Ducat!',
+  `You are now linked to ${companyName}.`,
+  'Ask me anything, like "how much cash do we have?" or "what did we spend last month?"',
+  'Reply STOP to pause my texts, or START to turn them back on.',
+];
 /** Alerts for events older than this are stale (a backfill, or a long outage). */
 const ALERT_MAX_AGE_MS = 10 * 60 * 1000;
 const CLAIM_BATCH = 500;
@@ -27,70 +34,53 @@ export interface PhotonDeps {
   config: Env['photon'];
   webUrl: string;
   ask: Ask | null;
-  /** Replaced in tests. */
-  fetch?: typeof fetch;
+  /** The connection to Photon. Replaced in tests; otherwise made from the config. */
+  line?: Line;
   log?: (message: string) => void;
 }
 
 interface Route {
-  agentId?: string;
+  /** Which of the project's numbers the person texts; "shared" on a shared line. */
+  line?: string;
 }
 
 const routeOf = (link: core.MessagingLink): Route => link.settings as Route;
 
 export function createPhoton(deps: PhotonDeps) {
   const { db, config } = deps;
-  const doFetch = deps.fetch ?? fetch;
   const log = deps.log ?? ((m: string) => console.log(`[photon] ${m}`));
-  const canSend = Boolean(config.apiKey && config.projectId);
-  const configured = Boolean(canSend && config.webhookSecret);
-
-  async function call(path: string, payload: unknown, idempotencyKey: string): Promise<any> {
-    const response = await doFetch(`${PHOTON_API}/v1/projects/${config.projectId}${path}`, {
-      method: 'POST',
-      headers: {
-        authorization: `Bearer ${config.apiKey}`,
-        'content-type': 'application/json',
-        'idempotency-key': idempotencyKey,
-      },
-      body: JSON.stringify(payload),
-    });
-    if (!response.ok) {
-      throw new Error(`Photon ${path} returned ${response.status}: ${(await response.text()).slice(0, 300)}`);
-    }
-    return response.json().catch(() => ({}));
-  }
+  const line: Line | null =
+    deps.line ??
+    (config.projectId && config.projectSecret
+      ? spectrumLine({ projectId: config.projectId, projectSecret: config.projectSecret }, log)
+      : null);
+  const configured = line !== null;
 
   /** Send one text on an existing thread and record it. */
   async function send(
     link: core.MessagingLink,
     text: string,
-    ref: { key: string; transactionId?: string | null; proposalId?: string | null },
+    ref: { transactionId?: string | null; proposalId?: string | null } = {},
   ): Promise<boolean> {
-    const agentId = routeOf(link).agentId ?? config.agentId;
-    if (!canSend || !link.spaceId || !agentId) return false;
+    if (!line || !link.spaceId) return false;
     if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
       log(`daily cap reached for link ${link.id}`);
       return false;
     }
-    await call(
-      '/messages',
-      { content: { type: 'text', format: 'plain', text }, senderId: agentId, spaceId: link.spaceId },
-      ref.key,
-    );
+    await line.send({ spaceId: link.spaceId, line: routeOf(link).line }, text);
     await core.recordMessage(db, link, 'out', text, { transactionId: ref.transactionId, proposalId: ref.proposalId });
     return true;
   }
 
   /**
-   * Reserve the number a person should text. On a shared line Photon assigns
-   * each handle its own number; returns null when that cannot be done.
+   * The number a person should text. On a shared line Photon gives each phone
+   * its own; null when it cannot say, and the caller falls back to the
+   * project's own number.
    */
-  async function assign(handle: string, key: string): Promise<string | null> {
-    if (!canSend) return null;
+  async function assign(handle: string): Promise<string | null> {
+    if (!line) return null;
     try {
-      const result = await call('/platforms/imessage/assignments', { handle }, key);
-      return result?.assignedPhoneNumber ?? result?.data?.assignedPhoneNumber ?? null;
+      return await line.assign(handle);
     } catch (err) {
       log(`assignment failed: ${(err as Error).message}`);
       return null;
@@ -157,47 +147,33 @@ export function createPhoton(deps: PhotonDeps) {
 
   const unlinkedReplies = new Map<string, number>();
 
-  async function handleMessage(message: any): Promise<void> {
-    if (message?.content?.type !== 'text' || message?.sentBy?.kind === 'agent') return;
-    const text = String(message.content.text ?? '').trim();
-    const sender = {
-      senderId: String(message.sentBy?.id ?? ''),
-      handle: (message.sentBy?.handle as string | undefined) ?? null,
-      spaceId: (message.space?.id as string | undefined) ?? null,
-    };
-    if (!text || !sender.senderId || message.space?.kind === 'group') return;
-    const agentId = message.receivedBy?.id as string | undefined;
-    const key = `reply-${message.id ?? sender.senderId + Date.now()}`;
+  async function handleMessage(message: Inbound): Promise<void> {
+    const text = message.text.trim();
+    // for iMessage the sender's id is their handle: a phone number or an email
+    const sender = { senderId: message.senderId, handle: message.senderId, spaceId: message.spaceId };
+    if (!line || !text || !sender.senderId || !sender.spaceId || message.group) return;
+    const route: Route = message.line ? { line: message.line } : {};
 
     const claimed = await core.claimLink(db, text, sender);
     let link = claimed ?? (await core.findLinkBySender(db, sender.senderId));
-    if (link && (link.spaceId !== sender.spaceId || routeOf(link).agentId !== agentId)) {
+    if (link && (link.spaceId !== sender.spaceId || routeOf(link).line !== route.line)) {
       // remember where to reach them, so alerts can be sent later
       await db.query(`update messaging_links set space_id = $2, settings = settings || $3::jsonb where id = $1`, [
         link.id,
         sender.spaceId,
-        JSON.stringify(agentId ? { agentId } : {}),
+        JSON.stringify(route),
       ]);
-      link = { ...link, spaceId: sender.spaceId, settings: { ...link.settings, ...(agentId ? { agentId } : {}) } };
+      link = { ...link, spaceId: sender.spaceId, settings: { ...link.settings, ...route } };
     }
 
     if (!link) {
       // one hint an hour to a number we do not know, and nothing about any company
       const last = unlinkedReplies.get(sender.senderId) ?? 0;
-      if (Date.now() - last < 3_600_000 || !canSend || !sender.spaceId || !(agentId ?? config.agentId)) return;
+      if (Date.now() - last < 3_600_000) return;
       unlinkedReplies.set(sender.senderId, Date.now());
-      await call(
-        '/messages',
-        {
-          content: {
-            type: 'text',
-            format: 'plain',
-            text: 'This number is not linked to a Ducat company. In Ducat, open Settings, then iMessage, to get a code to text here.',
-          },
-          senderId: agentId ?? config.agentId,
-          spaceId: sender.spaceId,
-        },
-        key,
+      await line.send(
+        { spaceId: sender.spaceId, line: message.line },
+        'This number is not linked to a Ducat company. In Ducat, open Settings, then iMessage, to get a code to text here.',
       );
       return;
     }
@@ -207,30 +183,27 @@ export function createPhoton(deps: PhotonDeps) {
       await core.revokeBySender(db, sender.senderId);
       return;
     }
-    await core.recordMessage(db, link, 'in', text, { externalId: message.id ?? null });
+    await core.recordMessage(db, link, 'in', text, { externalId: message.id });
 
     if (claimed) {
       const company = await core.getCompany(ctx);
-      await send(
-        link,
-        `Linked to ${company.name}. I will text you when money moves or when I need to know what something was. Ask me anything about the books. Reply STOP to pause.`,
-        { key },
-      );
+      // one after another, so they arrive in order
+      for (const line of welcome(company.name)) await send(link, line);
       return;
     }
     const command = text.toUpperCase();
     if (command === 'STOP' || command === 'PAUSE') {
       await db.query(`update messaging_links set settings = settings || '{"paused": true}'::jsonb where id = $1`, [link.id]);
-      await send(link, 'Paused. I will not text you until you reply START. You can still ask me questions.', { key });
+      await send(link, 'Paused. I will not text you until you reply START. You can still ask me questions.');
       return;
     }
     if (command === 'START' || command === 'RESUME') {
       await db.query(`update messaging_links set settings = settings || '{"paused": false}'::jsonb where id = $1`, [link.id]);
-      await send(link, 'Alerts are back on.', { key });
+      await send(link, 'Alerts are back on.');
       return;
     }
     if (command === 'UNLINK') {
-      await send(link, 'This number is unlinked from Ducat.', { key });
+      await send(link, 'This number is unlinked from Ducat.');
       await core.revokeBySender(db, sender.senderId);
       return;
     }
@@ -257,33 +230,14 @@ export function createPhoton(deps: PhotonDeps) {
       log(`agent failed: ${(err as Error).message}`);
       reply = `${describeError(err)} Try again in a minute.`;
     }
-    await send(link, reply.slice(0, 3000), { key });
+    await send(link, reply.slice(0, 3000));
   }
 
-  const router = Router();
-  router.post('/webhooks/photon', async (req, res) => {
-    if (!config.webhookSecret) {
-      res.status(503).json({ error: 'Photon is not configured on this server.' });
-      return;
-    }
-    let event: any;
-    try {
-      event = new Webhook(config.webhookSecret).verify(req.rawBody ?? Buffer.from(''), {
-        'webhook-id': String(req.headers['webhook-id'] ?? ''),
-        'webhook-timestamp': String(req.headers['webhook-timestamp'] ?? ''),
-        'webhook-signature': String(req.headers['webhook-signature'] ?? ''),
-      });
-    } catch {
-      res.status(400).json({ error: 'Signature check failed.' });
-      return;
-    }
-    // Photon retries and may deliver twice; the delivery id is stable across retries
-    const fresh = await core.firstDelivery(db, 'photon', String(req.headers['webhook-id']));
-    res.status(200).json({ ok: true });
-    if (!fresh || event?.type !== 'message.received') return;
-    // answered after the acknowledgement: an agent run can outlast Photon's timeout
-    handleMessage(event.data?.object ?? event.data).catch((err) => log(`inbound failed: ${(err as Error).message}`));
-  });
+  /** One inbound text. Photon may deliver the same one twice; the second is dropped. */
+  async function receive(message: Inbound): Promise<void> {
+    if (!(await core.firstDelivery(db, 'photon', message.id))) return;
+    await handleMessage(message);
+  }
 
   // ---------------------------------------------------------------- alerts
 
@@ -296,7 +250,6 @@ export function createPhoton(deps: PhotonDeps) {
     text: string;
     /** A few words, for when several alerts are rolled into one text. */
     short?: string;
-    key: string;
     amount?: number;
     merchant?: string | null;
     transactionId?: string;
@@ -306,13 +259,11 @@ export function createPhoton(deps: PhotonDeps) {
   async function alertFor(event: core.FlorinEvent, settings: core.CompanySettings): Promise<Alert | null> {
     const p = event.payload ?? {};
     const base = `${deps.webUrl}/c/${event.companyId}`;
-    const key = `event-${event.id}`;
     switch (event.type) {
       case 'transaction.needs_input': {
         const what = p.description ?? 'a transaction';
         const verb = p.amount > 0 ? 'came in from' : 'went to';
         return {
-          key,
           amount: Math.abs(p.amount ?? 0),
           merchant: p.description,
           transactionId: p.transactionId,
@@ -324,7 +275,6 @@ export function createPhoton(deps: PhotonDeps) {
         const amount = Math.abs(p.amount ?? 0);
         if (amount < (settings.alertThreshold ?? DEFAULT_ALERT_THRESHOLD)) return null;
         return {
-          key,
           amount,
           merchant: p.description,
           transactionId: p.transactionId,
@@ -336,17 +286,15 @@ export function createPhoton(deps: PhotonDeps) {
         // proposals made in this thread are already known to the person
         if (p.channel === 'imessage') return null;
         return {
-          key,
           proposalId: p.proposalId,
           text: `${p.actor ?? 'An agent'} proposed: ${p.summary}. Reply "approve" or review it at ${base}/proposals/${p.proposalId}`,
         };
       case 'balance.low':
         return {
-          key,
           text: `Low balance: ${p.accountName} is at ${core.formatMoney(p.balance ?? 0)}, under your ${core.formatMoney(p.floor ?? 0)} floor.`,
         };
       case 'connection.error':
-        return { key, text: `${p.displayName ?? 'A bank connection'} stopped syncing: ${p.error}. Reconnect it at ${base}/settings` };
+        return { text: `${p.displayName ?? 'A bank connection'} stopped syncing: ${p.error}. Reconnect it at ${base}/settings` };
       default:
         return null;
     }
@@ -368,7 +316,7 @@ export function createPhoton(deps: PhotonDeps) {
           byCompany.set(e.companyId, [...(byCompany.get(e.companyId) ?? []), e]);
         }
         for (const [companyId, list] of byCompany) {
-          const links = canSend ? await core.linkedPhones(db, companyId) : [];
+          const links = line ? await core.linkedPhones(db, companyId) : [];
           if (links.length === 0) continue;
           const company = await core.getCompany(core.systemCtx(db, companyId));
           const alerts = (await Promise.all(list.map((e) => alertFor(e, company.settings)))).filter(
@@ -384,7 +332,6 @@ export function createPhoton(deps: PhotonDeps) {
               mine.length > 4
                 ? [
                     {
-                      key: `burst-${list[0]!.id}-${list.at(-1)!.id}`,
                       text: `${mine.length} new things need a look, including ${mine
                         .slice(0, 2)
                         .map((a) => a.short ?? a.text)
@@ -394,7 +341,7 @@ export function createPhoton(deps: PhotonDeps) {
                 : mine;
             for (const alert of batch) {
               try {
-                if (await send(link, alert.text, { key: `${alert.key}-${link.id}`, transactionId: alert.transactionId, proposalId: alert.proposalId })) {
+                if (await send(link, alert.text, { transactionId: alert.transactionId, proposalId: alert.proposalId })) {
                   sent++;
                 }
               } catch (err) {
@@ -412,22 +359,28 @@ export function createPhoton(deps: PhotonDeps) {
   }
 
   let timer: ReturnType<typeof setInterval> | null = null;
+  let listening = false;
   return {
     configured,
     lineNumber: config.lineNumber ?? null,
-    router,
     assign,
     dispatch,
-    handleMessage,
+    receive,
+    /** Open the connection for inbound texts and start turning events into alerts. */
     start(intervalMs = 2000): void {
+      if (line && !listening) {
+        listening = true;
+        line.listen(receive);
+      }
       timer ??= setInterval(() => {
         dispatch().catch((err) => log(`dispatch failed: ${(err as Error).message}`));
       }, intervalMs);
       timer.unref?.();
     },
-    stop(): void {
+    async stop(): Promise<void> {
       if (timer) clearInterval(timer);
       timer = null;
+      await line?.stop();
     },
   };
 }

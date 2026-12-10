@@ -142,7 +142,7 @@ export function AskPanel({
           <Notice tone="warn" title="Ask Ducat is not connected yet">
             It needs Claude, which this server reaches through OpenRouter. Whoever runs it sets <code>OPENROUTER_API_KEY</code> in its environment and restarts it. Until then,
             Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
-            <Link to={path('settings/agents')} className="link">
+            <Link to={path('api-keys')} className="link">
               Claude and agents
             </Link>
             .

@@ -1,19 +1,22 @@
 import { type ReactNode, useEffect, useState } from 'react';
-import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import type { AuthProviderId, CompanySummary, Scope } from '@florin/shared';
 import florence from '../assets/florence.jpg';
-import { client } from '../lib/api';
+import { client, errorMessage } from '../lib/api';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
+import { answerWithKey, KeyCancelled, keysSupported } from '../lib/keys';
 import { safeNext, useSession } from '../state/session';
 import { Icon, Mark, Wordmark } from '../ui/Icon';
 import { Button, ErrorState, Field, FormError, Input, Notice, Select, Spinner } from '../ui/primitives';
+import { SecondStep } from './KeyStep';
+import { CreateFirstCompany } from './Setup';
 
 /**
  * The pages before and around sign-in. With `art` (signing in and creating an account) the page follows the
  * brand guidelines' "Applications 05": one of the brand's paintings of Italy across the whole page, which the
  * guidelines keep for backdrops behind product UI, and the form as a card in the middle of it.
  */
-function AuthLayout({ children, wide = false, art = false }: { children: ReactNode; wide?: boolean; art?: boolean }) {
+export function AuthLayout({ children, wide = false, art = false }: { children: ReactNode; wide?: boolean; art?: boolean }) {
   if (art) {
     return (
       <div className="auth auth-art">
@@ -164,6 +167,24 @@ export function Login() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const action = useAction();
+  /** The password was right and the account has a security key: this sign-in now waits for the key. */
+  const [ticket, setTicket] = useState<string | null>(null);
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+
+  const withPasskey = async () => {
+    setPasskeyBusy(true);
+    action.setError(null);
+    try {
+      const begun = await client.passkeyOptions();
+      const result = await client.passkeyVerify(begun.ticket, await answerWithKey(begun.options));
+      if ('user' in result) setSession(result);
+    } catch (err) {
+      // closing the browser's sheet is not an error worth a red line
+      if (!(err instanceof KeyCancelled)) action.setError(errorMessage(err));
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   // a sign-in with Google or Apple that did not finish comes back here saying why; read it once, then tidy the address
   const [problem] = useState(() => {
@@ -180,6 +201,21 @@ export function Login() {
 
   if (session) return <Navigate to={next} replace />;
 
+  if (ticket) {
+    return (
+      <AuthLayout art>
+        <SecondStep
+          ticket={ticket}
+          next={next}
+          onCancel={() => {
+            setTicket(null);
+            setPassword('');
+          }}
+        />
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout art>
       <h1 className="auth-title auth-title-display">Sign in</h1>
@@ -193,7 +229,11 @@ export function Login() {
         className="form"
         onSubmit={(e) => {
           e.preventDefault();
-          void action.run(async () => setSession(await client.logIn(email.trim(), password)));
+          void action.run(async () => {
+            const result = await client.logIn(email.trim(), password);
+            if ('secondStep' in result) setTicket(result.secondStep.ticket);
+            else setSession(result);
+          });
         }}
       >
         <Field label="Email">
@@ -203,10 +243,15 @@ export function Login() {
           <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <FormError message={action.error} />
-        <Button variant="primary" type="submit" busy={action.busy} className="btn-block">
+        <Button variant="primary" type="submit" busy={action.busy} disabled={passkeyBusy} className="btn-block">
           Sign in with email
         </Button>
       </form>
+      {keysSupported() && (
+        <Button className="btn-block btn-passkey" icon="key" busy={passkeyBusy} disabled={action.busy} onClick={() => void withPasskey()}>
+          Sign in with a passkey
+        </Button>
+      )}
       <p className="auth-switch">
         New to Ducat? <Link to={`/signup${query}`}>Create an account</Link>
       </p>
@@ -311,49 +356,6 @@ export function Landing() {
   const first = session?.companies[0];
   if (first) return <Navigate to={`/c/${first.id}`} replace />;
   return <CreateFirstCompany />;
-}
-
-function CreateFirstCompany() {
-  useDocumentTitle('Create a company');
-  const { refresh, signOut, session } = useSession();
-  const navigate = useNavigate();
-  const [name, setName] = useState('');
-  const action = useAction();
-  const [mode, setMode] = useState<'demo' | 'empty' | null>(null);
-
-  const create = (demo: boolean) => {
-    setMode(demo ? 'demo' : 'empty');
-    void action.run(async () => {
-      const company = await client.createCompany(name.trim() || (demo ? 'Sample company' : ''), demo);
-      await refresh();
-      navigate(demo ? `/c/${company.id}` : `/c/${company.id}/settings/connections`);
-    });
-  };
-
-  return (
-    <AuthLayout wide>
-      <h1 className="auth-title">Set up a company</h1>
-      <p className="auth-subtitle">Signed in as {session?.user.email}.</p>
-      <div className="form">
-        <Field label="Company name">
-          <Input autoFocus maxLength={120} value={name} onChange={(e) => setName(e.target.value)} placeholder="Acme, Inc." />
-        </Field>
-        <FormError message={action.error} />
-        <Button variant="primary" className="btn-block" disabled={!name.trim() || action.busy} busy={action.busy && mode === 'empty'} onClick={() => create(false)}>
-          Create and connect a bank
-        </Button>
-        <Button className="btn-block" disabled={action.busy} busy={action.busy && mode === 'demo'} onClick={() => create(true)}>
-          Load demo data instead
-        </Button>
-        <p className="muted small center">Demo data is three months of made-up activity in a company of its own.</p>
-      </div>
-      <p className="auth-switch">
-        <button type="button" className="link" onClick={() => void signOut()}>
-          Sign out
-        </button>
-      </p>
-    </AuthLayout>
-  );
 }
 
 const SCOPE_COPY: Record<Scope, { title: string; detail: string }> = {

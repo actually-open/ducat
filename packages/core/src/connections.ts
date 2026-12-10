@@ -4,10 +4,11 @@ import { audit, emit } from './audit';
 import { categorizeTransactions, type CategorizeResult, type ModelSuggester } from './categorizer';
 import { type Ctx, fail, requireHumanAdmin, requirePropose, requireRead } from './ctx';
 import type { Db } from './db';
+import { postEntryIn } from './entries';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'plaid' | 'csv' | 'demo';
-export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
 export interface ProviderAccount {
   externalId: string;
@@ -60,6 +61,18 @@ export function getProvider(id: ProviderId): Provider {
 }
 
 export const availableProviders = (): ProviderId[] => [...providers.keys()];
+
+/** Where wallets go in the chart: an asset account of their own, beside cash. */
+export const DIGITAL_ASSETS = '1400';
+
+async function ensureDigitalAssets(db: Db, companyId: string): Promise<void> {
+  await db.query(
+    `insert into accounts (company_id, code, name, type, subtype)
+     select $1, $2, 'Digital Assets', 'asset', 'digital_asset'
+      where not exists (select 1 from accounts where company_id = $1 and code = $2)`,
+    [companyId, DIGITAL_ASSETS],
+  );
+}
 
 // ---------------------------------------------------------------- credentials at rest
 
@@ -207,7 +220,9 @@ export async function ensureSourceAccount(
     return existing.id;
   }
   const parentCode =
-    account.kind === 'credit_card' ? SYSTEM.creditCards : account.kind === 'processor' ? '1300' : SYSTEM.cash;
+    account.kind === 'credit_card' ? SYSTEM.creditCards : account.kind === 'processor' ? '1300' : account.kind === 'wallet' ? DIGITAL_ASSETS : SYSTEM.cash;
+  // wallets sit under Digital Assets, which a chart made before wallets existed does not have yet
+  if (account.kind === 'wallet') await ensureDigitalAssets(db, companyId);
   const parent = await accountByCode(db, companyId, parentCode);
   const code = await nextChildCode(db, companyId, parentCode);
   const label = account.mask ? `${account.name} ••${account.mask}` : account.name;
@@ -219,7 +234,7 @@ export async function ensureSourceAccount(
       code,
       label,
       account.kind === 'credit_card' ? 'liability' : 'asset',
-      account.kind === 'credit_card' ? 'credit_card' : account.kind === 'processor' ? 'processor' : 'bank',
+      account.kind === 'credit_card' ? 'credit_card' : account.kind === 'processor' ? 'processor' : account.kind === 'wallet' ? 'digital_asset' : 'bank',
       parent.id,
     ],
   );
@@ -247,6 +262,8 @@ export async function ensureSourceAccount(
 export interface SyncOutcome extends CategorizeResult {
   connectionId: string;
   newTransactions: number;
+  /** Set when a new connection's first sync is still running and the counts are not in yet. */
+  syncing?: boolean;
 }
 
 /**
@@ -302,6 +319,7 @@ export async function syncConnection(
     `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2 where id = $1`,
     [connectionId, result.cursor ?? conn!.sync_cursor ?? null],
   );
+  await postOpeningBalances(ctx, connectionId);
   const categorized = await categorizeTransactions(ctx, fresh, opts);
   await emit(ctx.db, ctx.companyId, 'connection.synced', {
     connectionId,
@@ -311,6 +329,56 @@ export async function syncConnection(
   });
   await checkLowBalance(ctx);
   return { connectionId, newTransactions: fresh.length, ...categorized };
+}
+
+/**
+ * A bank's history starts somewhere: the account already held money before the first transaction Ducat was
+ * given. Without that amount the books add the history up from zero, so an account with more going out than
+ * coming in looks overdrawn. The first time an account has a balance from its bank and nothing in the ledger,
+ * this posts what it must have held (or, for a card, owed) before its first transaction, against Opening
+ * Balance Equity. After that the ledger plus what is still in review comes to what the bank reports.
+ */
+async function postOpeningBalances(ctx: Ctx, connectionId: string): Promise<void> {
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select sa.id, sa.name, sa.kind, sa.ledger_account_id, sa.reported_balance,
+            coalesce((select sum(t.amount) from source_transactions t
+                       where t.source_account_id = sa.id and t.status in ('needs_review', 'proposed')), 0) as unposted,
+            -- the day before the first transaction: the last day nothing is known about
+            to_char(coalesce((select min(t.posted_date) from source_transactions t where t.source_account_id = sa.id) - 1,
+                             current_date), 'YYYY-MM-DD') as opening_date
+       from source_accounts sa
+      where sa.company_id = $1 and sa.connection_id = $2 and sa.reported_balance is not null
+        and not exists (select 1 from entry_lines l where l.account_id = sa.ledger_account_id)`,
+    [ctx.companyId, connectionId],
+  );
+  if (rows.length === 0) return;
+  const equity = await accountByCode(ctx.db, ctx.companyId, SYSTEM.openingBalanceEquity);
+  for (const r of rows) {
+    const reported = Number(r.reported_balance);
+    const unposted = Number(r.unposted);
+    // a bank account is an asset, so its balance is a debit; a card's balance is what is owed, a credit
+    const debit = r.kind === 'credit_card' ? -(reported + unposted) : reported - unposted;
+    if (debit === 0) continue;
+    const amount = Math.abs(debit);
+    try {
+      await ctx.db.tx((tx) =>
+        postEntryIn(ctx, tx, {
+          date: r.opening_date,
+          memo: `Opening balance: ${r.name}`,
+          sourceType: 'opening',
+          sourceId: r.id,
+          idempotencyKey: `opening:${r.id}`,
+          explanation: 'What the account held before its first imported transaction, worked back from the balance the bank reports.',
+          lines:
+            debit > 0
+              ? [{ accountId: r.ledger_account_id, debit: amount }, { accountId: equity.id, credit: amount }]
+              : [{ accountId: equity.id, debit: amount }, { accountId: r.ledger_account_id, credit: amount }],
+        }),
+      );
+    } catch {
+      // a closed period or an inactive account: the sync still stands, and the balance check keeps showing the gap
+    }
+  }
 }
 
 async function checkLowBalance(ctx: Ctx): Promise<void> {
@@ -440,7 +508,9 @@ const find = (header: string[], names: string[]): number =>
 /**
  * Turn a bank's CSV export into transactions. Recognizes the usual column
  * names: a date, a description, and either one signed amount or separate
- * debit and credit columns.
+ * debit and credit columns. A wallet or exchange export may also carry the
+ * network and the transaction hash, which are kept so the row can link to a
+ * block explorer.
  */
 export function csvToTransactions(text: string): IncomingTransaction[] {
   const rows = parseCsv(text);
@@ -452,6 +522,11 @@ export function csvToTransactions(text: string): IncomingTransaction[] {
   const debit = find(header!, ['debit', 'withdrawal', 'withdrawals', 'money out']);
   const credit = find(header!, ['credit', 'deposit', 'deposits', 'money in']);
   const id = find(header!, ['id', 'transaction id', 'reference', 'reference number']);
+  const network = find(header!, ['network', 'chain', 'blockchain', 'blockchain network', 'network name', 'chain name']);
+  const hash = find(header!, [
+    'tx hash', 'txn hash', 'transaction hash', 'hash', 'txhash', 'txnhash', 'tx_hash', 'txn_hash', 'transaction_hash',
+    'txid', 'tx id', 'tx_id', 'txn id', 'signature', 'transaction signature',
+  ]);
   if (date < 0 || desc < 0 || (amount < 0 && debit < 0 && credit < 0)) {
     fail(
       'validation',
@@ -476,7 +551,16 @@ export function csvToTransactions(text: string): IncomingTransaction[] {
     const n = (seen.get(base) ?? 0) + 1;
     seen.set(base, n);
     const externalId = createHash('sha1').update(`${base}|${n}`).digest('hex').slice(0, 24);
-    out.push({ externalId, postedDate, amount: value, description, merchantName: null, raw: r });
+    out.push({
+      externalId,
+      postedDate,
+      amount: value,
+      description,
+      merchantName: null,
+      raw: r,
+      network: network >= 0 ? r[network]?.trim() || null : null,
+      txHash: hash >= 0 ? r[hash]?.trim() || null : null,
+    });
   }
   return out;
 }

@@ -1,6 +1,8 @@
 import { Router, type Request, type Response } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
+import { iconSoon } from './favicon';
+import { researchLater } from './research';
 import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
 import { describeError } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
@@ -78,24 +80,74 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.patch('/company', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
-    await core.updateCompany(
-      ctx,
-      body(
-        req,
-        z.object({
-          name: z.string().min(1).optional(),
-          postingPolicy: z.enum(['review_all', 'auto_confident', 'auto_all']).optional(),
-          fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
-          settings: z
-            .object({
-              alertThreshold: cents.nonnegative().optional(),
-              lowBalance: cents.nonnegative().optional(),
-              messageApprovalLimit: cents.nonnegative().optional(),
-            })
-            .optional(),
-        }),
-      ),
+    const { website, about, ...patch } = body(
+      req,
+      z.object({
+        name: z.string().min(1).optional(),
+        website: z.string().max(300).nullable().optional(),
+        /** What the business does, in the owner's words; null or empty clears it. */
+        about: z.string().max(core.ABOUT_MAX).nullable().optional(),
+        postingPolicy: z.enum(['review_all', 'auto_confident', 'auto_all']).optional(),
+        fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+        settings: z
+          .object({
+            alertThreshold: cents.nonnegative().optional(),
+            lowBalance: cents.nonnegative().optional(),
+            messageApprovalLimit: cents.nonnegative().optional(),
+          })
+          .optional(),
+      }),
     );
+    const next = website === undefined ? undefined : website?.trim() ? core.normalizeWebsite(website) : null;
+    await core.updateCompany(ctx, patch);
+    // a new website means a new icon; the same one keeps the icon it has
+    if (next !== undefined && next !== (await core.getCompany(ctx)).website) {
+      await core.setCompanyWebsite(ctx.db, ctx.companyId, next);
+      if (next) await iconSoon(deps.fetchIcon, next, (icon) => core.setCompanyIcon(ctx.db, ctx.companyId, next, icon));
+      // a different site may describe a different business; an owner's own words are left alone
+      if (next) {
+        const { name } = await core.getCompany(ctx);
+        researchLater(deps.research, { name, website: next }, (text) => core.setCompanyAboutFromWebsite(ctx.db, ctx.companyId, next, text));
+      }
+    }
+    if (about !== undefined) await core.setCompanyAbout(ctx, about);
+    res.json(await companyView(ctx));
+  });
+  // ------------------------------------------------------------ people
+  r.get('/members', requireSession, async (req, res) => {
+    res.json(await core.listMembers(ctxOf(req)));
+  });
+  r.post('/invites', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    const input = body(req, z.object({ email: z.string().max(254), role: z.enum(['owner', 'accountant', 'viewer']) }));
+    const { invite, token } = await core.createInvite(ctx, input);
+    // the secret is in this answer once; only its hash is kept
+    res.status(201).json({ invite, url: `${deps.webUrl.replace(/\/$/, '')}/invite/${token}` });
+  });
+  r.delete('/invites/:inviteId', requireSession, async (req, res) => {
+    await core.revokeInvite(ctxOf(req), String(req.params.inviteId));
+    res.status(204).end();
+  });
+  r.patch('/members/:userId', requireSession, async (req, res) => {
+    const input = body(req, z.object({ role: z.enum(['owner', 'accountant', 'viewer']) }));
+    await core.setMemberRole(ctxOf(req), String(req.params.userId), input.role);
+    res.json(await core.listMembers(ctxOf(req)));
+  });
+  r.delete('/members/:userId', requireSession, async (req, res) => {
+    await core.removeMember(ctxOf(req), String(req.params.userId));
+    res.status(204).end();
+  });
+
+  /** Read the company's website again and rewrite what is known about the business from it. */
+  r.post('/company/research', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    if (ctx.role !== 'owner') throw new core.FlorinError('forbidden', 'Only an owner can change company settings.');
+    const company = await core.getCompany(ctx);
+    if (!company.website) throw new core.FlorinError('validation', 'Add the company’s website first.');
+    if (!deps.research) throw new core.FlorinError('validation', 'This server cannot read websites.');
+    const text = await deps.research({ name: company.name, website: company.website });
+    if (!text) throw new core.FlorinError('validation', 'Ducat could not learn anything from that website. Describe the business in your own words instead.');
+    await core.setCompanyAboutFromWebsite(ctx.db, ctx.companyId, company.website, text, true);
     res.json(await companyView(ctx));
   });
 
@@ -191,6 +243,17 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.post('/transactions/:id/restore', async (req, res) => {
     res.json(await core.restoreTransaction(ctxOf(req), id(req)));
+  });
+  /** Which blockchain a transaction happened on and its hash; both empty clears it. */
+  r.put('/transactions/:id/onchain', async (req, res) => {
+    const input = body(req, z.object({ network: z.string().max(80).nullish(), hash: z.string().max(200).nullish() }));
+    const network = input.network?.trim() || null;
+    const hash = input.hash?.trim() || null;
+    res.json(await core.setTransactionOnchain(ctxOf(req), id(req), network || hash ? { network, hash } : null));
+  });
+  /** The networks Ducat can link to an explorer for, for a picker. Any other name is still accepted as typed. */
+  r.get('/onchain/networks', (_req, res) => {
+    res.json(core.ONCHAIN_NETWORKS);
   });
   /** Accept the current suggestion for many transactions at once. */
   r.post('/transactions/accept-suggestions', async (req, res) => {
@@ -432,9 +495,18 @@ export function companyRoutes(deps: Deps): Router {
     );
     const credentials =
       input.provider === 'demo' ? { origin: core.demoOrigin(), ...input.credentials } : input.credentials;
+    // createConnection has checked the credentials with the provider, so a wrong token is refused here
     const { id: connectionId } = await core.createConnection(ctx, { ...input, credentials });
-    const outcome = await core.syncConnection(ctx, connectionId, { model: deps.model });
-    res.status(201).json(outcome);
+    if (input.provider === 'demo') {
+      res.status(201).json(await core.syncConnection(ctx, connectionId, { model: deps.model }));
+      return;
+    }
+    // A bank's first pull can be months of history, each line categorized: far too long to hold a click for.
+    // Answer now and carry on; a failure is recorded on the connection, which then shows as needing attention.
+    void core.syncConnection(ctx, connectionId, { model: deps.model }).catch((err) => {
+      console.error(`[sync] the first sync of connection ${connectionId} failed: ${err instanceof Error ? err.message : String(err)}`);
+    });
+    res.status(201).json({ connectionId, newTransactions: 0, posted: [], queued: [], needsInput: [], syncing: true });
   });
   r.post('/connections/:id/sync', async (req, res) => {
     res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model }));
@@ -551,20 +623,38 @@ export function companyRoutes(deps: Deps): Router {
   });
 
   // ------------------------------------------------------------ iMessage
+  // links whose number has been asked for since this server started: asking is a call to the phone line's service
+  const askedTextTo = new Set<string>();
   r.get('/messaging', requireSession, async (req, res) => {
-    res.json({
-      configured: deps.messaging.configured,
-      lineNumber: deps.messaging.lineNumber,
-      links: await core.listLinks(ctxOf(req)),
-    });
+    const ctx = ctxOf(req);
+    const links = await core.listLinks(ctx);
+    const linked = links.find((l) => l.status === 'linked');
+    // the number this person texts: the line's own, or the one their phone was given on a shared line
+    let textTo = linked?.settings.textTo ?? deps.messaging.lineNumber;
+    // a phone linked on a shared line before its number was kept: ask once more and keep it this time
+    if (!textTo && linked?.handle && !askedTextTo.has(linked.id)) {
+      askedTextTo.add(linked.id);
+      textTo = await deps.messaging.assign(linked.handle).catch(() => null);
+      if (textTo) {
+        await core.setLinkTextTo(ctx, linked.id, textTo);
+        linked.settings = { ...linked.settings, textTo };
+      }
+    }
+    res.json({ configured: deps.messaging.configured, lineNumber: deps.messaging.lineNumber, textTo, links });
   });
   r.post('/messaging/link', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
     const { handle } = body(req, z.object({ handle: z.string().min(3).max(120).optional() }));
     const link = await core.createLink(ctx);
     // on a shared line every phone gets its own number to text
-    const assigned = handle ? await deps.messaging.assign(handle.trim(), `assign-${link.id}`) : null;
-    res.status(201).json({ ...link, textTo: assigned ?? deps.messaging.lineNumber });
+    const assigned = handle ? await deps.messaging.assign(handle.trim()) : null;
+    // kept with the link, so the number can still be shown once the phone is linked
+    if (assigned) await core.setLinkTextTo(ctx, link.id, assigned);
+    res.status(201).json({
+      ...link,
+      settings: assigned ? { ...link.settings, textTo: assigned } : link.settings,
+      textTo: assigned ?? deps.messaging.lineNumber,
+    });
   });
   r.patch('/messaging/:id', requireSession, async (req, res) => {
     const patch = body(

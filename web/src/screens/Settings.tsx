@@ -1,23 +1,21 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
-import type { ApiToken, BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, Scope, SyncOutcome } from '@florin/shared';
-import { errorMessage } from '../lib/api';
-import { dateTime, decimal, plural, scopeLabel, sourceKindLabel, timeAgo } from '../lib/format';
+import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
+import { client, errorMessage } from '../lib/api';
+import { dateTime, day, decimal, plural, sourceKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Icon, type IconName } from '../ui/Icon';
-import { useConfirm, useToast } from '../ui/overlay';
+import { Modal, useConfirm, useToast } from '../ui/overlay';
 import {
   Badge,
   Button,
   Card,
   CopyButton,
-  CopyField,
   cx,
   EmptyState,
-  ErrorState,
   Field,
   FormError,
   Input,
@@ -25,63 +23,110 @@ import {
   Money,
   Notice,
   PageHeader,
+  SearchInput,
   Select,
   SkeletonRows,
+  Spinner,
   Switch,
   Tabs,
   Textarea,
 } from '../ui/primitives';
 
+import { SecuritySection } from './SecuritySettings';
+import amexLogo from '../assets/providers/amex.svg';
+import bankOfAmericaLogo from '../assets/providers/bankofamerica.svg';
+import brexLogo from '../assets/providers/brex.svg';
+import chaseLogo from '../assets/providers/chase.svg';
+import { PeopleSection } from './People';
+import citiLogo from '../assets/providers/citi.svg';
+import mercuryLogo from '../assets/providers/mercury.svg';
+import plaidLogo from '../assets/providers/plaid.svg';
+import stripeLogo from '../assets/providers/stripe.svg';
+import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
+import baseLogo from '../assets/providers/base.svg';
+import ethereumLogo from '../assets/providers/ethereum.svg';
+import hyperliquidLogo from '../assets/providers/hyperliquid.svg';
+import solanaLogo from '../assets/providers/solana.svg';
+
 const SECTIONS = [
   { key: 'company', label: 'Company' },
-  { key: 'connections', label: 'Connections' },
-  { key: 'agents', label: 'Claude and agents' },
+  { key: 'people', label: 'People' },
   { key: 'imessage', label: 'iMessage' },
+  { key: 'profile', label: 'Profile' },
+  { key: 'signin', label: 'Sign-in' },
 ] as const;
 type SectionKey = (typeof SECTIONS)[number]['key'];
 const ALIASES: Record<string, SectionKey> = {
-  claude: 'agents',
-  mcp: 'agents',
-  tokens: 'agents',
-  banks: 'connections',
-  bank: 'connections',
   messages: 'imessage',
   messaging: 'imessage',
   phone: 'imessage',
+  security: 'signin',
+  passkeys: 'signin',
+  passkey: 'signin',
+  keys: 'signin',
+  '2fa': 'signin',
+  account: 'profile',
+  team: 'people',
+  members: 'people',
+  users: 'people',
+  invite: 'people',
+  invites: 'people',
+  me: 'profile',
 };
+/** The keys and the agent setup steps have a page of their own now; old links still land on it. */
+const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-keys']);
+/** Linking a bank is the Accounts page now. */
+const MOVED_TO_ACCOUNTS = new Set(['connections', 'banks', 'bank']);
 
 export function Settings() {
   const { section } = useParams();
   const { path } = useCompany();
-  const navigate = useNavigate();
+  const { search } = useLocation();
   // the names people guess for a section lead to it
   const current = (ALIASES[section ?? ''] ?? section ?? 'company') as SectionKey;
   useDocumentTitle(`Settings · ${SECTIONS.find((s) => s.key === current)?.label ?? ''}`);
+  if (MOVED_TO_API_KEYS.has(section ?? '')) return <Navigate to={path('api-keys')} replace />;
+  if (MOVED_TO_ACCOUNTS.has(section ?? '')) return <Navigate to={`${path('accounts')}${search}`} replace />;
   if (!SECTIONS.some((s) => s.key === current)) return <Navigate to={path('settings')} replace />;
 
   return (
     <>
       <PageHeader title="Settings" />
-      <Tabs<SectionKey>
-        value={current}
-        onChange={(key) => navigate(path(key === 'company' ? 'settings' : `settings/${key}`))}
-        items={SECTIONS.map((s) => ({ key: s.key, label: s.label }))}
-      />
-      {current === 'company' && <CompanySection />}
-      {current === 'connections' && <ConnectionsSection />}
-      {current === 'agents' && <AgentsSection />}
-      {current === 'imessage' && <MessagingSection />}
+      <div className="settings-page">
+        <div className="settings-main">
+          {current === 'company' && <CompanySection />}
+          {current === 'people' && <PeopleSection />}
+          {current === 'imessage' && <MessagingSection />}
+          {current === 'profile' && <ProfileSection />}
+          {current === 'signin' && <SecuritySection />}
+        </div>
+        {/* the sections, down the right like a table of contents */}
+        <nav className="settings-nav" aria-label="Settings sections">
+          {SECTIONS.map((s) => (
+            <Link
+              key={s.key}
+              to={path(s.key === 'company' ? 'settings' : `settings/${s.key}`)}
+              className={cx('settings-nav-item', s.key === current && 'is-active')}
+              aria-current={s.key === current ? 'page' : undefined}
+            >
+              {s.label}
+            </Link>
+          ))}
+        </nav>
+      </div>
     </>
   );
 }
 
-function SettingsBlock({ title, description, wide, children }: { title: string; description?: ReactNode; wide?: boolean; children: ReactNode }) {
+export function SettingsBlock({ title, description, wide, children }: { title?: string; description?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
     <section className={cx('settings-block', wide && 'is-wide')}>
-      <div className="settings-block-head">
-        <h2>{title}</h2>
-        {description && <p className="muted">{description}</p>}
-      </div>
+      {title && (
+        <div className="settings-block-head">
+          <h2>{title}</h2>
+          {description && <p className="muted">{description}</p>}
+        </div>
+      )}
       <div className="settings-block-body">{children}</div>
     </section>
   );
@@ -89,21 +134,28 @@ function SettingsBlock({ title, description, wide, children }: { title: string; 
 
 // ------------------------------------------------------------------ company
 
-const POLICIES: { key: Company['postingPolicy']; title: string; detail: string }[] = [
+/** The three ways transactions get approved, the recommended one first. */
+export const POLICIES: {
+  key: Company['postingPolicy'];
+  title: string;
+  detail: string;
+  recommended?: boolean;
+}[] = [
   {
-    key: 'review_all',
-    title: 'Review everything',
-    detail: 'Nothing is posted until a person accepts it. Every transaction waits in the review inbox, even when a rule matches.',
+    key: 'auto_all',
+    title: 'Ducat handles everything',
+    detail: 'Every transaction goes in straight away. You correct any that Ducat gets wrong.',
+    recommended: true,
   },
   {
     key: 'auto_confident',
-    title: 'Post what is certain',
-    detail: 'Transactions that match a rule or a strong history are posted automatically. Anything uncertain waits for you.',
+    title: 'I approve only the unclear ones',
+    detail: 'Ducat adds the transactions it is sure about. The rest wait for you.',
   },
   {
-    key: 'auto_all',
-    title: 'Post everything',
-    detail: 'Every transaction is posted with the best available guess, including low-confidence ones. Fastest, but expect to correct some entries.',
+    key: 'review_all',
+    title: 'I approve everything',
+    detail: 'Nothing goes into your books until you say yes.',
   },
 ];
 
@@ -116,6 +168,37 @@ function CompanySection() {
   const { refresh } = useSession();
   const toast = useToast();
   const [name, setName] = useState(company.name);
+  const savedWebsite = (company.website ?? '').replace(/^https:\/\//, '');
+  const [website, setWebsite] = useState(savedWebsite);
+  const savedAbout = company.about?.text ?? '';
+  const [about, setAbout] = useState(savedAbout);
+  // what the form last showed as saved: a description that lands later replaces it only if nobody has typed over it
+  const shownAbout = useRef(savedAbout);
+  useEffect(() => {
+    setAbout((current) => (current === shownAbout.current ? savedAbout : current));
+    shownAbout.current = savedAbout;
+  }, [savedAbout]);
+  // after a new website is saved the server reads it in the background: look in on it until the description turns up
+  const [reading, setReading] = useState(false);
+  useEffect(() => {
+    if (!reading) return;
+    const was = company.about?.at ?? null;
+    let tries = 0;
+    const timer = setInterval(() => {
+      tries++;
+      void api
+        .get()
+        .then((next) => {
+          if ((next.about?.at ?? null) !== was) {
+            setCompany(next);
+            setReading(false);
+          } else if (tries >= 12) setReading(false);
+        })
+        .catch(() => setReading(false));
+    }, 3000);
+    return () => clearInterval(timer);
+  }, [reading, api, company.about?.at, setCompany]);
+  const research = useAction();
   const [policy, setPolicy] = useState(company.postingPolicy);
   const [fiscal, setFiscal] = useState(company.fiscalYearStartMonth);
   const [alert, setAlert] = useState(moneyField(company.settings.alertThreshold));
@@ -146,18 +229,23 @@ function CompanySection() {
     ...(limitC != null && limitC !== company.settings.messageApprovalLimit ? { messageApprovalLimit: limitC } : {}),
   };
   const changed =
-    name.trim() !== company.name || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || Object.keys(settingsPatch).length > 0;
+    name.trim() !== company.name || website.trim() !== savedWebsite || about.trim() !== savedAbout || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || Object.keys(settingsPatch).length > 0;
 
   const save = () =>
     action.run(async () => {
       const next = await api.update({
         ...(name.trim() !== company.name ? { name: name.trim() } : {}),
+        ...(website.trim() !== savedWebsite ? { website: website.trim() || null } : {}),
+        ...(about.trim() !== savedAbout ? { about: about.trim() || null } : {}),
         ...(policy !== company.postingPolicy ? { postingPolicy: policy } : {}),
         ...(fiscal !== company.fiscalYearStartMonth ? { fiscalYearStartMonth: fiscal } : {}),
         ...(Object.keys(settingsPatch).length ? { settings: settingsPatch } : {}),
       });
       setCompany(next);
-      if (next.name !== company.name) void refresh();
+      setWebsite((next.website ?? '').replace(/^https:\/\//, ''));
+      // a different website is being read for what the business does, unless the owner has said so themselves
+      if (next.website && next.website !== company.website && next.about?.source !== 'owner') setReading(true);
+      if (next.name !== company.name || next.icon !== company.icon) void refresh();
       toast({ tone: 'success', title: 'Settings saved' });
     });
 
@@ -177,6 +265,48 @@ function CompanySection() {
           <Field label="Company name">
             <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required />
           </Field>
+          <Field label="Website" hint="Optional. Ducat uses its icon as the company’s logo, and reads the site to learn what the business does.">
+            <Input value={website} onChange={(e) => setWebsite(e.target.value)} maxLength={300} placeholder="acme.com" inputMode="url" autoCapitalize="none" spellCheck={false} />
+          </Field>
+          <Field
+            label="What the business does"
+            hint={
+              reading
+                ? 'Reading the website…'
+                : company.about?.source === 'website'
+                  ? `Ducat wrote this from ${savedWebsite || 'the website'} on ${day(company.about.at.slice(0, 10))}. It decides how transactions are categorized, so correct anything that is wrong.`
+                  : company.about
+                    ? 'In your words. It decides how transactions are categorized.'
+                    : 'What the company sells, who to, and how it is paid. It decides how transactions are categorized.'
+            }
+          >
+            <div className="about-control">
+              <Textarea value={about} onChange={(e) => setAbout(e.target.value)} maxLength={1500} rows={6} placeholder="We sell accounting software to small companies by monthly subscription, paid through Stripe…" />
+              {isOwner && company.website && (
+                <div className="about-actions">
+                  <Button
+                    size="sm"
+                    icon="refresh"
+                    busy={research.busy}
+                    disabled={website.trim() !== savedWebsite}
+                    title={website.trim() !== savedWebsite ? 'Save the new website first' : undefined}
+                    onClick={() =>
+                      void research.run(async () => {
+                        const next = await api.researchCompany();
+                        setCompany(next);
+                        shownAbout.current = next.about?.text ?? '';
+                        setAbout(next.about?.text ?? '');
+                        toast({ tone: 'success', title: 'Read the website again', body: 'Run the categorizer to apply it to transactions waiting for review.' });
+                      })
+                    }
+                  >
+                    Read the website again
+                  </Button>
+                  <FormError message={research.error} />
+                </div>
+              )}
+            </div>
+          </Field>
           <Field label="Fiscal year starts in" hint="Used for year-to-date reports and for closing net income into equity.">
             <Select value={fiscal} onChange={(e) => setFiscal(Number(e.target.value))}>
               {MONTHS.map((m, i) => (
@@ -188,13 +318,16 @@ function CompanySection() {
           </Field>
         </SettingsBlock>
 
-        <SettingsBlock title="Posting policy">
+        <SettingsBlock title="Approving transactions" description="Ducat suggests a category for every transaction. This is what happens next.">
           <div className="choice-list" role="radiogroup" aria-label="Posting policy">
             {POLICIES.map((p) => (
               <label key={p.key} className={cx('choice', policy === p.key && 'is-selected')}>
                 <input type="radio" name="policy" value={p.key} checked={policy === p.key} onChange={() => setPolicy(p.key)} />
                 <span>
-                  <span className="choice-title">{p.title}</span>
+                  <span className="choice-title">
+                    {p.title}
+                    {p.recommended && <Badge tone="pos">Recommended</Badge>}
+                  </span>
                   <span className="choice-detail">{p.detail}</span>
                 </span>
               </label>
@@ -236,7 +369,151 @@ function CompanySection() {
 
 // ------------------------------------------------------------------ connections
 
-const PROVIDER_ICON: Record<string, IconName> = { mercury: 'bank', brex: 'card', stripe: 'swap', plaid: 'bank', demo: 'sparkle', csv: 'download' };
+const PROVIDER_ICON: Record<string, IconName> = {
+  mercury: 'bank',
+  brex: 'card',
+  stripe: 'swap',
+  plaid: 'bank',
+  demo: 'sparkle',
+  csv: 'download',
+  wallet: 'key',
+};
+/** Each provider's own mark in its own colours, on a white tile so the dark ones still show in dark mode. */
+const PROVIDER_LOGO: Record<string, string> = {
+  mercury: mercuryLogo,
+  brex: brexLogo,
+  stripe: stripeLogo,
+  plaid: plaidLogo,
+  chase: chaseLogo,
+  bankofamerica: bankOfAmericaLogo,
+  citi: citiLogo,
+  wellsfargo: wellsFargoLogo,
+  amex: amexLogo,
+  // wallets: one tile a chain
+  'chain-ethereum': ethereumLogo,
+  'chain-base': baseLogo,
+  'chain-hyperevm': hyperliquidLogo,
+  'chain-solana': solanaLogo,
+};
+/** The banks people look for by name. Each one opens the same Plaid window as "Other banks", where they pick it. */
+const BANKS = [
+  { mark: 'chase', name: 'Chase', description: 'Checking, savings and cards.', also: 'jpmorgan jp morgan ink' },
+  { mark: 'bankofamerica', name: 'Bank of America', description: 'Checking, savings and cards.', also: 'bofa boa merrill' },
+  { mark: 'citi', name: 'Citi', description: 'Checking, savings and cards.', also: 'citibank' },
+  { mark: 'wellsfargo', name: 'Wells Fargo', description: 'Checking, savings and cards.', also: 'wf wellsfargo' },
+  { mark: 'amex', name: 'American Express', description: 'Business and corporate cards.', also: 'amex' },
+];
+/**
+ * What a person actually does to connect, one step to a line. The steps and the names in bold were checked
+ * against each provider's own help pages on 2026-12-10 (docs.mercury.com getting-started, developer.brex.com
+ * authentication, docs.stripe.com keys); they will need another look when those dashboards change.
+ */
+interface Guide {
+  /** Where the first step happens, opened in a new tab. */
+  open?: { label: string; href: string };
+  steps: ReactNode[];
+}
+const GUIDES: Record<string, Guide> = {
+  mercury: {
+    open: { label: 'Open Mercury', href: 'https://app.mercury.com/settings/tokens' },
+    steps: [
+      <>
+        In Mercury, click your organization at the top left, then <b>All Settings</b>, then <b>Tokens</b>.
+      </>,
+      <>
+        Click <b>Create an API Token</b> and choose <b>Read Only</b>. Ducat can then see transactions and never move money.
+      </>,
+      <>Copy the token. Mercury shows it only once.</>,
+    ],
+  },
+  brex: {
+    open: { label: 'Open Brex', href: 'https://dashboard.brex.com/settings/developer' },
+    steps: [
+      <>
+        Sign in to Brex as an account admin or card admin and go to <b>Developer</b>, then <b>Settings</b>.
+      </>,
+      <>
+        Click <b>Create Token</b> and name it Ducat.
+      </>,
+      <>
+        For data access, choose the four that view card accounts, cash accounts, card transaction data and cash transaction data. Then select <b>Allow Access</b>.
+      </>,
+      <>Copy the token. Brex shows it only once.</>,
+    ],
+  },
+  stripe: {
+    open: { label: 'Open Stripe', href: 'https://dashboard.stripe.com/apikeys' },
+    steps: [
+      <>
+        On Stripe's <b>API keys</b> page, click <b>Create secret key</b>.
+      </>,
+      <>
+        When it asks for permissions, pick custom permissions, not full access. Set <b>Read</b> on Balance and on Balance transactions, and leave the rest on <b>None</b>.
+      </>,
+      <>
+        Name it Ducat, click <b>Create key</b> and complete Stripe's verification.
+      </>,
+      <>
+        Copy the key. It starts with <code>rk_live_</code> and is shown only once.
+      </>,
+    ],
+  },
+};
+/** bank: the named bank a Plaid card stands for, or null for "Other banks". */
+function guideFor(provider: ProviderInfo, bank: string | null): Guide {
+  if (provider.id === 'wallet') {
+    const explorer = provider.name === 'Solana' ? 'Solscan' : 'Etherscan';
+    return {
+      steps: [
+        <>Copy the wallet’s public address from your wallet app or exchange.</>,
+        <>
+          Ducat reads its history from {explorer} and values each transaction in dollars on the day. It never asks for a seed phrase or a private key, and cannot
+          move anything.
+        </>,
+      ],
+    };
+  }
+  if (provider.flow !== 'plaid_link') return GUIDES[provider.id] ?? { steps: [] };
+  return {
+    steps: [
+      <>
+        Press <b>Continue</b>. A secure window from Plaid opens.
+      </>,
+      bank ? (
+        <>
+          Search for <b>{bank}</b> and pick it.
+        </>
+      ) : (
+        <>Search for your bank and pick it.</>
+      ),
+      <>Sign in the way you do for {bank ?? 'the bank'}'s online banking. Ducat never sees your password.</>,
+      <>Choose the accounts the business uses. Their transactions arrive in Ducat a moment later.</>,
+    ],
+  };
+}
+
+/** The mark for a connection: a bank reached through Plaid shows its own, when it is one we have. */
+const markFor = (provider: string, displayName: string) => {
+  // a wallet is named for its chain: "Base wallet 0x12…34"
+  if (provider === 'wallet') {
+    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['hyperevm', 'Hyperliquid'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
+    return chain ? `chain-${chain[0]}` : provider;
+  }
+  return (provider === 'plaid' && BANKS.find((b) => displayName.toLowerCase().includes(b.name.toLowerCase()))?.mark) || provider;
+};
+
+function ProviderMark({ provider, failed }: { provider: string; failed?: boolean }) {
+  const logo = PROVIDER_LOGO[provider];
+  return (
+    <span className={cx('provider-icon', logo && 'has-logo', failed && 'tone-neg')}>
+      {logo ? (
+        <img className="provider-logo" src={logo} alt="" />
+      ) : (
+        <Icon name={PROVIDER_ICON[provider] ?? 'bank'} size={18} />
+      )}
+    </span>
+  );
+}
 
 interface PlaidHandler {
   open: () => void;
@@ -277,9 +554,13 @@ function loadPlaid(): Promise<void> {
  * What a sync or an import brought in. The two endpoints answer differently: a sync reports `newTransactions`,
  * a CSV import reports `imported` and `duplicates`.
  */
-type Outcome = Partial<SyncOutcome> & { imported?: number; duplicates?: number };
+type Outcome = Partial<SyncOutcome> & {
+  imported?: number;
+  duplicates?: number;
+};
 
 function describeOutcome(outcome: Outcome): string {
+  if (outcome.syncing) return 'Bringing in your transactions now. This can take a minute.';
   const added = outcome.imported ?? outcome.newTransactions ?? 0;
   const skipped = outcome.duplicates ?? 0;
   const skippedNote = skipped > 0 ? `${plural(skipped, 'row')} already imported, skipped` : null;
@@ -296,20 +577,44 @@ function describeOutcome(outcome: Outcome): string {
   return `${parts.join(', ')}.`;
 }
 
-function ConnectionsSection() {
+/** Connected, credentials accepted, and the first pull of its history not finished yet. */
+const firstSyncRunning = (c: Connection) => c.status === 'active' && !c.lastSyncedAt && c.provider !== 'csv';
+
+/** setup: as a step of setting a company up, where nothing is connected yet and the providers come first. */
+/**
+ * What is connected, and the way to connect more. In settings' old place and in setup the choices sit on
+ * the page; as the Accounts page (`page`) there is one "Add account" button, and the choices are a pop-up.
+ */
+export function ConnectionsSection({ setup = false, page = false }: { setup?: boolean; page?: boolean } = {}) {
   const { api, versions, invalidate, canPost, path, quietInbox } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
   const [params] = useSearchParams();
   const query = useQuery(() => api.connections(), [api, versions.connections, versions.transactions, versions.entries]);
   const [busy, setBusy] = useState<Record<string, 'sync' | 'disconnect'>>({});
-  const importRef = useRef<HTMLDivElement>(null);
+  // links such as "Import a statement" on the home page arrive with ?import and open the pop-up straight away
+  const [importing, setImporting] = useState(() => !!params.get('import'));
+  const [adding, setAdding] = useState(false);
+  const [search, setSearch] = useState('');
+  // a choice that has opened its own steps, or handed over to the bank's window: the list steps aside for it
+  const [inFlow, setInFlow] = useState<Record<string, boolean>>({});
+  const flowing = Object.values(inFlow).some(Boolean);
 
+  // a new connection answers at once and pulls its history afterwards: watch for that to finish
+  const syncing = (query.data?.connections ?? []).some(firstSyncRunning);
+  const reload = query.reload;
+  const wasSyncing = useRef(false);
   useEffect(() => {
-    if (params.get('import') && query.data) importRef.current?.scrollIntoView({ block: 'start' });
-  }, [params, query.data]);
+    if (wasSyncing.current && !syncing) invalidate('transactions', 'entries', 'accounts');
+    wasSyncing.current = syncing;
+    if (!syncing) return;
+    const timer = setInterval(() => void reload(), 3000);
+    return () => clearInterval(timer);
+  }, [syncing, reload, invalidate]);
 
   const done = (title: string, outcome: Outcome) => {
+    setAdding(false);
+    setInFlow({});
     invalidate('connections', 'transactions', 'entries', 'accounts');
     toast({
       tone: 'success',
@@ -326,7 +631,11 @@ function ConnectionsSection() {
       done(`${c.displayName} synced`, await api.sync(c.id));
     } catch (err) {
       invalidate('connections');
-      toast({ tone: 'error', title: `${c.displayName} could not sync`, body: errorMessage(err) });
+      toast({
+        tone: 'error',
+        title: `${c.displayName} could not sync`,
+        body: errorMessage(err),
+      });
     } finally {
       setBusy(({ [c.id]: _, ...rest }) => rest);
     }
@@ -346,24 +655,119 @@ function ConnectionsSection() {
       invalidate('connections');
       toast({ tone: 'success', title: `${c.displayName} disconnected` });
     } catch (err) {
-      toast({ tone: 'error', title: `${c.displayName} could not be disconnected`, body: errorMessage(err) });
+      toast({
+        tone: 'error',
+        title: `${c.displayName} could not be disconnected`,
+        body: errorMessage(err),
+      });
     } finally {
       setBusy(({ [c.id]: _, ...rest }) => rest);
     }
   };
 
-  return (
-    <div className="settings">
-      <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
-        {(data) => {
-          const active = data.connections.filter((c) => c.status !== 'disconnected');
-          return (
-            <>
-              <SettingsBlock wide title="Connected">
+  const importModal = importing && (
+    <Modal title="Import a CSV" width={600} onClose={() => setImporting(false)}>
+      <CsvImport
+        canEdit={canPost}
+        onImported={(outcome, name) => {
+          setImporting(false);
+          done(`Imported into ${name}`, outcome);
+        }}
+      />
+    </Modal>
+  );
+
+  /** Every way to connect, as cards on the page or as rows in the pop-up. */
+  const choices = (data: { providerInfo: ProviderInfo[] }, hasActive: boolean, row: boolean, keep: (choice: { id: string; name: string; description: string }) => boolean = () => true) =>
+    data.providerInfo
+      // sample data is added once, never beside a real bank feed, and is no part of setting up
+      .filter((p) => p.id !== 'demo' || (!setup && !hasActive))
+      .flatMap((p) => [
+        // the named banks sit in front of "Other banks"; without Plaid's keys only that one card explains why
+        ...(p.id === 'plaid' && p.available
+          ? BANKS.filter((bank) => keep({ id: bank.mark, name: bank.name, description: `${bank.description} ${bank.also}` })).map((bank) => (
+              <ProviderCard
+                key={bank.mark}
+                row={row}
+                provider={{ ...p, name: bank.name, description: bank.description }}
+                mark={bank.mark}
+                canEdit={canPost}
+                onActive={(active) => setInFlow((f) => (!!f[bank.mark] === active ? f : { ...f, [bank.mark]: active }))}
+                onConnected={(outcome) => done(`${bank.name} connected`, outcome)}
+              />
+            ))
+          : []),
+        // a wallet is a choice a chain: Ethereum, Base, Hyperliquid, Solana
+        ...(p.id === 'wallet'
+          ? (p.networks ?? [])
+              .filter((n) => keep({ id: n.id, name: n.name, description: `${n.name} crypto wallet blockchain chain onchain` }))
+              .map((n) => (
+                <ProviderCard
+                  key={`chain-${n.id}`}
+                  row={row}
+                  provider={{
+                    ...p,
+                    name: n.name,
+                    description: `A wallet on ${n.name}, read from ${n.id === 'solana' ? 'Solscan' : 'Etherscan'}.`,
+                    available: n.available,
+                    note: n.note,
+                    fields: p.fields.filter((f) => f.key !== 'network'),
+                  }}
+                  mark={`chain-${n.id}`}
+                  preset={{ network: n.id }}
+                  canEdit={canPost}
+                  onActive={(active) => setInFlow((f) => (!!f[`chain-${n.id}`] === active ? f : { ...f, [`chain-${n.id}`]: active }))}
+                  onConnected={(outcome) => done(`${n.name} wallet connected`, outcome)}
+                />
+              ))
+          : []),
+        ...(p.id !== 'wallet' && keep(p)
+          ? [
+              <ProviderCard
+                key={p.id}
+                row={row}
+                provider={p}
+                canEdit={canPost}
+                onActive={(active) => setInFlow((f) => (!!f[p.id] === active ? f : { ...f, [p.id]: active }))}
+                onConnected={(outcome) => done(`${p.name} connected`, outcome)}
+              />,
+            ]
+          : []),
+      ]);
+
+  if (page) {
+    const addButton = (
+      <Button
+        variant="primary"
+        icon="plus"
+        onClick={() => {
+          setSearch('');
+          setAdding(true);
+        }}
+        disabled={!canPost}
+      >
+        Add account
+      </Button>
+    );
+    return (
+      <>
+        <PageHeader title="Accounts" subtitle="The banks, cards and processors Ducat reads your transactions from." actions={addButton} />
+        <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
+          {(data) => {
+            const active = data.connections.filter((c) => c.status !== 'disconnected');
+            const asked = search.trim().toLowerCase();
+            const has = (text: string) => !asked || text.toLowerCase().includes(asked);
+            const found = choices(data, active.length > 0, true, (choice) => has(`${choice.name} ${choice.description}`));
+            const csvFound = has('Import a CSV statement export file spreadsheet');
+            // a bank that is not on the list is almost always one Plaid reaches, so that is what an empty search offers
+            const none = found.length === 0 && !csvFound;
+            const listed = none ? choices(data, active.length > 0, true, (choice) => choice.id === 'plaid') : found;
+            return (
+              <>
                 {active.length === 0 ? (
                   <Card>
-                    <EmptyState icon="plug" title="Nothing is connected yet">
-                      Add a bank, card or processor below, or import a statement as a CSV.
+                    <EmptyState icon="bank" title="No accounts linked yet" action={addButton}>
+                      Link a bank, card or processor and Ducat brings in its transactions and keeps its balance up to date.
                     </EmptyState>
                   </Card>
                 ) : (
@@ -381,27 +785,104 @@ function ConnectionsSection() {
                     ))}
                   </div>
                 )}
-              </SettingsBlock>
 
-              <SettingsBlock title="Add a connection">
+                {adding && (
+                  <Modal title="Add account" description="Choose where the account is held." width={820} hidden={flowing} onClose={() => setAdding(false)}>
+                    <div className="provider-search">
+                      <SearchInput value={search} onChange={setSearch} placeholder="Search banks, cards, processors and chains" autoFocus />
+                    </div>
+                    {none && (
+                      <p className="provider-none">
+                        Nothing called “{search.trim()}” here. Most other banks and cards connect through <strong>Other banks</strong>.
+                      </p>
+                    )}
+                    <div className="provider-list">
+                      {listed}
+                      {(csvFound || none) && (
+                      <div className="provider-row">
+                        <button
+                          type="button"
+                          className="provider-row-main"
+                          disabled={!canPost}
+                          onClick={() => {
+                            setAdding(false);
+                            setImporting(true);
+                          }}
+                        >
+                          <ProviderMark provider="csv" />
+                          <span className="provider-row-text">
+                            <span className="provider-name">Import a CSV</span>
+                            <span className="muted small">A statement export, for accounts you cannot connect.</span>
+                          </span>
+                          <Icon name="chevronRight" size={16} className="provider-row-go" />
+                        </button>
+                      </div>
+                      )}
+                    </div>
+                  </Modal>
+                )}
+                {importModal}
+              </>
+            );
+          }}
+        </Loadable>
+      </>
+    );
+  }
+
+  return (
+    <div className="settings">
+      <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
+        {(data) => {
+          const active = data.connections.filter((c) => c.status !== 'disconnected');
+          return (
+            <>
+              {(!setup || active.length > 0) && (
+                <SettingsBlock wide title="Connected">
+                  {active.length === 0 ? (
+                    <Card>
+                      <EmptyState icon="plug" title="Nothing is connected yet">
+                        Add a bank, card or processor below, or import a statement as a CSV.
+                      </EmptyState>
+                    </Card>
+                  ) : (
+                    <div className="stack">
+                      {active.map((c) => (
+                        <ConnectionCard
+                          key={c.id}
+                          connection={c}
+                          balances={data.balances}
+                          compact={setup}
+                          busy={busy[c.id]}
+                          canEdit={canPost}
+                          onSync={() => void sync(c)}
+                          onDisconnect={() => void disconnect(c)}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </SettingsBlock>
+              )}
+
+              <SettingsBlock wide={setup} title={setup && active.length === 0 ? undefined : setup ? 'Add another' : 'Add a connection'}>
                 <div className="provider-grid">
-                  {data.providerInfo
-                    // sample data is added once, and never beside a real bank feed
-                    .filter((p) => p.id !== 'demo' || active.length === 0)
-                    .map((p) => (
-                    <ProviderCard key={p.id} provider={p} canEdit={canPost} onConnected={(outcome) => done(`${p.name} connected`, outcome)} />
-                  ))}
+                  {choices(data, active.length > 0, false)}
+                  <div className="provider-card">
+                    <div className="provider-head">
+                      <ProviderMark provider="csv" />
+                      <div>
+                        <p className="provider-name">Import a CSV</p>
+                        <p className="muted small">A statement export, for accounts you cannot connect.</p>
+                      </div>
+                    </div>
+                    <Button size="sm" onClick={() => setImporting(true)} disabled={!canPost} className="provider-connect">
+                      Import
+                    </Button>
+                  </div>
                 </div>
               </SettingsBlock>
 
-              <div ref={importRef}>
-                <SettingsBlock
-                  title="Import a CSV"
-                  description="For accounts you cannot connect. The file needs a header row with a date, a description, and either one signed amount or separate debit and credit columns."
-                >
-                  <CsvImport canEdit={canPost} onImported={(outcome, name) => done(`Imported into ${name}`, outcome)} />
-                </SettingsBlock>
-              </div>
+              {importModal}
             </>
           );
         }}
@@ -413,6 +894,7 @@ function ConnectionsSection() {
 function ConnectionCard({
   connection,
   balances,
+  compact,
   busy,
   canEdit,
   onSync,
@@ -420,6 +902,8 @@ function ConnectionCard({
 }: {
   connection: Connection;
   balances: BalanceCheck[];
+  /** Only the connection's own row, without the balance of each account under it. */
+  compact?: boolean;
   busy: 'sync' | 'disconnect' | undefined;
   canEdit: boolean;
   onSync: () => void;
@@ -427,16 +911,15 @@ function ConnectionCard({
 }) {
   const { currency, money } = useCompany();
   const failed = connection.status === 'error';
+  const syncing = firstSyncRunning(connection);
   return (
     <Card flush className="connection-card">
       <div className="connection-head">
-        <span className={cx('provider-icon', failed && 'tone-neg')}>
-          <Icon name={PROVIDER_ICON[connection.provider] ?? 'bank'} size={18} />
-        </span>
+        <ProviderMark provider={markFor(connection.provider, connection.displayName)} failed={failed} />
         <div className="connection-head-text">
           <p className="connection-name">
             {connection.displayName}
-            <Badge tone={failed ? 'neg' : 'pos'}>{failed ? 'Needs attention' : 'Active'}</Badge>
+            <Badge tone={failed ? 'neg' : syncing ? 'neutral' : 'pos'}>{failed ? 'Needs attention' : syncing ? 'Syncing' : 'Active'}</Badge>
           </p>
           <p className="muted small">
             {connection.lastSyncedAt ? (
@@ -448,15 +931,20 @@ function ConnectionCard({
               </>
             ) : connection.provider === 'csv' ? (
               'Updated when you import a file'
+            ) : syncing ? (
+              <span className="connection-syncing">
+                <Spinner size={12} /> Bringing in your transactions
+              </span>
             ) : (
               'Not synced yet'
             )}
+            {compact && connection.accounts.length > 0 && <> · {plural(connection.accounts.length, 'account')}</>}
           </p>
         </div>
         {canEdit && (
           <div className="connection-actions">
             {connection.provider !== 'csv' && (
-              <Button size="sm" icon="refresh" onClick={onSync} busy={busy === 'sync'} disabled={!!busy}>
+              <Button size="sm" icon="refresh" onClick={onSync} busy={busy === 'sync'} disabled={!!busy || syncing}>
                 Sync
               </Button>
             )}
@@ -473,7 +961,7 @@ function ConnectionCard({
           </Notice>
         </div>
       )}
-      {connection.accounts.length > 0 && (
+      {!compact && connection.accounts.length > 0 && (
         <div className="table-scroll">
           <table className="table table-compact">
             <thead>
@@ -528,13 +1016,40 @@ function ConnectionCard({
   );
 }
 
-function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderInfo; canEdit: boolean; onConnected: (outcome: SyncOutcome) => void }) {
+function ProviderCard({
+  provider,
+  mark,
+  row = false,
+  preset,
+  canEdit,
+  onActive,
+  onConnected,
+}: {
+  provider: ProviderInfo;
+  /** A logo other than the provider's own: a named bank that connects through Plaid, or a wallet's chain. */
+  mark?: string;
+  /** Credentials fixed by the choice itself, such as a wallet's network. */
+  preset?: Record<string, string>;
+  /** One line to click in a list, in place of a card with a button. */
+  row?: boolean;
+  canEdit: boolean;
+  /** Told when this choice's own steps begin and end, the bank's window included. */
+  onActive?: (active: boolean) => void;
+  onConnected: (outcome: SyncOutcome) => void;
+}) {
   const { api, company, quietInbox } = useCompany();
   const confirm = useConfirm();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<Record<string, string>>({});
   const action = useAction();
   const disabled = !provider.available || !canEdit;
+  // sample data asks one question in a pop-up of its own and has no steps to step aside for
+  const active = open || (action.busy && provider.flow !== 'instant');
+  const tell = useRef(onActive);
+  tell.current = onActive;
+  useEffect(() => {
+    tell.current?.(active);
+  }, [active]);
 
   const connect = (credentials: Record<string, string> = {}) =>
     action.run(async () => {
@@ -547,7 +1062,7 @@ function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderIn
         if (!ok) return;
       }
       quietInbox();
-      const outcome = await api.connect(provider.id, credentials);
+      const outcome = await api.connect(provider.id, { ...credentials, ...preset });
       setOpen(false);
       setValues({});
       onConnected(outcome);
@@ -575,81 +1090,129 @@ function ProviderCard({ provider, canEdit, onConnected }: { provider: ProviderIn
             else resolve();
           },
         });
+        // Plaid's window takes over from here; ours would sit on top of it and hold the keyboard
+        setOpen(false);
         handler.open();
       });
     });
 
+  // everything but sample data opens its steps first
   const start = () => {
+    action.setError(null);
     if (provider.flow === 'instant') void connect();
-    else if (provider.flow === 'plaid_link') void startPlaid();
     else setOpen(true);
   };
+  const close = () => {
+    setOpen(false);
+    setValues({});
+    action.setError(null);
+  };
+  const guide = guideFor(provider, mark ? provider.name : null);
 
   const complete = provider.fields.every((f) => (values[f.key] ?? '').trim());
 
   return (
-    <div className={cx('provider-card', !provider.available && 'is-unavailable')}>
-      <div className="provider-head">
-        <span className="provider-icon">
-          <Icon name={PROVIDER_ICON[provider.id] ?? 'bank'} size={18} />
-        </span>
-        <div>
-          <p className="provider-name">{provider.name}</p>
-          <p className="muted small">{provider.description}</p>
-        </div>
-      </div>
-      {!provider.available && (
-        <p className="provider-note">
-          <Icon name="info" size={13} />
-          {provider.note ?? 'Not available on this server.'}
-        </p>
-      )}
-      {open && provider.flow === 'credentials' ? (
-        <form
-          className="form provider-form"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (complete) void connect(Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
-          }}
-        >
-          {provider.fields.map((f, i) => (
-            <Field key={f.key} label={f.label} hint={f.help}>
-              <Input
-                type={f.secret ? 'password' : 'text'}
-                autoComplete="off"
-                spellCheck={false}
-                autoFocus={i === 0}
-                placeholder={f.placeholder}
-                value={values[f.key] ?? ''}
-                onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-              />
-            </Field>
-          ))}
-          <FormError message={action.error} />
-          <div className="provider-form-actions">
-            <Button
-              size="sm"
-              onClick={() => {
-                setOpen(false);
-                setValues({});
-                action.setError(null);
-              }}
-              disabled={action.busy}
-            >
-              Cancel
-            </Button>
-            <Button size="sm" variant="primary" type="submit" busy={action.busy} disabled={!complete}>
-              Connect
-            </Button>
-          </div>
-        </form>
+    <div className={cx(row ? 'provider-row' : 'provider-card', !provider.available && 'is-unavailable')}>
+      {row ? (
+        <button type="button" className="provider-row-main" onClick={start} disabled={disabled || action.busy}>
+          <ProviderMark provider={mark ?? provider.id} />
+          <span className="provider-row-text">
+            <span className="provider-name">{provider.name}</span>
+            <span className="muted small">{provider.available ? provider.description : (provider.note ?? 'Not available on this server.')}</span>
+          </span>
+          {action.busy && !open ? <Spinner size={14} /> : <Icon name="chevronRight" size={16} className="provider-row-go" />}
+        </button>
       ) : (
         <>
-          <FormError message={action.error} />
-          <Button size="sm" onClick={start} disabled={disabled} busy={action.busy} className="provider-connect">
-            {provider.id === 'demo' ? 'Add sample data' : provider.flow === 'instant' ? 'Connect in one click' : 'Connect'}
-          </Button>
+          <div className="provider-head">
+            <ProviderMark provider={mark ?? provider.id} />
+            <div>
+              <p className="provider-name">{provider.name}</p>
+              <p className="muted small">{provider.description}</p>
+            </div>
+          </div>
+          {!provider.available && (
+            <p className="provider-note">
+              <Icon name="info" size={13} />
+              {provider.note ?? 'Not available on this server.'}
+            </p>
+          )}
         </>
+      )}
+      {/* an error from the pop-up shows there; once it is closed (Plaid's own window), it shows here */}
+      {!open && <FormError message={action.error} />}
+      {!row && (
+        <Button size="sm" onClick={start} disabled={disabled} busy={action.busy && !open} className="provider-connect">
+          {provider.id === 'demo' ? 'Add sample data' : 'Connect'}
+        </Button>
+      )}
+
+      {open && (
+        <Modal
+          title={provider.flow === 'plaid_link' && !mark ? 'Connect a bank' : `Connect ${provider.name}`}
+          width={520}
+          busy={action.busy}
+          onClose={close}
+          footer={
+            <>
+              <Button onClick={close} disabled={action.busy}>
+                Cancel
+              </Button>
+              {provider.flow === 'plaid_link' ? (
+                <Button variant="primary" onClick={() => void startPlaid()} busy={action.busy}>
+                  Continue
+                </Button>
+              ) : (
+                <Button variant="primary" type="submit" form={`connect-${mark ?? provider.id}`} busy={action.busy} disabled={!complete}>
+                  Connect
+                </Button>
+              )}
+            </>
+          }
+        >
+          <form
+            id={`connect-${mark ?? provider.id}`}
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (complete) void connect(Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
+            }}
+          >
+            <ol className="connect-steps">
+              {guide.steps.map((step, i) => (
+                <li key={i}>
+                  <div className="connect-step-body">
+                    <p>{step}</p>
+                    {i === 0 && guide.open && (
+                      <a className="btn btn-secondary btn-sm" href={guide.open.href} target="_blank" rel="noreferrer">
+                        <Icon name="external" size={14} />
+                        <span>{guide.open.label}</span>
+                      </a>
+                    )}
+                  </div>
+                </li>
+              ))}
+              {provider.fields.length > 0 && (
+                <li>
+                  <div className="connect-step-body">
+                    {provider.fields.map((f, i) => (
+                      <Field key={f.key} label={i === 0 ? `Paste the ${f.label.toLowerCase().replace('api', 'API')} here` : f.label}>
+                        <Input
+                          type={f.secret ? 'password' : 'text'}
+                          autoComplete="off"
+                          spellCheck={false}
+                          placeholder={f.placeholder}
+                          value={values[f.key] ?? ''}
+                          onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
+                        />
+                      </Field>
+                    ))}
+                  </div>
+                </li>
+              )}
+            </ol>
+            <FormError message={action.error} />
+          </form>
+        </Modal>
       )}
     </div>
   );
@@ -696,270 +1259,97 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
     });
 
   return (
-    <Card>
-      <form
-        className="form"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ready) void submit();
-        }}
-      >
-        <fieldset disabled={!canEdit || action.busy} className="settings-fieldset">
-          <div className="form-row">
-            <Field label="Account name" hint="Importing again under the same name adds to that account and skips rows it already has." className="grow">
-              <Input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Chase Business Checking" maxLength={120} />
-            </Field>
-            <Field label="Kind" className="field-narrow-md">
-              <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
-                <option value="checking">Checking</option>
-                <option value="savings">Savings</option>
-                <option value="credit_card">Credit card</option>
-              </Select>
-            </Field>
-          </div>
-          <Field
-            label="Statement"
-            hint={rows >= 2 ? `${plural(rows - 1, 'row')} after the header${fileName ? `, from ${fileName}` : ''}.` : 'Choose a file, or paste the rows below.'}
-            error={fileError}
-          >
-            <span className="file-row">
-              <input ref={file} type="file" accept=".csv,text/csv,text/plain" className="file-input" onChange={(e) => void read(e.target.files?.[0])} />
-            </span>
+    <form
+      className="form"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (ready) void submit();
+      }}
+    >
+      <fieldset disabled={!canEdit || action.busy} className="settings-fieldset">
+        <div className="form-row">
+          <Field label="Account name" className="grow">
+            <Input value={accountName} onChange={(e) => setAccountName(e.target.value)} placeholder="Chase Business Checking" maxLength={120} />
           </Field>
-          <Textarea
-            rows={6}
-            className="mono"
-            value={csv}
-            onChange={(e) => {
-              setCsv(e.target.value);
-              setFileName(null);
-            }}
-            placeholder={'Date,Description,Amount\n2026-12-01,OFFICE SUPPLY CO,-84.20\n2026-12-03,CLIENT PAYMENT,2500.00'}
-            aria-label="CSV contents"
-            spellCheck={false}
-          />
-          <FormError message={action.error} />
-          <div>
-            <Button variant="primary" type="submit" icon="download" busy={action.busy} disabled={!ready}>
-              Import
-            </Button>
-          </div>
-        </fieldset>
-      </form>
-    </Card>
+          <Field label="Kind" className="field-narrow-md">
+            <Select value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}>
+              <option value="checking">Checking</option>
+              <option value="savings">Savings</option>
+              <option value="credit_card">Credit card</option>
+            </Select>
+          </Field>
+        </div>
+        <Field
+          label="Statement"
+          hint={rows >= 2 ? `${plural(rows - 1, 'row')} after the header${fileName ? `, from ${fileName}` : ''}.` : undefined}
+          error={fileError}
+        >
+          <span className="file-row">
+            <input ref={file} type="file" accept=".csv,text/csv,text/plain" className="file-input" onChange={(e) => void read(e.target.files?.[0])} />
+          </span>
+        </Field>
+        <Textarea
+          rows={6}
+          className="mono"
+          value={csv}
+          onChange={(e) => {
+            setCsv(e.target.value);
+            setFileName(null);
+          }}
+          placeholder={'Date,Description,Amount\n2026-12-01,OFFICE SUPPLY CO,-84.20\n2026-12-03,CLIENT PAYMENT,2500.00'}
+          aria-label="CSV contents"
+          spellCheck={false}
+        />
+        <FormError message={action.error} />
+        <Button variant="primary" type="submit" icon="download" className="btn-block" busy={action.busy} disabled={!ready}>
+          Import
+        </Button>
+      </fieldset>
+    </form>
   );
 }
 
 // ------------------------------------------------------------------ Claude and agents
 
-function AgentsSection() {
-  const { api, isOwner, canPost, company } = useCompany();
+// ------------------------------------------------------------------ profile
+
+function ProfileSection() {
+  const { session, refresh } = useSession();
   const toast = useToast();
-  const confirm = useConfirm();
-  const query = useQuery(() => api.tokens(), [api]);
-  const [name, setName] = useState('');
-  const [propose, setPropose] = useState(true);
-  const [post, setPost] = useState(false);
-  const [created, setCreated] = useState<{ name: string; token: string } | null>(null);
-  const [revoking, setRevoking] = useState<string | null>(null);
+  const current = session?.user.name ?? '';
+  const [name, setName] = useState(current);
   const action = useAction();
 
-  const mcpUrl = query.data?.mcpUrl ?? '';
-  const local = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(mcpUrl);
-  const command = `claude mcp add --transport http ducat ${mcpUrl} --header "Authorization: Bearer ${created?.token ?? '<token>'}"`;
-
-  const create = () =>
+  const save = () =>
     action.run(async () => {
-      const scopes: Scope[] = ['ledger:read'];
-      if (propose && canPost) scopes.push('ledger:propose');
-      if (post && isOwner) scopes.push('ledger:post');
-      const label = name.trim();
-      const result = await api.createToken(label, scopes);
-      setCreated({ name: label, token: result.token });
-      setName('');
-      setPost(false);
-      await query.reload();
+      await client.renameMe(name.trim());
+      await refresh();
+      toast({ tone: 'success', title: 'Name saved' });
     });
-
-  const revoke = async (token: ApiToken) => {
-    const label = token.name ?? token.clientName ?? 'this access';
-    const ok = await confirm({
-      title: `Revoke ${label}?`,
-      body:
-        token.kind === 'oauth_access'
-          ? 'The app is signed out of Ducat straight away. It can ask to connect again, and you would have to allow it.'
-          : 'Anything using this token stops working straight away. This cannot be undone; you would need to create a new token.',
-      confirmLabel: 'Revoke',
-      danger: true,
-    });
-    if (!ok) return;
-    setRevoking(token.id);
-    try {
-      await api.revokeToken(token.id);
-      await query.reload();
-      toast({ tone: 'success', title: `Revoked ${label}` });
-    } catch (err) {
-      toast({ tone: 'error', title: 'Could not revoke', body: errorMessage(err) });
-    } finally {
-      setRevoking(null);
-    }
-  };
 
   return (
     <div className="settings">
-      <SettingsBlock
-        title="Connect Claude"
-      >
-        <Loadable query={query} rows={2}>
-          {() => (
-            <div className="stack">
-              <Card>
-                <CopyField label="MCP server URL" value={mcpUrl} />
-              </Card>
-              <div className="stack setup-grid">
-                <Card title="Claude desktop and web">
-                  <ol className="steps">
-                    <li>Open Settings, then Connectors.</li>
-                    <li>Choose Add custom connector.</li>
-                    <li>Paste the MCP server URL above and connect.</li>
-                    <li>Ducat opens a consent screen: sign in, pick the company and what Claude may do, then press Allow.</li>
-                  </ol>
-                  {local ? (
-                    <Notice tone="warn">
-                      This server is only reachable from your own computer. Claude on the web connects from Anthropic’s servers, so it needs a publicly
-                      reachable URL, not localhost.
-                    </Notice>
-                  ) : (
-                    <p className="muted small">No token is needed for this route. Claude on the web can only reach a publicly reachable URL.</p>
-                  )}
-                </Card>
-                <Card title="Claude Code">
-                  <p className="muted">Create a token below, then run this in your terminal:</p>
-                  <div className="code-block">
-                    <code>{command}</code>
-                  </div>
-                  <div className="code-actions">
-                    <CopyButton text={command} label="Copy command" />
-                    {!created && <span className="muted small">Replace &lt;token&gt; with your token.</span>}
-                    {created && <span className="muted small">Includes the token you just created.</span>}
-                  </div>
-                </Card>
-              </div>
-            </div>
-          )}
-        </Loadable>
-      </SettingsBlock>
-
-      <SettingsBlock title="Access tokens">
-        {created && (
-          <Notice tone="pos" icon="key" title={`Token “${created.name}” created. Copy it now; it will not be shown again.`}>
-            <CopyField value={created.token} secret />
-            <Button size="sm" variant="ghost" onClick={() => setCreated(null)}>
-              I have saved it
+      <SettingsBlock title="Your profile" description="How you appear to the other people in your companies.">
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (name.trim() && name.trim() !== current) void save();
+          }}
+        >
+          <Field label="Name">
+            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" />
+          </Field>
+          <Field label="Email" hint="You sign in with this address. It cannot be changed here.">
+            <Input value={session?.user.email ?? ''} readOnly disabled />
+          </Field>
+          <FormError message={action.error} />
+          <div>
+            <Button variant="primary" type="submit" busy={action.busy} disabled={!name.trim() || name.trim() === current}>
+              Save
             </Button>
-          </Notice>
-        )}
-        <Card>
-          <form
-            className="form"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (name.trim()) void create();
-            }}
-          >
-            <Field label="Token name" hint="Where it will be used, so you can recognise it later.">
-              <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Claude Code on my laptop" maxLength={80} />
-            </Field>
-            <fieldset className="scopes">
-              <legend className="field-label">Access</legend>
-              <label className="check-row is-locked">
-                <input type="checkbox" className="checkbox" checked disabled readOnly />
-                <span>
-                  <span className="check-row-title">Read</span>
-                  <span className="check-row-detail">See accounts, transactions, entries and reports. Always included.</span>
-                </span>
-              </label>
-              <label className={cx('check-row', !canPost && 'is-locked')}>
-                <input type="checkbox" className="checkbox" checked={propose && canPost} disabled={!canPost} onChange={(e) => setPropose(e.target.checked)} />
-                <span>
-                  <span className="check-row-title">Propose</span>
-                  <span className="check-row-detail">Suggest categories, entries and rules as proposals for a person to approve.</span>
-                </span>
-              </label>
-              <label className={cx('check-row', 'check-row-danger', !isOwner && 'is-locked')}>
-                <input type="checkbox" className="checkbox" checked={post && isOwner} disabled={!isOwner} onChange={(e) => setPost(e.target.checked)} />
-                <span>
-                  <span className="check-row-title">
-                    Post <Badge tone="warn">No review</Badge>
-                  </span>
-                  <span className="check-row-detail">
-                    {isOwner
-                      ? 'Lets the client post to the ledger directly, without anyone approving it first. Only for automation you fully trust.'
-                      : 'Only an owner can create a token that posts to the ledger.'}
-                  </span>
-                </span>
-              </label>
-            </fieldset>
-            {post && isOwner && <Notice tone="warn">Whoever holds this token can write journal entries to {company.name} with no approval step.</Notice>}
-            <FormError message={action.error} />
-            <div>
-              <Button variant="primary" type="submit" icon="key" busy={action.busy} disabled={!name.trim()}>
-                Create token
-              </Button>
-            </div>
-          </form>
-        </Card>
-
-        <Card flush title="Active access">
-          {query.loading ? (
-            <SkeletonRows rows={2} />
-          ) : query.error !== undefined ? (
-            <ErrorState error={query.error} onRetry={() => void query.reload()} />
-          ) : (query.data?.tokens ?? []).length === 0 ? (
-            <EmptyState icon="key" title="No tokens or connected apps">
-              Tokens you create and apps you allow through the consent screen are listed here.
-            </EmptyState>
-          ) : (
-            <div className="table-scroll">
-              <table className="table">
-                <thead>
-                  <tr>
-                    <th>Name</th>
-                    <th>Type</th>
-                    <th>Access</th>
-                    <th>Last used</th>
-                    <th>Created</th>
-                    <th className="col-actions" aria-label="Actions" />
-                  </tr>
-                </thead>
-                <tbody>
-                  {(query.data?.tokens ?? []).map((t) => (
-                    <tr key={t.id} className={cx(revoking === t.id && 'is-busy')}>
-                      <td>{t.name ?? t.clientName ?? 'Unnamed'}</td>
-                      <td className="muted">{t.kind === 'oauth_access' ? 'Connected app' : t.kind === 'api_token' ? 'Access token' : t.kind}</td>
-                      <td>
-                        <span className="scope-list">
-                          {t.scopes.map((s) => (
-                            <Badge key={s} tone={s === 'ledger:post' ? 'warn' : 'neutral'}>
-                              {scopeLabel(s)}
-                            </Badge>
-                          ))}
-                        </span>
-                      </td>
-                      <td className="muted nowrap">{t.lastUsedAt ? timeAgo(t.lastUsedAt) : 'Never'}</td>
-                      <td className="muted nowrap">{dateTime(t.createdAt)}</td>
-                      <td className="col-actions">
-                        <Button size="sm" variant="ghost" onClick={() => void revoke(t)} disabled={revoking === t.id}>
-                          Revoke
-                        </Button>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </Card>
+          </div>
+        </form>
       </SettingsBlock>
     </div>
   );
@@ -969,7 +1359,7 @@ function AgentsSection() {
 
 const hourLabel = (h: number): string => `${h % 12 === 0 ? 12 : h % 12}:00 ${h < 12 ? 'AM' : 'PM'}`;
 
-function MessagingSection() {
+export function MessagingSection() {
   const { api, company } = useCompany();
   const query = useQuery(() => api.messaging(), [api]);
   const [handle, setHandle] = useState('');
@@ -1007,8 +1397,8 @@ function MessagingSection() {
             <div className="stack">
               {!data.configured && (
                 <Notice tone="warn" title="iMessage is not turned on yet">
-                  There is no number to text until whoever runs this server adds its iMessage keys (the PHOTON settings in .env.example). You
-                  can create a link code now; it will work once the line is on.
+                  There is no number to text until whoever runs this server adds its iMessage keys (the SPECTRUM settings in .env.example). You can create a link code now; it will
+                  work once the line is on.
                 </Notice>
               )}
               {data.configured && !company.features.ask && (
@@ -1134,7 +1524,11 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
       await api.updateLink(link.id, { paused });
       onChanged();
     } catch (err) {
-      toast({ tone: 'error', title: 'Could not change that', body: errorMessage(err) });
+      toast({
+        tone: 'error',
+        title: 'Could not change that',
+        body: errorMessage(err),
+      });
     } finally {
       setPausing(false);
     }
@@ -1156,7 +1550,11 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
       onRemoved();
       onChanged();
     } catch (err) {
-      toast({ tone: 'error', title: 'Could not unlink', body: errorMessage(err) });
+      toast({
+        tone: 'error',
+        title: 'Could not unlink',
+        body: errorMessage(err),
+      });
       setRemoving(false);
     }
   };

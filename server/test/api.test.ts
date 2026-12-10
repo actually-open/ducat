@@ -2,7 +2,6 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { Server } from 'node:http';
 import * as core from '@florin/core';
-import { Webhook } from 'standardwebhooks';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../src/app';
 import type { Deps } from '../src/http';
@@ -10,13 +9,16 @@ import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
 import { createPhoton } from '../src/photon';
+import type { Inbound } from '../src/spectrum';
 
 let db: core.Db;
 let server: Server;
 let base: string;
 
-const WEBHOOK_SECRET = `whsec_${Buffer.from('florin-test-webhook-secret-0001').toString('base64')}`;
-const sentTexts: { path: string; body: any; key: string }[] = [];
+const sentTexts: { spaceId: string; line: string | null; text: string }[] = [];
+const assignedTo: string[] = [];
+/** Set while a test wants a server whose line has no number of its own, only the ones it gives each phone. */
+let sharedLineOnly = false;
 const asked: { question: string; context?: string }[] = [];
 let nextAsk: Ask = async () => 'ok';
 
@@ -63,6 +65,12 @@ async function newOwner() {
   return { cookie, companyId, email, c: `/api/c/${companyId}` };
 }
 
+/** A new company posts everything by itself; tests about what waits for a person choose to review instead. */
+async function reviewEverything(owner: { cookie: string; c: string }) {
+  const res = await call('PATCH', `${owner.c}/company`, { cookie: owner.cookie, body: { postingPolicy: 'review_all' } });
+  expect(res.status).toBe(200);
+}
+
 async function withDemoData(owner: { cookie: string; c: string }) {
   const res = await call('POST', `${owner.c}/connections`, { cookie: owner.cookie, body: { provider: 'demo' } });
   expect(res.status).toBe(201);
@@ -82,21 +90,25 @@ beforeAll(async () => {
   core.registerProvider(core.demoProvider);
   const photon = createPhoton({
     db,
-    config: { apiKey: 'test-key', projectId: 'proj_1', webhookSecret: WEBHOOK_SECRET, agentId: undefined, lineNumber: '+15550100' },
+    config: { projectId: undefined, projectSecret: undefined, lineNumber: '+15550100' },
     webUrl: 'http://web.test',
     ask: (ctx, question, opts) => {
       asked.push({ question, context: opts?.context });
       return nextAsk(ctx, question, opts);
     },
     log: () => {},
-    fetch: (async (url: string, init: RequestInit) => {
-      sentTexts.push({
-        path: new URL(url).pathname,
-        body: JSON.parse(String(init.body)),
-        key: (init.headers as Record<string, string>)['idempotency-key']!,
-      });
-      return new Response(JSON.stringify({ status: 'dispatched', assignedPhoneNumber: '+15550199' }), { status: 202 });
-    }) as typeof fetch,
+    // stands in for the connection to Photon
+    line: {
+      send: async (to, text) => {
+        sentTexts.push({ spaceId: to.spaceId, line: to.line ?? null, text });
+      },
+      assign: async (phoneNumber) => {
+        assignedTo.push(phoneNumber);
+        return '+15550199';
+      },
+      listen: () => {},
+      stop: async () => {},
+    },
   });
   (globalThis as any).__photon = photon;
   const deps: Deps = {
@@ -105,12 +117,28 @@ beforeAll(async () => {
     apiUrl: 'http://api.test',
     production: false,
     authAttemptsPerMinute: 10_000,
+    // stands in for fetching a website: one site has an icon, the rest have none
+    fetchIcon: async (website) => {
+      iconsAskedFor.push(website);
+      return website === 'https://acme.test' ? ACME_ICON : null;
+    },
+    // stands in for reading a website: every site says what its company does, except one that says nothing
+    research: async ({ name, website }) => {
+      researched.push(website);
+      return website.includes('silent') ? null : `${name} sells widgets, according to ${website}.`;
+    },
     model: null,
     ask: null,
-    messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
+    messaging: {
+      configured: photon.configured,
+      get lineNumber() {
+        return sharedLineOnly ? null : photon.lineNumber;
+      },
+      assign: photon.assign,
+    },
   };
   const app = createApp(deps, {
-    root: [oauthRouter(deps), mcpRouter(deps), photon.router],
+    root: [oauthRouter(deps), mcpRouter(deps)],
     api: [oauthConsentRouter(deps)],
   });
   server = app.listen(0);
@@ -122,7 +150,177 @@ afterAll(async () => {
   await db?.close();
 });
 
+const iconsAskedFor: string[] = [];
+const researched: string[] = [];
+/** The research runs after the response, so a test waits for it to land. */
+async function aboutOf(c: string, cookie: string, want: (about: { text: string; source: string } | null) => boolean) {
+  for (let i = 0; i < 50; i++) {
+    const { json } = await call('GET', `${c}/company`, { cookie });
+    if (want(json.about)) return json.about;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+  throw new Error('the description of the company never arrived');
+}
+const ACME_ICON = 'data:image/png;base64,iVBORw0KGgo=';
+
 describe('sessions and tenancy', () => {
+  it('sets the icon from a company\'s website, at creation and when the website changes', async () => {
+    const a = await newOwner();
+    // typed loosely; kept tidy; the icon comes back with the company and in the list of companies
+    const made = await call('POST', '/api/companies', { cookie: a.cookie, body: { name: 'Acme', website: ' Acme.test/pricing ' } });
+    expect(made.status).toBe(201);
+    expect(made.json).toMatchObject({ name: 'Acme', website: 'https://acme.test', icon: ACME_ICON });
+    const listed = (await call('GET', '/api/me', { cookie: a.cookie })).json.companies.find((c: any) => c.id === made.json.id);
+    expect(listed).toMatchObject({ website: 'https://acme.test', icon: ACME_ICON });
+    const c = `/api/c/${made.json.id}`;
+    const company = (await call('GET', `${c}/company`, { cookie: a.cookie })).json;
+    expect(company).toMatchObject({ website: 'https://acme.test', icon: ACME_ICON });
+    // they are not mixed in with the settings a person edits
+    expect(company.settings).toEqual({});
+
+    // saving something else, or the same website again, does not fetch again
+    const asked = iconsAskedFor.length;
+    await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { name: 'Acme Inc', website: 'acme.test', settings: { lowBalance: 5000 } } });
+    expect(iconsAskedFor).toHaveLength(asked);
+    expect((await call('GET', `${c}/company`, { cookie: a.cookie })).json).toMatchObject({ name: 'Acme Inc', icon: ACME_ICON, settings: { lowBalance: 5000 } });
+
+    // a website with no usable icon: the website is kept and the old icon goes
+    const moved = await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { website: 'http://plain.test' } });
+    expect(moved.json).toMatchObject({ website: 'http://plain.test', icon: null, settings: { lowBalance: 5000 } });
+    // clearing it
+    expect((await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { website: '' } })).json).toMatchObject({ website: null, icon: null });
+
+    // not a website: refused, and no company is left behind
+    const before = (await call('GET', '/api/me', { cookie: a.cookie })).json.companies.length;
+    for (const website of ['not a site', 'localhost', 'ftp://acme.test', 'https://user:pw@acme.test']) {
+      expect((await call('POST', '/api/companies', { cookie: a.cookie, body: { name: 'Bad', website } })).status).toBe(400);
+    }
+    expect((await call('GET', '/api/me', { cookie: a.cookie })).json.companies).toHaveLength(before);
+    // no website at all is fine
+    expect((await call('POST', '/api/companies', { cookie: a.cookie, body: { name: 'Plain' } })).json).toMatchObject({ website: null, icon: null });
+  });
+
+  it('learns what a company does from its website, and lets the owner have the last word', async () => {
+    const a = await newOwner();
+    const made = await call('POST', '/api/companies', { cookie: a.cookie, body: { name: 'Widgets Co', website: 'widgets.test' } });
+    const c = `/api/c/${made.json.id}`;
+    // read off the site in the background, after the company is made
+    const learned = await aboutOf(c, a.cookie, (about) => !!about);
+    expect(learned).toMatchObject({ text: 'Widgets Co sells widgets, according to https://widgets.test.', source: 'website' });
+
+    // a new website is read again and replaces what the old one said
+    await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { website: 'gadgets.test' } });
+    expect(await aboutOf(c, a.cookie, (about) => !!about?.text.includes('gadgets'))).toMatchObject({ source: 'website' });
+
+    // the owner's own words are kept, even when the website changes afterwards
+    const written = await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { about: '  We repair bicycles.  ' } });
+    expect(written.json.about).toMatchObject({ text: 'We repair bicycles.', source: 'owner' });
+    const before = researched.length;
+    await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { website: 'bikes.test' } });
+    await aboutOf(c, a.cookie, () => researched.length > before);
+    await new Promise((resolve) => setTimeout(resolve, 40));
+    expect((await call('GET', `${c}/company`, { cookie: a.cookie })).json.about).toMatchObject({ text: 'We repair bicycles.', source: 'owner' });
+
+    // unless they ask for the site to be read again
+    const again = await call('POST', `${c}/company/research`, { cookie: a.cookie });
+    expect(again.status).toBe(200);
+    expect(again.json.about).toMatchObject({ text: 'Widgets Co sells widgets, according to https://bikes.test.', source: 'website' });
+
+    // a site that says nothing is an answer the owner can act on, and what was known stays
+    await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { website: 'silent.test' } });
+    const nothing = await call('POST', `${c}/company/research`, { cookie: a.cookie });
+    expect(nothing.status).toBe(400);
+    expect(nothing.json.error.message).toMatch(/own words/);
+    expect((await call('GET', `${c}/company`, { cookie: a.cookie })).json.about.text).toContain('bikes.test');
+
+    // clearing it, and needing a website to research
+    expect((await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { about: '' } })).json.about).toBeNull();
+    await call('PATCH', `${c}/company`, { cookie: a.cookie, body: { website: null } });
+    expect((await call('POST', `${c}/company/research`, { cookie: a.cookie })).status).toBe(400);
+    // the description is not mixed in with the other settings
+    expect((await call('GET', `${c}/company`, { cookie: a.cookie })).json.settings).not.toHaveProperty('about');
+  });
+
+  it('invites people by link, for one address, and keeps at least one owner', async () => {
+    const a = await newOwner();
+    const b = await newOwner();
+    const stranger = await newOwner();
+    const tokenOf = (url: string) => url.split('/invite/')[1]!;
+
+    // an owner invites b as an accountant; the link is handed back once
+    const made = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: ` ${b.email.toUpperCase()} `, role: 'accountant' } });
+    expect(made.status).toBe(201);
+    expect(made.json.url).toMatch(/^http:\/\/web\.test\/invite\/inv_/);
+    expect(made.json.invite).toMatchObject({ email: b.email, role: 'accountant' });
+    expect(JSON.stringify(made.json.invite)).not.toMatch(/tokenHash|inv_/);
+    const token = tokenOf(made.json.url);
+
+    // the invite shows to owners, never in the company's settings, and never with its secret
+    const listed = await call('GET', `${a.c}/members`, { cookie: a.cookie });
+    expect(listed.json.members).toHaveLength(1);
+    expect(listed.json.invites).toEqual([expect.objectContaining({ email: b.email, role: 'accountant' })]);
+    expect(JSON.stringify(listed.json)).not.toContain('tokenHash');
+    expect((await call('GET', `${a.c}/company`, { cookie: a.cookie })).json.settings).not.toHaveProperty('invites');
+
+    // anyone with the link sees what it offers; a wrong link shows nothing
+    const preview = await call('GET', `/api/invites/${token}`);
+    expect(preview.json).toMatchObject({ email: b.email, role: 'accountant', companyName: 'Company ' + a.email.match(/\d+/)![0] });
+    expect((await call('GET', '/api/invites/inv_not-a-real-token-at-all-xx')).status).toBe(404);
+
+    // only the invited address can use it, and only signed in
+    expect((await call('POST', `/api/invites/${token}/accept`)).status).toBe(401);
+    const wrong = await call('POST', `/api/invites/${token}/accept`, { cookie: stranger.cookie });
+    expect(wrong.status).toBe(403);
+    expect(wrong.json.error.message).toContain(b.email);
+
+    const joined = await call('POST', `/api/invites/${token}/accept`, { cookie: b.cookie });
+    expect(joined.status).toBe(200);
+    expect(joined.json).toMatchObject({ id: a.companyId, role: 'accountant' });
+    expect((await call('GET', `${a.c}/company`, { cookie: b.cookie })).status).toBe(200);
+    // used once
+    expect((await call('POST', `/api/invites/${token}/accept`, { cookie: b.cookie })).status).toBe(404);
+
+    // an accountant sees the people but not the invitations, and cannot invite or change roles
+    const seen = await call('GET', `${a.c}/members`, { cookie: b.cookie });
+    expect(seen.json.members.map((m: any) => m.email)).toEqual([a.email, b.email]);
+    expect(seen.json.invites).toEqual([]);
+    expect((await call('POST', `${a.c}/invites`, { cookie: b.cookie, body: { email: 'x@example.test', role: 'viewer' } })).status).toBe(403);
+    const bId = seen.json.members[1].userId;
+    const aId = seen.json.members[0].userId;
+    expect((await call('PATCH', `${a.c}/members/${bId}`, { cookie: b.cookie, body: { role: 'owner' } })).status).toBe(403);
+
+    // inviting someone who already has access is refused; inviting again replaces the old link
+    expect((await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: b.email, role: 'viewer' } })).status).toBe(409);
+    const first = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: 'later@example.test', role: 'viewer' } });
+    const second = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: 'later@example.test', role: 'accountant' } });
+    expect((await call('GET', `/api/invites/${tokenOf(first.json.url)}`)).status).toBe(404);
+    expect((await call('GET', `${a.c}/members`, { cookie: a.cookie })).json.invites).toEqual([expect.objectContaining({ role: 'accountant' })]);
+    expect((await call('DELETE', `${a.c}/invites/${second.json.invite.id}`, { cookie: a.cookie })).status).toBe(204);
+    expect((await call('GET', `/api/invites/${tokenOf(second.json.url)}`)).status).toBe(404);
+    expect((await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: 'not an email', role: 'viewer' } })).status).toBe(400);
+
+    // the last owner can neither step down nor leave
+    expect((await call('PATCH', `${a.c}/members/${aId}`, { cookie: a.cookie, body: { role: 'viewer' } })).status).toBe(400);
+    expect((await call('DELETE', `${a.c}/members/${aId}`, { cookie: a.cookie })).status).toBe(400);
+    // with a second owner, they can
+    expect((await call('PATCH', `${a.c}/members/${bId}`, { cookie: a.cookie, body: { role: 'owner' } })).json.members[1].role).toBe('owner');
+    expect((await call('PATCH', `${a.c}/members/${aId}`, { cookie: b.cookie, body: { role: 'viewer' } })).status).toBe(200);
+
+    // removing someone takes their access away
+    expect((await call('DELETE', `${a.c}/members/${aId}`, { cookie: b.cookie })).status).toBe(204);
+    expect((await call('GET', `${a.c}/company`, { cookie: a.cookie })).status).toBe(404);
+  });
+
+  it('lets a person change their own name', async () => {
+    const a = await newOwner();
+    const renamed = await call('PATCH', '/api/account', { cookie: a.cookie, body: { name: '  Ada Lovelace ' } });
+    expect(renamed.status).toBe(200);
+    expect(renamed.json.name).toBe('Ada Lovelace');
+    expect((await call('GET', '/api/me', { cookie: a.cookie })).json.user.name).toBe('Ada Lovelace');
+    expect((await call('PATCH', '/api/account', { cookie: a.cookie, body: { name: '   ' } })).status).toBe(400);
+    expect((await call('PATCH', '/api/account', { body: { name: 'Nobody' } })).status).toBe(401);
+  });
+
   it('signs up, sets an httpOnly cookie and never returns the token to a browser', async () => {
     const res = await call('POST', '/api/auth/signup', {
       body: { email: 'first@example.test', name: 'First', password: 'correct-horse-battery', companyName: 'First Co' },
@@ -183,6 +381,12 @@ describe('sessions and tenancy', () => {
 });
 
 describe('books over HTTP', () => {
+  it('starts a new company on "Ducat handles everything"', async () => {
+    const a = await newOwner();
+    const company = await call('GET', `${a.c}/company`, { cookie: a.cookie });
+    expect(company.json.postingPolicy).toBe('auto_all');
+  });
+
   it('syncs the demo feed and reports tie out', async () => {
     const a = await newOwner();
     const sync = await withDemoData(a);
@@ -193,6 +397,51 @@ describe('books over HTTP', () => {
     expect(tb.json.totalDebit).toBe(tb.json.totalCredit);
     const connections = await call('GET', `${a.c}/connections`, { cookie: a.cookie });
     for (const check of connections.json.balances) expect(check.difference).toBe(0);
+  });
+
+  it('answers a bank connection at once and brings its history in afterwards', async () => {
+    // a provider whose first pull takes as long as the test lets it
+    let finish!: () => void;
+    const pulled = new Promise<void>((resolve) => (finish = resolve));
+    core.registerProvider({
+      id: 'stripe',
+      connect: async (credentials) => {
+        if (credentials.apiKey !== 'good') core.fail('validation', 'That key was refused.');
+        return { displayName: 'Slow Bank' };
+      },
+      sync: async () => {
+        await pulled;
+        return { accounts: [{ externalId: 'a1', name: 'Checking', kind: 'checking', balance: 0 }], transactions: [] };
+      },
+    });
+    const a = await newOwner();
+
+    // a wrong key is still refused on the spot, with nothing left behind
+    const refused = await call('POST', `${a.c}/connections`, {
+      cookie: a.cookie,
+      body: { provider: 'stripe', credentials: { apiKey: 'bad' } },
+    });
+    expect(refused.status).toBe(400);
+    expect(JSON.stringify(refused.json)).toContain('That key was refused.');
+    expect((await call('GET', `${a.c}/connections`, { cookie: a.cookie })).json.connections).toHaveLength(0);
+
+    const connected = await call('POST', `${a.c}/connections`, {
+      cookie: a.cookie,
+      body: { provider: 'stripe', credentials: { apiKey: 'good' } },
+    });
+    expect(connected.status).toBe(201);
+    expect(connected.json.syncing).toBe(true);
+    const during = await call('GET', `${a.c}/connections`, { cookie: a.cookie });
+    expect(during.json.connections).toMatchObject([{ displayName: 'Slow Bank', status: 'active', lastSyncedAt: null }]);
+
+    finish();
+    let after = during;
+    for (let i = 0; i < 50 && !after.json.connections[0].lastSyncedAt; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      after = await call('GET', `${a.c}/connections`, { cookie: a.cookie });
+    }
+    expect(after.json.connections[0].lastSyncedAt).not.toBeNull();
+    expect(after.json.connections[0].accounts).toHaveLength(1);
   });
 
   it('categorizes a transaction, then refuses to do it twice', async () => {
@@ -220,6 +469,7 @@ describe('books over HTTP', () => {
 
   it('clears an inbox in a few decisions: same merchant, many at once, and a rule that applies straight away', async () => {
     const a = await newOwner();
+    await reviewEverything(a);
     await withDemoData(a);
     const company = await call('GET', `${a.c}/company`, { cookie: a.cookie });
     expect(company.json.features).toMatchObject({ messaging: true });
@@ -278,6 +528,43 @@ describe('books over HTTP', () => {
     const cash = await call('GET', `${a.c}/reports/cash`, { cookie: a.cookie });
     expect(cash.json.totalCash).toBeGreaterThan(0);
     expect(cash.json.cashTransactionsInReview).toBeGreaterThan(0);
+  });
+
+  it('carries a transaction\'s network and hash, and links it to the right explorer', async () => {
+    const a = await newOwner();
+    const b = await newOwner();
+    const evm = `0x${'a1b2c3d4'.repeat(8)}`;
+    const imported = await call('POST', `${a.c}/import/csv`, {
+      cookie: a.cookie,
+      body: {
+        accountName: 'Treasury wallet',
+        csv: ['Date,Description,Amount,Network,Tx Hash', `2026-06-01,USDC from customer,900.00,Polygon,${evm}`, '2026-06-02,Wire out,-100.00,,'].join('\n'),
+      },
+    });
+    expect(imported.status).toBe(201);
+    const listed = (await call('GET', `${a.c}/transactions?limit=10`, { cookie: a.cookie })).json.transactions as any[];
+    const usdc = listed.find((t) => t.amount === 90000);
+    const wire = listed.find((t) => t.amount === -10000);
+    expect(usdc.onchain).toEqual({ network: 'polygon', networkName: 'Polygon', hash: evm, explorerUrl: `https://polygonscan.com/tx/${evm}`, explorerName: 'PolygonScan' });
+    expect(wire.onchain).toBeNull();
+    // the provider's raw payload stays on the server
+    expect(usdc.raw).toBeUndefined();
+
+    const networks = await call('GET', `${a.c}/onchain/networks`, { cookie: a.cookie });
+    expect(networks.json).toEqual(expect.arrayContaining([{ id: 'ethereum', name: 'Ethereum' }, { id: 'solana', name: 'Solana' }]));
+
+    const set = await call('PUT', `${a.c}/transactions/${wire.id}/onchain`, { cookie: a.cookie, body: { network: 'Ethereum', hash: ` ${evm} ` } });
+    expect(set.status).toBe(200);
+    expect(set.json.onchain.explorerUrl).toBe(`https://etherscan.io/tx/${evm}`);
+    const onlyNetwork = await call('PUT', `${a.c}/transactions/${wire.id}/onchain`, { cookie: a.cookie, body: { network: 'solana' } });
+    expect(onlyNetwork.json.onchain).toEqual({ network: 'solana', networkName: 'Solana', hash: null, explorerUrl: null, explorerName: null });
+    const bad = await call('PUT', `${a.c}/transactions/${wire.id}/onchain`, { cookie: a.cookie, body: { hash: 'nope nope' } });
+    expect(bad.status).toBe(400);
+    const cleared = await call('PUT', `${a.c}/transactions/${wire.id}/onchain`, { cookie: a.cookie, body: { network: '', hash: null } });
+    expect(cleared.status).toBe(200);
+    expect(cleared.json.onchain).toBeNull();
+    // and not on somebody else's books
+    expect((await call('PUT', `${a.c}/transactions/${wire.id}/onchain`, { cookie: b.cookie, body: { network: 'base' } })).status).toBe(404);
   });
 
   it('rejects an unbalanced journal entry and accepts a balanced one', async () => {
@@ -517,69 +804,70 @@ describe('OAuth for MCP clients', () => {
 });
 
 describe('iMessage through Photon', () => {
-  const hook = new Webhook(WEBHOOK_SECRET);
   let n = 0;
+  const photon = () => (globalThis as any).__photon as ReturnType<typeof createPhoton>;
 
-  async function deliver(message: Record<string, unknown>, opts: { id?: string; tamper?: boolean } = {}) {
-    const id = opts.id ?? `msg_${++n}_${Date.now()}`;
-    const payload = JSON.stringify({ type: 'message.received', data: { object: { id: `pho_msg_${id}`, ...message } } });
-    const timestamp = new Date();
-    const response = await fetch(`${base}/webhooks/photon`, {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'webhook-id': id,
-        'webhook-timestamp': String(Math.floor(timestamp.getTime() / 1000)),
-        'webhook-signature': hook.sign(id, timestamp, payload),
-      },
-      body: opts.tamper ? payload.replace('message.received', 'message.receivedX') : payload,
-    });
-    return response.status;
-  }
-
-  const text = (from: string, body: string) => ({
-    platform: 'imessage',
-    content: { type: 'text', format: 'plain', text: body },
-    sentBy: { id: `pho_usr_${from}`, handle: `+1555${from}`, kind: 'human' },
-    receivedBy: { id: 'pho_usr_agent', handle: '+15550100', kind: 'agent' },
-    space: { id: `pho_spc_${from}`, kind: 'direct' },
-    status: 'received',
+  /** A text arriving from Photon, the way the connection in spectrum.ts hands it over. */
+  const text = (from: string, body: string, id = `spc-msg-${++n}-${Date.now()}`): Inbound => ({
+    id,
+    text: body,
+    senderId: `+1555000${from}`,
+    spaceId: `any;-;+1555000${from}`,
+    group: false,
+    line: 'shared',
   });
+  const deliver = (message: Inbound) => photon().receive(message);
 
   const settle = async (check: () => boolean) => {
     for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 20));
   };
 
-  it('rejects a tampered delivery', async () => {
+  it('ignores texts in a group chat', async () => {
     const before = sentTexts.length;
-    expect(await deliver(text('0001', 'hello'), { tamper: true })).toBe(400);
+    await deliver({ ...text('0001', 'what is my cash balance?'), group: true });
     expect(sentTexts.length).toBe(before);
   });
 
   it('tells an unknown number nothing about any company', async () => {
     const before = sentTexts.length;
-    expect(await deliver(text('0002', 'what is my cash balance?'))).toBe(200);
+    await deliver(text('0002', 'what is my cash balance?'));
     await settle(() => sentTexts.length > before);
-    expect(sentTexts.at(-1)!.body.content.text).toContain('not linked');
+    expect(sentTexts.at(-1)!.text).toContain('not linked');
+    expect(sentTexts.at(-1)!.spaceId).toBe('any;-;+15550000002');
     expect(asked.some((q) => q.question.includes('cash balance'))).toBe(false);
+
+    // and only one hint an hour, however often they text
+    await deliver(text('0002', 'hello?'));
+    expect(sentTexts.length).toBe(before + 1);
   });
 
   it('links a phone with a code, answers questions, and gates approval by text', async () => {
     const a = await newOwner();
+    await reviewEverything(a);
     await withDemoData(a);
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550003' } });
     expect(link.status).toBe(201);
     expect(link.json.linkCode).toMatch(/^DUCAT-[A-Z0-9]{6}$/);
     expect(link.json.textTo).toBe('+15550199');
+    expect(assignedTo.at(-1)).toBe('+15550003');
 
     let before = sentTexts.length;
     await deliver(text('0003', `hi ${link.json.linkCode.toLowerCase()}`));
-    await settle(() => sentTexts.length > before);
-    const welcome = sentTexts.at(-1)!;
-    expect(welcome.path).toBe('/v1/projects/proj_1/messages');
-    expect(welcome.body.spaceId).toBe('pho_spc_0003');
-    expect(welcome.body.senderId).toBe('pho_usr_agent');
-    expect(welcome.body.content.text).toContain('Linked to');
+    // the welcome is four short texts, in order
+    await settle(() => sentTexts.length >= before + 4);
+    const welcome = sentTexts.slice(before);
+    expect(welcome).toHaveLength(4);
+    expect(welcome.every((t) => t.spaceId === 'any;-;+15550000003' && t.line === 'shared')).toBe(true);
+    // the number this phone was given is kept, so it can be shown later without asking for it again
+    const asked = assignedTo.length;
+    const mine = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
+    expect(mine.json.textTo).toBe('+15550199');
+    expect(mine.json.links[0]).toMatchObject({ status: 'linked', settings: { textTo: '+15550199', line: 'shared' } });
+    expect(assignedTo.length).toBe(asked);
+    expect(welcome[0]!.text).toBe('Hello, this is Ducat!');
+    expect(welcome[1]!.text).toContain('linked to');
+    expect(welcome[2]!.text).toContain('Ask me anything');
+    expect(welcome[3]!.text).toContain('STOP');
 
     // a question goes to the agent with this company's context
     let seen: core.Ctx | null = null;
@@ -590,7 +878,16 @@ describe('iMessage through Photon', () => {
     before = sentTexts.length;
     await deliver(text('0003', 'how much cash do we have?'));
     await settle(() => sentTexts.length > before);
-    expect(sentTexts.at(-1)!.body.content.text).toBe('Cash is fine.');
+    expect(sentTexts.at(-1)!.text).toBe('Cash is fine.');
+
+    // Photon delivers at least once: the same text again is not answered again
+    const repeat = text('0003', 'and what about receivables?');
+    nextAsk = async () => 'Receivables are fine.';
+    before = sentTexts.length;
+    await deliver(repeat);
+    await deliver(repeat);
+    await settle(() => sentTexts.length > before);
+    expect(sentTexts.length).toBe(before + 1);
     expect(seen!.companyId).toBe(a.companyId);
     expect(seen!.actor.channel).toBe('imessage');
 
@@ -637,20 +934,19 @@ describe('iMessage through Photon', () => {
     before = sentTexts.length;
     await deliver(text('0003', 'STOP'));
     await settle(() => sentTexts.length > before);
-    expect(sentTexts.at(-1)!.body.content.text).toContain('Paused');
+    expect(sentTexts.at(-1)!.text).toContain('Paused');
     const links = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
     expect(links.json.links[0].settings.paused).toBe(true);
   });
 
   it('turns a new event into one text for a linked phone, and stays quiet when paused', async () => {
-    const photon = (globalThis as any).__photon as ReturnType<typeof createPhoton>;
     const a = await newOwner();
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: {} });
     let before = sentTexts.length;
     await deliver(text('0004', link.json.linkCode));
-    await settle(() => sentTexts.length > before);
+    await settle(() => sentTexts.length >= before + 4);
 
-    await photon.dispatch(); // drain whatever earlier tests left behind
+    await photon().dispatch(); // drain whatever earlier tests left behind
     before = sentTexts.length;
     await core.emit(db, a.companyId, 'transaction.needs_input', {
       transactionId: null,
@@ -659,20 +955,35 @@ describe('iMessage through Photon', () => {
       description: 'ACME SUPPLY CO',
       sourceAccountName: 'Checking',
     });
-    await photon.dispatch();
+    await photon().dispatch();
     expect(sentTexts.length).toBe(before + 1);
-    expect(sentTexts.at(-1)!.body.content.text).toContain('$1,284.00 went to ACME SUPPLY CO');
-    expect(sentTexts.at(-1)!.body.spaceId).toBe('pho_spc_0004');
+    expect(sentTexts.at(-1)!.text).toContain('$1,284.00 went to ACME SUPPLY CO');
+    expect(sentTexts.at(-1)!.spaceId).toBe('any;-;+15550000004');
 
     // dispatching again sends nothing: each event is claimed once
-    await photon.dispatch();
+    await photon().dispatch();
     expect(sentTexts.length).toBe(before + 1);
+
+    // this phone was linked without a number of its own being kept, so the line's is the one to text
+    const asked = assignedTo.length;
+    expect((await call('GET', `${a.c}/messaging`, { cookie: a.cookie })).json.textTo).toBe('+15550100');
+    expect(assignedTo.length).toBe(asked);
+    // on a line with no number of its own, the phone's is asked for once, then remembered
+    sharedLineOnly = true;
+    try {
+      expect((await call('GET', `${a.c}/messaging`, { cookie: a.cookie })).json.textTo).toBe('+15550199');
+      expect((await call('GET', `${a.c}/messaging`, { cookie: a.cookie })).json.textTo).toBe('+15550199');
+    } finally {
+      sharedLineOnly = false;
+    }
+    expect(assignedTo.length).toBe(asked + 1);
+    expect(assignedTo.at(-1)).toBe('+15550000004');
 
     await deliver(text('0004', 'stop'));
     await settle(() => sentTexts.length > before + 1);
     const afterStop = sentTexts.length;
     await core.emit(db, a.companyId, 'balance.low', { accountName: 'Checking', balance: 1000, floor: 500000 });
-    await photon.dispatch();
+    await photon().dispatch();
     expect(sentTexts.length).toBe(afterStop);
   });
 });

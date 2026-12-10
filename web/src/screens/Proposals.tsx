@@ -228,7 +228,7 @@ export function Proposals() {
               icon="proposals"
               title="No open proposals"
               action={
-                <Link className="btn btn-secondary" to={path('settings/agents')}>
+                <Link className="btn btn-secondary" to={path('api-keys')}>
                   <span>Connect Claude</span>
                 </Link>
               }
@@ -492,7 +492,7 @@ function ProposalDetailInner({ proposalId }: { proposalId: string }) {
                     {p.preview.map((line, i) => (
                       <tr key={i}>
                         <td>
-                          <Link to={path(`accounts/${line.accountId}`)} className="account-link">
+                          <Link to={path(`chart/${line.accountId}`)} className="account-link">
                             <span className="picker-code">{line.accountCode}</span>
                             {line.accountName}
                           </Link>

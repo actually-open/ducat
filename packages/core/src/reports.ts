@@ -478,10 +478,14 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
   // daily net movement across bank accounts, for the trend and the monthly figures
   const start = isoDate(new Date(Date.parse(asOf) - 89 * 86400000));
   const flowStart = addMonths(startOfMonth(asOf), -3);
-  const daily = await ctx.db.query<{ day: string; money_in: number; money_out: number; financing: number }>(
-    `select e.entry_date as day, coalesce(sum(l.debit), 0) as money_in, coalesce(sum(l.credit), 0) as money_out,
+  const daily = await ctx.db.query<{ day: string; money_in: number; money_out: number; financing: number; opening: number }>(
+    `select e.entry_date as day,
+            coalesce(sum(l.debit) filter (where e.source_type <> 'opening'), 0) as money_in,
+            coalesce(sum(l.credit) filter (where e.source_type <> 'opening'), 0) as money_out,
+            -- what an account already held when it was connected: cash, but nobody was paid or paid us
+            coalesce(sum(l.debit - l.credit) filter (where e.source_type = 'opening'), 0) as opening,
             -- money raised or borrowed (and repaid): the other side is equity or a loan
-            coalesce(sum(l.debit - l.credit) filter (where exists (
+            coalesce(sum(l.debit - l.credit) filter (where e.source_type <> 'opening' and exists (
               select 1 from entry_lines f join accounts fa on fa.id = f.account_id
                where f.entry_id = l.entry_id and (fa.type = 'equity' or fa.subtype = 'long_term_liability'))), 0) as financing
        from entry_lines l
@@ -510,7 +514,7 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
     on.moneyIn += Number(d.money_in);
     on.moneyOut += Number(d.money_out);
     on.financing += Number(d.financing);
-    on.net += Number(d.money_in) - Number(d.money_out);
+    on.net += Number(d.money_in) - Number(d.money_out) + Number(d.opening);
   }
   for (const w of waitingBank) {
     if (w.day < windowStart) continue;

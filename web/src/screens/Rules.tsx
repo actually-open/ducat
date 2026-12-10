@@ -98,6 +98,7 @@ export function Rules() {
           <ErrorState error={query.error} onRetry={() => void query.reload()} />
         ) : rules.length === 0 ? (
           <EmptyState
+            columns={['Rule', 'Categorize to', 'Matches', 'Created by', 'Enabled']}
             icon="rules"
             title="No rules yet"
             action={

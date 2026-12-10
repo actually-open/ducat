@@ -74,6 +74,7 @@ export function Modal({
   footer,
   width = 480,
   busy = false,
+  hidden = false,
 }: {
   title: string;
   description?: ReactNode;
@@ -82,16 +83,20 @@ export function Modal({
   footer?: ReactNode;
   width?: number;
   busy?: boolean;
+  /** Out of sight and out of the way, but still mounted: for a step that hands over to another window and comes back. */
+  hidden?: boolean;
 }) {
   const ref = useDialog(onClose, busy);
   return createPortal(
     <div
       className="overlay"
+      style={hidden ? { display: 'none' } : undefined}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget && !busy) onClose();
       }}
     >
-      <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title} data-dialog tabIndex={-1} style={{ width }}>
+      {/* a hidden dialog is not the topmost one: it must not answer the keyboard */}
+      <div ref={ref} className="modal" role="dialog" aria-modal="true" aria-label={title} data-dialog={hidden ? undefined : true} tabIndex={-1} style={{ width }}>
         <div className="modal-head">
           <div>
             <h2 className="modal-title">{title}</h2>

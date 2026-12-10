@@ -147,8 +147,8 @@
   color: var(--accent-text);
 }
 .badge-pos {
-  background: var(--pos-soft);
-  color: var(--pos);
+  background: var(--ok-soft);
+  color: var(--ok);
 }
 .badge-neg {
   background: var(--neg-soft);
@@ -296,6 +296,42 @@
   align-items: center;
   padding: 48px 24px;
   text-align: center;
+}
+/* an empty table: a faint placeholder of the table, with the message over the middle of it */
+.empty-table {
+  position: relative;
+  overflow: hidden;
+}
+.empty-table-ghost {
+  width: 100%;
+  pointer-events: none;
+  user-select: none;
+  -webkit-mask-image: linear-gradient(#000 30%, transparent 96%);
+  mask-image: linear-gradient(#000 30%, transparent 96%);
+}
+.empty-table-ghost td {
+  height: 46px;
+}
+.ghost-bar {
+  display: block;
+  max-width: 180px;
+  height: 9px;
+  border-radius: 6px;
+  background: var(--active);
+}
+.empty-table-ghost td.num .ghost-bar {
+  max-width: 72px;
+  margin-left: auto;
+}
+.empty-table-over {
+  position: absolute;
+  inset: 38px 0 0;
+  display: grid;
+  place-items: center;
+}
+.empty-table-over .empty {
+  padding: 36px 72px;
+  background: radial-gradient(closest-side, var(--surface) 62%, transparent);
 }
 .empty-icon {
   display: grid;
@@ -1204,6 +1240,10 @@ tr.is-cursor .row-action,
   padding: 18px 24px 4px;
   overflow-y: auto;
 }
+/* a pop-up with no footer row ends at its body */
+.modal-body:last-child {
+  padding-bottom: 24px;
+}
 .modal-foot {
   display: flex;
   align-items: center;
@@ -1693,6 +1733,59 @@ tr.is-cursor .row-action,
   stroke: var(--line);
   stroke-width: 1;
 }
+/* a chart takes its colour from where it ends: above where it began, or below */
+.chart-up,
+.tone-up {
+  --tone: var(--up);
+  --tone-text: var(--pos);
+  --tone-soft: var(--pos-soft);
+}
+.chart-down,
+.tone-down {
+  --tone: var(--down);
+  --tone-text: var(--neg);
+  --tone-soft: var(--neg-soft);
+}
+.chart-base {
+  stroke: var(--text-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 0.1 6;
+  stroke-linecap: round;
+  opacity: 0.8;
+}
+.chart-pulse {
+  fill: var(--tone);
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: chart-pulse 2.4s var(--ease) infinite;
+}
+@keyframes chart-pulse {
+  0% {
+    opacity: 0.45;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(3.4);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chart-pulse {
+    animation: none;
+    opacity: 0;
+  }
+}
+.chart-date {
+  position: absolute;
+  top: 0;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  transform: translateX(-50%);
+  pointer-events: none;
+  white-space: nowrap;
+}
 .chart-label {
   fill: var(--text-3);
   font-size: 11px;
@@ -1703,8 +1796,8 @@ tr.is-cursor .row-action,
 }
 .chart-line {
   fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.75;
+  stroke: var(--tone, var(--up));
+  stroke-width: 2;
   stroke-linejoin: round;
   stroke-linecap: round;
 }
@@ -1713,7 +1806,7 @@ tr.is-cursor .row-action,
   stroke-width: 1;
 }
 .chart-dot {
-  fill: var(--accent);
+  fill: var(--tone, var(--up));
   stroke: var(--surface);
   stroke-width: 2;
 }
