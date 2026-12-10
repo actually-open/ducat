@@ -126,7 +126,7 @@ export function Home() {
         title={`${greeting()}${firstName ? `, ${firstName}` : ''}`}
         subtitle={today}
         actions={
-          <Link to={path('api-keys')} className="home-own">
+          <Link to={path('build')} className="home-own">
             <span className="home-own-icon">
               <Icon name="hammer" size={17} />
             </span>

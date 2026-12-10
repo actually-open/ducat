@@ -88,11 +88,10 @@
   justify-content: center;
   margin-bottom: 18px;
 }
-@media (prefers-color-scheme: dark) {
-  /* the card is dark here, so the painting steps back to keep the two apart */
-  .auth-backdrop > img {
-    filter: brightness(0.78);
-  }
+/* dark: chosen in the account menu, or the system's own setting (see index.html) */
+/* the card is dark here, so the painting steps back to keep the two apart */
+:root[data-theme='dark'] .auth-backdrop > img {
+  filter: brightness(0.78);
 }
 @media (max-width: 600px) {
   .auth-backdrop {

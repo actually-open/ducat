@@ -4,6 +4,7 @@ import { client, errorMessage } from '../lib/api';
 import { initials } from '../lib/format';
 import { useAction, useQuery } from '../lib/hooks';
 import { formatPhone } from '../lib/phone';
+import { readTheme, setTheme, type ThemeChoice } from '../lib/theme';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Popover } from '../ui/AccountPicker';
@@ -208,7 +209,8 @@ export function Shell() {
             {/* a bar as tall as the header: the mark in a square of its own, then the company, as Render lays it out */}
             <div className="sidebar-bar">
               <Link to={path()} className="sidebar-logo" aria-label="Home">
-                <Mark size={22} />
+                {/* the same size as the company's avatar beside it */}
+                <Mark size={24} />
               </Link>
               {switcherButton('switcher-in-bar')}
               <IconButton
@@ -352,6 +354,8 @@ export function Shell() {
                     <span>Sign-in and security</span>
                   </button>
                   <div className="menu-divider" />
+                  <ThemePicker />
+                  <div className="menu-divider" />
                   <button
                     type="button"
                     role="menuitem"
@@ -414,12 +418,6 @@ function TextDucat() {
   // linking happens in settings: look again on the way in and out of it
   const inSettings = location.pathname.includes('/settings');
   const query = useQuery(() => api.messaging(), [api, inSettings], company.features.messaging);
-  const [copied, setCopied] = useState(false);
-  useEffect(() => {
-    if (!copied) return;
-    const timer = setTimeout(() => setCopied(false), 1600);
-    return () => clearTimeout(timer);
-  }, [copied]);
 
   const data = query.data;
   if (!company.features.messaging || !data?.configured) return null;
@@ -447,17 +445,43 @@ function TextDucat() {
           {body}
         </NavLink>
       )}
-      {number && (
-        <button
-          type="button"
-          className="side-text-copy"
-          aria-label={copied ? 'Copied' : 'Copy the number'}
-          title={copied ? 'Copied' : 'Copy the number'}
-          onClick={() => void navigator.clipboard.writeText(number).then(() => setCopied(true)).catch(() => {})}
-        >
-          <Icon name={copied ? 'check' : 'copy'} size={15} />
-        </button>
-      )}
+    </div>
+  );
+}
+
+const THEMES: { id: ThemeChoice; label: string; icon: IconName }[] = [
+  { id: 'system', label: 'System', icon: 'monitor' },
+  { id: 'light', label: 'Light', icon: 'sun' },
+  { id: 'dark', label: 'Dark', icon: 'moon' },
+];
+
+/** Light, dark, or whatever the system is set to, in the account menu. */
+function ThemePicker() {
+  const [theme, setShown] = useState<ThemeChoice>(readTheme);
+  // another tab can change it too
+  useEffect(() => {
+    const sync = () => setShown(readTheme());
+    window.addEventListener('ducat-theme', sync);
+    return () => window.removeEventListener('ducat-theme', sync);
+  }, []);
+  return (
+    <div className="menu-theme">
+      <span className="menu-theme-label">Theme</span>
+      <div className="menu-theme-options" role="radiogroup" aria-label="Theme">
+        {THEMES.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="radio"
+            aria-checked={theme === t.id}
+            className={cx('menu-theme-option', theme === t.id && 'is-active')}
+            onClick={() => setTheme(t.id)}
+          >
+            <Icon name={t.icon} size={14} />
+            <span>{t.label}</span>
+          </button>
+        ))}
+      </div>
     </div>
   );
 }
