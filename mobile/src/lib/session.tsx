@@ -18,6 +18,15 @@ import { getItem, keys, removeItem, setItem } from './storage';
 /** The one server this build talks to. It is set when the app is built, not chosen in the app. */
 const SERVER_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
 
+/** A build that talks to a server on this computer: a local test, never one people install. */
+export const LOCAL_SERVER = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(SERVER_URL);
+
+/**
+ * The account a fresh local database starts with (DEMO_USER in server/src/demo.ts), offered on the welcome
+ * screen of a local build so testing does not start with a sign-up.
+ */
+export const LOCAL_TEST_ACCOUNT = { email: 'demo@florin.test', password: 'florin-demo' };
+
 function mobileClient(getToken?: () => string | null, onUnauthorized?: () => void): Client {
   return createClient({ baseUrl: SERVER_URL, client: 'mobile', getToken, onUnauthorized });
 }

@@ -25,7 +25,7 @@ const useStyles = themed((t) => ({
   header: { zIndex: 1, paddingBottom: space.sm, backgroundColor: t.bg },
   // as wide as the lists below it, so what sits on its right lines up with their edge
   headerInner: { paddingHorizontal: space.xl, ...readable },
-  headerRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: space.md },
+  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
   headerFade: { position: 'absolute', left: 0, right: 0, bottom: -HEADER_FADE, height: HEADER_FADE },
   headerTitle: { ...type.largeTitle, color: t.text, flexShrink: 1 },
   headerEyebrow: { ...type.caption, color: t.textSecondary, marginBottom: 4 },
