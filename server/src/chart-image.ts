@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
@@ -444,14 +445,33 @@ export function renderCardSvg(card: { title: string; description?: string; label
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter">${out.join('')}</svg>`;
 }
 
-const toPng = (svg: string): Buffer =>
-  new Resvg(svg, {
+/**
+ * PNGs already rendered, by their SVG. Rendering parses the fonts and holds the event loop for tens of
+ * milliseconds, and phones and link previews fetch the same chart again and again.
+ */
+const rendered = new Map<string, Buffer>();
+const RENDERED_MAX = 200;
+
+const toPng = (svg: string): Buffer => {
+  const key = createHash('sha256').update(svg).digest('base64url');
+  const hit = rendered.get(key);
+  if (hit) {
+    // most recently used goes last, so the oldest is the first to go
+    rendered.delete(key);
+    rendered.set(key, hit);
+    return hit;
+  }
+  const png = new Resvg(svg, {
     fitTo: { mode: 'width', value: W * SCALE },
     font: { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Inter' },
     background: 'rgba(0,0,0,0)',
   })
     .render()
     .asPng();
+  rendered.set(key, png);
+  if (rendered.size > RENDERED_MAX) rendered.delete(rendered.keys().next().value!);
+  return png;
+};
 
 /** A link card as a PNG, at the same size as a chart. */
 export function renderCardPng(card: { title: string; description?: string; label?: string }): Buffer {
