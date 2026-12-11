@@ -668,10 +668,24 @@ export function companyRoutes(deps: Deps): Router {
     await core.disconnect(ctxOf(req), id(req));
     res.status(204).end();
   });
-  /** A short-lived token that opens Plaid Link in the browser. */
+  /** A short-lived token that opens Plaid Link in the browser; for a connection, Link repairs that login. */
   r.post('/plaid/link-token', requireSession, async (req, res) => {
-    core.requireHumanAdmin(ctxOf(req));
-    res.json({ linkToken: await plaidLinkToken(ctxOf(req).userId!) });
+    const ctx = ctxOf(req);
+    core.requireHumanAdmin(ctx);
+    const { connectionId } = body(req, z.object({ connectionId: uuid.optional() }));
+    const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
+    res.json({ linkToken: await plaidLinkToken(ctx.userId!, accessToken) });
+  });
+  /**
+   * Connect a connection again without losing anything it brought in: a new key, checked with the provider
+   * first, or (for Plaid, after Link's update mode) no key at all. Then it syncs.
+   */
+  r.post('/connections/:id/reconnect', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    const { credentials } = body(req, z.object({ credentials: z.record(z.string(), z.string()).nullish() }));
+    const connection = await core.reconnectConnection(ctx, id(req), credentials && Object.keys(credentials).length ? credentials : null);
+    await deps.jobs!.sync({ companyId: ctx.companyId, connectionId: connection.id, reason: 'Reconnected' });
+    res.json(connection);
   });
   r.post('/import/csv', async (req, res) => {
     const input = body(

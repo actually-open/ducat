@@ -45,6 +45,8 @@ import {
   profitAndLoss,
   recategorizeTransaction,
   recategorizeWaiting,
+  reconnectConnection,
+  decryptCredentials,
   registerProvider,
   rejectProposal,
   renameConnection,
@@ -464,6 +466,45 @@ describe('feeds, categorization and reports', () => {
     await syncConnection(owner, id);
     expect((await balanceCheck(owner)).map((b) => b.ledger)).toEqual([1_300_000, 30_000]);
     expect((await cashSummary(owner, { asOf: '2026-03-31' })).totalCash).toBe(1_000_000);
+  });
+
+  it('reconnects a connection in place: a new key is checked first, and its accounts stay', async () => {
+    registerProvider({
+      id: 'meow',
+      connect: async (credentials) => {
+        if (credentials.token === 'short') throw new Error('This token is missing a permission.');
+        return { displayName: 'Meow', externalId: credentials.org ?? null };
+      },
+      sync: async () => ({
+        accounts: [{ externalId: 'meow-chk', name: 'Checking', kind: 'checking', balance: 0 }],
+        transactions: [{ accountExternalId: 'meow-chk', transaction: { externalId: 'm1', postedDate: '2026-04-01', amount: -9_900, description: 'LINEAR' } }],
+        cursor: 'c',
+      }),
+    });
+    const { owner } = await newCompany('Reconnect Co');
+    const { id } = await createConnection(owner, { provider: 'meow', credentials: { token: 'old', org: 'org-1' } });
+    await syncConnection(owner, id);
+    const accounts = async () => db.query(`select id, connection_id from source_accounts where company_id = $1`, [owner.companyId]);
+    const before = await accounts();
+    await db.query(`update connections set status = 'error', last_error = 'Bad request' where id = $1`, [id]);
+    const stored = async () =>
+      (await db.query<{ status: string; credentials: string }>(`select status, credentials from connections where id = $1`, [id]))[0]!;
+
+    // a key the provider refuses changes nothing
+    await expect(reconnectConnection(owner, id, { token: 'short', org: 'org-1' })).rejects.toThrow('missing a permission');
+    expect((await stored()).status).toBe('error');
+    expect(decryptCredentials((await stored()).credentials).token).toBe('old');
+    // nor does a key for another login, which would bring someone else's accounts in under these
+    await expectError(reconnectConnection(owner, id, { token: 'new', org: 'org-2' }), 'validation');
+    // a provider that takes a key needs one
+    await expectError(reconnectConnection(owner, id, null), 'validation');
+
+    const connection = await reconnectConnection(owner, id, { token: 'new', org: 'org-1' });
+    expect(connection).toMatchObject({ id, status: 'active', lastError: null });
+    expect(decryptCredentials((await stored()).credentials).token).toBe('new');
+    await syncConnection(owner, id);
+    expect(await accounts()).toEqual(before);
+    expect((await listTransactions(owner, { text: 'linear', limit: 5 })).transactions).toHaveLength(1);
   });
 
   it('never stores a bank transaction twice: reconnecting, a second login, or two syncs at once', async () => {

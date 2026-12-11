@@ -264,6 +264,57 @@ export async function renameSourceAccount(ctx: Ctx, sourceAccountId: string, nam
   return connection!.accounts.find((a) => a.id === sourceAccountId)!;
 }
 
+/**
+ * Connect an existing connection again, keeping everything it brought in: a new key for a provider
+ * that takes one (checked with the provider before it replaces the old), or, with no credentials, a
+ * Plaid login repaired in Link's update mode, where the stored access token stays good.
+ */
+export async function reconnectConnection(
+  ctx: Ctx,
+  connectionId: string,
+  credentials: Record<string, string> | null,
+): Promise<Connection> {
+  requireHumanAdmin(ctx);
+  const [row] = await ctx.db.query<{ provider: ProviderId; status: string; external_id: string | null }>(
+    `select provider, status, external_id from connections where company_id = $1 and id = $2`,
+    [ctx.companyId, connectionId],
+  );
+  if (!row || row.status === 'disconnected') fail('not_found', 'No such connection.');
+  if (credentials) {
+    const info = await getProvider(row!.provider).connect(credentials);
+    // a key for a different login would bring in someone else's accounts under these
+    if (row!.external_id && info.externalId && info.externalId !== row!.external_id) {
+      fail('validation', 'This key is for a different account than the one connected here. Connect it as a new account instead.');
+    }
+    await ctx.db.query(`update connections set credentials = $3 where company_id = $1 and id = $2`, [
+      ctx.companyId,
+      connectionId,
+      encryptCredentials(info.credentials ?? credentials),
+    ]);
+  } else if (row!.provider !== 'plaid') {
+    fail('validation', 'Enter the new key to reconnect.');
+  }
+  await ctx.db.query(`update connections set status = 'active', last_error = null where company_id = $1 and id = $2`, [
+    ctx.companyId,
+    connectionId,
+  ]);
+  await audit(ctx, 'connection.reconnected', 'connection', connectionId, { newCredentials: !!credentials });
+  return (await listConnections(ctx)).find((c) => c.id === connectionId)!;
+}
+
+/** The access token Plaid Link needs to repair a login in update mode. */
+export async function plaidAccessToken(ctx: Ctx, connectionId: string): Promise<string> {
+  requireHumanAdmin(ctx);
+  const [row] = await ctx.db.query<{ provider: string; credentials: string | null }>(
+    `select provider, credentials from connections where company_id = $1 and id = $2 and status <> 'disconnected'`,
+    [ctx.companyId, connectionId],
+  );
+  if (!row || row.provider !== 'plaid') fail('not_found', 'No such Plaid connection.');
+  const token = decryptCredentials(row!.credentials).accessToken;
+  if (!token) fail('validation', 'This connection has no Plaid login to repair. Connect the bank again instead.');
+  return token!;
+}
+
 export async function disconnect(ctx: Ctx, connectionId: string): Promise<void> {
   requireHumanAdmin(ctx);
   await ctx.db.query(

@@ -1,7 +1,7 @@
 import * as core from '@florin/core';
 import type { Router } from 'express';
 import type { Deps } from '../http';
-import { brexProvider } from './brex';
+import { BREX_PERMISSIONS, brexProvider } from './brex';
 import { meowProvider } from './meow';
 import { mercuryProvider } from './mercury';
 import { createLinkToken, plaidConfig, plaidProvider } from './plaid';
@@ -30,6 +30,8 @@ export interface ProviderInfo {
   networks?: { id: string; name: string; available: boolean; note?: string }[];
   /** For an API key: the addresses Ducat calls from, for a provider that lets a key be limited to some. */
   allowIps?: string[];
+  /** What the key must be allowed to do, as the provider names each; a key without all of them is refused. */
+  permissions?: { scope: string; label: string }[];
 }
 
 /** Where Ducat's servers call out from; OUTBOUND_IPS (comma-separated) overrides it. */
@@ -105,6 +107,7 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
         help: 'In Brex: Developer, then Settings. Grant read access to accounts and transactions.',
       },
     ],
+    permissions: BREX_PERMISSIONS.map((p) => ({ scope: p.scope, label: p.label })),
   },
   {
     id: 'ramp',
@@ -198,9 +201,9 @@ export function registerProviders(): void {
 }
 
 /** A token that opens Plaid Link in the browser for this person. */
-export async function plaidLinkToken(userId: string): Promise<string> {
+export async function plaidLinkToken(userId: string, accessToken?: string): Promise<string> {
   if (!plaidConfig()) return core.fail('validation', 'Plaid is not set up on this server.');
-  return createLinkToken(userId);
+  return createLinkToken(userId, accessToken);
 }
 
 /**

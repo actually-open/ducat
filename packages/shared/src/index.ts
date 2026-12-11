@@ -204,6 +204,8 @@ export interface ProviderInfo {
   networks?: { id: string; name: string; available: boolean; note?: string }[];
   /** For an API key: the addresses Ducat calls from, for a provider that lets a key be limited to some. */
   allowIps?: string[];
+  /** What the key must be allowed to do, as the provider names each; a key without all of them is refused. */
+  permissions?: { scope: string; label: string }[];
 }
 
 export interface ApiToken {
@@ -505,7 +507,14 @@ export function createClient(options: ClientOptions = {}) {
             balances: BalanceCheck[];
           }>(`${c}/connections`),
         /** For provider.flow === 'plaid_link': open Plaid Link with this, then connect('plaid', { publicToken }). */
-        plaidLinkToken: () => post<{ linkToken: string }>(`${c}/plaid/link-token`),
+        plaidLinkToken: (connectionId?: string) =>
+          post<{ linkToken: string }>(`${c}/plaid/link-token`, connectionId ? { connectionId } : undefined),
+        /**
+         * Connect a connection again, keeping its accounts and transactions: with the new key for a provider
+         * that takes one, or with none after Plaid Link's update mode (plaidLinkToken(connectionId)).
+         */
+        reconnect: (connectionId: string, credentials: Record<string, string> | null) =>
+          post<Connection>(`${c}/connections/${connectionId}/reconnect`, { credentials }),
         connect: (provider: ProviderId, credentials: Record<string, string> = {}, displayName?: string) =>
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
