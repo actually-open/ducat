@@ -666,6 +666,21 @@ describe('feeds, categorization and reports', () => {
     // a logo: the bank's own when it sent one, else the website of a business Ducat knows
     expect(merchantLogo({ merchantName: 'STRIPE', description: 'STRIPE; TRANSFER' })).toEqual({ url: null, domain: 'stripe.com' });
     expect(merchantLogo({ merchantName: 'UNITED HEALTHCARE', description: 'UNITED HEALTHCARE' })?.domain).toBe('uhc.com');
+    // internet, rideshare and payments, the specific before the general
+    const site = (line: string) => merchantLogo({ merchantName: null, description: line })?.domain ?? null;
+    expect(site('FTR*FRONTIER COMM 800-921-8101')).toBe('frontier.com');
+    expect(site('FRONTIER AIRLINES 4224')).toBe('flyfrontier.com');
+    expect(site('GOOGLE FIBER INC')).toBe('fiber.google.com');
+    expect(site('GOOGLE *WORKSPACE')).toBe('google.com');
+    expect(site('SPECTRUM 855-707-7328')).toBe('spectrum.com');
+    expect(site('SPECTRUM HEALTH GRAND RAPIDS')).toBeNull();
+    expect(site('OPTIMUM NUTRITION')).toBeNull();
+    expect(site('WAYMO LLC')).toBe('waymo.com');
+    expect(site('VENMO PAYMENT 1032')).toBe('venmo.com');
+    expect(site('CASH APP*JANE DOE')).toBe('cash.app');
+    expect(site('SQ *BLUE BOTTLE COFFEE')).toBeNull();
+    expect(site('Zelle payment to John')).toBe('zellepay.com');
+    expect(site('Fee posted: Mercury Treasury')).toBe('mercury.com');
     expect(
       merchantLogo({
         merchantName: 'Corner Hardware',
