@@ -221,17 +221,6 @@ export function PeopleSection() {
           </>
         )}
       </SettingsBlock>
-
-      <SettingsBlock title="What each can do">
-        <dl className="role-list">
-          {(['owner', 'accountant', 'viewer'] as Role[]).map((r) => (
-            <div key={r} className="role-item">
-              <dt>{ROLE_LABEL[r]}</dt>
-              <dd className="muted">{ROLE_DETAIL[r]}</dd>
-            </div>
-          ))}
-        </dl>
-      </SettingsBlock>
     </div>
   );
 }
