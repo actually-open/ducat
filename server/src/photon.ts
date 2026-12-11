@@ -43,6 +43,7 @@ export function splitLinks(reply: string): { text: string; links: string[] } {
 export function emojiFor(tool: string): string {
   if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
   if (tool === 'link_to_page') return '🔗';
+  if (tool === 'make_view') return '🧩';
   if (tool.startsWith('propose_')) return '✍️';
   if (tool.startsWith('approve_')) return '✅';
   if (tool === 'run_report') return '🧾';

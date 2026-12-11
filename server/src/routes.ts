@@ -513,6 +513,17 @@ export function companyRoutes(deps: Deps): Router {
     const chart = await core.createChart(ctx, spec);
     res.status(201).json({ chart, imageUrl: chartUrl(req, chart.id) });
   });
+  /** A view the assistant wrote: its blocks, with each chart's figures. Its transaction lists are searches the app runs. */
+  r.get('/views', async (req, res) => {
+    res.json({ views: await core.listViews(ctxOf(req)) });
+  });
+  r.delete('/views/:id', async (req, res) => {
+    await core.deleteView(ctxOf(req), String(req.params.id));
+    res.status(204).end();
+  });
+  r.get('/views/:id', async (req, res) => {
+    res.json(await core.getView(ctxOf(req), String(req.params.id)));
+  });
   r.get('/charts/:id', async (req, res) => {
     res.json(await core.getChart(ctxOf(req), id(req)));
   });

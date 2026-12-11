@@ -130,6 +130,7 @@ export function Shell() {
     },
     { to: path('accounts'), label: 'Accounts', icon: 'accounts' },
     { to: path('reports'), label: 'Reports', icon: 'reports' },
+    { to: path('views'), label: 'Views', icon: 'sparkle' },
     { to: path('taxes'), label: 'Taxes', icon: 'taxes' },
     { to: path('api-keys'), label: 'API keys', icon: 'code' },
     { to: path('settings'), label: 'Settings', icon: 'settings' },

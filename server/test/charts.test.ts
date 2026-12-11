@@ -233,6 +233,22 @@ describe('links the assistant sends', () => {
     expect(await tidyLinks(ctx, `See ${web}/l/AbCdEfGhIjKlMnOpQrStUv`, web)).toBe(`See ${web}/l/AbCdEfGhIjKlMnOpQrStUv`);
   });
 
+  it('reads view markup into checked blocks and names the line that is wrong', () => {
+    const id = '05daf262-1bee-43d9-aa3d-9a6130530469';
+    const { blocks } = core.parseViewMarkup(
+      id,
+      '# Title\nSome **text**.\n\n<Stat label="Cash" value="$1" />\n<Transactions min="25,000" tab="review" />\nMore text\n<Link page="cash" as_of="2026-12-01">Cash</Link>',
+    );
+    expect(blocks.map((b) => b.type)).toEqual(['text', 'stat', 'transactions', 'text', 'link']);
+    expect(blocks[2]).toMatchObject({ minAmount: 25000, tab: 'review', limit: 10, path: `/c/${id}/transactions?min=25000` });
+    expect(blocks[4]).toEqual({ type: 'link', label: 'Cash', path: `/c/${id}/reports/cash?asOf=2026-12-01` });
+    expect(() => core.parseViewMarkup(id, 'ok\n<Stat label="x" />')).toThrow(/Line 2: <Stat> needs a label and a value/);
+    expect(() => core.parseViewMarkup(id, '<div>hi</div>')).toThrow(/Line 1: write a component/);
+    expect(() => core.parseViewMarkup(id, '<Stat label="a" value="b" onclick="x" />')).toThrow(/not onclick/);
+    expect(() => core.parseViewMarkup(id, 'go to www.evil.test')).toThrow(/links only to pages of Ducat/);
+    expect(() => core.parseViewMarkup(id, '[home](/c/' + id + ')')).not.toThrow();
+  });
+
   it('draws a card for a link with no chart', () => {
     const svg = renderCardSvg({ title: 'Waiting for review', description: '1,685 transactions', label: 'Transactions' });
     expect(svg).toContain('>Waiting for review</text>');

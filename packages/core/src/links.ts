@@ -151,13 +151,23 @@ export async function createPageLink(ctx: Ctx, input: PageLinkInput): Promise<Pa
     const [chart] = await ctx.db.query(`select 1 from charts where id = $1 and company_id = $2`, [chartId, ctx.companyId]);
     if (!chart) fail('not_found', 'No such chart. Make it with build_chart first.');
   }
+  return insertPageLink(ctx, { path, title, description: input.description, chartId });
+}
+
+/** Store a link to a path already checked to be one of the app's pages. */
+export async function insertPageLink(
+  ctx: Ctx,
+  input: { path: string; title: string; description?: string; chartId?: string | null },
+): Promise<PageLink> {
   const token = randomBytes(16).toString('base64url');
+  const title = input.title.trim().slice(0, 80);
   const description = (input.description ?? '').trim().slice(0, 160);
+  const chartId = input.chartId ?? null;
   await ctx.db.query(
     `insert into page_links (token, company_id, path, title, description, chart_id, created_by) values ($1, $2, $3, $4, $5, $6, $7)`,
-    [token, ctx.companyId, path, title, description, chartId, ctx.actor.label],
+    [token, ctx.companyId, input.path, title, description, chartId, ctx.actor.label],
   );
-  return { token, path, title, description, chartId };
+  return { token, path: input.path, title, description, chartId };
 }
 
 /** The app's own pages, as a link may open them; anything else is not a page. */
@@ -177,6 +187,7 @@ const APP_PAGES: [RegExp, string][] = [
   [/^\/proposals\/[0-9a-f-]{36}$/i, 'Proposal'],
   [/^\/close(\/\d{4}-\d{2})?$/, 'Close'],
   [/^\/rules$/, 'Rules'],
+  [/^\/v\/[0-9a-f-]{36}$/i, 'View'],
 ];
 
 const shortDay = (day: string) =>

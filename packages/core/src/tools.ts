@@ -6,6 +6,7 @@ import type { ModelSuggester } from './categorizer';
 import { balanceCheck, importCsv, listConnections } from './connections';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
+import { createView } from './views';
 import { ensureContact, getEntry, getEntryHistory, listContacts, postEntry, searchEntries, type Entry } from './entries';
 import { addMonths, isoDate, parseMoney, startOfMonth, toDecimal } from './money';
 import { closeStatus, listPeriods } from './periods';
@@ -640,6 +641,36 @@ export const TOOLS: ToolDef<any>[] = [
         entryId: i.entry_id,
       });
       return { url: `${env.webUrl.replace(/\/$/, '')}/l/${link.token}`, opens: link.path, preview: link.chartId ? 'the chart' : 'a title card' };
+    },
+  }),
+
+  tool({
+    name: 'make_view',
+    title: 'Make a view for the answer',
+    description:
+      'Write a short page for this answer and get a link that opens it in Ducat: text, figures, interactive charts and lists of transactions together. ' +
+      'Use it when an answer has several parts worth seeing at once (a trend and the transactions behind it, a few figures side by side); for one page of the app as it is, use link_to_page. ' +
+      'In a message the link unfurls into the view\'s first chart, or a card with its title.\n\n' +
+      'The markup is markdown (headings, bold, lists, short paragraphs) with these components, each on a line of its own:\n' +
+      '<Stat label="Paid out" value="$162,449" note="Oct 16 to Dec 11" tone="down" />  a figure; consecutive stats sit in a row. tone (up or down) is optional.\n' +
+      '<Chart source="merchant_by_month" text="stripe" from="2026-01-01" to="2026-12-11" />  an interactive chart drawn from the books; source as in build_chart (top for the spending sources, title to rename it). Or <Chart id="<chart_id>" /> for a chart from build_chart.\n' +
+      '<Transactions text="stripe" from="2026-10-16" to="2026-12-11" account="<source_account_id>" min="25000" tab="all" limit="10" title="Latest payouts" />  a live list of transactions, every attribute optional; min is in whole currency units; tab is review, proposed, posted, excluded or all (the default).\n' +
+      '<Link page="profit_and_loss" from="2026-11-01" to="2026-11-30">Open the P&L</Link>  a button to a page, with the pages and filters of link_to_page (text, from, to, as_of, account, min, tab, month, account_id, proposal_id, entry_id, txn, by_month).\n' +
+      'Nothing else: no HTML, no scripts. Figures you write in text or a Stat must come from the tools. The title is shown as the page\'s heading, so do not repeat it. Keep it short: a line or two, then the components; ## subheadings between sections are fine.',
+    scope: 'read',
+    input: {
+      title: z.string().min(1).max(80).describe('The view\'s heading and its preview title, such as "Stripe payouts this fall".'),
+      description: z.string().max(160).optional().describe('One line under the title in the preview.'),
+      markup: z.string().min(1).max(12000).describe('The view, in the markup described above.'),
+    },
+    run: async (ctx, i, env) => {
+      const { view, link } = await createView(ctx, { title: i.title, description: i.description, markup: i.markup });
+      return {
+        url: `${env.webUrl.replace(/\/$/, '')}/l/${link.token}`,
+        opens: link.path,
+        blocks: view.blocks.map((b) => b.type),
+        preview: link.chartId ? 'the first chart' : 'a title card',
+      };
     },
   }),
 

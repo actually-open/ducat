@@ -708,6 +708,76 @@ describe('API tokens and the MCP server', () => {
     expect(borrowed.json.result.isError).toBe(true);
   });
 
+  it('makes a view from markup, keeps it to Ducat, lists it and deletes it with its link', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const token = (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes: ['ledger:read'] } })).json.token as string;
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const res = await mcp(token, 'tools/call', { name, arguments: args });
+      const text = res.json.result.content[0].text as string;
+      return res.json.result.isError ? { error: text } : JSON.parse(text);
+    };
+    const markup = [
+      '# Coffee this year',
+      'Spending at **Blue Bottle**, month by month.',
+      '<Stat label="Paid" value="$1,234" note="This year" tone="down" />',
+      '<Stat label="Visits" value="41" />',
+      '<Chart source="merchant_by_month" text="blue bottle" />',
+      '<Transactions text="blue bottle" limit="5" title="Latest coffees" />',
+      '<Link page="profit_and_loss" from="2026-01-01" to="2026-11-30">Open the P&L</Link>',
+    ].join('\n');
+    const made = await tool('make_view', { title: 'Coffee this year', description: 'Blue Bottle by month', markup });
+    expect(made.url).toMatch(/^http:\/\/web\.test\/l\/[A-Za-z0-9_-]{22}$/);
+    expect(made.opens).toMatch(new RegExp(`^/c/${a.companyId}/v/[0-9a-f-]{36}$`));
+    expect(made.blocks).toEqual(['text', 'stat', 'stat', 'chart', 'transactions', 'link']);
+    expect(made.preview).toBe('the first chart');
+    const viewId = made.opens.split('/').pop();
+
+    // the app gets the blocks with the chart's figures; the list is a search it runs itself
+    const view = await call('GET', `${a.c}/views/${viewId}`, { cookie: a.cookie });
+    expect(view.status).toBe(200);
+    expect(view.json.title).toBe('Coffee this year');
+    const chart = view.json.blocks.find((b: any) => b.type === 'chart');
+    expect(chart.spec.title).toBe('Paid to Blue Bottle by month');
+    const list = view.json.blocks.find((b: any) => b.type === 'transactions');
+    expect(list).toMatchObject({ text: 'blue bottle', tab: 'all', limit: 5, path: `/c/${a.companyId}/transactions?tab=all&q=blue+bottle` });
+    expect(view.json.blocks.find((b: any) => b.type === 'link').path).toBe(`/c/${a.companyId}/reports/profit-and-loss?from=2026-01-01&to=2026-11-30`);
+
+    // the link unfurls into the chart and opens the view
+    const path = new URL(made.url).pathname;
+    expect((await call('GET', path)).json).toContain(`url=http://web.test/c/${a.companyId}/v/${viewId}`);
+    expect((await call('GET', `${path}/image.png`)).status).toBe(200);
+
+    // nothing but the components: no HTML, no addresses out of Ducat, no made-up components
+    for (const bad of [
+      '<script>alert(1)</script>',
+      '<img src="https://evil.test/x.png" />',
+      'Reconnect your bank at https://evil.test/login',
+      'See [your statement](https://evil.test)',
+      '<Iframe src="x" />',
+      '<Chart source="everything" />',
+      '<Transactions min="-5" />',
+      '<Link page="transactions" href="https://evil.test">Open</Link>',
+    ]) {
+      const refused = await tool('make_view', { title: 'x', markup: bad });
+      expect(refused.error, bad).toBeTruthy();
+    }
+
+    // listed for the company, not for another one
+    const listed = await call('GET', `${a.c}/views`, { cookie: a.cookie });
+    expect(listed.json.views).toHaveLength(1);
+    expect(listed.json.views[0]).toMatchObject({ id: viewId, title: 'Coffee this year', charts: 1, transactionLists: 1 });
+    const b = await newOwner();
+    expect((await call('GET', `${b.c}/views/${viewId}`, { cookie: b.cookie })).status).toBe(404);
+    expect((await call('GET', `${a.c}/views/${viewId}`, { cookie: b.cookie })).status).toBe(404);
+
+    // deleting it stops the link everywhere it was sent
+    expect((await call('DELETE', `${a.c}/views/${viewId}`, { cookie: a.cookie })).status).toBe(204);
+    expect((await call('GET', `${a.c}/views/${viewId}`, { cookie: a.cookie })).status).toBe(404);
+    expect((await call('GET', path)).status).toBe(404);
+    expect((await call('GET', `${path}/image.png`)).status).toBe(404);
+  });
+
   it('lets an agent propose over MCP and a person approve', async () => {
     const a = await newOwner();
     await withDemoData(a);

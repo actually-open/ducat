@@ -37,6 +37,8 @@ import type {
   RuleConditions,
   Scope,
   SourceTransaction,
+  View,
+  ViewSummary,
   SyncOutcome,
   TransferCandidate,
   TrialBalance,
@@ -371,6 +373,12 @@ export function createClient(options: ClientOptions = {}) {
           } = {},
         ) => get<{ transactions: SourceTransaction[]; total: number }>(`${c}/transactions`, query),
         transaction: (id: string) => get<SourceTransaction>(`${c}/transactions/${id}`),
+        /** A view the assistant wrote for an answer. */
+        view: (id: string) => get<View>(`${c}/views/${id}`),
+        /** Every view the assistant made for the company, newest first. */
+        views: () => get<{ views: ViewSummary[] }>(`${c}/views`),
+        /** Delete a view; its link stops opening and its preview is no longer served. */
+        deleteView: (id: string) => del(`${c}/views/${id}`),
         /** `similar` lists other waiting transactions from the same merchant that now suggest this category. */
         categorize: (id: string, body: CategorizeBody) =>
           post<SourceTransaction & { similar: SimilarWaiting | null }>(`${c}/transactions/${id}/categorize`, body),
