@@ -69,6 +69,9 @@ services:
       # works without it.
       - key: OPENROUTER_API_KEY
         sync: false
+      # Exa web search, so the categorizer can look up merchants it does not know. Optional.
+      - key: EXA_API_KEY
+        sync: false
       - key: PLAID_ENV
         value: sandbox
       # Where people open the app: the links in texts, sign-in and the consent screen go there.
