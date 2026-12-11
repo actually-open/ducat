@@ -56,6 +56,14 @@ export const env = {
           }
         : undefined,
   },
+  /**
+   * Email through Resend, for confirming addresses. Without a key a development server prints each email
+   * instead, and a production server sends none and asks nobody to confirm.
+   */
+  email: {
+    resendApiKey: process.env.RESEND_API_KEY || undefined,
+    from: process.env.EMAIL_FROM || 'Ducat <hello@ducat.tax>',
+  },
   /** iMessage through Photon Stable (Spectrum). The names are the ones Photon's SDK and dashboard use. */
   photon: {
     projectId: process.env.SPECTRUM_PROJECT_ID || undefined,

@@ -229,6 +229,23 @@ describe('sign-in with Google', () => {
     expect((await asKey()).status).toBe(401);
   });
 
+  it('adds Google to an account that confirmed its address, and leaves its password alone', async () => {
+    await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'annie@example.test', name: 'Annie', password: 'correct-horse-battery' }),
+    });
+    await db.query(`update users set email_verified_at = now() where email = 'annie@example.test'`);
+    const res = await signIn({ sub: 'g-540', email: 'annie@example.test', email_verified: true, hd: 'example.test' });
+    expect(res.location).toBe('http://web.test/?linked=google');
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'annie@example.test', password: 'correct-horse-battery' }),
+    });
+    expect(login.status).toBe(201);
+  });
+
   it('does not hand an account behind a security key to Google', async () => {
     const key = new SoftKey({ origin: 'http://web.test', counts: true });
     const signup = await fetch(`${base}/api/auth/signup`, {

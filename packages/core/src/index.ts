@@ -24,3 +24,4 @@ export * from './connections';
 export * from './demo';
 export * from './tools';
 export * from './messaging';
+export * from './email-verification';

@@ -14,6 +14,7 @@ import { Modal, useToast } from '../ui/overlay';
 import { Button, cx, Field, FormError, IconButton, Input, Kbd, Spinner } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
+import { ConfirmEmailNotice } from './ConfirmEmail';
 
 interface ShellActions {
   /** Open the assistant, optionally sending a question straight away. */
@@ -424,6 +425,7 @@ export function Shell() {
           </header>
           <main className="main" ref={mainRef} id="main">
             <div className="main-inner">
+              <ConfirmEmailNotice />
               {/* a screen loaded on first use waits here, inside the app's frame */}
               <Suspense
                 fallback={

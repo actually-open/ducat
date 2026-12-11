@@ -106,6 +106,8 @@ export async function seedDemo(db: core.Db, model: core.ModelSuggester | null): 
   const [row] = await db.query<{ n: number }>(`select count(*) as n from users`);
   if ((row?.n ?? 0) > 0) return false;
   const user = await core.signUp(db, DEMO_USER);
+  // the demo person is not asked to confirm an address nobody receives mail at
+  await db.query(`update users set email_verified_at = now() where id = $1`, [user.id]);
   const company = await core.createCompany(db, user.id, { name: 'Northwind Labs' });
   const ctx: core.Ctx = {
     db,
