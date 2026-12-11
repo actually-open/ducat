@@ -124,7 +124,7 @@ async function specFromSource(ctx: Ctx, input: ChartSourceInput): Promise<ChartS
         kind: 'area',
         title: input.title ?? 'Cash',
         subtitle: `Every bank account, the 90 days to ${to}`,
-        series: [{ name: 'Cash', points: cash.trend.map((p) => ({ x: p.date, y: major(p.cash) })) }],
+        series: [{ name: 'Cash', points: cash.trend.slice(-90).map((p) => ({ x: p.date, y: major(p.cash) })) }],
       });
     }
     case 'net_income_by_month': {

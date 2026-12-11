@@ -459,6 +459,11 @@ describe('feeds, categorization and reports', () => {
     expect(cash.creditCardsOwed).toBe(50_000);
     expect(cash.trend.find((t) => t.date === '2026-03-09')!.cash).toBe(1_300_000);
     expect(cash.trend.find((t) => t.date === '2026-03-08')!.cash).toBe(0);
+    // looking from two years on, the trend still reaches back to the first movement, every day of it
+    const later = await cashSummary(owner, { asOf: '2028-03-31' });
+    expect(later.trend[0]!.date <= '2026-03-09').toBe(true);
+    expect(later.trend.at(-1)).toEqual({ date: '2028-03-31', cash: 1_000_000 });
+    expect(later.trend.find((t) => t.date === '2026-03-09')!.cash).toBe(1_300_000);
     // what the account already held is cash, but it is not money that came in this month
     expect(cash.thisMonth).toMatchObject({ moneyIn: 100_000, moneyOut: 400_000 });
 

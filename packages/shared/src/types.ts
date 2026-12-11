@@ -339,7 +339,7 @@ export interface CashSummary {
   averageMonthlyNet: number;
   /** Months of cash left at the average burn, or null when cash is not falling. */
   runwayMonths: number | null;
-  /** Total cash at each of the last 90 days, oldest first. */
+  /** Total cash on each day back to the first bank movement (at least 90 days, at most five years), oldest first. */
   trend: { date: string; cash: number }[];
 }
 

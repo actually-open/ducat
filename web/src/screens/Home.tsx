@@ -18,13 +18,28 @@ function greeting(): string {
   return 'Good evening';
 }
 
-/** How far back the cash chart can look, out of the 90 days the report carries. */
+/** How far back the cash chart can look; the report carries every day back to the first bank movement, up to five years. */
 const RANGES = [
   { key: '1W', days: 7, label: 'Past week', since: 'a week ago' },
   { key: '1M', days: 30, label: 'Past month', since: 'a month ago' },
   { key: '3M', days: 90, label: 'Past 3 months', since: '3 months ago' },
+  { key: '6M', days: 182, label: 'Past 6 months', since: '6 months ago' },
+  { key: '1Y', days: 365, label: 'Past year', since: 'a year ago' },
+  { key: '2Y', days: 730, label: 'Past 2 years', since: '2 years ago' },
+  { key: 'All', days: Infinity, label: 'All time', since: 'the start' },
 ] as const;
 type RangeKey = (typeof RANGES)[number]['key'];
+
+/** The ranges worth offering for a trend this long: each one that shows more than the one before it. */
+const rangesFor = (length: number) =>
+  RANGES.filter((r, i) => i === 0 || (r.days === Infinity ? length - 1 > 365 : length - 1 > (RANGES[i - 1]!.days as number)));
+
+/** At most about 400 points, so a long range draws as quickly as a short one; the last day is always kept. */
+function thin<T>(points: T[]): T[] {
+  const step = Math.ceil(points.length / 400);
+  if (step <= 1) return points;
+  return points.filter((_, i) => (points.length - 1 - i) % step === 0);
+}
 
 const ACTOR_ICON: Record<string, IconName> = { user: 'check', agent: 'sparkle', rule: 'rules', system: 'refresh' };
 
@@ -152,8 +167,9 @@ export function Home() {
         <Card className="home-cash">
           <Loadable query={cash} skeleton={<div className="skeleton-block" style={{ height: 380 }} />}>
             {(c) => {
-              const span = RANGES.find((r) => r.key === range) ?? RANGES[RANGES.length - 1]!;
-              const shown = c.trend.slice(-(span.days + 1));
+              const offered = rangesFor(c.trend.length);
+              const span = offered.find((r) => r.key === range) ?? offered[offered.length - 1]!;
+              const shown = thin(span.days === Infinity ? c.trend : c.trend.slice(-(span.days + 1)));
               const first = shown[0];
               // the day under the pointer, when there is one, is what the figures above the chart describe
               const at = pointed && shown.some((p) => p.date === pointed.date) ? pointed : null;
@@ -185,7 +201,7 @@ export function Home() {
                   <CashTrendChart points={shown} currency={currency} height={250} onHover={setPointed} />
                   {c.trend.length > 31 && (
                     <div className="range-tabs" role="radiogroup" aria-label="How far back the chart goes">
-                      {RANGES.map((r) => (
+                      {offered.map((r) => (
                         <button key={r.key} type="button" role="radio" aria-checked={r.key === range} className={cx('range-tab', r.key === range && 'is-active')} onClick={() => setRange(r.key)}>
                           {r.key}
                         </button>
