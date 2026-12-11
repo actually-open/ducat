@@ -79,7 +79,7 @@ export function forwardTo(target: URL): RequestHandler {
   };
 }
 
-/** The web app as its own service: the built app, with /api forwarded to the API. */
+/** The web app as its own service: the built app, with /api and the assistant's /l links forwarded to the API. */
 export function createWebHost(opts: { webDir: string; api: URL }): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -88,6 +88,8 @@ export function createWebHost(opts: { webDir: string; api: URL }): Express {
   });
   // no body parser anywhere on this host: requests are passed on as the bytes they arrived as
   app.use('/api', forwardTo(opts.api));
+  // the assistant's links: a preview for a messaging app, then on to the page they open
+  app.use('/l', forwardTo(opts.api));
   serveWeb(app, opts.webDir);
   app.use((_req, res) => {
     res.status(404).end();

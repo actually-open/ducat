@@ -89,6 +89,12 @@ describe('web host', () => {
     expect(got.headers['x-forwarded-for']).toBe('203.0.113.9');
   });
 
+  it('forwards the assistant’s links, so a messaging app gets their preview and not the app', async () => {
+    const res = await fetch(`${base}/l/AbCdEfGhIjKlMnOpQrStUv/image.png`);
+    expect(res.status).toBe(200);
+    expect(seen.at(-1)!.url).toBe('/l/AbCdEfGhIjKlMnOpQrStUv/image.png');
+  });
+
   it('passes the API’s own errors through', async () => {
     expect((await fetch(`${base}/api/missing`)).status).toBe(404);
   });
