@@ -14,6 +14,7 @@ import { createPhoton } from './photon';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
+import { createExaLookup } from './exa';
 
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 const applied = await migrate(db);
@@ -24,7 +25,8 @@ registerProviders();
 
 const client = createClient();
 const config = { model: process.env.FLORIN_MODEL || DEFAULT_MODEL, webUrl: env.webUrl };
-const model = client ? createSuggester(client, config) : null;
+const merchantLookup = process.env.EXA_API_KEY ? createExaLookup(process.env.EXA_API_KEY, (m) => console.warn(m)) : null;
+const model = client ? createSuggester(client, config, merchantLookup) : null;
 const ask = client ? createAsk(client, config, model) : null;
 const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask });
 
@@ -71,6 +73,7 @@ const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
   console.log(`  model:    ${client ? config.model : 'not configured (rules and history only)'}`);
+  console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
