@@ -70,13 +70,7 @@ export const welcome = (companyName: string): string[] => [
 ];
 /** Alerts for events older than this are stale (a backfill, or a long outage). */
 const ALERT_MAX_AGE_MS = 10 * 60 * 1000;
-/**
- * At most one text about proposals per phone in this long. An agent can make dozens a few seconds
- * apart, each its own text; the rest wait and go out together as one.
- */
-export const PROPOSAL_ALERT_EVERY_MS = 30 * 60 * 1000;
 const CLAIM_BATCH = 500;
-const DEFAULT_ALERT_THRESHOLD = 500_000; // 5,000.00
 const DEFAULT_APPROVAL_LIMIT = 50_000; // 500.00
 
 export interface PhotonDeps {
@@ -553,126 +547,38 @@ export function createPhoton(deps: PhotonDeps) {
 
   const quiet = (settings: core.LinkSettings): boolean => core.isQuiet(settings);
 
-  const muted = (settings: core.LinkSettings, merchant: string | null | undefined): boolean =>
-    Boolean(merchant && settings.mutedMerchants?.some((m) => merchant.toLowerCase().includes(m.toLowerCase())));
-
-  interface Alert {
-    text: string;
-    /** A few words, for when several alerts are rolled into one text. */
-    short?: string;
-    amount?: number;
-    merchant?: string | null;
-    transactionId?: string;
-    proposalId?: string;
-    /** For a proposal: what it does in a few words, to count alike ones in a digest. */
-    proposal?: string;
-  }
-
-  async function alertFor(event: core.FlorinEvent, settings: core.CompanySettings): Promise<Alert | null> {
+  /**
+   * The few things worth a text nobody asked for: the books closing or reopening, a fix run ending,
+   * cash running low and a bank that stopped syncing. Transactions and proposals are never texted:
+   * they wait in the app, and the person asks about them when they want to.
+   */
+  function alertFor(event: core.FlorinEvent): string | null {
     const p = event.payload ?? {};
     const base = `${deps.webUrl}/c/${event.companyId}`;
     switch (event.type) {
-      case 'transaction.needs_input': {
-        const what = p.description ?? 'a transaction';
-        const verb = p.amount > 0 ? 'came in from' : 'went to';
-        return {
-          amount: Math.abs(p.amount ?? 0),
-          merchant: p.description,
-          transactionId: p.transactionId,
-          short: `${core.formatMoney(Math.abs(p.amount ?? 0))} ${verb} ${what}`,
-          text: `${core.formatMoney(Math.abs(p.amount ?? 0))} ${verb} ${what} on ${p.date}. What was it for? Reply here and I will propose the category.`,
-        };
-      }
-      case 'transaction.new': {
-        const amount = Math.abs(p.amount ?? 0);
-        if (amount < (settings.alertThreshold ?? DEFAULT_ALERT_THRESHOLD)) return null;
-        return {
-          amount,
-          merchant: p.description,
-          transactionId: p.transactionId,
-          short: `${core.formatMoney(amount)} ${p.amount > 0 ? 'from' : 'to'} ${p.description ?? 'unknown'}`,
-          text: `${p.amount > 0 ? 'Money in' : 'Money out'}: ${core.formatMoney(amount)} ${p.amount > 0 ? 'from' : 'to'} ${p.description ?? 'unknown'} (${p.sourceAccountName ?? 'account'}).`,
-        };
-      }
-      case 'proposal.created':
-        // proposals made in this thread are already known to the person
-        if (p.channel === 'imessage') return null;
-        // a fix run's proposals are reported once, when the run ends
-        if (typeof p.changeSet === 'string' && p.changeSet.startsWith('fix-')) return null;
-        return {
-          proposalId: p.proposalId,
-          proposal: String(p.summary ?? 'a change').replace(/^categorize as /i, ''),
-          text: `${p.actor ?? 'An agent'} proposed: ${p.summary}. Reply "approve" or review it at ${base}/proposals/${p.proposalId}`,
-        };
       case 'period.locked': {
         const span = p.from && p.from !== p.month ? `${core.monthName(`${p.from}-01`)} to ${core.monthName(`${p.month}-01`)} are` : `${core.monthName(`${p.month}-01`)} is`;
         const withdrawn = p.withdrawn ? ` ${p.withdrawn} open proposal${p.withdrawn === 1 ? ' in it was' : 's in it were'} withdrawn.` : '';
-        return { text: `${span} closed by ${p.by ?? 'an admin'}: the books are final through ${core.longDate(p.through)}.${withdrawn}` };
+        return `${span} closed by ${p.by ?? 'an admin'}: the books are final through ${core.longDate(p.through)}.${withdrawn}`;
       }
       case 'period.reopened': {
         const months = (p.months as string[] | undefined)?.map((m) => core.monthName(`${m}-01`)).join(', ') || core.monthName(`${p.month}-01`);
-        return { text: `${p.by ?? 'An admin'} reopened ${months}: ${String(p.reason ?? '').replace(/[.\s]+$/, '')}. See ${base}/close` };
+        return `${p.by ?? 'An admin'} reopened ${months}: ${String(p.reason ?? '').replace(/[.\s]+$/, '')}. See ${base}/close`;
       }
       case 'fix.finished': {
         const page = `${base}/fix`;
-        if (p.status === 'failed') return { text: `Fixing the books did not finish. See ${page}` };
-        if (p.applied > 0) return { text: `Fixed the books: ${p.applied} change${p.applied === 1 ? '' : 's'} applied. What changed and what still needs you: ${page}` };
-        if (p.proposed > 0) return { text: `Fixing the books: ${p.proposed} change${p.proposed === 1 ? ' is' : 's are'} ready for you to approve in one go. See ${page}` };
-        return { text: `Checked the books: nothing to change. See ${page}` };
+        if (p.status === 'failed') return `Fixing the books did not finish. See ${page}`;
+        if (p.applied > 0) return `Fixed the books: ${p.applied} change${p.applied === 1 ? '' : 's'} applied. What changed and what still needs you: ${page}`;
+        if (p.proposed > 0) return `Fixing the books: ${p.proposed} change${p.proposed === 1 ? ' is' : 's are'} ready for you to approve in one go. See ${page}`;
+        return `Checked the books: nothing to change. See ${page}`;
       }
       case 'balance.low':
-        return {
-          text: `Low balance: ${p.accountName} is at ${core.formatMoney(p.balance ?? 0)}, under your ${core.formatMoney(p.floor ?? 0)} floor.`,
-        };
+        return `Low balance: ${p.accountName} is at ${core.formatMoney(p.balance ?? 0)}, under your ${core.formatMoney(p.floor ?? 0)} floor.`;
       case 'connection.error':
-        return { text: `${p.displayName ?? 'A bank connection'} stopped syncing: ${String(p.error ?? 'it was refused').replace(/[.\s]+$/, '')}. Reconnect it at ${base}/accounts` };
+        return `${p.displayName ?? 'A bank connection'} stopped syncing: ${String(p.error ?? 'it was refused').replace(/[.\s]+$/, '')}. Reconnect it at ${base}/accounts`;
       default:
         return null;
     }
-  }
-
-  /** Proposal alerts waiting for their phone's next turn, by link. */
-  const heldProposals = new Map<string, { link: core.MessagingLink; companyId: string; alerts: Alert[] }>();
-  /** When each phone was last texted about proposals; read from the thread once, so a restart keeps to it. */
-  const lastProposalText = new Map<string, number>();
-  async function lastProposalAt(linkId: string): Promise<number> {
-    const known = lastProposalText.get(linkId);
-    if (known !== undefined) return known;
-    const [row] = await db.query<{ at: string | Date | null }>(
-      `select max(created_at) as at from messages where link_id = $1 and direction = 'out' and proposal_id is not null`,
-      [linkId],
-    );
-    const at = row?.at ? new Date(row.at).getTime() : 0;
-    lastProposalText.set(linkId, at);
-    return at;
-  }
-
-  /** One text for the proposals held for a phone: the one itself, or how many and of what. */
-  function proposalText(companyId: string, alerts: Alert[]): string {
-    if (alerts.length === 1) return alerts[0]!.text;
-    const counts = new Map<string, number>();
-    for (const a of alerts) counts.set(a.proposal ?? 'other changes', (counts.get(a.proposal ?? 'other changes') ?? 0) + 1);
-    const kinds = [...counts].sort((a, b) => b[1] - a[1]);
-    const named = kinds.slice(0, 4).map(([what, n]) => (n > 1 ? `${what} (${n})` : what));
-    if (kinds.length > 4) named.push('more');
-    return `${alerts.length} new proposals to review: ${named.join(', ')}. Reply "approve all" or review them at ${deps.webUrl}/c/${companyId}/proposals`;
-  }
-
-  /** Send what is held for each phone whose turn has come. */
-  async function flushProposals(): Promise<number> {
-    let sent = 0;
-    for (const [linkId, held] of heldProposals) {
-      if (Date.now() - (await lastProposalAt(linkId)) < PROPOSAL_ALERT_EVERY_MS) continue;
-      heldProposals.delete(linkId);
-      const newest = held.alerts[held.alerts.length - 1]!;
-      try {
-        if (await send(held.link, proposalText(held.companyId, held.alerts), { proposalId: newest.proposalId })) sent++;
-        lastProposalText.set(linkId, Date.now());
-      } catch (err) {
-        log(`alert failed: ${(err as Error).message}`);
-      }
-    }
-    return sent;
   }
 
   let draining = false;
@@ -691,43 +597,14 @@ export function createPhoton(deps: PhotonDeps) {
           byCompany.set(e.companyId, [...(byCompany.get(e.companyId) ?? []), e]);
         }
         for (const [companyId, list] of byCompany) {
+          const alerts = list.map(alertFor).filter((a): a is string => a !== null);
+          if (alerts.length === 0) continue;
           const links = line ? await core.linkedPhones(db, companyId) : [];
-          if (links.length === 0) continue;
-          const company = await core.getCompany(core.systemCtx(db, companyId));
-          const alerts = (await Promise.all(list.map((e) => alertFor(e, company.settings)))).filter(
-            (a): a is Alert => a !== null,
-          );
           for (const link of links) {
             if (quiet(link.settings)) continue;
-            const wanted = alerts.filter(
-              (a) => !muted(link.settings, a.merchant) && (a.amount === undefined || a.amount >= (link.settings.minAmount ?? 0)),
-            );
-            // proposals wait for the phone's turn and go out together (flushProposals)
-            const proposals = wanted.filter((a) => a.proposal !== undefined);
-            if (proposals.length > 0) {
-              const held = heldProposals.get(link.id) ?? { link, companyId, alerts: [] };
-              held.link = link;
-              held.alerts.push(...proposals);
-              heldProposals.set(link.id, held);
-            }
-            const mine = wanted.filter((a) => a.proposal === undefined);
-            // a burst (first sync, a batch import) becomes one text, not fifty
-            const batch: Alert[] =
-              mine.length > 4
-                ? [
-                    {
-                      text: `${mine.length} new things need a look, including ${mine
-                        .slice(0, 2)
-                        .map((a) => a.short ?? a.text)
-                        .join('; ')}. See them at ${deps.webUrl}/c/${companyId}/transactions`,
-                    },
-                  ]
-                : mine;
-            for (const alert of batch) {
+            for (const alert of alerts) {
               try {
-                if (await send(link, alert.text, { transactionId: alert.transactionId, proposalId: alert.proposalId })) {
-                  sent++;
-                }
+                if (await send(link, alert)) sent++;
               } catch (err) {
                 log(`alert failed: ${(err as Error).message}`);
               }
@@ -736,7 +613,6 @@ export function createPhoton(deps: PhotonDeps) {
         }
         if (events.length < CLAIM_BATCH) break;
       }
-      sent += await flushProposals();
     } finally {
       draining = false;
     }

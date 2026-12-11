@@ -206,7 +206,6 @@ function CompanySection() {
   const research = useAction();
   const [policy, setPolicy] = useState(company.postingPolicy);
   const [fiscal, setFiscal] = useState(company.fiscalYearStartMonth);
-  const [alert, setAlert] = useState(moneyField(company.settings.alertThreshold));
   const [low, setLow] = useState(moneyField(company.settings.lowBalance));
   const [limit, setLimit] = useState(moneyField(company.settings.messageApprovalLimit));
   const action = useAction();
@@ -217,19 +216,16 @@ function CompanySection() {
     const value = parse(text);
     return value != null && value >= 0 ? decimal(value) : text;
   };
-  const alertC = parse(alert);
   const lowC = parse(low);
   const limitC = parse(limit);
   const bad = (v: number | null | undefined) => v === null || (v != null && v < 0);
-  const invalid = bad(alertC) || bad(lowC) || bad(limitC);
+  const invalid = bad(lowC) || bad(limitC);
   // a setting that was saved cannot be emptied again, only changed
   const cleared =
-    (company.settings.alertThreshold != null && alertC === undefined) ||
     (company.settings.lowBalance != null && lowC === undefined) ||
     (company.settings.messageApprovalLimit != null && limitC === undefined);
 
   const settingsPatch = {
-    ...(alertC != null && alertC !== company.settings.alertThreshold ? { alertThreshold: alertC } : {}),
     ...(lowC != null && lowC !== company.settings.lowBalance ? { lowBalance: lowC } : {}),
     ...(limitC != null && limitC !== company.settings.messageApprovalLimit ? { messageApprovalLimit: limitC } : {}),
   };
@@ -341,9 +337,6 @@ function CompanySection() {
         </SettingsBlock>
 
         <SettingsBlock title="Alerts and limits">
-          <Field label="Alert threshold" hint="Money in or out at or above this amount is worth a text. Defaults to $5,000.00." error={amountError(alertC)}>
-            <Input className="num input-money" inputMode="decimal" value={alert} onChange={(e) => setAlert(e.target.value)} onBlur={() => setAlert(tidy)} placeholder="5,000.00" />
-          </Field>
           <Field label="Low-balance floor" hint="When cash in an account drops below this, Ducat raises a low-balance alert. Leave empty for no alert." error={amountError(lowC)}>
             <Input className="num input-money" inputMode="decimal" value={low} onChange={(e) => setLow(e.target.value)} onBlur={() => setLow(tidy)} placeholder="No floor" />
           </Field>
@@ -1947,18 +1940,14 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
   const [quiet, setQuiet] = useState(quietOn);
   const [quietStart, setQuietStart] = useState(quietOn ? s.quietStart! : 22);
   const [quietEnd, setQuietEnd] = useState(quietOn ? s.quietEnd! : 7);
-  const [minAmount, setMinAmount] = useState(s.minAmount ? decimal(s.minAmount) : '');
   const action = useAction();
   const [pausing, setPausing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  const minCents = minAmount.trim() ? parseMoney(minAmount) : 0;
-  const minError = minCents === null ? 'Enter an amount, like 250.00.' : minCents < 0 ? 'This cannot be negative.' : null;
   const changed =
     quiet !== quietOn ||
-    (quiet && (quietStart !== s.quietStart || quietEnd !== s.quietEnd || s.timeZone !== zone)) ||
-    (minCents ?? 0) !== (s.minAmount ?? 0);
+    (quiet && (quietStart !== s.quietStart || quietEnd !== s.quietEnd || s.timeZone !== zone));
 
   const save = () =>
     action.run(async () => {
@@ -1968,7 +1957,6 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
         quietEnd: quiet ? quietEnd : 0,
         // quiet hours mean this person's evening, not the server's
         timeZone: zone,
-        minAmount: minCents ?? 0,
       });
       toast({ tone: 'success', title: 'Phone settings saved' });
       onChanged();
@@ -2047,7 +2035,7 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
           className="link-settings"
           onSubmit={(e) => {
             e.preventDefault();
-            if (changed && !minError) void save();
+            if (changed) void save();
           }}
         >
           <div className="link-setting">
@@ -2079,12 +2067,9 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
             )}
             {quiet && quietStart === quietEnd && <span className="field-error">Start and end are the same, which means no quiet hours.</span>}
           </div>
-          <Field label="Only text about amounts of at least" hint="Smaller movements are left for the app. Leave empty to hear about everything above the company threshold." error={minError}>
-            <Input className="num input-money" inputMode="decimal" value={minAmount} onChange={(e) => setMinAmount(e.target.value)} placeholder="0.00" />
-          </Field>
           <div className="link-settings-foot">
             <FormError message={action.error} />
-            <Button type="submit" size="sm" busy={action.busy} disabled={!changed || !!minError}>
+            <Button type="submit" size="sm" busy={action.busy} disabled={!changed}>
               Save
             </Button>
           </div>

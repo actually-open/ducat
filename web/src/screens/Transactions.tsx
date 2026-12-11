@@ -415,6 +415,10 @@ export function Transactions() {
         // without Claude only rules, past choices and well-known vendors can suggest anything
         !result.modelConfigured && waiting > result.suggested ? `Claude is not connected, so the other ${waiting - result.suggested} need you or a rule.` : '',
       ];
+      if (result.modelError) {
+        toast({ tone: 'error', key: 'categorizer', title: 'Claude could not categorize these', body: `${parts.filter(Boolean).join(' ')} Claude's error: ${result.modelError}` });
+        return;
+      }
       toast({
         tone: 'success',
         key: 'categorizer',

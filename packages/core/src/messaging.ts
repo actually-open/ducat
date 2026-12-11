@@ -15,9 +15,6 @@ export interface LinkSettings {
   quietEnd?: number;
   /** IANA zone the quiet hours are in, e.g. "America/Los_Angeles". Without it they follow the server's clock. */
   timeZone?: string;
-  /** Only text about movements at or above this amount, in minor units. */
-  minAmount?: number;
-  mutedMerchants?: string[];
   /** The number this phone texts to reach Ducat, when it was given one of its own. Set by the server. */
   textTo?: string;
 }

@@ -348,6 +348,22 @@ describe('feeds, categorization and reports', () => {
     const suggested = await getTransaction(owner, nextFigma[1]!.id);
     expect(suggested.suggestion?.method ?? 'history').toBe('history');
 
+    // the model suggests for what rules and history leave; when it later fails, the run says why and keeps those suggestions
+    const waiting = (await listTransactions(owner, { status: 'needs_review', limit: 500 })).transactions.map((t) => t.id);
+    const answering = {
+      suggest: async (r: { transactions: { id: string }[] }) =>
+        r.transactions.map((t) => ({ transactionId: t.id, accountId: acct('6200'), confidence: 0.7, reason: 'Looks like software.' })),
+    };
+    const modelRun = await categorizeTransactions(owner, waiting, { model: answering, quiet: true });
+    expect(modelRun.modelError).toBeUndefined();
+    const fromModel = [];
+    for (const id of waiting) if ((await getTransaction(owner, id)).suggestion?.method === 'model') fromModel.push(id);
+    expect(fromModel.length).toBeGreaterThan(0);
+    const failing = { suggest: async () => Promise.reject(new Error('402 Insufficient credits')) };
+    const broken = await categorizeTransactions(owner, fromModel, { model: failing, quiet: true });
+    expect(broken.modelError).toMatch(/Insufficient credits/);
+    expect((await getTransaction(owner, fromModel[0]!)).suggestion?.method).toBe('model');
+
     // books still agree with the bank, to the cent, for every account
     for (const check of await balanceCheck(owner)) expect(check.difference).toBe(0);
 
