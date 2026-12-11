@@ -144,7 +144,6 @@ export function companyRoutes(deps: Deps): Router {
         fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
         settings: z
           .object({
-            alertThreshold: cents.nonnegative().optional(),
             lowBalance: cents.nonnegative().optional(),
             messageApprovalLimit: cents.nonnegative().optional(),
           })
@@ -820,8 +819,6 @@ export function companyRoutes(deps: Deps): Router {
         quietEnd: z.number().int().min(0).max(23).optional(),
         // the zone the quiet hours are in; the browser sends its own
         timeZone: z.string().max(64).refine(core.isTimeZone, 'Unknown time zone.').optional(),
-        minAmount: cents.nonnegative().optional(),
-        mutedMerchants: z.array(z.string()).optional(),
       }),
     );
     res.json(await core.updateLinkSettings(ctxOf(req), id(req), patch));

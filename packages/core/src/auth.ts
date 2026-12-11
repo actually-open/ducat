@@ -502,8 +502,6 @@ export async function ctxFromToken(
 }
 
 export interface CompanySettings {
-  /** Money in or out at or above this amount (minor units) is worth a text. */
-  alertThreshold?: number;
   /** Cash below this (minor units) raises a low-balance alert. */
   lowBalance?: number;
   /** Largest proposal (minor units) that may be approved by replying to a text. */

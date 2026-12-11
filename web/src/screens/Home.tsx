@@ -470,7 +470,7 @@ function GetStarted() {
           <li>
             <Icon name="phone" size={16} />
             <span>
-              <strong>Do your books by text.</strong> Link your phone and Ducat texts you when something needs a category; reply to answer.{' '}
+              <strong>Do your books by text.</strong> Link your phone and ask Ducat about your books, or approve what is waiting, by text.{' '}
               <Link to={path('settings/imessage')} className="link">
                 Set up iMessage
               </Link>

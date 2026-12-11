@@ -427,6 +427,8 @@ export interface CategorizeResult {
   queued: string[];
   /** Queued with no usable suggestion; worth asking a person about. */
   needsInput: string[];
+  /** Why the model step failed for some of them, when it did: those keep whatever suggestion they had. */
+  modelError?: string;
 }
 
 export interface SimilarWaiting {
@@ -457,8 +459,6 @@ export interface CompanySummary {
 }
 
 export interface CompanySettings {
-  /** Money in or out at or above this amount (minor units) is worth a text. */
-  alertThreshold?: number;
   /** Cash below this (minor units) raises a low-balance alert. */
   lowBalance?: number;
   /** Largest proposal (minor units) that may be approved by replying to a text. */
@@ -488,9 +488,6 @@ export interface LinkSettings {
   quietEnd?: number;
   /** IANA zone the quiet hours are in, e.g. "America/Los_Angeles". Without it they follow the server's clock. */
   timeZone?: string;
-  /** Only text about movements at or above this amount, in minor units. */
-  minAmount?: number;
-  mutedMerchants?: string[];
   /** The number this phone texts to reach Ducat, when it was given one of its own. Set by the server. */
   textTo?: string;
 }

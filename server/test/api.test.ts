@@ -9,7 +9,7 @@ import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
 import type { ReplyRequest } from '../src/jobs';
-import { createPhoton, GAVE_UP, PROPOSAL_ALERT_EVERY_MS } from '../src/photon';
+import { createPhoton, GAVE_UP } from '../src/photon';
 import { walletProvider } from '../src/providers/wallet';
 import type { Inbound } from '../src/spectrum';
 
@@ -1400,6 +1400,7 @@ describe('iMessage through Photon', () => {
 
     await photon().dispatch(); // drain whatever earlier tests left behind
     before = sentTexts.length;
+    // transactions and proposals are never texted, however many arrive: they wait in the app
     await core.emit(db, a.companyId, 'transaction.needs_input', {
       transactionId: null,
       amount: -128_400,
@@ -1407,16 +1408,25 @@ describe('iMessage through Photon', () => {
       description: 'ACME SUPPLY CO',
       sourceAccountName: 'Checking',
     });
+    await core.emit(db, a.companyId, 'transaction.new', { transactionId: null, amount: 5_494_741, description: 'Payment', sourceAccountName: 'Checking' });
+    for (const summary of ['Categorize as Employee Benefits', 'Categorize as Bank Fees']) {
+      await core.emit(db, a.companyId, 'proposal.created', { proposalId: null, summary, changeSet: null, actor: 'Claude (for Mo)', channel: 'mcp' });
+    }
+    await photon().dispatch();
+    expect(sentTexts.length).toBe(before);
+
+    // the rare things are: cash running low
+    await core.emit(db, a.companyId, 'balance.low', { accountName: 'Checking', balance: 1000, floor: 500000 });
     await photon().dispatch();
     expect(sentTexts.length).toBe(before + 1);
-    expect(sentTexts.at(-1)!.text).toContain('$1,284.00 went to ACME SUPPLY CO');
+    expect(sentTexts.at(-1)!.text).toContain('Low balance: Checking');
     expect(sentTexts.at(-1)!.spaceId).toBe('any;-;+15550000004');
 
     // dispatching again sends nothing: each event is claimed once
     await photon().dispatch();
     expect(sentTexts.length).toBe(before + 1);
 
-    // a fix run's proposals are not texted one by one: one text when the run ends
+    // a fix run's proposals are not texted: one text when the run ends
     for (let i = 0; i < 6; i++) {
       await core.emit(db, a.companyId, 'proposal.created', { proposalId: null, summary: 'Categorize', changeSet: 'fix-202612110042', actor: 'Ducat assistant', channel: 'api' });
     }
@@ -1424,30 +1434,6 @@ describe('iMessage through Photon', () => {
     await photon().dispatch();
     expect(sentTexts.length).toBe(before + 2);
     expect(sentTexts.at(-1)!.text).toContain('Fixed the books: 6 changes applied');
-    before += 1;
-
-    // an agent's proposals a few seconds apart: one text, then the rest wait their turn and go as one
-    const proposalsFrom = sentTexts.length;
-    const proposed = (summary: string) =>
-      core.emit(db, a.companyId, 'proposal.created', { proposalId: null, summary, changeSet: null, actor: 'Claude (for Mo)', channel: 'mcp' });
-    for (const summary of ['Categorize as Employee Benefits', 'Categorize as Employee Benefits', 'Categorize as Bank Fees', 'Categorize as Employee Benefits']) {
-      await proposed(summary);
-      await photon().dispatch();
-    }
-    expect(sentTexts.length).toBe(proposalsFrom + 1);
-    expect(sentTexts.at(-1)!.text).toContain('Claude (for Mo) proposed: Categorize as Employee Benefits');
-    const realNow = Date.now;
-    try {
-      Date.now = () => realNow() + PROPOSAL_ALERT_EVERY_MS + 1000;
-      await photon().dispatch();
-      expect(sentTexts.length).toBe(proposalsFrom + 2);
-      expect(sentTexts.at(-1)!.text).toMatch(/^3 new proposals to review: Employee Benefits \(2\), Bank Fees\. Reply "approve all"/);
-      // nothing more is held
-      await photon().dispatch();
-      expect(sentTexts.length).toBe(proposalsFrom + 2);
-    } finally {
-      Date.now = realNow;
-    }
     before += 2;
 
     // this phone was linked without a number of its own being kept, so the line's is the one to text

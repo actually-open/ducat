@@ -125,6 +125,8 @@ export interface CategorizeResult {
   queued: string[];
   /** Queued with no usable suggestion; worth asking a person about. */
   needsInput: string[];
+  /** Why the model step failed for some of them, when it did: those keep whatever suggestion they had. */
+  modelError?: string;
 }
 
 /**
@@ -263,7 +265,10 @@ export async function categorizeTransactions(
           });
         }
       } catch (err) {
-        // the model is optional: a failure leaves these in the review queue
+        // the model is optional: a failure leaves these in the review queue, and says why
+        // a failed call is no reason to forget what an earlier run suggested
+        for (const t of batch) if (t.suggestion && !suggestions.has(t.id)) suggestions.set(t.id, t.suggestion);
+        result.modelError ??= err instanceof Error ? err.message : String(err);
         await audit(ctx, 'categorizer.model_failed', 'company', ctx.companyId, { error: String(err) });
       }
     }
