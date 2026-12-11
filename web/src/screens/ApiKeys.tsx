@@ -1,6 +1,7 @@
 import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiToken, Scope } from '@florin/shared';
 import claudeLogo from '../assets/agents/claude.svg';
+import grokLogo from '../assets/agents/grokbot.svg';
 import museLogo from '../assets/agents/muse.svg';
 import openaiLogo from '../assets/agents/openai.png';
 import { errorMessage } from '../lib/api';
@@ -11,14 +12,14 @@ import { Icon, type IconName } from '../ui/Icon';
 import { Modal, useConfirm, useToast } from '../ui/overlay';
 import { Badge, Button, Card, CopyButton, CopyField, cx, EmptyState, ErrorState, Field, FormError, IconButton, Input, Notice, PageHeader, SkeletonRows } from '../ui/primitives';
 
-type AgentKey = 'claude' | 'muse' | 'codex' | 'cursor' | 'other';
+type AgentKey = 'claude' | 'muse' | 'codex' | 'grok' | 'other';
 
 /** Each agent, and whether it signs in through Ducat's consent screen or carries a key. */
 const AGENTS: { key: AgentKey; name: string; detail: string; logo?: string; icon?: IconName; needsKey: boolean }[] = [
   { key: 'claude', name: 'Claude', detail: 'Desktop, web and phone', logo: claudeLogo, needsKey: false },
   { key: 'muse', name: 'Muse', detail: 'Set up in a chat', logo: museLogo, needsKey: false },
   { key: 'codex', name: 'Codex', detail: 'OpenAI’s coding agent', logo: openaiLogo, needsKey: true },
-  { key: 'cursor', name: 'Cursor', detail: 'In your editor', icon: 'code', needsKey: true },
+  { key: 'grok', name: 'Grok Bot', detail: 'Desktop app', logo: grokLogo, needsKey: false },
   { key: 'other', name: 'Another agent', detail: 'Anything that speaks MCP', icon: 'plug', needsKey: true },
 ];
 
@@ -255,23 +256,31 @@ export function ApiKeys() {
         tryStep('Start a new Codex session and paste this.'),
       ];
     }
-    if (agent === 'cursor') {
+    if (agent === 'grok') {
       return [
-        keyStep(agent),
         {
-          title: 'Add Ducat to Cursor',
+          title: 'Add Ducat as a connector',
           body: (
             <>
-              <p className="muted">Add this server to ~/.cursor/mcp.json for every project, or to .cursor/mcp.json in one project. Then check it is switched on under Settings, MCP.</p>
-              <CodeBlock
-                label="mcp.json"
-                value={JSON.stringify({ mcpServers: { ducat: { url: mcpUrl, headers: { Authorization: `Bearer ${key}` } } } }, null, 2)}
-              />
-              {replaceNote}
+              <p className="muted">
+                In the Grok Bot desktop app, open Connect apps and choose Add a custom connector at the bottom. Name it Ducat, set Type to Remote HTTPS, paste
+                this as the Server URL, then choose Add plugin.
+              </p>
+              <CodeBlock label="Server URL" value={mcpUrl} />
+              {local && (
+                <Notice tone="warn">
+                  This server is only reachable from your own computer. Grok Bot connects from its own servers, so it needs a publicly reachable URL, not
+                  localhost.
+                </Notice>
+              )}
             </>
           ),
         },
-        tryStep('Open a new agent chat in Cursor and paste this.'),
+        {
+          title: 'Sign in and choose your company',
+          body: <p className="muted">When Grok Bot asks you to Authorize, sign in to Ducat, pick the company and what Grok Bot may do, then press Allow. No key is needed.</p>,
+        },
+        tryStep('Start a new chat in Grok Bot and paste this.'),
       ];
     }
     return [
