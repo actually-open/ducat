@@ -5,8 +5,9 @@ import type { ChartSpec } from '@florin/core';
 
 /**
  * A chart as a picture: SVG drawn here, then turned into a PNG for iMessage and
- * for anyone who asks for the image. It follows the app's own cash chart: a
- * warm white card, quiet gridlines, one line in green or red by where it ended.
+ * for anyone who asks for the image. Uses the Ducat editorial palette: a warm
+ * beige outer card, a crisp off-white plot frame, quiet dashed gridlines,
+ * direct value labels, and inline comparison deltas.
  *
  * The fonts ship with the server (Inter, SIL Open Font License), so the text
  * looks the same on a laptop and on a host with no fonts installed.
@@ -17,37 +18,50 @@ const H = 380;
 const SCALE = 2;
 
 const C = {
-  surface: '#fcfcfb',
+  bg: '#f4f1e8',
+  border: '#e2ddd0',
+  surface: '#faf8f3',
+  surfaceBorder: '#e6e1d5',
   ink: '#1e1e1b',
   ink2: '#5d5c56',
-  muted: '#8b8980',
-  grid: '#e6e4de',
-  base: '#d5d2ca',
-  // the web app's pairs: --pos and --neg for text, --up and --down for a chart's lines and bars
-  pos: '#0a9c35',
-  neg: '#e2410b',
-  up: '#00c805',
-  down: '#ff5000',
+  muted: '#8a867a',
+  grid: '#e4dfd2',
+  base: '#ccc6b6',
+  // refined semantic tones: legible on warm paper
+  pos: '#0d7a43',
+  posSoft: '#e6f5ec',
+  neg: '#c93b17',
+  negSoft: '#f9e5de',
+  up: '#128c4a',
+  down: '#d9461e',
+  // two-series comparison: quiet warm stone for the baseline, Ducat ink for the hero series
+  comparePrior: '#cec7b4',
+  compareCurrent: '#1e1e1b',
 };
-/** Several series side by side take these, in this order, never cycled. */
-const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600'];
+
+/** Three or four series side by side take these in order, harmonious with the warm card. */
+const MULTI_SERIES = ['#1e1e1b', '#c5a667', '#5e7c6e', '#b56345'];
 
 /** Charts whose figures are money going out, though they are drawn as positive amounts. */
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 
-/** A bar's colour on a one-series chart: green for money in or a gain, red for money out or a loss. */
+/** Charts whose two series represent money in vs money out (semantic green/red). */
+const IN_OUT_SOURCES = new Set(['income_and_expenses_by_month', 'merchant_both_by_month']);
+
+/** A bar's colour on a one-series chart: green for money in or a gain, terracotta for money out or a loss. */
 const barFill = (spec: ChartSpec, y: number) => (y < 0 || OUTGOING.has(spec.source ?? '') ? C.down : C.up);
 
-/** A series' colour: income and expenses keep green and red; other series take the fixed palette in order. */
+/** A series' colour: income/expenses keep green and red; 2-series comparisons use stone vs ink; 3-4 series use the editorial palette. */
 function seriesColor(spec: ChartSpec, i: number): string {
-  if (spec.source === 'income_and_expenses_by_month' || spec.source === 'merchant_both_by_month') return i === 0 ? C.up : C.down;
-  return SERIES[i]!;
+  if (IN_OUT_SOURCES.has(spec.source ?? '')) return i === 0 ? C.up : C.down;
+  if (spec.series.length === 2) return i === 0 ? C.comparePrior : C.compareCurrent;
+  return MULTI_SERIES[i] ?? C.ink;
 }
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
-function niceScale(min: number, max: number, ticks = 4): { lo: number; hi: number; step: number } {
+function niceScale(min: number, max: number, ticks = 3): { lo: number; hi: number; step: number } {
   if (min === 0 && max === 0) return { lo: 0, hi: 1, step: 0.25 };
   if (min === max) {
     const pad = Math.abs(min) * 0.1 || 1;
@@ -56,7 +70,7 @@ function niceScale(min: number, max: number, ticks = 4): { lo: number; hi: numbe
   }
   const raw = (max - min) / ticks;
   const mag = 10 ** Math.floor(Math.log10(raw));
-  const step = ([1, 2, 2.5, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
+  const step = ([1, 2, 2.5, 3, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
   return { lo: Math.floor(min / step) * step, hi: Math.ceil(max / step) * step, step };
 }
 
@@ -102,30 +116,53 @@ function xLabels(labels: string[], room: number): { i: number; text: string }[] 
     return out;
   }
   const years = new Set(labels.filter((l) => MONTH.test(l)).map((l) => l.slice(0, 4)));
-  const text = (l: string) => (MONTH.test(l) ? (years.size > 1 ? `${monthShort(l)} ${l.slice(2, 4)}` : monthShort(l)) : l.length > 12 ? `${l.slice(0, 11)}…` : l);
-  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(room / 56))));
+  const text = (l: string) => (MONTH.test(l) ? (years.size > 1 ? `${monthShort(l)} ${l.slice(2, 4)}` : monthShort(l)) : l.length > 14 ? `${l.slice(0, 13)}…` : l);
+  const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(room / 60))));
   return labels.flatMap((l, i) => (i % every === 0 || (every > 1 && i === n - 1 && (n - 1) % every > every / 2) ? [{ i, text: text(l) }] : []));
 }
 
 /** A bar or column with its data end rounded and its base square. */
-function roundedBar(x: number, y: number, w: number, h: number, end: 'top' | 'bottom' | 'right' | 'left'): string {
-  const r = Math.max(0, Math.min(4, w / 2, h));
+function roundedBar(x: number, y: number, w: number, h: number, end: 'top' | 'bottom' | 'right' | 'left', maxR = 6): string {
+  const r = Math.max(0, Math.min(maxR, w / 2, h));
   if (end === 'top') return `M${r1(x)} ${r1(y + h)}V${r1(y + r)}Q${r1(x)} ${r1(y)} ${r1(x + r)} ${r1(y)}H${r1(x + w - r)}Q${r1(x + w)} ${r1(y)} ${r1(x + w)} ${r1(y + r)}V${r1(y + h)}Z`;
   if (end === 'bottom') return `M${r1(x)} ${r1(y)}V${r1(y + h - r)}Q${r1(x)} ${r1(y + h)} ${r1(x + r)} ${r1(y + h)}H${r1(x + w - r)}Q${r1(x + w)} ${r1(y + h)} ${r1(x + w)} ${r1(y + h - r)}V${r1(y)}Z`;
-  const rr = Math.max(0, Math.min(4, h / 2, w));
+  const rr = Math.max(0, Math.min(maxR, h / 2, w));
   if (end === 'right') return `M${r1(x)} ${r1(y)}H${r1(x + w - rr)}Q${r1(x + w)} ${r1(y)} ${r1(x + w)} ${r1(y + rr)}V${r1(y + h - rr)}Q${r1(x + w)} ${r1(y + h)} ${r1(x + w - rr)} ${r1(y + h)}H${r1(x)}Z`;
   return `M${r1(x + w)} ${r1(y)}H${r1(x + rr)}Q${r1(x)} ${r1(y)} ${r1(x)} ${r1(y + rr)}V${r1(y + h - rr)}Q${r1(x)} ${r1(y + h)} ${r1(x + rr)} ${r1(y + h)}H${r1(x + w)}Z`;
 }
 
 const text = (x: number, y: number, body: string, attrs: string) => `<text x="${r1(x)}" y="${r1(y)}" ${attrs}>${esc(body)}</text>`;
+const clipText = (s: string, max: number) => (s.length > max ? `${s.slice(0, max - 1).trimEnd()}…` : s);
+
+/** A rounded pill badge centered at cx, top at y. */
+function pill(cx: number, y: number, body: string, fg: string, bg: string, h = 18, fontSize = 10.5): string {
+  const w = Math.max(44, Math.ceil(body.length * (fontSize * 0.6) + 16));
+  const rx = h / 2;
+  return (
+    `<rect x="${r1(cx - w / 2)}" y="${r1(y)}" width="${w}" height="${h}" rx="${rx}" fill="${bg}"/>` +
+    text(cx, y + h * 0.69, body, `font-size="${fontSize}" font-weight="600" fill="${fg}" text-anchor="middle"`)
+  );
+}
+
+/** A right-aligned pill badge ending at rightX, top at y. */
+function rightPill(rightX: number, y: number, body: string, fg: string, bg: string, h = 19, fontSize = 10.5): string {
+  const w = Math.max(54, Math.ceil(body.length * (fontSize * 0.6) + 18));
+  const rx = h / 2;
+  return (
+    `<rect x="${r1(rightX - w)}" y="${r1(y)}" width="${w}" height="${h}" rx="${rx}" fill="${bg}"/>` +
+    text(rightX - w / 2, y + h * 0.68, body, `font-size="${fontSize}" font-weight="600" fill="${fg}" text-anchor="middle"`)
+  );
+}
 
 /** The Ducat symbol, as in brand/ducat-icon.svg, drawn on a 240 by 240 tile. */
 const SYMBOL =
   'M159.79 190.64L150.40 164.07C143.37 178.01 131.01 187.57 115.79 189.97C93.69 193.45 71.88 180.86 64.02 160.05C56.17 139.25 64.81 115.26 84.34 103.90C98.19 95.99 114.37 95.31 129.03 102.34L111.03 49.36L178.84 49.36L178.86 64.35L137.30 64.39C136.42 64.39 134.87 65.12 134.38 65.67C133.79 66.30 133.63 67.92 133.74 69.24L175.68 190.40L159.80 190.63L159.79 190.64ZM141.33 144.00C141.33 126.28 126.91 111.91 109.13 111.91C91.34 111.91 76.93 126.27 76.93 144.00C76.93 161.73 91.34 176.09 109.13 176.09C126.91 176.09 141.33 161.73 141.33 144.00Z';
-const LOGO = 28;
-/** The black Ducat tile in the top right corner. */
-const logo = (x: number, y: number) =>
-  `<g transform="translate(${x} ${y}) scale(${LOGO / 240})"><rect width="240" height="240" rx="36" fill="${C.ink}"/><path fill="${C.surface}" fill-rule="evenodd" d="${SYMBOL}"/></g>`;
+
+/** The black Ducat tile, sized cleanly for the footer or card header. */
+const logo = (x: number, y: number, size = 18) =>
+  `<g transform="translate(${r1(x)} ${r1(y)}) scale(${size / 240})"><rect width="240" height="240" rx="44" fill="${C.ink}"/><path fill="#f7f7f5" fill-rule="evenodd" d="${SYMBOL}"/></g>`;
+
+const sumPoints = (pts: { y: number }[]) => pts.reduce((s, p) => s + p.y, 0);
 
 /** The chart as SVG, 600 by 380. Pure: the same chart always draws the same picture. */
 export function renderChartSvg(spec: ChartSpec): string {
@@ -137,127 +174,227 @@ export function renderChartSvg(spec: ChartSpec): string {
   const firstY = first.points[0]!.y;
   const lastY = first.points[first.points.length - 1]!.y;
   const tone = lastY < firstY ? C.down : C.up;
+  const isTwoCompare = spec.kind === 'column' && spec.series.length === 2 && !IN_OUT_SOURCES.has(spec.source ?? '');
 
-  out.push(`<rect width="${W}" height="${H}" rx="16" fill="${C.surface}"/>`);
-  out.push(text(24, 38, spec.title, `font-size="16" font-weight="600" fill="${C.ink}"`));
-  if (spec.subtitle) out.push(text(24, 58, spec.subtitle, `font-size="12" fill="${C.muted}"`));
-  out.push(logo(W - 24 - LOGO, 20));
-  // a headline value sits left of the logo
-  const headX = W - 24 - LOGO - 14;
+  // Outer warm beige card
+  out.push(`<rect width="${W}" height="${H}" rx="18" fill="${C.bg}"/>`);
+  out.push(`<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="17.5" fill="none" stroke="${C.border}"/>`);
 
-  // a line over time leads with where it ended and how far it moved
-  if (over && single && first.points.length > 1) {
-    out.push(text(headX, 40, fmt.full(lastY), `font-size="20" font-weight="600" fill="${C.ink}" text-anchor="end"`));
+  // Determine whether top-right carries a KPI block so the title never collides with it
+  const hasLineKpi = over && single && first.points.length > 1;
+  const sum0 = isTwoCompare ? sumPoints(spec.series[0]!.points) : 0;
+  const sum1 = isTwoCompare ? sumPoints(spec.series[1]!.points) : 0;
+  const hasCompareKpi = isTwoCompare && spec.unit !== 'percent' && sum0 > 0 && sum1 >= 0;
+  const hasHeaderKpi = hasLineKpi || hasCompareKpi;
+
+  // Header title & subtitle
+  out.push(text(28, 38, clipText(spec.title, hasHeaderKpi ? 38 : 54), `font-size="16" font-weight="600" letter-spacing="-0.35" fill="${C.ink}"`));
+  if (spec.subtitle) {
+    out.push(text(28, 57, clipText(spec.subtitle, hasHeaderKpi ? 48 : 72), `font-size="12" fill="${C.muted}"`));
+  }
+
+  // Top-right KPI block
+  if (hasLineKpi) {
+    out.push(text(W - 28, 38, fmt.full(lastY), `font-size="20" font-weight="600" letter-spacing="-0.4" fill="${C.ink}" text-anchor="end"`));
     const change = lastY - firstY;
     const pct = firstY !== 0 ? ` (${r1((change / Math.abs(firstY)) * 100)}%)` : '';
+    const isNeg = change < 0;
     out.push(
-      text(headX, 58, `${change < 0 ? '▼' : '▲'} ${fmt.full(Math.abs(change))}${pct}`, `font-size="12" font-weight="500" fill="${change < 0 ? C.neg : C.pos}" text-anchor="end"`),
+      rightPill(
+        W - 28,
+        45,
+        `${isNeg ? '▼' : '▲'} ${fmt.full(Math.abs(change))}${pct}`,
+        isNeg ? C.neg : C.pos,
+        isNeg ? C.negSoft : C.posSoft,
+      ),
+    );
+  } else if (hasCompareKpi) {
+    const pct = ((sum1 - sum0) / Math.abs(sum0)) * 100;
+    const isNeg = pct < 0;
+    const priorName = clipText(spec.series[0]!.name, 14);
+    out.push(text(W - 28, 38, fmt.full(sum1), `font-size="20" font-weight="600" letter-spacing="-0.4" fill="${C.ink}" text-anchor="end"`));
+    out.push(
+      rightPill(
+        W - 28,
+        45,
+        `${isNeg ? '▼' : '▲'} ${Math.abs(r1(pct))}% vs ${priorName}`,
+        isNeg ? C.neg : C.pos,
+        isNeg ? C.negSoft : C.posSoft,
+      ),
     );
   }
 
-  let top = 84;
+  // Inner off-white plot card
+  const cardX = 20;
+  const cardY = 74;
+  const cardW = W - 40;
+  const cardH = 266;
+  out.push(`<rect x="${cardX}" y="${cardY}" width="${cardW}" height="${cardH}" rx="12" fill="${C.surface}" stroke="${C.surfaceBorder}"/>`);
+
+  // Legend inside top-left of plot card (when multiple series)
+  let top = cardY + 26;
   if (!single) {
-    let x = 24;
+    let lx = cardX + 18;
+    const ly = cardY + 24;
     for (const [i, s] of spec.series.entries()) {
-      out.push(`<rect x="${x}" y="${top - 13}" width="10" height="10" rx="2" fill="${seriesColor(spec, i)}"/>`);
-      out.push(text(x + 15, top - 4, s.name, `font-size="12" fill="${C.ink2}"`));
-      x += 15 + s.name.length * 6.6 + 18;
+      const isHero = isTwoCompare && i === 1;
+      const totalSuffix = spec.unit !== 'percent' && spec.kind === 'column' ? ` (${fmt.compact(sumPoints(s.points))})` : '';
+      const label = `${clipText(s.name, 16)}${totalSuffix}`;
+      out.push(`<rect x="${r1(lx)}" y="${ly - 9}" width="10" height="10" rx="3" fill="${seriesColor(spec, i)}"/>`);
+      out.push(text(lx + 15, ly, label, `font-size="11.5" font-weight="${isHero ? '600' : '500'}" fill="${isHero ? C.ink : C.ink2}"`));
+      lx += 15 + label.length * 6.4 + 18;
     }
-    top += 14;
+    top = cardY + 52;
   }
-  const bottom = H - 58;
+  const bottom = cardY + cardH - 36;
 
   if (spec.kind === 'bar') {
     const pts = first.points;
-    const labelW = 150;
-    const left = 24 + labelW;
-    const right = W - 84;
+    const labelW = 148;
+    const left = cardX + 18 + labelW;
+    const right = cardX + cardW - 68;
+    const barTop = cardY + 18;
+    const barBottom = cardY + cardH - 18;
     const max = Math.max(0, ...pts.map((p) => p.y));
     const min = Math.min(0, ...pts.map((p) => p.y));
     const scale = (v: number) => left + ((v - min) / (max - min || 1)) * (right - left);
     const zero = scale(0);
-    const slot = (bottom - top) / pts.length;
-    const bh = Math.max(4, Math.min(22, slot * 0.62));
+    const slot = (barBottom - barTop) / pts.length;
+    const bh = Math.max(6, Math.min(22, slot * 0.58));
     for (const [i, p] of pts.entries()) {
-      const cy = top + slot * i + slot / 2;
-      const name = p.x.length > 22 ? `${p.x.slice(0, 21)}…` : p.x;
-      out.push(text(24, cy + 4, name, `font-size="12" fill="${C.ink2}"`));
+      const cy = barTop + slot * i + slot / 2;
+      const name = clipText(p.x, 22);
+      out.push(text(cardX + 18, cy + 4, name, `font-size="12" font-weight="500" fill="${C.ink2}"`));
       const x0 = Math.min(zero, scale(p.y));
-      const w = Math.max(1, Math.abs(scale(p.y) - zero));
-      out.push(`<path d="${roundedBar(x0, cy - bh / 2, w, bh, p.y >= 0 ? 'right' : 'left')}" fill="${barFill(spec, p.y)}"/>`);
-      out.push(text(Math.max(zero, scale(p.y)) + 8, cy + 4, fmt.compact(p.y), `font-size="11.5" fill="${C.ink}"`));
+      const w = Math.max(2, Math.abs(scale(p.y) - zero));
+      out.push(`<path d="${roundedBar(x0, cy - bh / 2, w, bh, p.y >= 0 ? 'right' : 'left', 5)}" fill="${barFill(spec, p.y)}"/>`);
+      out.push(text(Math.max(zero, scale(p.y)) + 8, cy + 4, fmt.compact(p.y), `font-size="11.5" font-weight="600" fill="${C.ink}"`));
     }
-    out.push(`<line x1="${r1(zero)}" x2="${r1(zero)}" y1="${top - 4}" y2="${bottom + 4}" stroke="${C.base}"/>`);
+    out.push(`<line x1="${r1(zero)}" x2="${r1(zero)}" y1="${barTop - 4}" y2="${barBottom + 4}" stroke="${C.base}"/>`);
   } else {
-    const all = spec.series.flatMap((s) => s.points.map((p) => p.y));
-    const withZero = spec.kind === 'column' ? [...all, 0] : all;
-    // columns that carry their values get room beyond the longest one for its label
-    const pad = spec.kind === 'column' && single && first.points.length <= 12 ? 1.18 : 1;
-    const { lo, hi, step } = niceScale(Math.min(...withZero) * (Math.min(...withZero) < 0 ? pad : 1), Math.max(...withZero) * pad);
-    const left = 24 + 46;
-    const right = W - 24;
-    const y = (v: number) => top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top);
-    for (let v = lo; v <= hi + step / 2; v += step) {
-      out.push(`<line x1="${left}" x2="${right}" y1="${r1(y(v))}" y2="${r1(y(v))}" stroke="${C.grid}"/>`);
-      out.push(text(left - 10, y(v) + 4, fmt.compact(v), `font-size="11" fill="${C.muted}" text-anchor="end"`));
-    }
     const labels = first.points.map((p) => p.x);
     const n = labels.length;
+    const left = cardX + 54;
+    const right = cardX + cardW - 20;
+    const slot = (right - left) / n;
+
+    // Inline per-period % delta pills on 2-series comparison columns when there is room
+    const showGroupDeltas = isTwoCompare && n <= 6 && slot >= 68;
+    const showMultiValues = !single && spec.kind === 'column' && n <= 6 && slot >= 56;
+    const showSingleValues = single && spec.kind === 'column' && n <= 12;
+
+    const all = spec.series.flatMap((s) => s.points.map((p) => p.y));
+    const withZero = spec.kind === 'column' ? [...all, 0] : all;
+    // Give bars headroom for value labels and inline per-period % pills
+    const pad = showGroupDeltas ? 1.28 : showMultiValues || showSingleValues ? 1.18 : 1;
+    const minVal = Math.min(...withZero);
+    const maxVal = Math.max(...withZero);
+    const { lo, hi, step } = niceScale(minVal * (minVal < 0 ? pad : 1), maxVal * (maxVal > 0 ? pad : 1), showGroupDeltas ? 4 : 3);
+
+    const y = (v: number) => top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top);
+    for (let v = lo; v <= hi + step / 2; v += step) {
+      const yy = y(v);
+      const isZero = Math.abs(v) < step * 1e-6;
+      out.push(
+        `<line x1="${left}" x2="${right}" y1="${r1(yy)}" y2="${r1(yy)}" stroke="${isZero ? C.base : C.grid}"${isZero ? '' : ' stroke-dasharray="3 3"'}/>`,
+      );
+      out.push(text(left - 10, yy + 3.5, fmt.compact(v), `font-size="10.5" fill="${C.muted}" text-anchor="end"`));
+    }
 
     if (over) {
       const x = (i: number) => left + (n === 1 ? (right - left) / 2 : (i / (n - 1)) * (right - left));
       for (const l of xLabels(labels, right - left)) {
         const anchor = l.i === n - 1 ? 'end' : l.i === 0 ? 'start' : 'middle';
-        out.push(text(x(l.i), bottom + 20, l.text, `font-size="11" fill="${C.muted}" text-anchor="${anchor}"`));
+        out.push(text(x(l.i), bottom + 20, l.text, `font-size="11" font-weight="500" fill="${C.muted}" text-anchor="${anchor}"`));
       }
       for (const [si, s] of spec.series.entries()) {
         const color = single ? tone : seriesColor(spec, si);
         const d = s.points.map((p, i) => `${i ? 'L' : 'M'}${r1(x(i))} ${r1(y(p.y))}`).join('');
         if (single && spec.kind === 'area') {
           out.push(
-            `<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.14"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>`,
+            `<defs><linearGradient id="fill" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${color}" stop-opacity="0.16"/><stop offset="1" stop-color="${color}" stop-opacity="0"/></linearGradient></defs>`,
           );
           out.push(`<path d="${d}L${r1(x(n - 1))} ${bottom}L${r1(x(0))} ${bottom}Z" fill="url(#fill)"/>`);
         }
         if (single) {
-          // where it began: above this line is up, below it is down
-          out.push(`<line x1="${left}" x2="${right}" y1="${r1(y(firstY))}" y2="${r1(y(firstY))}" stroke="${C.muted}" stroke-width="1.5" stroke-dasharray="0.1 6" stroke-linecap="round"/>`);
+          out.push(`<line x1="${left}" x2="${right}" y1="${r1(y(firstY))}" y2="${r1(y(firstY))}" stroke="${C.muted}" stroke-width="1.25" stroke-dasharray="1 5" stroke-linecap="round"/>`);
         }
-        out.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"/>`);
+        out.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`);
         const end = s.points[n - 1]!;
         out.push(`<circle cx="${r1(x(n - 1))}" cy="${r1(y(end.y))}" r="4.5" fill="${color}" stroke="${C.surface}" stroke-width="2"/>`);
       }
     } else {
-      const slot = (right - left) / n;
-      const groupW = Math.min(slot * 0.7, spec.series.length * 26);
-      const gap = spec.series.length > 1 ? 2 : 0;
-      const bw = (groupW - gap * (spec.series.length - 1)) / spec.series.length;
-      const zero = y(0);
-      // a value over every column when they fit; when they would run together, only the peak and the latest
-      const values = first.points.map((p) => fmt.compact(p.y));
-      const fits = Math.max(...values.map((v) => v.length)) * 6.2 <= slot - 4;
+      const k = spec.series.length;
+      const gap = k > 1 ? (slot >= 60 ? 6 : 2) : 0;
+      const maxBarW = k === 1 ? 46 : 42;
+      const groupW = Math.min(slot * 0.7, k * maxBarW + gap * (k - 1));
+      const bw = Math.max(2, (groupW - gap * (k - 1)) / k);
+      const zero = y(Math.max(lo, Math.min(hi, 0)));
+
+      // Single-series value labels: every bar when they fit, otherwise peak + latest
+      const singleLabels = first.points.map((p) => fmt.compact(p.y));
+      const singleFits = Math.max(...singleLabels.map((v) => v.length)) * 6.2 <= slot - 4;
       const peak = first.points.reduce((best, p, i) => (Math.abs(p.y) > Math.abs(first.points[best]!.y) ? i : best), 0);
-      const labelled = (i: number) => fits || i === peak || i === n - 1;
+      const labelledSingle = (i: number) => singleFits || i === peak || i === n - 1;
+
       for (const [si, s] of spec.series.entries()) {
         for (const [i, p] of s.points.entries()) {
           const bx = left + slot * i + (slot - groupW) / 2 + si * (bw + gap);
-          const h = Math.max(1, Math.abs(y(p.y) - zero));
+          const h = Math.max(1.5, Math.abs(y(p.y) - zero));
           const fill = single ? barFill(spec, p.y) : seriesColor(spec, si);
-          out.push(`<path d="${roundedBar(bx, p.y >= 0 ? zero - h : zero, bw, h, p.y >= 0 ? 'top' : 'bottom')}" fill="${fill}"/>`);
-          if (single && n <= 24 && labelled(i)) {
-            out.push(text(bx + bw / 2, p.y >= 0 ? zero - h - 6 : zero + h + 14, fmt.compact(p.y), `font-size="10.5" fill="${C.ink2}" text-anchor="middle"`));
+          const barTop = p.y >= 0 ? zero - h : zero;
+          out.push(`<path d="${roundedBar(bx, barTop, bw, h, p.y >= 0 ? 'top' : 'bottom', Math.min(6, bw / 2))}" fill="${fill}"/>`);
+          if (single && n <= 24 && labelledSingle(i)) {
+            out.push(
+              text(
+                bx + bw / 2,
+                p.y >= 0 ? zero - h - 6 : zero + h + 13,
+                fmt.compact(p.y),
+                `font-size="10.5" font-weight="600" fill="${C.ink2}" text-anchor="middle"`,
+              ),
+            );
+          } else if (showMultiValues && bw >= 22) {
+            const isHero = isTwoCompare && si === 1;
+            out.push(
+              text(
+                bx + bw / 2,
+                p.y >= 0 ? zero - h - 6 : zero + h + 13,
+                fmt.compact(p.y),
+                `font-size="10.5" font-weight="${isHero ? '600' : '500'}" fill="${isHero ? C.ink : C.muted}" text-anchor="middle"`,
+              ),
+            );
           }
         }
       }
+
+      // Per-period YoY / comparison % pills above each bar pair (Option D style)
+      if (showGroupDeltas) {
+        const s0 = spec.series[0]!;
+        const s1 = spec.series[1]!;
+        for (let i = 0; i < n; i++) {
+          const v0 = s0.points[i]!.y;
+          const v1 = s1.points[i]!.y;
+          if (v0 === 0) continue;
+          const pct = ((v1 - v0) / Math.abs(v0)) * 100;
+          const isUp = pct >= 0;
+          const deltaStr = `${isUp ? '+' : ''}${r1(pct)}%`;
+          const cx = left + slot * i + slot / 2;
+          const highestBarY = Math.min(y(Math.max(0, v0)), y(Math.max(0, v1)));
+          const pillY = Math.max(top - 4, highestBarY - (showMultiValues ? 38 : 24));
+          out.push(pill(cx, pillY, deltaStr, isUp ? C.pos : C.neg, isUp ? C.posSoft : C.negSoft, 17, 10));
+        }
+      }
+
       out.push(`<line x1="${left}" x2="${right}" y1="${r1(zero)}" y2="${r1(zero)}" stroke="${C.base}"/>`);
       for (const l of xLabels(labels, right - left)) {
-        out.push(text(left + slot * l.i + slot / 2, bottom + 20, l.text, `font-size="11" fill="${C.muted}" text-anchor="middle"`));
+        out.push(text(left + slot * l.i + slot / 2, bottom + 20, l.text, `font-size="11.5" font-weight="500" fill="${C.ink2}" text-anchor="middle"`));
       }
     }
   }
 
-  out.push(`<line x1="24" x2="${W - 24}" y1="${H - 32}" y2="${H - 32}" stroke="${C.grid}"/>`);
-  out.push(text(24, H - 13, 'www.ducat.tax', `font-size="11.5" font-weight="600" fill="${C.ink}"`));
+  // Quiet Ducat footer lockup
+  out.push(logo(24, H - 29, 18));
+  out.push(text(48, H - 16, 'ducat.tax', `font-size="11.5" font-weight="600" letter-spacing="-0.2" fill="${C.ink2}"`));
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter">${out.join('')}</svg>`;
 }
@@ -285,24 +422,25 @@ function wrap(textIn: string, max: number, lines: number): string[] {
 }
 
 /**
- * A link's preview when it has no chart: the same frame as a chart, with the title large and the line
- * under it, so every link the assistant sends looks like it came from the same place.
+ * A link's preview when it has no chart: the same warm beige editorial frame as a chart, with the title
+ * large and the line under it, so every link the assistant sends looks like it came from the same place.
  */
 export function renderCardSvg(card: { title: string; description?: string; label?: string }): string {
   const out: string[] = [];
-  out.push(`<rect width="${W}" height="${H}" rx="16" fill="${C.surface}"/>`);
-  out.push(logo(W - 24 - LOGO, 20));
-  if (card.label) out.push(text(24, 40, card.label.toUpperCase(), `font-size="11" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
+  out.push(`<rect width="${W}" height="${H}" rx="18" fill="${C.bg}"/>`);
+  out.push(`<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="17.5" fill="none" stroke="${C.border}"/>`);
+  out.push(`<rect x="20" y="20" width="${W - 40}" height="${H - 60}" rx="12" fill="${C.surface}" stroke="${C.surfaceBorder}"/>`);
+  if (card.label) out.push(text(40, 52, card.label.toUpperCase(), `font-size="11" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
   const title = wrap(card.title, 26, 3);
-  const top = 190 - (title.length - 1) * 19;
-  title.forEach((line, i) => out.push(text(24, top + i * 38, line, `font-size="32" font-weight="600" fill="${C.ink}"`)));
+  const top = 175 - (title.length - 1) * 19;
+  title.forEach((line, i) => out.push(text(40, top + i * 38, line, `font-size="30" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`)));
   if (card.description) {
-    wrap(card.description, 62, 2).forEach((line, i) =>
-      out.push(text(24, top + (title.length - 1) * 38 + 36 + i * 20, line, `font-size="15" fill="${C.muted}"`)),
+    wrap(card.description, 58, 2).forEach((line, i) =>
+      out.push(text(40, top + (title.length - 1) * 38 + 34 + i * 20, line, `font-size="14.5" fill="${C.muted}"`)),
     );
   }
-  out.push(`<line x1="24" x2="${W - 24}" y1="${H - 32}" y2="${H - 32}" stroke="${C.grid}"/>`);
-  out.push(text(24, H - 13, 'www.ducat.tax', `font-size="11.5" font-weight="600" fill="${C.ink}"`));
+  out.push(logo(24, H - 29, 18));
+  out.push(text(48, H - 16, 'ducat.tax', `font-size="11.5" font-weight="600" letter-spacing="-0.2" fill="${C.ink2}"`));
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter">${out.join('')}</svg>`;
 }
 
@@ -322,10 +460,5 @@ export function renderCardPng(card: { title: string; description?: string; label
 
 /** The chart as a PNG, at twice its size so it is sharp on a phone. */
 export function renderChartPng(spec: ChartSpec): Buffer {
-  const resvg = new Resvg(renderChartSvg(spec), {
-    fitTo: { mode: 'width', value: W * SCALE },
-    font: { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Inter' },
-    background: 'rgba(0,0,0,0)',
-  });
-  return resvg.render().asPng();
+  return toPng(renderChartSvg(spec));
 }

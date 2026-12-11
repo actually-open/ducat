@@ -1,6 +1,6 @@
 import * as core from '@florin/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createAsk, createClient, createSuggester, DEFAULT_MODEL, describeError } from '../src/model';
+import { createAsk, createClient, createSuggester, DEFAULT_MODEL, describeError, ownerActionTools } from '../src/model';
 
 /**
  * These tests replace the network with canned Messages API responses. They
@@ -298,5 +298,124 @@ describe('assistant', () => {
   it('says so when the model declines', async () => {
     replies = [message([], 'refusal')];
     expect(await createAsk(client, config, null)(ctx, 'x')).toContain('can’t help');
+  });
+
+  it('grants ownerActionTools only when the caller may post and asks to review/categorize', () => {
+    const viewer: core.Ctx = { ...ctx, role: 'viewer', scopes: new Set(['ledger:read']) };
+    expect(ownerActionTools(viewer, 'Review them all. Stripe is always revenue.')).toHaveLength(0);
+    expect(ownerActionTools(ctx, 'What was our revenue last month?')).toHaveLength(0);
+    const granted = ownerActionTools(ctx, 'Review them all. Stripe is always revenue. Receives in stablecoins in meow that are from 2025 or 2026 are also revenue.');
+    expect(granted.map((t) => t.name)).toContain('review_matching_transactions');
+    expect(granted.map((t) => t.name)).toContain('create_rule');
+  });
+
+  it('bulk-reviews Stripe and Meow stablecoin receives, creates a rule, and recalculates P&L in one loop', async () => {
+    const accounts = await core.listAccounts(ctx);
+    const revenueId = accounts.find((a) => a.type === 'income')!.id;
+
+    // Seed two unreviewed Stripe payouts in Mercury and three Meow rows (2 stablecoin receives + 1 outgoing transfer)
+    const stripeCsv = [
+      'date,description,amount',
+      '2026-04-10,STRIPE PAYOUT #1001,1500.00',
+      '2026-04-20,STRIPE PAYOUT #1002,2500.00',
+    ].join('\n');
+    const meowCsv = [
+      'date,description,amount',
+      '2026-04-12,USDC Deposit from Coinbase,3000.00',
+      '2026-04-18,USDT Received Base,1000.00',
+      '2026-04-19,USDC Outgoing Wire,-500.00',
+    ].join('\n');
+    await core.importCsv(ctx, { accountName: 'Mercury Checking', kind: 'checking', csv: stripeCsv });
+    await core.importCsv(ctx, { accountName: 'Meow Treasury', kind: 'checking', csv: meowCsv });
+    const connections = await core.listConnections(ctx);
+    const meowAccountId = connections.flatMap((c) => c.accounts).find((a) => a.name === 'Meow Treasury')!.id;
+
+    const prompt = 'Review them all. Stripe is always revenue. Receives in stablecoins in meow that are from 2025 or 2026 are also revenue. Review all of those then recalculate it';
+    replies = [
+      message(
+        [
+          {
+            type: 'tool_use',
+            id: 'toolu_bulk_1',
+            name: 'review_matching_transactions',
+            input: {
+              text: 'Stripe',
+              direction: 'in',
+              account_id: revenueId,
+              create_rule: true,
+              rule_name: 'Stripe payouts -> Revenue',
+            },
+          },
+          {
+            type: 'tool_use',
+            id: 'toolu_bulk_2',
+            name: 'review_matching_transactions',
+            input: {
+              text_any: ['USDC', 'USDT', 'PYUSD', 'DAI'],
+              source_account_id: meowAccountId,
+              direction: 'in',
+              from: '2025-01-01',
+              to: '2026-12-31',
+              account_id: revenueId,
+            },
+          },
+        ],
+        'tool_use',
+      ),
+      message(
+        [
+          {
+            type: 'tool_use',
+            id: 'toolu_bulk_3',
+            name: 'run_report',
+            input: { report: 'profit_and_loss', from: '2026-04-01', to: '2026-04-30' },
+          },
+        ],
+        'tool_use',
+      ),
+      message([{ type: 'text', text: 'Reviewed 4 deposits ($8,000.00 total) and updated April revenue.' }], 'end_turn'),
+    ];
+    requests.length = 0;
+    const answer = await createAsk(client, config, null)(ctx, prompt, {
+      extraTools: ownerActionTools(ctx, prompt),
+    });
+    expect(answer).toContain('Reviewed 4 deposits');
+    expect(requests).toHaveLength(3);
+
+    // Check Stripe rule was created
+    const rules = await core.listRules(ctx);
+    expect(rules.some((r) => r.name === 'Stripe payouts -> Revenue')).toBe(true);
+
+    // Check the 4 deposits were posted and the outgoing Meow USDC wire stayed in needs_review
+    const meowTxns = await core.listTransactions(ctx, { sourceAccountId: meowAccountId });
+    const outgoing = meowTxns.transactions.find((t) => t.amount < 0)!;
+    expect(outgoing.status).toBe('needs_review');
+    const incoming = meowTxns.transactions.filter((t) => t.amount > 0);
+    expect(incoming.every((t) => t.status === 'posted')).toBe(true);
+
+    // Check P&L tool result returned the newly booked $8,000.00 revenue
+    const pnlResult = JSON.stringify(requests[2]!.body.messages.at(-1).content);
+    expect(pnlResult).toContain('8000.00');
+  });
+
+  it('supports propose_bulk_categorization for read+propose agents without posting', async () => {
+    const accounts = await core.listAccounts(ctx);
+    const revenueId = accounts.find((a) => a.type === 'income')!.id;
+    await core.importCsv(ctx, {
+      accountName: 'Mercury Checking',
+      kind: 'checking',
+      csv: 'date,description,amount\n2026-05-01,PYUSD Incoming,750.00',
+    });
+    const res = await core.callTool(
+      { ...ctx, scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']) },
+      { webUrl: config.webUrl },
+      'propose_bulk_categorization',
+      { text_any: ['PYUSD', 'USDS'], direction: 'in', account_id: revenueId, change_set: 'stablecoin-may' },
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok) {
+      expect((res.result as any).proposed).toBe(1);
+      expect((res.result as any).change_set).toBe('stablecoin-may');
+    }
   });
 });
