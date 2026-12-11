@@ -12,6 +12,30 @@ const uuid = z.string().uuid();
 const cents = z.number().int();
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+/** Icons found so far, by host: what was found, or null for a site that offered none. Kept a day. */
+const LOGO_TTL_MS = 24 * 3600_000;
+const LOGO_CACHE_MAX = 2000;
+const logos = new Map<string, { at: number; icon: Promise<{ type: string; body: Buffer } | null> }>();
+
+function logoOf(
+  fetchIcon: ((website: string) => Promise<string | null>) | undefined,
+  domain: string,
+): Promise<{ type: string; body: Buffer } | null> {
+  if (!fetchIcon) return Promise.resolve(null);
+  const hit = logos.get(domain);
+  if (hit && Date.now() - hit.at < LOGO_TTL_MS) return hit.icon;
+  // one request per site at a time: the same promise serves everyone asking meanwhile
+  const icon = fetchIcon(`https://${domain}`)
+    .then((data) => {
+      const m = data && /^data:([^;,]+);base64,(.*)$/s.exec(data);
+      return m ? { type: m[1]!, body: Buffer.from(m[2]!, 'base64') } : null;
+    })
+    .catch(() => null);
+  if (logos.size >= LOGO_CACHE_MAX) logos.delete(logos.keys().next().value!);
+  logos.set(domain, { at: Date.now(), icon });
+  return icon;
+}
+
 const categorize = z.object({
   accountId: uuid.optional(),
   splits: z.array(z.object({ accountId: uuid, amount: cents.positive(), memo: z.string().nullish() })).optional(),
@@ -195,6 +219,7 @@ export function companyRoutes(deps: Deps): Router {
         from: str(req.query.from),
         to: str(req.query.to),
         sourceAccountId: str(req.query.sourceAccountId),
+        minAmount: int(req.query.minAmount),
         limit: int(req.query.limit),
         offset: int(req.query.offset),
       }),
@@ -480,6 +505,7 @@ export function companyRoutes(deps: Deps): Router {
           from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
           to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
           top: z.number().int().min(1).max(15).optional(),
+          text: z.string().max(100).optional(),
           title: z.string().max(80).optional(),
         }),
       ]),
@@ -490,6 +516,22 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.get('/charts/:id', async (req, res) => {
     res.json(await core.getChart(ctxOf(req), id(req)));
+  });
+  /**
+   * A business's icon, for a transaction's logo. Only a bare host name; the icon fetcher keeps to public
+   * addresses and checks that what comes back is a small image.
+   */
+  r.get('/logos/:domain', async (req, res) => {
+    ctxOf(req);
+    const domain = core.siteHost(String(req.params.domain));
+    if (!domain || domain !== String(req.params.domain).toLowerCase()) throw new core.FlorinError('not_found', 'No logo.');
+    const icon = await logoOf(deps.fetchIcon, domain);
+    if (!icon) {
+      // a site with no usable icon is asked again a day later, not on every page
+      res.set('Cache-Control', 'private, max-age=86400').status(404).end();
+      return;
+    }
+    res.set('Cache-Control', 'private, max-age=604800').type(icon.type).send(icon.body);
   });
   r.get('/charts/:id/image.png', async (req, res) => {
     const chart = await core.getChart(ctxOf(req), id(req));
@@ -718,6 +760,8 @@ export function companyRoutes(deps: Deps): Router {
       z.object({
         question: z.string().min(1).max(4000),
         history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })).max(20).optional(),
+        /** text: the reply as a text message would get it; markdown (the default) for an app. */
+        style: z.enum(['text', 'markdown']).optional(),
       }),
     );
     if (!deps.ask) {
@@ -725,7 +769,7 @@ export function companyRoutes(deps: Deps): Router {
       return;
     }
     try {
-      const answer = await deps.ask(ctxOf(req), input.question, { history: input.history, style: 'markdown' });
+      const answer = await deps.ask(ctxOf(req), input.question, { history: input.history, style: input.style ?? 'markdown' });
       res.json({ answer, configured: true });
     } catch (err) {
       if (err instanceof core.FlorinError) throw err;

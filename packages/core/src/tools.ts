@@ -5,6 +5,7 @@ import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, 
 import type { ModelSuggester } from './categorizer';
 import { balanceCheck, importCsv, listConnections } from './connections';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
+import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
 import { ensureContact, getEntry, getEntryHistory, listContacts, postEntry, searchEntries, type Entry } from './entries';
 import { addMonths, isoDate, parseMoney, startOfMonth, toDecimal } from './money';
 import { closeStatus, listPeriods } from './periods';
@@ -545,7 +546,8 @@ export const TOOLS: ToolDef<any>[] = [
     title: 'Make a chart',
     description:
       'Draw a chart and keep it, so it can be sent as an image (get_chart_image) or opened again. Prefer a named source: it reads the figures from the ledger itself. ' +
-      'cash_trend is total cash over the last 90 days to `to`; net_income_by_month and income_and_expenses_by_month cover from..to by month; spend_by_vendor and expenses_by_account rank the largest from..to, `top` of them. ' +
+      'cash_trend is total cash over the last 90 days to `to`; net_income_by_month and income_and_expenses_by_month cover from..to by month; spend_by_vendor and expenses_by_account rank the largest from..to, `top` of them; ' +
+      'merchant_by_month is one merchant or payer over time, every bank and card transaction whose merchant or description contains `text`, by month (from defaults to a year back). ' +
       'Use source "custom" only for something no named source covers, with figures you got from other tools in this conversation, never estimated.',
     scope: 'read',
     input: {
@@ -553,6 +555,7 @@ export const TOOLS: ToolDef<any>[] = [
       from: date('Start of the period. Defaults to the first of the month five months back.').optional(),
       to: date('End of the period. Defaults to today.').optional(),
       top: z.number().int().min(1).max(15).optional().describe('For the ranked sources: how many to show. Defaults to 8.'),
+      text: z.string().max(100).optional().describe('For merchant_by_month: the name to match, such as "stripe" or "aws".'),
       title: z.string().max(80).optional().describe('A title in place of the source\'s own; required for custom.'),
       subtitle: z.string().max(120).optional().describe('For custom: the period or what the figures cover.'),
       kind: z.enum(CHART_KINDS).optional().describe('For custom: line or area over time, column for periods or a few side by side, bar for a ranked list.'),
@@ -570,7 +573,7 @@ export const TOOLS: ToolDef<any>[] = [
               series: i.series ?? [],
               source: 'custom',
             }
-          : await chartFromSource(ctx, { source: i.source, from: i.from, to: i.to, top: i.top, title: i.title });
+          : await chartFromSource(ctx, { source: i.source, from: i.from, to: i.to, top: i.top, text: i.text, title: i.title });
       const chart = await createChart(ctx, spec);
       return {
         chart_id: chart.id,
@@ -582,6 +585,61 @@ export const TOOLS: ToolDef<any>[] = [
         series: summarizeChart(chart.spec),
         image_url: `${env.webUrl}/api/c/${ctx.companyId}/charts/${chart.id}/image.png`,
       };
+    },
+  }),
+
+  tool({
+    name: 'link_to_page',
+    title: 'Link to a page in Ducat',
+    description:
+      'Make a short link that opens a page of Ducat with its filters set, for the person to tap: the transactions matching a search, a report for a period, an account, a proposal. ' +
+      'In a message it unfurls into a preview: pass chart_id from build_chart and the preview is that chart, otherwise a card with the title. ' +
+      'Make one when there is a page that shows what was asked, so the person can see the detail behind the answer.',
+    scope: 'read',
+    input: {
+      page: z
+        .enum(LINK_PAGES)
+        .describe(
+          'transactions: bank and card transactions, filtered. profit_and_loss and balance_sheet and cash: those reports. account: one ledger account and its lines. bank_accounts: connected banks and balances. proposals: waiting changes, or one with proposal_id. close: a month\'s close. entry: one journal entry. home: the overview.',
+        ),
+      title: z.string().min(1).max(80).describe('What the preview says, such as "Stripe payouts, 2026".'),
+      description: z.string().max(160).optional().describe('One line under the title, such as "41 payouts, $1.9M in total".'),
+      chart_id: uuid('A chart from build_chart, to be the preview picture.').optional(),
+      tab: z.enum(TRANSACTION_TABS).optional().describe('For transactions: review is the queue waiting for a person; all is every status, the default when searching.'),
+      text: z.string().max(100).optional().describe('For transactions: search the merchant and description.'),
+      source_account_id: uuid('For transactions: one connected account, from get_company.').optional(),
+      min_amount: z.number().positive().optional().describe('For transactions: only amounts this size or larger either way, in whole currency units.'),
+      transaction_id: uuid('For transactions: open this one.').optional(),
+      from: date('Start of the period.').optional(),
+      to: date('End of the period.').optional(),
+      as_of: date('For balance_sheet and cash: the day. Defaults to today.').optional(),
+      by_month: z.boolean().optional().describe('For profit_and_loss: a column per month.'),
+      month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe('For close: YYYY-MM.'),
+      account_id: uuid('For account: a ledger account id from list_accounts.').optional(),
+      proposal_id: uuid('For proposals: one proposal.').optional(),
+      entry_id: uuid('For entry: the journal entry.').optional(),
+    },
+    run: async (ctx, i, env) => {
+      const link = await createPageLink(ctx, {
+        page: i.page,
+        title: i.title,
+        description: i.description,
+        chartId: i.chart_id,
+        tab: i.tab,
+        text: i.text,
+        sourceAccountId: i.source_account_id,
+        minAmount: i.min_amount,
+        transactionId: i.transaction_id,
+        from: i.from,
+        to: i.to,
+        asOf: i.as_of,
+        byMonth: i.by_month,
+        month: i.month,
+        accountId: i.account_id,
+        proposalId: i.proposal_id,
+        entryId: i.entry_id,
+      });
+      return { url: `${env.webUrl.replace(/\/$/, '')}/l/${link.token}`, opens: link.path, preview: link.chartId ? 'the chart' : 'a title card' };
     },
   }),
 

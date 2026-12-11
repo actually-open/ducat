@@ -102,3 +102,124 @@ export function knownMerchant(t: { merchantName: string | null; description: str
   }
   return null;
 }
+
+/**
+ * Websites of businesses many companies pay or are paid by, so a transaction from one can show its
+ * logo even when the bank sends nothing but a name. Checked in order against the lowercased merchant
+ * name and description: the specific before the general ("united health" before "united").
+ */
+const SITES: [RegExp, string][] = [
+  [/\bunited ?health|\buhc\b/, 'uhc.com'],
+  [/\bunited airlines\b/, 'united.com'],
+  [/\bstripe\b/, 'stripe.com'],
+  [/\bbrex\b/, 'brex.com'],
+  [/\bramp\b/, 'ramp.com'],
+  [/\bmercury\b/, 'mercury.com'],
+  [/\bgusto\b/, 'gusto.com'],
+  [/\brippling\b/, 'rippling.com'],
+  [/\bdeel\b/, 'deel.com'],
+  [/\bjustworks\b/, 'justworks.com'],
+  [/\bpaypal\b/, 'paypal.com'],
+  [/\bsquare\b/, 'squareup.com'],
+  [/\bshopify\b/, 'shopify.com'],
+  [/\bamazon web services|\baws\b/, 'aws.amazon.com'],
+  [/\bamazon|\bamzn\b/, 'amazon.com'],
+  [/\bgoogle\b|\bgsuite\b/, 'google.com'],
+  [/\bmicrosoft\b|\bmsft\b|\bazure\b/, 'microsoft.com'],
+  [/\bapple\b|\bitunes\b/, 'apple.com'],
+  [/\bgithub\b/, 'github.com'],
+  [/\bgitlab\b/, 'gitlab.com'],
+  [/\bslack\b/, 'slack.com'],
+  [/\bnotion\b/, 'notion.so'],
+  [/\bfigma\b/, 'figma.com'],
+  [/\blinear\b/, 'linear.app'],
+  [/\bvercel\b/, 'vercel.com'],
+  [/\brender\.com\b|\brender services\b/, 'render.com'],
+  [/\bcloudflare\b/, 'cloudflare.com'],
+  [/\bdigitalocean\b/, 'digitalocean.com'],
+  [/\bheroku\b/, 'heroku.com'],
+  [/\bopenai\b|\bchatgpt\b/, 'openai.com'],
+  [/\banthropic\b|\bclaude\.ai\b/, 'anthropic.com'],
+  [/\bzoom\b/, 'zoom.us'],
+  [/\batlassian\b|\bjira\b/, 'atlassian.com'],
+  [/\badobe\b/, 'adobe.com'],
+  [/\bdropbox\b/, 'dropbox.com'],
+  [/\bdocusign\b/, 'docusign.com'],
+  [/\bhubspot\b/, 'hubspot.com'],
+  [/\bsalesforce\b/, 'salesforce.com'],
+  [/\bintercom\b/, 'intercom.com'],
+  [/\btwilio\b/, 'twilio.com'],
+  [/\bsendgrid\b/, 'sendgrid.com'],
+  [/\bmailchimp\b/, 'mailchimp.com'],
+  [/\bairtable\b/, 'airtable.com'],
+  [/\bcalendly\b/, 'calendly.com'],
+  [/\bloom\b/, 'loom.com'],
+  [/\bdatadog\b/, 'datadoghq.com'],
+  [/\bsentry\b/, 'sentry.io'],
+  [/\bposthog\b/, 'posthog.com'],
+  [/\bplanetscale\b/, 'planetscale.com'],
+  [/\bsupabase\b/, 'supabase.com'],
+  [/\bnpm\b/, 'npmjs.com'],
+  [/\bcarta\b/, 'carta.com'],
+  [/\bwework\b/, 'wework.com'],
+  [/\buber eats\b/, 'ubereats.com'],
+  [/\buber\b/, 'uber.com'],
+  [/\blyft\b/, 'lyft.com'],
+  [/\bdoordash\b/, 'doordash.com'],
+  [/\bairbnb\b/, 'airbnb.com'],
+  [/\bdelta air\b/, 'delta.com'],
+  [/\bcomcast\b|\bxfinity\b/, 'xfinity.com'],
+  [/\bverizon\b/, 'verizon.com'],
+  [/\bat&t\b/, 'att.com'],
+  [/\bt-mobile\b/, 't-mobile.com'],
+  [/\bcoinbase\b/, 'coinbase.com'],
+  [/\bkraken\b/, 'kraken.com'],
+  [/\bcircle internet\b/, 'circle.com'],
+];
+
+/** A host name and nothing else: no scheme, port, path or user. */
+const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
+
+/** The host of a website given as "uber.com", "www.uber.com" or "https://www.uber.com/us". */
+export function siteHost(website: unknown): string | null {
+  if (typeof website !== 'string' || website.trim() === '') return null;
+  try {
+    const host = new URL(/^https?:\/\//i.test(website) ? website : `https://${website.trim()}`).hostname.toLowerCase().replace(/^www\./, '');
+    return HOST.test(host) ? host : null;
+  } catch {
+    return null;
+  }
+}
+
+/** An https address, kept only when it is one. */
+const httpsUrl = (value: unknown): string | null => {
+  if (typeof value !== 'string') return null;
+  try {
+    return new URL(value).protocol === 'https:' ? value : null;
+  } catch {
+    return null;
+  }
+};
+
+export interface MerchantLogo {
+  /** A logo the bank sent, ready to show. */
+  url: string | null;
+  /** The business's website, to find its icon on when there is no url. */
+  domain: string | null;
+}
+
+/**
+ * Where to find the logo of whoever a transaction was with: one the bank sent (Plaid sends a logo and
+ * a website for many), else the website of a business Ducat recognizes. Null when there is neither.
+ */
+export function merchantLogo(t: { merchantName: string | null; description: string; raw?: unknown }): MerchantLogo | null {
+  const raw = t.raw && typeof t.raw === 'object' && !Array.isArray(t.raw) ? (t.raw as Record<string, any>) : {};
+  const counterparty = Array.isArray(raw.counterparties) ? raw.counterparties.find((c: any) => c && typeof c === 'object') : null;
+  const url = httpsUrl(raw.logo_url) ?? httpsUrl(counterparty?.logo_url);
+  let domain = siteHost(raw.website) ?? siteHost(counterparty?.website);
+  if (!domain) {
+    const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
+    domain = SITES.find(([pattern]) => pattern.test(text))?.[1] ?? null;
+  }
+  return url || domain ? { url, domain } : null;
+}

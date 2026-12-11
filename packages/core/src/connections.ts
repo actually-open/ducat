@@ -4,7 +4,7 @@ import { audit, emit } from './audit';
 import { categorizeTransactions, type CategorizeResult, type ModelSuggester } from './categorizer';
 import { type Ctx, fail, requireHumanAdmin, requirePropose, requireRead } from './ctx';
 import type { Db } from './db';
-import { postEntryIn } from './entries';
+import { postEntryIn, reverseEntryIn } from './entries';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -45,8 +45,21 @@ export interface Provider {
   connect(
     credentials: Record<string, string>,
   ): Promise<{ displayName: string; externalId?: string | null; credentials?: Record<string, string> }>;
-  sync(credentials: Record<string, string>, cursor: string | null): Promise<SyncResult>;
+  sync(credentials: Record<string, string>, cursor: string | null, opts?: SyncOptions): Promise<SyncResult>;
+  /**
+   * True when sync honours `opts.from`. A connection's first sync reads its first year, so it is ready quickly;
+   * the sync after that asks such a provider for everything from HISTORY_FROM, once.
+   */
+  history?: boolean;
 }
+
+export interface SyncOptions {
+  /** Read from this day (YYYY-MM-DD) instead of where the cursor says, and return the cursor as usual. */
+  from?: string;
+}
+
+/** How far back a connection's one full-history read asks: before any feed Ducat reads was opened. */
+export const HISTORY_FROM = '2010-01-01';
 
 const providers = new Map<ProviderId, Provider>();
 
@@ -275,6 +288,8 @@ export async function syncConnection(
   connectionId: string,
   opts: { model?: ModelSuggester | null } = {},
 ): Promise<SyncOutcome> {
+  // a sync can post to the ledger and spend on the model: not for viewers or read-only keys
+  requirePropose(ctx);
   const [conn] = await ctx.db.query<Record<string, any>>(
     `select * from connections where company_id = $1 and id = $2`,
     [ctx.companyId, connectionId],
@@ -282,9 +297,12 @@ export async function syncConnection(
   if (!conn) fail('not_found', `No connection ${connectionId}.`);
   if (conn!.status === 'disconnected') fail('conflict', 'This connection has been disconnected.');
   const provider = getProvider(conn!.provider);
+  // after the first sync, once: everything the provider has from before the first year
+  const history = conn!.history_synced_at == null && conn!.sync_cursor != null;
+  const fullHistory = history && provider.history === true;
   let result: SyncResult;
   try {
-    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor);
+    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, fullHistory ? { from: HISTORY_FROM } : undefined);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // The provider did not answer, was down, or asked us to slow down: the next scheduled sync will
@@ -315,18 +333,24 @@ export async function syncConnection(
     byAccount.set(accountExternalId, list);
   }
   const fresh: string[] = [];
+  const older = new Map<string, string[]>();
   for (const [externalId, txns] of byAccount) {
     const sourceId = sourceIds.get(externalId);
     if (!sourceId) continue;
-    const { created, settled } = await ingestTransactions(ctx, sourceId, txns);
+    // years of old transactions are not news: no alert for each
+    const { created, settled } = await ingestTransactions(ctx, sourceId, txns, { quiet: fullHistory });
     fresh.push(...created, ...settled);
+    if (fullHistory && created.length) older.set(sourceId, created);
   }
   await ctx.db.query(
-    `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2 where id = $1`,
+    `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2${
+      history ? ', history_synced_at = now()' : ''
+    } where id = $1`,
     [connectionId, result.cursor ?? conn!.sync_cursor ?? null],
   );
+  if (older.size) await moveOpeningBalances(ctx, older);
   await postOpeningBalances(ctx, connectionId);
-  const categorized = await categorizeTransactions(ctx, fresh, opts);
+  const categorized = await categorizeTransactions(ctx, fresh, { ...opts, quiet: fullHistory || undefined });
   await emit(ctx.db, ctx.companyId, 'connection.synced', {
     connectionId,
     displayName: conn!.display_name,
@@ -383,6 +407,63 @@ async function postOpeningBalances(ctx: Ctx, connectionId: string): Promise<void
       );
     } catch {
       // a closed period or an inactive account: the sync still stands, and the balance check keeps showing the gap
+    }
+  }
+}
+
+/**
+ * An account's opening balance stands for everything before its first imported transaction. When older
+ * transactions arrive later, they are part of that amount: the opening entry is reversed and posted again the
+ * day before the new first transaction, less what the older ones add, so the books still come to what the bank
+ * reports. An account with no ledger lines yet is left to postOpeningBalances.
+ */
+async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Promise<void> {
+  const equity = await accountByCode(ctx.db, ctx.companyId, SYSTEM.openingBalanceEquity);
+  for (const [sourceId, ids] of older) {
+    const [r] = await ctx.db.query<Record<string, any>>(
+      `select sa.name, sa.ledger_account_id,
+              (select sum(t.amount) from source_transactions t where t.id = any($3::uuid[])) as added,
+              to_char((select min(t.posted_date) from source_transactions t where t.source_account_id = sa.id) - 1, 'YYYY-MM-DD') as opening_date,
+              (select e.id from journal_entries e
+                where e.company_id = sa.company_id and e.source_type = 'opening' and e.source_id = sa.id
+                  and not exists (select 1 from journal_entries r where r.reverses_entry_id = e.id)
+                order by e.created_at desc limit 1) as opening_id,
+              exists (select 1 from entry_lines l where l.account_id = sa.ledger_account_id) as has_lines
+         from source_accounts sa
+        where sa.company_id = $1 and sa.id = $2 and sa.reported_balance is not null`,
+      [ctx.companyId, sourceId, ids],
+    );
+    if (!r || !r.has_lines) continue;
+    let before = 0;
+    if (r.opening_id) {
+      const [line] = await ctx.db.query<{ net: number }>(
+        `select coalesce(sum(debit) - sum(credit), 0) as net from entry_lines where entry_id = $1 and account_id = $2`,
+        [r.opening_id, r.ledger_account_id],
+      );
+      before = Number(line?.net ?? 0);
+    }
+    // a transaction adds its amount to the account's debit side, bank or card alike
+    const debit = before - Number(r.added ?? 0);
+    try {
+      await ctx.db.tx(async (tx) => {
+        if (r.opening_id) await reverseEntryIn(ctx, tx, r.opening_id, { memo: `Opening balance moved: ${r.name} has older history` });
+        if (debit === 0) return;
+        const amount = Math.abs(debit);
+        await postEntryIn(ctx, tx, {
+          date: r.opening_date,
+          memo: `Opening balance: ${r.name}`,
+          sourceType: 'opening',
+          sourceId,
+          idempotencyKey: `opening:${sourceId}:${r.opening_date}`,
+          explanation: 'What the account held before its first imported transaction, worked back from the balance the bank reports.',
+          lines:
+            debit > 0
+              ? [{ accountId: r.ledger_account_id, debit: amount }, { accountId: equity.id, credit: amount }]
+              : [{ accountId: equity.id, debit: amount }, { accountId: r.ledger_account_id, credit: amount }],
+        });
+      });
+    } catch {
+      // a closed period: the old opening stands, and the balance check shows the gap
     }
   }
 }

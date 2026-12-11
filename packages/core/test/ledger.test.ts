@@ -22,11 +22,13 @@ import {
   generalLedger,
   getEntry,
   getTransaction,
+  HISTORY_FROM,
   hourIn,
   importCsv,
   ingestTransactions,
   isQuiet,
   knownMerchant,
+  merchantLogo,
   listAccounts,
   listAudit,
   listConnections,
@@ -492,6 +494,84 @@ describe('feeds, categorization and reports', () => {
     expect(await state()).toMatchObject({ status: 'active', lastError: null });
   });
 
+  it('reads a connection\'s full history once after its first year, moving the opening balance back', async () => {
+    const calls: (string | undefined)[] = [];
+    const recent = [
+      { externalId: 'r1', postedDate: '2026-06-01', amount: 50_000, description: 'CUSTOMER PAYMENT' },
+      { externalId: 'r2', postedDate: '2026-07-01', amount: -20_000, description: 'RENT' },
+    ];
+    const old = { externalId: 'o1', postedDate: '2025-03-01', amount: 30_000, description: 'OLD CUSTOMER PAYMENT' };
+    registerProvider({
+      id: 'meow',
+      history: true,
+      connect: async () => ({ displayName: 'Deep Bank' }),
+      sync: async (_credentials, _cursor, opts) => {
+        calls.push(opts?.from);
+        return {
+          accounts: [{ externalId: 'chk', name: 'Checking', kind: 'checking', balance: 100_000 }],
+          // the full read returns the recent ones again; they are already in and are not doubled
+          transactions: (opts?.from ? [old, ...recent] : recent).map((transaction) => ({ accountExternalId: 'chk', transaction })),
+          cursor: 'c',
+        };
+      },
+    });
+    const { owner } = await newCompany('Deep History Co');
+    const { id } = await createConnection(owner, { provider: 'meow', credentials: { token: 'x' } });
+    const opening = async () =>
+      (
+        await db.query<{ date: string; amount: number }>(
+          `select to_char(e.entry_date, 'YYYY-MM-DD') as date, sum(l.debit) as amount
+             from journal_entries e join entry_lines l on l.entry_id = e.id
+            where e.company_id = $1 and e.source_type = 'opening'
+              and not exists (select 1 from journal_entries r where r.reverses_entry_id = e.id)
+            group by e.id, e.entry_date`,
+          [owner.companyId],
+        )
+      ).map((r) => ({ date: r.date, amount: Number(r.amount) }));
+    const gap = async () => (await balanceCheck(owner)).find((b) => b.name === 'Checking')!.difference;
+
+    // the first year: the account held 1,000 - 500 + 200 = 700 before it
+    await syncConnection(owner, id);
+    expect(calls).toEqual([undefined]);
+    expect(await opening()).toEqual([{ date: '2026-05-31', amount: 70_000 }]);
+    expect(await gap()).toBe(0);
+    const before = (await listEvents(db, owner.companyId, 0, 5000)).length;
+
+    // the next sync asks for everything, once
+    await syncConnection(owner, id);
+    expect(calls).toEqual([undefined, HISTORY_FROM]);
+    const all = await listTransactions(owner, { limit: 10 });
+    expect(all.transactions.map((t) => t.date).sort()).toEqual(['2025-03-01', '2026-06-01', '2026-07-01']);
+    // 300 of the 700 came in on 2025-03-01: the opening moves to the day before, at 400, and the books still agree
+    expect(await opening()).toEqual([{ date: '2025-02-28', amount: 40_000 }]);
+    expect(await gap()).toBe(0);
+    // an old payment is not news
+    const since = (await listEvents(db, owner.companyId, 0, 5000)).slice(before);
+    expect(since.filter((e) => e.type === 'transaction.new' || e.type === 'transaction.needs_input')).toHaveLength(0);
+
+    await syncConnection(owner, id);
+    expect(calls).toEqual([undefined, HISTORY_FROM, undefined]);
+  });
+
+  it('marks history as read for a provider that cannot go further back', async () => {
+    const calls: (string | undefined)[] = [];
+    registerProvider({
+      id: 'ramp',
+      connect: async () => ({ displayName: 'Shallow Bank' }),
+      sync: async (_credentials, _cursor, opts) => {
+        calls.push(opts?.from);
+        return { accounts: [], transactions: [], cursor: 'c' };
+      },
+    });
+    const { owner } = await newCompany('Shallow Co');
+    const { id } = await createConnection(owner, { provider: 'ramp', credentials: { token: 'x' } });
+    await syncConnection(owner, id);
+    await syncConnection(owner, id);
+    expect(calls).toEqual([undefined, undefined]);
+    const [row] = await db.query<{ history_synced_at: string | null }>(`select history_synced_at from connections where id = $1`, [id]);
+    expect(row!.history_synced_at).not.toBeNull();
+  });
+
   it('suggests categories with no rule, history or model, and learns from one decision', async () => {
     const { owner, acct } = await newCompany('Fresh Co');
     const { id } = await createConnection(owner, {
@@ -511,6 +591,19 @@ describe('feeds, categorization and reports', () => {
     expect(knownMerchant({ merchantName: 'Stripe', description: 'STRIPE TRANSFER', amount: 1 })?.code).toBe('4000');
     expect(knownMerchant({ merchantName: 'Stripe', description: 'STRIPE TRANSFER', amount: -1 })).toBeNull();
     expect(knownMerchant({ merchantName: 'Corner Hardware', description: 'POS 4471', amount: -1 })).toBeNull();
+
+    // a logo: the bank's own when it sent one, else the website of a business Ducat knows
+    expect(merchantLogo({ merchantName: 'STRIPE', description: 'STRIPE; TRANSFER' })).toEqual({ url: null, domain: 'stripe.com' });
+    expect(merchantLogo({ merchantName: 'UNITED HEALTHCARE', description: 'UNITED HEALTHCARE' })?.domain).toBe('uhc.com');
+    expect(
+      merchantLogo({
+        merchantName: 'Corner Hardware',
+        description: 'POS 4471',
+        raw: { logo_url: 'https://plaid-merchant-logos.plaid.com/corner.png', website: 'www.cornerhardware.com' },
+      }),
+    ).toEqual({ url: 'https://plaid-merchant-logos.plaid.com/corner.png', domain: 'cornerhardware.com' });
+    expect(merchantLogo({ merchantName: 'Corner Hardware', description: 'POS 4471', raw: { logo_url: 'http://x.test/a.png', website: 'http://127.0.0.1' } })).toBeNull();
+    expect(merchantLogo({ merchantName: 'Corner Hardware', description: 'POS 4471' })).toBeNull();
 
     // one decision carries to everything else waiting from that merchant, even against the built-in guess
     const coffee = (await listTransactions(owner, { text: 'blue bottle', status: 'needs_review', limit: 100 })).transactions;

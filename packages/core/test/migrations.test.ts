@@ -50,20 +50,21 @@ describe('TypeORM migrations', () => {
   });
 
   it('rolls a failed migration back completely', async () => {
-    // Step the wallets migration back, so the passkeys one is the latest again.
-    await revertLastMigration(db);
-    // Replay the passkeys migration against a schema that already has its tables. Its first
-    // statement (dropping NOT NULL on the password) succeeds and a later one fails, so a
-    // complete rollback leaves the column as it was and records nothing.
+    // Forget the passkeys migration and every one after it, so it is the next to run, and replay it
+    // against a schema that already has its tables. Its first statement (dropping NOT NULL on the
+    // password) succeeds and a later one fails, so a complete rollback leaves the column as it was
+    // and records nothing. Named rather than counted, so a new migration does not change the test.
+    const passkeys = migrations.findIndex((m) => m.name === 'AddPasskeys1796873000000');
+    expect(passkeys).toBeGreaterThan(0);
     const nullable = async (): Promise<string> =>
       (await db.query<{ is_nullable: string }>(
         `select is_nullable from information_schema.columns where table_name = 'users' and column_name = 'password_hash'`,
       ))[0]!.is_nullable;
-    await db.exec(`delete from migrations where id = (select max(id) from migrations)`);
+    await db.query(`delete from migrations where name = any($1::text[])`, [migrations.slice(passkeys).map((m) => m.name)]);
     await db.exec(`alter table users alter column password_hash set not null`);
     await expect(migrate(db)).rejects.toThrow(/already exists/);
     expect(await nullable()).toBe('NO');
-    // neither the passkeys migration nor the wallets one after it is recorded
-    expect(await db.query(`select 1 from migrations`)).toHaveLength(migrations.length - 2);
+    // neither the passkeys migration nor any after it is recorded
+    expect(await db.query(`select 1 from migrations`)).toHaveLength(passkeys);
   });
 });

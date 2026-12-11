@@ -52,6 +52,18 @@ function inline(text: string, key: string): ReactNode[] {
   return out;
 }
 
+/** A line that is nothing but a link the assistant made with link_to_page. */
+const PAGE_LINK = /^\s*<?(https?:\/\/[^\s/]+(\/l\/[A-Za-z0-9_-]{22}))>?\s*$/;
+
+/** A Ducat link shown as what it would unfurl into: its picture, opening the page behind it. */
+function LinkCard({ path }: { path: string }) {
+  return (
+    <a className="md-link-card" href={path}>
+      <img src={`${path}/image.png`} alt="Open in Ducat" loading="lazy" />
+    </a>
+  );
+}
+
 const cells = (line: string): string[] =>
   line
     .trim()
@@ -87,6 +99,14 @@ export function Markdown({ text }: { text: string }) {
           <code>{body.join('\n')}</code>
         </pre>,
       );
+      continue;
+    }
+
+    const pageLink = PAGE_LINK.exec(line);
+    if (pageLink) {
+      // the same origin's path: the picture and the redirect are served here
+      blocks.push(<LinkCard key={k} path={pageLink[2]!} />);
+      i++;
       continue;
     }
 
@@ -172,6 +192,7 @@ export function Markdown({ text }: { text: string }) {
     while (
       i < lines.length &&
       lines[i]!.trim() &&
+      !PAGE_LINK.test(lines[i]!) &&
       !/^\s*```/.test(lines[i]!) &&
       !/^#{1,4}\s/.test(lines[i]!) &&
       !bullet.test(lines[i]!) &&

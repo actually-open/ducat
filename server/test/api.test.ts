@@ -626,6 +626,23 @@ describe('API tokens and the MCP server', () => {
       body: { accountId: accounts.find((x: any) => x.code === '6410').id },
     });
     expect(write.status).toBe(403);
+    // read-only: cannot start a sync, which can post and spend on the model; a propose key can
+    const conn = (await call('GET', `${a.c}/connections`, { cookie: a.cookie })).json.connections[0];
+    expect((await call('POST', `${a.c}/connections/${conn.id}/sync`, { token })).status).toBe(403);
+    const proposer = (
+      await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Agent', scopes: ['ledger:read', 'ledger:propose'] } })
+    ).json.token as string;
+    expect((await call('POST', `${a.c}/connections/${conn.id}/sync`, { token: proposer })).status).toBe(200);
+    // a business's icon, found once and served from then on; only a bare host is accepted
+    const icon = await call('GET', `${a.c}/logos/acme.test`, { cookie: a.cookie });
+    expect(icon.status).toBe(200);
+    expect(icon.headers.get('content-type')).toBe('image/png');
+    const asked = iconsAskedFor.length;
+    expect((await call('GET', `${a.c}/logos/acme.test`, { cookie: a.cookie })).status).toBe(200);
+    expect(iconsAskedFor).toHaveLength(asked);
+    expect((await call('GET', `${a.c}/logos/nothing.test`, { cookie: a.cookie })).status).toBe(404);
+    expect((await call('GET', `${a.c}/logos/${encodeURIComponent('127.0.0.1:4000')}`, { cookie: a.cookie })).status).toBe(404);
+    expect((await call('GET', `${b.c}/logos/acme.test`, { token })).status).toBe(403);
     // revoked tokens stop working
     await call('DELETE', `${a.c}/tokens/${made.json.id}`, { cookie: a.cookie });
     expect((await call('GET', `${a.c}/reports/cash`, { token })).status).toBe(401);
@@ -638,6 +655,57 @@ describe('API tokens and the MCP server', () => {
     // a browser session cookie is not accepted here
     const a = await newOwner();
     expect((await call('POST', '/mcp', { cookie: a.cookie, body: { jsonrpc: '2.0', id: 1, method: 'tools/list' } })).status).toBe(401);
+  });
+
+  it('makes a link that unfurls into a chart and opens the filtered page', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const token = (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes: ['ledger:read'] } })).json.token as string;
+    const tool = async (name: string, args: Record<string, unknown>) => {
+      const res = await mcp(token, 'tools/call', { name, arguments: args });
+      return JSON.parse(res.json.result.content[0].text);
+    };
+
+    // one merchant over time, from every bank transaction that names it, reviewed or not
+    const chart = await tool('build_chart', { source: 'merchant_by_month', text: 'blue bottle' });
+    expect(chart.title).toBe('Paid to Blue Bottle by month');
+    expect(chart.series[0].name).toBe('Paid');
+    const link = await tool('link_to_page', {
+      page: 'transactions',
+      title: 'Blue Bottle, by month',
+      description: 'Every coffee this year',
+      text: 'blue bottle',
+      chart_id: chart.chart_id,
+    });
+    expect(link.url).toMatch(/^http:\/\/web\.test\/l\/[A-Za-z0-9_-]{22}$/);
+    expect(link.opens).toBe(`/c/${a.companyId}/transactions?tab=all&q=blue+bottle`);
+    const path = new URL(link.url).pathname;
+
+    // the preview needs no sign-in; the page it opens does
+    const page = await call('GET', path);
+    expect(page.status).toBe(200);
+    expect(page.json).toContain('<meta property="og:title" content="Blue Bottle, by month">');
+    expect(page.json).toContain(`<meta property="og:image" content="http://web.test${path}/image.png">`);
+    expect(page.json).toContain(`url=http://web.test/c/${a.companyId}/transactions?tab=all&amp;q=blue+bottle`);
+    const image = await call('GET', `${path}/image.png`);
+    expect(image.status).toBe(200);
+    expect(image.headers.get('content-type')).toBe('image/png');
+
+    // without a chart the picture is a card; a made-up token is nothing
+    const card = await tool('link_to_page', { page: 'transactions', tab: 'review', title: 'Waiting for review' });
+    expect(card.preview).toBe('a title card');
+    expect((await call('GET', `${new URL(card.url).pathname}/image.png`)).status).toBe(200);
+    expect((await call('GET', '/l/AAAAAAAAAAAAAAAAAAAAAA')).status).toBe(404);
+    expect((await call('GET', '/l/short')).status).toBe(404);
+
+    // a chart of another company cannot be borrowed
+    const b = await newOwner();
+    const other = (await call('POST', `${b.c}/tokens`, { cookie: b.cookie, body: { name: 'Claude', scopes: ['ledger:read'] } })).json.token as string;
+    const borrowed = await mcp(other, 'tools/call', {
+      name: 'link_to_page',
+      arguments: { page: 'transactions', title: 'x', chart_id: chart.chart_id },
+    });
+    expect(borrowed.json.result.isError).toBe(true);
   });
 
   it('lets an agent propose over MCP and a person approve', async () => {
@@ -827,9 +895,11 @@ describe('charts', () => {
     const a = await newOwner();
     await withDemoData(a);
     for (const source of core.CHART_SOURCES) {
-      const made = await call('POST', `${a.c}/charts`, { cookie: a.cookie, body: { source } });
+      // one merchant over time needs a name; it says which way the money went
+      const body = source === 'merchant_by_month' ? { source, text: 'blue bottle' } : { source };
+      const made = await call('POST', `${a.c}/charts`, { cookie: a.cookie, body });
       expect(made.status, source).toBe(201);
-      expect(made.json.chart.spec.source).toBe(source);
+      expect(made.json.chart.spec.source).toBe(source === 'merchant_by_month' ? 'merchant_out_by_month' : source);
       expect(made.json.chart.spec.series[0].points.length, source).toBeGreaterThan(0);
       expect(made.json.imageUrl).toBe(`http://web.test/api/c/${a.companyId}/charts/${made.json.chart.id}/image.png`);
     }

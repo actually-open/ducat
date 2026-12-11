@@ -23,21 +23,24 @@ const C = {
   muted: '#8b8980',
   grid: '#e6e4de',
   base: '#d5d2ca',
-  up: '#0a9c35',
-  down: '#e2410b',
+  // the web app's pairs: --pos and --neg for text, --up and --down for a chart's lines and bars
+  pos: '#0a9c35',
+  neg: '#e2410b',
+  up: '#00c805',
+  down: '#ff5000',
 };
 /** Several series side by side take these, in this order, never cycled. */
 const SERIES = ['#257de0', '#f47230', '#00b894', '#f2a600'];
 
 /** Charts whose figures are money going out, though they are drawn as positive amounts. */
-const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account']);
+const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 
 /** A bar's colour on a one-series chart: green for money in or a gain, red for money out or a loss. */
 const barFill = (spec: ChartSpec, y: number) => (y < 0 || OUTGOING.has(spec.source ?? '') ? C.down : C.up);
 
 /** A series' colour: income and expenses keep green and red; other series take the fixed palette in order. */
 function seriesColor(spec: ChartSpec, i: number): string {
-  if (spec.source === 'income_and_expenses_by_month') return i === 0 ? C.up : C.down;
+  if (spec.source === 'income_and_expenses_by_month' || spec.source === 'merchant_both_by_month') return i === 0 ? C.up : C.down;
   return SERIES[i]!;
 }
 
@@ -116,6 +119,14 @@ function roundedBar(x: number, y: number, w: number, h: number, end: 'top' | 'bo
 
 const text = (x: number, y: number, body: string, attrs: string) => `<text x="${r1(x)}" y="${r1(y)}" ${attrs}>${esc(body)}</text>`;
 
+/** The Ducat symbol, as in brand/ducat-icon.svg, drawn on a 240 by 240 tile. */
+const SYMBOL =
+  'M159.79 190.64L150.40 164.07C143.37 178.01 131.01 187.57 115.79 189.97C93.69 193.45 71.88 180.86 64.02 160.05C56.17 139.25 64.81 115.26 84.34 103.90C98.19 95.99 114.37 95.31 129.03 102.34L111.03 49.36L178.84 49.36L178.86 64.35L137.30 64.39C136.42 64.39 134.87 65.12 134.38 65.67C133.79 66.30 133.63 67.92 133.74 69.24L175.68 190.40L159.80 190.63L159.79 190.64ZM141.33 144.00C141.33 126.28 126.91 111.91 109.13 111.91C91.34 111.91 76.93 126.27 76.93 144.00C76.93 161.73 91.34 176.09 109.13 176.09C126.91 176.09 141.33 161.73 141.33 144.00Z';
+const LOGO = 28;
+/** The black Ducat tile in the top right corner. */
+const logo = (x: number, y: number) =>
+  `<g transform="translate(${x} ${y}) scale(${LOGO / 240})"><rect width="240" height="240" rx="36" fill="${C.ink}"/><path fill="${C.surface}" fill-rule="evenodd" d="${SYMBOL}"/></g>`;
+
 /** The chart as SVG, 600 by 380. Pure: the same chart always draws the same picture. */
 export function renderChartSvg(spec: ChartSpec): string {
   const fmt = formatter(spec);
@@ -130,14 +141,17 @@ export function renderChartSvg(spec: ChartSpec): string {
   out.push(`<rect width="${W}" height="${H}" rx="16" fill="${C.surface}"/>`);
   out.push(text(24, 38, spec.title, `font-size="16" font-weight="600" fill="${C.ink}"`));
   if (spec.subtitle) out.push(text(24, 58, spec.subtitle, `font-size="12" fill="${C.muted}"`));
+  out.push(logo(W - 24 - LOGO, 20));
+  // a headline value sits left of the logo
+  const headX = W - 24 - LOGO - 14;
 
   // a line over time leads with where it ended and how far it moved
   if (over && single && first.points.length > 1) {
-    out.push(text(W - 24, 40, fmt.full(lastY), `font-size="20" font-weight="600" fill="${C.ink}" text-anchor="end"`));
+    out.push(text(headX, 40, fmt.full(lastY), `font-size="20" font-weight="600" fill="${C.ink}" text-anchor="end"`));
     const change = lastY - firstY;
     const pct = firstY !== 0 ? ` (${r1((change / Math.abs(firstY)) * 100)}%)` : '';
     out.push(
-      text(W - 24, 58, `${change < 0 ? '▼' : '▲'} ${fmt.full(Math.abs(change))}${pct}`, `font-size="12" font-weight="500" fill="${change < 0 ? C.down : C.up}" text-anchor="end"`),
+      text(headX, 58, `${change < 0 ? '▼' : '▲'} ${fmt.full(Math.abs(change))}${pct}`, `font-size="12" font-weight="500" fill="${change < 0 ? C.neg : C.pos}" text-anchor="end"`),
     );
   }
 
@@ -219,13 +233,18 @@ export function renderChartSvg(spec: ChartSpec): string {
       const gap = spec.series.length > 1 ? 2 : 0;
       const bw = (groupW - gap * (spec.series.length - 1)) / spec.series.length;
       const zero = y(0);
+      // a value over every column when they fit; when they would run together, only the peak and the latest
+      const values = first.points.map((p) => fmt.compact(p.y));
+      const fits = Math.max(...values.map((v) => v.length)) * 6.2 <= slot - 4;
+      const peak = first.points.reduce((best, p, i) => (Math.abs(p.y) > Math.abs(first.points[best]!.y) ? i : best), 0);
+      const labelled = (i: number) => fits || i === peak || i === n - 1;
       for (const [si, s] of spec.series.entries()) {
         for (const [i, p] of s.points.entries()) {
           const bx = left + slot * i + (slot - groupW) / 2 + si * (bw + gap);
           const h = Math.max(1, Math.abs(y(p.y) - zero));
           const fill = single ? barFill(spec, p.y) : seriesColor(spec, si);
           out.push(`<path d="${roundedBar(bx, p.y >= 0 ? zero - h : zero, bw, h, p.y >= 0 ? 'top' : 'bottom')}" fill="${fill}"/>`);
-          if (single && n <= 12) {
+          if (single && n <= 24 && labelled(i)) {
             out.push(text(bx + bw / 2, p.y >= 0 ? zero - h - 6 : zero + h + 14, fmt.compact(p.y), `font-size="10.5" fill="${C.ink2}" text-anchor="middle"`));
           }
         }
@@ -238,15 +257,7 @@ export function renderChartSvg(spec: ChartSpec): string {
   }
 
   out.push(`<line x1="24" x2="${W - 24}" y1="${H - 32}" y2="${H - 32}" stroke="${C.grid}"/>`);
-  out.push(text(24, H - 13, 'Ducat', `font-size="11.5" font-weight="600" fill="${C.ink}"`));
-  out.push(
-    text(
-      W - 24,
-      H - 13,
-      spec.source === 'custom' ? 'Figures given by the Ducat assistant' : 'Figures from the ledger',
-      `font-size="11" fill="${C.muted}" text-anchor="end"`,
-    ),
-  );
+  out.push(text(24, H - 13, 'www.ducat.tax', `font-size="11.5" font-weight="600" fill="${C.ink}"`));
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter">${out.join('')}</svg>`;
 }
@@ -254,6 +265,60 @@ export function renderChartSvg(spec: ChartSpec): string {
 const FONT_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'fonts');
 // Font files by path, not buffers: resvg-js 2.6 draws every buffered weight as regular.
 const FONT_FILES = ['Inter_400Regular.ttf', 'Inter_500Medium.ttf', 'Inter_600SemiBold.ttf'].map((f) => join(FONT_DIR, f));
+
+/** Words in lines of at most `max` characters, `lines` of them, the last cut with an ellipsis when it runs over. */
+function wrap(textIn: string, max: number, lines: number): string[] {
+  const out: string[] = [];
+  let line = '';
+  for (const word of textIn.split(/\s+/).filter(Boolean)) {
+    if (line && (line + ' ' + word).length > max) {
+      out.push(line);
+      line = word;
+    } else line = line ? `${line} ${word}` : word;
+  }
+  if (line) out.push(line);
+  if (out.length > lines) {
+    out.length = lines;
+    out[lines - 1] = `${out[lines - 1]!.slice(0, max - 1).trimEnd()}…`;
+  }
+  return out;
+}
+
+/**
+ * A link's preview when it has no chart: the same frame as a chart, with the title large and the line
+ * under it, so every link the assistant sends looks like it came from the same place.
+ */
+export function renderCardSvg(card: { title: string; description?: string; label?: string }): string {
+  const out: string[] = [];
+  out.push(`<rect width="${W}" height="${H}" rx="16" fill="${C.surface}"/>`);
+  out.push(logo(W - 24 - LOGO, 20));
+  if (card.label) out.push(text(24, 40, card.label.toUpperCase(), `font-size="11" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
+  const title = wrap(card.title, 26, 3);
+  const top = 190 - (title.length - 1) * 19;
+  title.forEach((line, i) => out.push(text(24, top + i * 38, line, `font-size="32" font-weight="600" fill="${C.ink}"`)));
+  if (card.description) {
+    wrap(card.description, 62, 2).forEach((line, i) =>
+      out.push(text(24, top + (title.length - 1) * 38 + 36 + i * 20, line, `font-size="15" fill="${C.muted}"`)),
+    );
+  }
+  out.push(`<line x1="24" x2="${W - 24}" y1="${H - 32}" y2="${H - 32}" stroke="${C.grid}"/>`);
+  out.push(text(24, H - 13, 'www.ducat.tax', `font-size="11.5" font-weight="600" fill="${C.ink}"`));
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter">${out.join('')}</svg>`;
+}
+
+const toPng = (svg: string): Buffer =>
+  new Resvg(svg, {
+    fitTo: { mode: 'width', value: W * SCALE },
+    font: { fontFiles: FONT_FILES, loadSystemFonts: false, defaultFontFamily: 'Inter' },
+    background: 'rgba(0,0,0,0)',
+  })
+    .render()
+    .asPng();
+
+/** A link card as a PNG, at the same size as a chart. */
+export function renderCardPng(card: { title: string; description?: string; label?: string }): Buffer {
+  return toPng(renderCardSvg(card));
+}
 
 /** The chart as a PNG, at twice its size so it is sharp on a phone. */
 export function renderChartPng(spec: ChartSpec): Buffer {

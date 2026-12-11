@@ -1,7 +1,8 @@
 import * as core from '@florin/core';
 import { describe, expect, it } from 'vitest';
-import { renderChartPng, renderChartSvg } from '../src/chart-image';
-import { emojiFor, WORKING } from '../src/photon';
+import { renderCardSvg, renderChartPng, renderChartSvg } from '../src/chart-image';
+import { tidyLinks } from '../src/model';
+import { emojiFor, splitLinks, WORKING } from '../src/photon';
 import { statusOf } from '../src/spectrum';
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -46,25 +47,31 @@ describe('chart picture', () => {
     expect(svg).toContain('>Jul to Dec 2026</text>');
     expect(svg).toContain('>Jul</text>');
     expect(svg).toContain('>$1.2K</text>');
-    expect(svg).toContain('fill="#e2410b"');
-    expect(svg).toContain('>Figures from the ledger</text>');
+    // the web app's chart colours: --down for a loss, --up for a gain
+    expect(svg).toContain('fill="#ff5000"');
+    expect(svg).toContain('fill="#00c805"');
+    // the site bottom left, the black Ducat tile top right, nothing else in the footer
+    expect(svg).toContain('>www.ducat.tax</text>');
+    expect(svg).toMatch(/<g transform="translate\(548 20\)[^"]*"><rect width="240" height="240" rx="36" fill="#1e1e1b"\/>/);
+    expect(svg).not.toContain('Figures from the ledger');
   });
 
   it('says when the figures came from the assistant, and escapes what it is given', () => {
     const svg = renderChartSvg(spec({ title: 'R&D <spend>', source: 'custom' }));
     expect(svg).toContain('>R&amp;D &lt;spend&gt;</text>');
-    expect(svg).toContain('>Figures given by the Ducat assistant</text>');
+    expect(svg).not.toContain('Figures given by the Ducat assistant');
   });
 
   it('colors a line by where it ended and leads with the last figure', () => {
     const points = (ys: number[]) => ys.map((y, i) => ({ x: `2026-11-${String(i + 1).padStart(2, '0')}`, y }));
     const up = renderChartSvg(spec({ kind: 'area', title: 'Cash', source: 'cash_trend', series: [{ name: 'Cash', points: points([100, 90, 140]) }] }));
-    expect(up).toContain('stroke="#0a9c35"');
+    expect(up).toContain('stroke="#00c805"');
     expect(up).toContain('>$140.00</text>');
     expect(up).toContain('▲ $40.00 (40%)');
     const down = renderChartSvg(spec({ kind: 'line', title: 'Cash', series: [{ name: 'Cash', points: points([100, 120, 75]) }] }));
-    expect(down).toContain('stroke="#e2410b"');
-    expect(down).toContain('▼ $25.00 (-25%)');
+    expect(down).toContain('stroke="#ff5000"');
+    // the change beside the last figure is text, so it takes the web app's text red
+    expect(down).toMatch(/fill="#e2410b"[^>]*>▼ \$25\.00 \(-25%\)/);
   });
 
   it('gives several series their own colors and a legend', () => {
@@ -162,5 +169,75 @@ describe('what the assistant is doing, as a reaction', () => {
     await status.react('🔍');
     await status.clear();
     expect(log).toEqual(['🔍']);
+  });
+});
+
+describe('links the assistant sends', () => {
+  const url = 'https://books.ducat.tax/l/AbCdEfGhIjKlMnOpQrStUv';
+
+  it('opens the page with its filters, and nothing it was not given', () => {
+    const id = '05daf262-1bee-43d9-aa3d-9a6130530469';
+    expect(core.linkPath(id, { page: 'transactions', title: 'Stripe', text: 'stripe', from: '2026-01-01' })).toBe(
+      `/c/${id}/transactions?tab=all&q=stripe&from=2026-01-01`,
+    );
+    expect(core.linkPath(id, { page: 'transactions', title: 'Waiting', tab: 'review' })).toBe(`/c/${id}/transactions`);
+    expect(core.linkPath(id, { page: 'transactions', title: 'Big', minAmount: 10000, from: '2026-12-01' })).toBe(
+      `/c/${id}/transactions?tab=all&from=2026-12-01&min=10000`,
+    );
+    expect(core.linkPath(id, { page: 'profit_and_loss', title: 'P&L', from: '2026-11-01', to: '2026-11-30', byMonth: true })).toBe(
+      `/c/${id}/reports/profit-and-loss?from=2026-11-01&to=2026-11-30&byMonth=1`,
+    );
+    expect(core.linkPath(id, { page: 'close', title: 'Close', month: '2026-11' })).toBe(`/c/${id}/close/2026-11`);
+    expect(() => core.linkPath(id, { page: 'entry', title: 'Entry', entryId: '../settings' })).toThrow(/id from another tool/);
+    expect(() => core.linkPath(id, { page: 'transactions', title: 'x', from: 'soon' })).toThrow();
+  });
+
+  it('sends a link on its own after the words, so the phone unfurls it', () => {
+    expect(splitLinks(`Stripe paid out $1.9M this year, peaking in April.\n${url}`)).toEqual({
+      text: 'Stripe paid out $1.9M this year, peaking in April.',
+      links: [url],
+    });
+    expect(splitLinks(`Here are the transactions: ${url}`)).toEqual({ text: 'Here are the transactions', links: [url] });
+    expect(splitLinks('No link here.')).toEqual({ text: 'No link here.', links: [] });
+    expect(emojiFor('link_to_page')).toBe('🔗');
+  });
+
+  it('turns an app address the assistant wrote into a link, and drops one for a page that does not exist', async () => {
+    const id = '05daf262-1bee-43d9-aa3d-9a6130530469';
+    expect(core.titleForPath(id, `/c/${id}/reports/profit-and-loss?from=2026-11-01&to=2026-11-30`)).toBe(
+      'Profit and loss, Nov 1, 2026 to Nov 30, 2026',
+    );
+    expect(core.titleForPath(id, `/c/${id}/reports/balance-sheet?asOf=2026-12-11`)).toBe('Balance sheet, as of Dec 11, 2026');
+    expect(core.titleForPath(id, `/c/${id}/transactions?q=stripe`)).toBe('Transactions matching “stripe”');
+    expect(core.titleForPath(id, `/c/${id}/t/treasury-2026`)).toBeNull();
+    expect(core.titleForPath(id, '/c/00000000-0000-0000-0000-000000000000/transactions')).toBeNull();
+
+    const saved: unknown[][] = [];
+    const ctx = {
+      db: { query: async (_sql: string, params: unknown[]) => (saved.push(params), []) },
+      companyId: id,
+      role: 'owner',
+      scopes: new Set(['ledger:read']),
+      actor: { kind: 'agent', label: 'Ducat assistant' },
+    } as unknown as core.Ctx;
+    const web = 'https://books.ducat.tax';
+    const tidy = await tidyLinks(
+      ctx,
+      `Nothing is booked for November yet.\n\n${web}/c/${id}/reports/profit-and-loss?from=2026-11-01&to=2026-11-30\n${web}/c/${id}/t/treasury-2026`,
+      web,
+    );
+    expect(tidy).toMatch(/^Nothing is booked for November yet\.\n\nhttps:\/\/books\.ducat\.tax\/l\/[A-Za-z0-9_-]{22}$/);
+    expect(saved).toHaveLength(1);
+    expect(saved[0]![3]).toBe('Profit and loss, Nov 1, 2026 to Nov 30, 2026');
+    // a link the tool made is left alone
+    expect(await tidyLinks(ctx, `See ${web}/l/AbCdEfGhIjKlMnOpQrStUv`, web)).toBe(`See ${web}/l/AbCdEfGhIjKlMnOpQrStUv`);
+  });
+
+  it('draws a card for a link with no chart', () => {
+    const svg = renderCardSvg({ title: 'Waiting for review', description: '1,685 transactions', label: 'Transactions' });
+    expect(svg).toContain('>Waiting for review</text>');
+    expect(svg).toContain('>1,685 transactions</text>');
+    expect(svg).toContain('>TRANSACTIONS</text>');
+    expect(svg).toContain('>www.ducat.tax</text>');
   });
 });

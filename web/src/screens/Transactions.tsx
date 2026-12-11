@@ -68,8 +68,21 @@ function avatarOf(name: string): { letters: string; hue: number } {
   return { letters, hue: hash % 360 };
 }
 
-function TxnAvatar({ name }: { name: string }) {
+/**
+ * Whoever the transaction was with: their logo when the bank sent one or their website is known, their
+ * initials otherwise, and the initials again if the logo will not load.
+ */
+function TxnAvatar({ name, logo, companyId }: { name: string; logo: SourceTransaction['logo']; companyId: string }) {
   const { letters, hue } = avatarOf(name);
+  const src = logo?.url ?? (logo?.domain ? `/api/c/${companyId}/logos/${encodeURIComponent(logo.domain)}` : null);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (src && failed !== src) {
+    return (
+      <span className="txn-avatar has-logo" aria-hidden="true">
+        <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+      </span>
+    );
+  }
   return (
     <span className="txn-avatar" style={{ '--hue': hue } as React.CSSProperties} aria-hidden="true">
       {letters}
@@ -128,9 +141,11 @@ export function Transactions() {
   const from = isIsoDay(params.get('from')) ? params.get('from')! : '';
   const to = isIsoDay(params.get('to')) ? params.get('to')! : '';
   const account = params.get('account') ?? '';
+  // in whole currency units, as a link from the assistant gives it: ?min=10000
+  const min = Number(params.get('min')) > 0 ? Number(params.get('min')) : 0;
   const page = Math.max(1, Number(params.get('page')) || 1);
   const openId = params.get('txn');
-  const filtered = !!(q || from || to || account);
+  const filtered = !!(q || from || to || account || min);
 
   const list = useQuery(
     () =>
@@ -140,10 +155,11 @@ export function Transactions() {
         from: from || undefined,
         to: to || undefined,
         sourceAccountId: account || undefined,
+        minAmount: min ? Math.round(min * 100) : undefined,
         limit: PAGE,
         offset: (page - 1) * PAGE,
       }),
-    [api, tab, q, from, to, account, page, versions.transactions],
+    [api, tab, q, from, to, account, min, page, versions.transactions],
   );
   const sources = useQuery(() => api.connections(), [api, versions.connections]);
   const transfers = useQuery(() => api.transferCandidates(), [api, versions.transactions], tab === 'review' && canPost);
@@ -159,7 +175,7 @@ export function Transactions() {
   const tableRef = useRef<HTMLTableSectionElement>(null);
 
   // a different view starts fresh
-  const viewKey = `${tab}|${q}|${from}|${to}|${account}|${page}`;
+  const viewKey = `${tab}|${q}|${from}|${to}|${account}|${min}|${page}`;
   useEffect(() => {
     setCursor(0);
     setSelected(new Set());
@@ -465,8 +481,13 @@ export function Transactions() {
             <Icon name="arrowRight" size={14} className="faint" />
             <Input type="date" value={to} min={from || undefined} onChange={(e) => setParams({ to: e.target.value, page: null })} aria-label="To date" />
           </span>
+          {min > 0 && (
+            <Badge>
+              {money(min * 100)} or more
+            </Badge>
+          )}
           {filtered && (
-            <Button variant="ghost" size="sm" icon="x" onClick={() => setParams({ q: null, from: null, to: null, account: null, page: null })}>
+            <Button variant="ghost" size="sm" icon="x" onClick={() => setParams({ q: null, from: null, to: null, account: null, min: null, page: null })}>
               Clear
             </Button>
           )}
@@ -519,6 +540,7 @@ export function Transactions() {
                       />
                     </th>
                   )}
+                  <th className="col-logo" aria-hidden="true" />
                   <th className="col-date">Date</th>
                   <th>Description</th>
                   <th className="col-account">Account</th>
@@ -543,10 +565,12 @@ export function Transactions() {
                         <Checkbox label={`Select ${title(t)}`} checked={selected.has(t.id)} onChange={() => toggle(t.id)} />
                       </td>
                     )}
+                    <td className="col-logo">
+                      <TxnAvatar name={title(t)} logo={t.logo} companyId={company.id} />
+                    </td>
                     <td className="col-date muted nowrap">{day(t.date)}</td>
                     <td className="txn-desc">
                       <span className="txn-who">
-                        <TxnAvatar name={title(t)} />
                         <span className="txn-who-text">
                           <span className="txn-title">
                             {title(t)}

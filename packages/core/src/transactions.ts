@@ -2,6 +2,7 @@ import { audit, emit } from './audit';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
+import { merchantLogo, type MerchantLogo } from './merchants';
 import { assertDate } from './money';
 import { detectOnchain, isSaneHash, normalizeNetwork, onchainRef, type OnchainRef } from './onchain';
 
@@ -40,6 +41,8 @@ export interface SourceTransaction {
   category: { accountId: string; accountName: string; accountCode: string }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
+  /** Whose logo to show: one the bank sent, or the website of a business Ducat recognizes. */
+  logo: MerchantLogo | null;
 }
 
 /** What a provider hands us for one transaction. */
@@ -126,6 +129,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   suggestion: r.suggestion ?? null,
   category: r.entry_id ? (r.category ?? []) : [],
   onchain: onchainOf(r),
+  logo: merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }),
 });
 
 export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {
@@ -196,6 +200,8 @@ export async function ingestTransactions(
   ctx: Ctx,
   sourceAccountId: string,
   incoming: IncomingTransaction[],
+  /** quiet: store them without a transaction.new event each, for history nobody needs telling about. */
+  opts: { quiet?: boolean } = {},
 ): Promise<{ created: string[]; settled: string[] }> {
   const created: string[] = [];
   const settled: string[] = [];
@@ -262,7 +268,7 @@ export async function ingestTransactions(
         ],
       );
       created.push(row!.id);
-      await emit(tx, ctx.companyId, 'transaction.new', {
+      if (!opts.quiet) await emit(tx, ctx.companyId, 'transaction.new', {
         transactionId: row!.id,
         sourceAccountId,
         sourceAccountName: account!.name,

@@ -144,10 +144,12 @@ export const brexProvider: Provider = {
     return { displayName: 'Brex' };
   },
 
-  async sync(credentials, cursor): Promise<SyncResult> {
+  history: true,
+
+  async sync(credentials, cursor, opts): Promise<SyncResult> {
     const get = client(credentials);
     const last = readCursor<Cursor>(cursor, 1)?.since;
-    const from = last ? shift(last, -OVERLAP_DAYS) : daysFromToday(-BACKFILL_DAYS);
+    const from = opts?.from ?? (last ? shift(last, -OVERLAP_DAYS) : daysFromToday(-BACKFILL_DAYS));
     const query = { posted_at_start: `${from}T00:00:00Z` };
 
     const [cash, cards] = await Promise.all([cashAccounts(get), cardAccounts(get)]);

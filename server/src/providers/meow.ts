@@ -142,9 +142,11 @@ export const meowProvider: Provider = {
     return { displayName: 'Meow', externalId: credentials.entityId?.trim() || null };
   },
 
-  async sync(credentials, cursor): Promise<SyncResult> {
+  history: true,
+
+  async sync(credentials, cursor, opts): Promise<SyncResult> {
     const get = client(credentials);
-    const from = readCursor<Cursor>(cursor, 1)?.from ?? daysFromToday(-BACKFILL_DAYS);
+    const from = opts?.from ?? readCursor<Cursor>(cursor, 1)?.from ?? daysFromToday(-BACKFILL_DAYS);
     const listed = await listAccounts(get);
 
     const accounts: ProviderAccount[] = [];

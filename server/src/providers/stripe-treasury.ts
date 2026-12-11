@@ -141,10 +141,12 @@ export const stripeTreasuryProvider: Provider = {
     return { displayName: 'Stripe Treasury', externalId: credentials.account?.trim() || null };
   },
 
-  async sync(credentials, cursor): Promise<SyncResult> {
+  history: true,
+
+  async sync(credentials, cursor, opts): Promise<SyncResult> {
     const get = client(credentials);
     const now = Math.floor(Date.now() / 1000);
-    const from = readCursor<Cursor>(cursor, 1)?.from ?? now - BACKFILL_SECONDS;
+    const from = opts?.from ? Date.parse(`${opts.from}T00:00:00Z`) / 1000 : (readCursor<Cursor>(cursor, 1)?.from ?? now - BACKFILL_SECONDS);
     // a closed account keeps its history; it stays so its lines still have a home
     const all = await financialAccounts(get);
     const accounts = all.map((fa, i) => account(fa, i, all.length));

@@ -125,6 +125,11 @@ export interface SourceTransaction {
   category: { accountId: string; accountName: string; accountCode: string }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
+  /**
+   * The logo of whoever it was with: `url` when the bank sent one, else `domain`, the website to find an
+   * icon on. Null when neither is known, and the initials stand in.
+   */
+  logo: { url: string | null; domain: string | null } | null;
 }
 
 export interface TransferCandidate {

@@ -3,6 +3,7 @@ import * as core from '@florin/core';
 import { z } from 'zod';
 import { authenticate, bearer, body, clearSessionCookie, type Deps, errorHandler, openSession, rateLimit, requireSession, SESSION_COOKIE } from './http';
 import { iconSoon } from './favicon';
+import { pageLinkRouter } from './page-links';
 import { researchLater } from './research';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
@@ -60,6 +61,8 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   });
 
   for (const router of mounts.root ?? []) app.use(router);
+  // links the assistant sends: a preview for anyone holding one, then the app
+  app.use(pageLinkRouter(deps));
 
   const api = Router();
   api.use(authenticate(deps));

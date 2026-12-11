@@ -171,9 +171,11 @@ export const rampProvider: Provider = {
     return { displayName: partial ? 'Ramp (card spending only)' : 'Ramp' };
   },
 
-  async sync(credentials, cursor): Promise<SyncResult> {
+  history: true,
+
+  async sync(credentials, cursor, opts): Promise<SyncResult> {
     const session = await signIn(credentials);
-    const from = readCursor<Cursor>(cursor, 1)?.from ?? daysFromToday(-BACKFILL_DAYS);
+    const from = opts?.from ?? readCursor<Cursor>(cursor, 1)?.from ?? daysFromToday(-BACKFILL_DAYS);
     const since = { from_date: `${from}T00:00:00Z` };
 
     const balance = await session.get<Record<string, any>>('/developer/v1/business/balance');
