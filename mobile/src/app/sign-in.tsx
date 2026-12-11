@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import {
   Image,
+  Pressable,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -14,7 +15,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { Field } from '@/components/Field';
 import { Mark } from '@/components/Mark';
 import { Button, Note } from '@/components/ui';
-import { describeError, useSession } from '@/lib/session';
+import { describeError, LOCAL_SERVER, LOCAL_TEST_ACCOUNT, useSession } from '@/lib/session';
 import { font, readable, space, themed } from '@/lib/theme';
 
 const painting = require('../../assets/welcome.jpg');
@@ -34,6 +35,7 @@ const useStyles = themed((t) => ({
   name: { ...font('headline', 30, 36), textTransform: 'none', color: LIGHT },
   foot: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: space.xxl },
   inner: { ...readable, maxWidth: 420, alignSelf: 'center', gap: space.lg },
+  local: { ...font('medium', 15, 20), color: LIGHT, textAlign: 'center', textDecorationLine: 'underline', paddingVertical: space.sm },
   // the web preview's form, on a card like the web app's sign-in
   card: { backgroundColor: t.surface, borderRadius: 28, padding: space.xl, gap: space.md },
 }));
@@ -51,6 +53,19 @@ export default function SignIn() {
   const [error, setError] = useState<string | null>(null);
   // the browser sheet needs the app's own link scheme to come back to, which the web preview lacks
   const [form, setForm] = useState(false);
+
+  // a local build only: straight in as the account a fresh local database starts with
+  const signInAsTest = async () => {
+    if (busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      await session.signIn(LOCAL_TEST_ACCOUNT);
+    } catch (err) {
+      setError(describeError(err));
+    }
+    setBusy(false);
+  };
 
   const start = async () => {
     if (busy) return;
@@ -102,6 +117,11 @@ export default function SignIn() {
                     accessibilityHint="Opens Ducat's sign-in page in a browser sheet."
                     style={{ marginTop: space.sm }}
                   />
+                  {LOCAL_SERVER ? (
+                    <Pressable onPress={() => void signInAsTest()} disabled={busy} accessibilityRole="button">
+                      <Text style={s.local}>Use the local test account</Text>
+                    </Pressable>
+                  ) : null}
                 </>
               )}
             </View>

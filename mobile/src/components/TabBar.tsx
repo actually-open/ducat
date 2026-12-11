@@ -21,6 +21,7 @@ import { font, hairlineWidth, space, tabular, themed, useTheme } from '@/lib/the
 /** The tabs, in order. `href` is where each one lives; the layout registers the same list with the router. */
 export const tabs = [
   { name: 'index', href: '/', label: 'Home' },
+  { name: 'accounts', href: '/accounts', label: 'Accounts' },
   { name: 'transactions', href: '/transactions', label: 'Transactions' },
   { name: 'review', href: '/review', label: 'Review' },
   { name: 'settings', href: '/settings', label: 'Settings' },
@@ -29,21 +30,33 @@ type TabName = (typeof tabs)[number]['name'];
 
 /** A side safe area at least this wide is a strip the system keeps for itself: the foldable iPhone's status column. */
 const SIDE_STRIP = 72;
-const CORNER = 16;
-const BOTTOM_BAR = 62;
+/** Round all the way: the bar is a capsule and the selection a circle (a pill where a tab is wider than tall). */
+const ROUND = 999;
+const BOTTOM_BAR = 58;
 const SIDE_ITEM = 48;
 const PAD = 5;
 const GAP = { row: 2, column: 4 };
 /** How the selection moves: quick, and it settles without a bounce. */
-const SPRING = { stiffness: 420, damping: 34, mass: 1, useNativeDriver: Platform.OS !== 'web' };
+const SPRING = {
+  stiffness: 420,
+  damping: 34,
+  mass: 1,
+  useNativeDriver: Platform.OS !== 'web',
+};
 /** The system's notification red, light and dark. */
 const BADGE = { light: '#FF3B30', dark: '#FF453A' };
 
 const glass = Platform.OS === 'ios' && isLiquidGlassAvailable();
-const fill = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
+const fill = {
+  position: 'absolute',
+  left: 0,
+  right: 0,
+  top: 0,
+  bottom: 0,
+} as const;
 
 const useStyles = themed((t) => ({
-  bar: { position: 'absolute', borderRadius: CORNER, borderCurve: 'continuous' },
+  bar: { position: 'absolute', borderRadius: ROUND },
   // where there is no glass to draw (before iOS 26, Android, the web preview): a card with a soft shadow
   plain: {
     backgroundColor: t.surface,
@@ -56,27 +69,31 @@ const useStyles = themed((t) => ({
     elevation: 6,
   },
   // along the bottom the bar is centred with a margin either side, and stops growing on a wide screen
-  dock: { position: 'absolute', left: 0, right: 0, paddingHorizontal: space.lg, alignItems: 'center' },
-  docked: { position: 'relative', width: '100%', maxWidth: 400 },
+  dock: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    paddingHorizontal: space.lg,
+    alignItems: 'center',
+  },
+  docked: { position: 'relative', width: '100%', maxWidth: 360 },
   surface: { padding: PAD },
   row: { flexDirection: 'row', height: BOTTOM_BAR - PAD * 2, gap: GAP.row },
   column: { gap: GAP.column },
   item: { alignItems: 'center', justifyContent: 'center' },
-  itemRow: { flex: 1, gap: 2 },
+  itemRow: { flex: 1 },
   itemColumn: { width: SIDE_ITEM, height: SIDE_ITEM },
   // the selection: a pane that sits under the current tab and follows a finger dragged along the bar
-  lens: { position: 'absolute', left: 0, top: 0, borderRadius: CORNER - PAD, borderCurve: 'continuous' },
+  lens: { position: 'absolute', left: 0, top: 0, borderRadius: ROUND },
   lensFill: {
     ...fill,
-    borderRadius: CORNER - PAD,
-    borderCurve: 'continuous',
+    borderRadius: ROUND,
     backgroundColor: t.dark ? 'rgba(255,255,255,0.14)' : 'rgba(30,30,26,0.08)',
   },
   // what the selection turns into while it is held: lighter, with an edge, as if lifted off the bar
   lensHeld: {
     ...fill,
-    borderRadius: CORNER - PAD,
-    borderCurve: 'continuous',
+    borderRadius: ROUND,
     backgroundColor: t.dark ? 'rgba(255,255,255,0.2)' : 'rgba(255,255,255,0.7)',
     borderWidth: hairlineWidth,
     borderColor: t.dark ? 'rgba(255,255,255,0.3)' : 'rgba(30,30,26,0.14)',
@@ -85,8 +102,6 @@ const useStyles = themed((t) => ({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 2 },
   },
-  label: { ...font('medium', 10, 13), color: t.textSecondary },
-  labelSelected: { color: t.text },
   badge: {
     position: 'absolute',
     minWidth: 18,
@@ -108,6 +123,12 @@ function TabIcon({ name, color, size = 24 }: { name: TabName; color: ColorValue;
         <>
           <Path d="M4 20V11.5L20 6V20Z" />
           <Path d="M10 20V15H14V20" />
+        </>
+      ) : name === 'accounts' ? (
+        <>
+          <Path d="M3.5 9.5L20.5 6" />
+          <Path d="M6 12.5V17M12 11.5V17M18 10.5V17" />
+          <Path d="M3.5 20H20.5" />
         </>
       ) : name === 'transactions' ? (
         <>
@@ -187,17 +208,12 @@ function Tab({ name, label, count, vertical, active, onActivate }: TabProps) {
           </View>
         ) : null}
       </View>
-      {vertical ? null : (
-        <Text style={[s.label, active && s.labelSelected]} numberOfLines={1}>
-          {label}
-        </Text>
-      )}
     </View>
   );
 }
 
 /**
- * The tab bar: a pane of the system's glass with rounded-rectangle corners rather than the stock capsule.
+ * The tab bar: a capsule of the system's glass holding the tabs' icons alone, with a round selection under the current one.
  * It floats along the bottom on an ordinary phone. On the foldable iPhone, where iOS keeps a column down
  * the trailing edge for the clock and status items, it stands in that column instead, as the system's own bar does.
  *
@@ -208,11 +224,16 @@ export function TabBar() {
   const s = useStyles();
   const { insets, side } = usePlacement();
   const { reviewCount, proposalCount } = useLive();
-  const counts: Partial<Record<TabName, number>> = { review: reviewCount + proposalCount };
+  const counts: Partial<Record<TabName, number>> = {
+    review: reviewCount + proposalCount,
+  };
   const { switchTab, getTrigger } = useTabTrigger({ name: tabs[0].name });
   const vertical = !!side;
 
-  const focused = Math.max(0, tabs.findIndex((tab) => getTrigger(tab.name)?.isFocused));
+  const focused = Math.max(
+    0,
+    tabs.findIndex((tab) => getTrigger(tab.name)?.isFocused),
+  );
 
   // a tab's size along the bar: fixed when the bar stands up, a share of the bar's width when it lies down
   const [length, setLength] = useState(0);
@@ -256,7 +277,10 @@ export function TabBar() {
     };
     const settle = (index: number) => {
       touch.current.held = false;
-      Animated.spring(pos, { toValue: index * now.current.step, ...SPRING }).start();
+      Animated.spring(pos, {
+        toValue: index * now.current.step,
+        ...SPRING,
+      }).start();
       Animated.spring(lift, { toValue: 0, ...SPRING }).start();
     };
     return {
@@ -266,7 +290,10 @@ export function TabBar() {
         onPanResponderGrant: (e) => {
           touch.current.held = true;
           touch.current.at = under(e);
-          Animated.spring(pos, { toValue: touch.current.at, ...SPRING }).start();
+          Animated.spring(pos, {
+            toValue: touch.current.at,
+            ...SPRING,
+          }).start();
           Animated.spring(lift, { toValue: 1, ...SPRING }).start();
           hover();
         },
@@ -299,7 +326,12 @@ export function TabBar() {
         {
           transform: [
             vertical ? { translateY: pos } : { translateX: pos },
-            { scale: lift.interpolate({ inputRange: [0, 1], outputRange: [1, vertical ? 1.1 : 1.05] }) },
+            {
+              scale: lift.interpolate({
+                inputRange: [0, 1],
+                outputRange: [1, vertical ? 1.1 : 1.05],
+              }),
+            },
           ],
         },
       ]}
@@ -310,11 +342,7 @@ export function TabBar() {
   );
 
   const body = (
-    <View
-      style={vertical ? s.column : s.row}
-      onLayout={(e) => setLength(e.nativeEvent.layout.width)}
-      {...pan.responder.panHandlers}
-    >
+    <View style={vertical ? s.column : s.row} onLayout={(e) => setLength(e.nativeEvent.layout.width)} {...pan.responder.panHandlers}>
       {lens}
       {tabs.map((tab, i) => (
         <Tab
@@ -333,7 +361,19 @@ export function TabBar() {
   if (side) {
     const width = SIDE_ITEM + PAD * 2;
     const inset = Math.max(space.sm, (insets[side] - width) / 2);
-    return <Surface style={[s.surface, { [side]: inset, bottom: Math.max(insets.bottom, space.lg) + space.sm }]}>{body}</Surface>;
+    return (
+      <Surface
+        style={[
+          s.surface,
+          {
+            [side]: inset,
+            bottom: Math.max(insets.bottom, space.lg) + space.sm,
+          },
+        ]}
+      >
+        {body}
+      </Surface>
+    );
   }
   return (
     <View pointerEvents="box-none" style={[s.dock, { bottom: Math.max(insets.bottom, space.md) }]}>
