@@ -1,7 +1,20 @@
 import express, { type Express, type Request, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
-import { authenticate, bearer, body, clearSessionCookie, type Deps, errorHandler, openSession, rateLimit, requireSession, SESSION_COOKIE } from './http';
+import {
+  authenticate,
+  bearer,
+  body,
+  clearSessionCookie,
+  type Deps,
+  emailToConfirm,
+  errorHandler,
+  openSession,
+  rateLimit,
+  requireSession,
+  SESSION_COOKIE,
+} from './http';
+import { sendVerification } from './email';
 import { iconSoon } from './favicon';
 import { pageLinkRouter } from './page-links';
 import { inlineJobs } from './jobs';
@@ -95,7 +108,25 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     );
     const user = await core.signUp(deps.db, input);
     if (input.companyName) await core.createCompany(deps.db, user.id, { name: input.companyName });
+    // the link goes out with the account; a mail service that is down does not stop anyone signing up
+    if (deps.sendMail) {
+      await sendVerification(deps.db, deps.sendMail, deps.webUrl, user.id).catch((err) => console.error('confirmation email failed', err));
+    }
     await startSession(req, res, user);
+  });
+
+  // ---------------------------------------------------------------- confirming an email address
+  // the link's token is all it takes: the link may be opened on a phone where nobody is signed in
+  api.post('/auth/email/confirm', attempts, async (req, res) => {
+    const input = body(req, z.object({ token: z.string().min(20).max(200) }));
+    const user = await core.confirmEmail(deps.db, input.token);
+    res.json({ email: user.email });
+  });
+  const resends = rateLimit(3, 10 * 60_000, (req) => req.auth?.user.id ?? req.ip ?? 'unknown');
+  api.post('/account/email/send', requireSession, resends, async (req, res) => {
+    if (!deps.sendMail) throw new core.FlorinError('conflict', 'This server cannot send email yet.');
+    const sent = await sendVerification(deps.db, deps.sendMail, deps.webUrl, req.auth!.user.id);
+    res.json({ sent, email: req.auth!.user.email });
   });
   api.post('/auth/login', attempts, perAccount, async (req, res) => {
     const input = body(req, z.object({ email: z.string().email(), password: z.string().min(1) }));
@@ -124,6 +155,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     res.json({
       user: req.auth.user,
       companies: req.auth.companyId ? all.filter((c) => c.id === req.auth!.companyId) : all,
+      ...(await emailToConfirm(deps, req.auth.user)),
     });
   });
   api.patch('/account', requireSession, async (req, res) => {
@@ -150,6 +182,11 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     res.json(forThem ? preview : { ...preview, email: core.maskEmail(preview.email) });
   });
   api.post('/invites/:token/accept', requireSession, async (req, res) => {
+    // An invitation is for an address. Anyone can sign up as any address, so only someone who has opened a
+    // link sent there has shown it is theirs.
+    if (deps.sendMail && !(await core.isEmailVerified(deps.db, req.auth!.user.id))) {
+      throw new core.FlorinError('forbidden', `Confirm your email first: open the link we sent to ${req.auth!.user.email}, then accept the invitation.`);
+    }
     const { companyId } = await core.acceptInvite(deps.db, req.auth!.user, String(req.params.token));
     const company = (await core.listCompanies(deps.db, req.auth!.user.id)).find((c) => c.id === companyId);
     res.json(company);

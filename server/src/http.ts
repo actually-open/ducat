@@ -8,6 +8,7 @@ import {
   ctxFromToken,
   type Db,
   FlorinError,
+  isEmailVerified,
   issueToken,
   listCompanies,
   type ModelSuggester,
@@ -17,6 +18,7 @@ import {
 } from '@florin/core';
 import { ZodError, type ZodType } from 'zod';
 import type { Ask } from './model';
+import type { SendMail } from './email';
 
 /** What every route can reach. Built once at startup, replaced freely in tests. */
 export interface Deps {
@@ -42,6 +44,11 @@ export interface Deps {
   jobs?: Jobs;
   /** Answers a question with the agent loop; null when no model is configured. */
   ask: Ask | null;
+  /**
+   * Sends email, for confirming addresses. Unset when the server has no way to send mail: then nothing waits
+   * on a confirmation, since nobody could get one.
+   */
+  sendMail?: SendMail;
   messaging: {
     configured: boolean;
     lineNumber: string | null;
@@ -113,8 +120,15 @@ export async function openSession(deps: Deps, req: Request, res: Response, user:
   return {
     user,
     companies: await listCompanies(deps.db, user.id),
+    ...(await emailToConfirm(deps, user)),
     ...(isMobile(req) ? { token: session.token } : {}),
   };
+}
+
+/** `confirmEmail` is the address still waiting for its link, when this server can send one. */
+export async function emailToConfirm(deps: Deps, user: User): Promise<{ confirmEmail?: string }> {
+  if (!deps.sendMail || (await isEmailVerified(deps.db, user.id))) return {};
+  return { confirmEmail: user.email };
 }
 
 /** A link back into the phone app: its own scheme, or Expo Go's while developing. Anything else is refused. */

@@ -134,10 +134,11 @@ export interface IdentitySignIn {
  * Find or create the account behind a verified provider identity.
  *
  * An identity seen before signs straight in. A new one joins an existing
- * account only when the provider vouches for the same email address; because
- * Ducat never verified that address itself, whoever set the account's
- * password may not be its owner, so the password and every open session are
- * dropped at that moment and the provider becomes the way in.
+ * account only when the provider vouches for the same email address. If the
+ * account confirmed that address itself, the provider is simply one more way
+ * in. If it never did, whoever set the account's password may not be its
+ * owner, so the password, keys and every open session are dropped at that
+ * moment and the provider becomes the way in.
  */
 export async function signInWithIdentity(db: Db, profile: IdentityProfile): Promise<IdentitySignIn> {
   if (!profile.subject) fail('validation', 'The sign-in provider did not say who you are.');
@@ -161,10 +162,20 @@ export async function signInWithIdentity(db: Db, profile: IdentityProfile): Prom
         email,
       ]);
 
-    const [existing] = await tx.query<User>(`select id, email, name from users where lower(email) = $1`, [email]);
-    if (existing) {
+    const [found] = await tx.query<User & { verified: boolean }>(
+      `select id, email, name, email_verified_at is not null as verified from users where lower(email) = $1`,
+      [email],
+    );
+    if (found) {
       if (!profile.emailVerified) {
         fail('conflict', 'An account with this email already exists. Sign in with your email and password instead.');
+      }
+      const existing: User = { id: found.id, email: found.email, name: found.name };
+      // The account's owner already showed they receive mail there: the provider is one more way in, and
+      // nothing they set up is touched. A security key, if they have one, is still asked for.
+      if (found.verified) {
+        await attach(existing.id);
+        return { user: existing, created: false, linked: true };
       }
       // An account behind a security key is not handed over on the provider's word: whoever holds the key
       // has proved more than an email address. They sign in with the key as before.
@@ -175,7 +186,7 @@ export async function signInWithIdentity(db: Db, profile: IdentityProfile): Prom
       await attach(existing.id);
       // Everything whoever set the password could have left behind goes with it: a passkey, recovery codes,
       // API keys and agent grants would otherwise still open the account once its real owner is in it.
-      await tx.query(`update users set password_hash = null where id = $1`, [existing.id]);
+      await tx.query(`update users set password_hash = null, email_verified_at = now() where id = $1`, [existing.id]);
       await tx.query(`delete from webauthn_credentials where user_id = $1`, [existing.id]);
       await tx.query(`delete from recovery_codes where user_id = $1`, [existing.id]);
       await tx.query(`update access_tokens set revoked_at = now() where user_id = $1 and revoked_at is null`, [existing.id]);
@@ -184,10 +195,10 @@ export async function signInWithIdentity(db: Db, profile: IdentityProfile): Prom
     }
 
     const name = profile.name?.trim() || email.split('@')[0]!;
-    const [user] = await tx.query<User>(`insert into users (email, name) values ($1, $2) returning id, email, name`, [
-      email,
-      name.slice(0, 120),
-    ]);
+    const [user] = await tx.query<User>(
+      `insert into users (email, name, email_verified_at) values ($1, $2, case when $3 then now() end) returning id, email, name`,
+      [email, name.slice(0, 120), profile.emailVerified],
+    );
     await attach(user!.id);
     return { user: user!, created: true, linked: false };
   });

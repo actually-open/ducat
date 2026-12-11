@@ -15,6 +15,7 @@ import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
 import { createExaLookup } from './exa';
+import { consoleMailer, resendMailer } from './email';
 
 // What only a developer's machine may do (unsigned Inngest calls, the demo bank, a fixed key for credentials)
 // is keyed off NODE_ENV. A host that forgot to set it would quietly do all of it, so refuse to start instead.
@@ -51,6 +52,7 @@ const deps: Deps = {
   model,
   ask,
   messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
+  sendMail: env.email.resendApiKey ? resendMailer(env.email.resendApiKey, env.email.from) : env.production ? undefined : consoleMailer(),
 };
 deps.jobs = createJobs(
   { db, model, research: deps.research, replier: photon.replier, syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) },

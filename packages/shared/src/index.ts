@@ -76,6 +76,8 @@ export interface ClientOptions {
 export interface Session {
   user: User;
   companies: CompanySummary[];
+  /** The address still waiting for its confirmation link, when the server sends them. */
+  confirmEmail?: string;
   /** Only returned to the mobile app. */
   token?: string;
 }
@@ -303,6 +305,10 @@ export function createClient(options: ClientOptions = {}) {
     /** The phone app swaps the code its sign-in redirect carried for a session. */
     authHandoff: (code: string, verifier: string) => post<Session>('/auth/handoff', { code, verifier }),
     me: () => get<Session>('/me'),
+    /** Open a confirmation link: the token after #token= in the email. Needs no session. */
+    confirmEmail: (token: string) => post<{ email: string }>('/auth/email/confirm', { token }),
+    /** Send the signed-in person a fresh confirmation link. */
+    sendConfirmation: () => post<{ sent: boolean; email: string }>('/account/email/send'),
     /** Change the name shown for the signed-in person. */
     renameMe: (name: string) => patch<User>('/account', { name }),
     /** With a website, the server looks for its icon and sets it on the company. */

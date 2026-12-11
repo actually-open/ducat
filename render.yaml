@@ -72,6 +72,12 @@ services:
       # Exa web search, so the categorizer can look up merchants it does not know. Optional.
       - key: EXA_API_KEY
         sync: false
+      # Resend, for the email that confirms a new account's address. Without it no email is sent and
+      # nobody is asked to confirm. EMAIL_FROM must be on a domain verified in Resend.
+      - key: RESEND_API_KEY
+        sync: false
+      - key: EMAIL_FROM
+        value: Ducat <hello@ducat.tax>
       - key: PLAID_ENV
         value: sandbox
       # Where people open the app: the links in texts, sign-in and the consent screen go there.
