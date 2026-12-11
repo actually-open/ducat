@@ -72,17 +72,20 @@ const addDays = (date: string, days: number) => {
 /** Every month from the first entry to today, with its close status. */
 export async function listPeriods(ctx: Ctx): Promise<Period[]> {
   requireRead(ctx);
-  const [range] = await ctx.db.query<{ first: string | null }>(
-    `select least((select min(entry_date) from journal_entries where company_id = $1),
-                  (select min(posted_date) from source_transactions where company_id = $1))::text as first`,
-    [ctx.companyId],
-  );
-  const stored = await ctx.db.query<Record<string, any>>(`select *, start_date::text as start_text from periods where company_id = $1`, [ctx.companyId]);
-  const counts = await ctx.db.query<{ month: string; n: number }>(
-    `select to_char(entry_date, 'YYYY-MM') as month, count(*) as n
-       from journal_entries where company_id = $1 group by month`,
-    [ctx.companyId],
-  );
+  // three independent reads at once
+  const [[range], stored, counts] = await Promise.all([
+    ctx.db.query<{ first: string | null }>(
+      `select least((select min(entry_date) from journal_entries where company_id = $1),
+                    (select min(posted_date) from source_transactions where company_id = $1))::text as first`,
+      [ctx.companyId],
+    ),
+    ctx.db.query<Record<string, any>>(`select *, start_date::text as start_text from periods where company_id = $1`, [ctx.companyId]),
+    ctx.db.query<{ month: string; n: number }>(
+      `select to_char(entry_date, 'YYYY-MM') as month, count(*) as n
+         from journal_entries where company_id = $1 group by month`,
+      [ctx.companyId],
+    ),
+  ]);
   const byStart = new Map(stored.map((p) => [String(p.start_text), p]));
   const countBy = new Map(counts.map((c) => [c.month, Number(c.n)]));
   const today = isoDate();
@@ -117,10 +120,10 @@ const DATED_THROUGH = `(
   or (p.kind = 'journal_entry' and (p.payload->>'date')::date <= $2::date)
   or (p.kind = 'transfer' and exists (
         select 1 from source_transactions t
-         where t.company_id = p.company_id and t.id::text in (p.payload->>'transactionIdA', p.payload->>'transactionIdB')
+         where t.company_id = p.company_id and t.id in ((case when p.payload->>'transactionIdA' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (p.payload->>'transactionIdA')::uuid end), (case when p.payload->>'transactionIdB' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (p.payload->>'transactionIdB')::uuid end))
            and t.posted_date <= $2::date))
   or (p.kind = 'reverse' and coalesce((p.payload->>'date')::date,
-        (select e.entry_date from journal_entries e where e.company_id = p.company_id and e.id::text = p.payload->>'entryId')) <= $2::date)
+        (select e.entry_date from journal_entries e where e.company_id = p.company_id and e.id = (case when p.payload->>'entryId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (p.payload->>'entryId')::uuid end))) <= $2::date)
 )`;
 
 /**
@@ -260,35 +263,38 @@ export async function closeStatus(
   const end = endOfMonth(start);
   const through = await closedThrough(ctx);
   const after = through ?? '0001-01-01';
-  const [queue] = await ctx.db.query<{ n: string }>(
-    `select count(*) as n from source_transactions
-      where company_id = $1 and posted_date > $2::date and posted_date <= $3::date
-        and status in ('needs_review', 'proposed', 'pending')`,
-    [ctx.companyId, after, end],
-  );
-  const [broken] = await ctx.db.query<{ n: string }>(
-    `select count(*) as n from connections where company_id = $1 and status = 'error'`,
-    [ctx.companyId],
-  );
-  const [stale] = await ctx.db.query<{ n: string }>(
-    `select count(*) as n from connections
-      where company_id = $1 and status = 'active' and provider not in ('csv')
-        and (last_synced_at is null or last_synced_at < $2::date)`,
-    [ctx.companyId, end],
-  );
-  const [proposals] = await ctx.db.query<{ n: string }>(
-    `select count(*) as n from proposals p where p.company_id = $1 and p.status = 'open' and ${DATED_THROUGH}`,
-    [ctx.companyId, end],
-  );
-  const [suspense] = await ctx.db.query<{ n: string }>(
-    `select coalesce(sum(l.debit) - sum(l.credit), 0) as n
-       from entry_lines l
-       join journal_entries e on e.id = l.entry_id
-       join accounts a on a.id = l.account_id
-      where l.company_id = $1 and e.entry_date > $2::date and e.entry_date <= $3::date
-        and a.code in ('1290', '4990', '6990')`,
-    [ctx.companyId, after, end],
-  );
+  // five independent counts at once: in turn they cost five round trips
+  const [[queue], [broken], [stale], [proposals], [suspense]] = await Promise.all([
+    ctx.db.query<{ n: string }>(
+      `select count(*) as n from source_transactions
+        where company_id = $1 and posted_date > $2::date and posted_date <= $3::date
+          and status in ('needs_review', 'proposed', 'pending')`,
+      [ctx.companyId, after, end],
+    ),
+    ctx.db.query<{ n: string }>(
+      `select count(*) as n from connections where company_id = $1 and status = 'error'`,
+      [ctx.companyId],
+    ),
+    ctx.db.query<{ n: string }>(
+      `select count(*) as n from connections
+        where company_id = $1 and status = 'active' and provider not in ('csv')
+          and (last_synced_at is null or last_synced_at < $2::date)`,
+      [ctx.companyId, end],
+    ),
+    ctx.db.query<{ n: string }>(
+      `select count(*) as n from proposals p where p.company_id = $1 and p.status = 'open' and ${DATED_THROUGH}`,
+      [ctx.companyId, end],
+    ),
+    ctx.db.query<{ n: string }>(
+      `select coalesce(sum(l.debit) - sum(l.credit), 0) as n
+         from entry_lines l
+         join journal_entries e on e.id = l.entry_id
+         join accounts a on a.id = l.account_id
+        where l.company_id = $1 and e.entry_date > $2::date and e.entry_date <= $3::date
+          and a.code in ('1290', '4990', '6990')`,
+      [ctx.companyId, after, end],
+    ),
+  ]);
   const n = (r: { n: string } | undefined) => Number(r?.n ?? 0);
   const status: PeriodStatus = through && end <= through ? 'locked' : 'open';
   const steps: CloseStep[] = [

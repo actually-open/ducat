@@ -11,6 +11,8 @@ import { AddViews1797400000000 } from './1797400000000-AddViews';
 import { AddFixRuns1797600000000 } from './1797600000000-AddFixRuns';
 import { ClosingTheBooks1797700000000 } from './1797700000000-ClosingTheBooks';
 import { OneMaskInNames1797800000000 } from './1797800000000-OneMaskInNames';
+import { AddLookupIndexes1797900000000 } from './1797900000000-AddLookupIndexes';
+import { OrderMessages1797950000000 } from './1797950000000-OrderMessages';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -29,4 +31,6 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddFixRuns1797600000000,
   ClosingTheBooks1797700000000,
   OneMaskInNames1797800000000,
+  AddLookupIndexes1797900000000,
+  OrderMessages1797950000000,
 ];

@@ -399,7 +399,7 @@ export async function listContacts(ctx: Ctx): Promise<{ id: string; name: string
   requireRead(ctx);
   const rows = await ctx.db.query<Record<string, any>>(
     `select c.id, c.name, c.kind, count(distinct l.entry_id) as entry_count
-       from contacts c left join entry_lines l on l.contact_id = c.id
+       from contacts c left join entry_lines l on l.company_id = c.company_id and l.contact_id = c.id
       where c.company_id = $1 group by c.id order by c.name`,
     [ctx.companyId],
   );
