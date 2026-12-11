@@ -223,7 +223,7 @@ export async function recordMessage(
 /** The most recent messages in a thread, oldest first. */
 export async function recentMessages(db: Db, linkId: string, limit = 12): Promise<ThreadMessage[]> {
   const rows = await db.query<Record<string, any>>(
-    `select * from messages where link_id = $1 order by created_at desc, id desc limit $2`,
+    `select * from messages where link_id = $1 order by created_at desc, seq desc limit $2`,
     [linkId, limit],
   );
   return rows

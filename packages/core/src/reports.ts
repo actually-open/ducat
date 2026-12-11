@@ -39,7 +39,7 @@ async function sums(ctx: Ctx, from: string | null, to: string): Promise<Sums[]> 
     `select a.id as account_id, a.code, a.name, a.type, a.subtype,
             coalesce(sum(l.debit), 0) as debit, coalesce(sum(l.credit), 0) as credit
        from accounts a
-       join entry_lines l on l.account_id = a.id
+       join entry_lines l on l.company_id = a.company_id and l.account_id = a.id
        join journal_entries e on e.id = l.entry_id
       where a.company_id = $1
         and ($2::date is null or e.entry_date >= $2::date)
@@ -213,7 +213,12 @@ export interface BalanceSheet {
 export async function balanceSheet(ctx: Ctx, opts: { asOf?: string } = {}): Promise<BalanceSheet> {
   requireRead(ctx);
   const asOf = assertDate(opts.asOf ?? isoDate(), 'asOf');
-  const all = await sums(ctx, null, asOf);
+  const [all, [company]] = await Promise.all([
+    sums(ctx, null, asOf),
+    ctx.db.query<{ fiscal_year_start_month: number }>(`select fiscal_year_start_month from companies where id = $1`, [
+      ctx.companyId,
+    ]),
+  ]);
   const section = (key: string, title: string, type: AccountType): ReportSection => {
     const rows = all
       .filter((s) => s.type === type)
@@ -228,10 +233,6 @@ export async function balanceSheet(ctx: Ctx, opts: { asOf?: string } = {}): Prom
   // Income and expense accounts are never closed by an entry. Their balance to
   // date is earnings: prior fiscal years roll into retained earnings, the
   // current year shows as net income.
-  const [company] = await ctx.db.query<{ fiscal_year_start_month: number }>(
-    `select fiscal_year_start_month from companies where id = $1`,
-    [ctx.companyId],
-  );
   const startMonth = company?.fiscal_year_start_month ?? 1;
   const year = Number(asOf.slice(0, 4));
   const month = Number(asOf.slice(5, 7));
@@ -304,7 +305,7 @@ export async function generalLedger(
     `select a.id, a.code, a.name, a.type,
             coalesce((select sum(l.debit) - sum(l.credit)
                         from entry_lines l join journal_entries e on e.id = l.entry_id
-                       where l.account_id = a.id and e.entry_date < $2::date), 0) as opening
+                       where l.company_id = a.company_id and l.account_id = a.id and e.entry_date < $2::date), 0) as opening
        from accounts a
       where a.company_id = $1 and ($3::uuid is null or a.id = $3::uuid)
       order by a.code`,
@@ -401,13 +402,13 @@ export interface CashSummary {
 export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promise<CashSummary> {
   requireRead(ctx);
   const asOf = assertDate(opts.asOf ?? isoDate(), 'asOf');
-  const cashAccounts = await ctx.db.query<Record<string, any>>(
+  const cashAccountsP = ctx.db.query<Record<string, any>>(
     `select a.id, a.code, a.name, a.subtype,
             exists (select 1 from accounts c where c.parent_id = a.id) as is_parent,
             coalesce(sum(l.debit) filter (where e.entry_date <= $2::date), 0)
           - coalesce(sum(l.credit) filter (where e.entry_date <= $2::date), 0) as balance
        from accounts a
-       left join entry_lines l on l.account_id = a.id
+       left join entry_lines l on l.company_id = a.company_id and l.account_id = a.id
        left join journal_entries e on e.id = l.entry_id
       where a.company_id = $1 and a.subtype in ('bank', 'credit_card') and a.is_active
       group by a.id order by a.code`,
@@ -416,17 +417,17 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
   // Bank activity that has arrived but nobody has categorized yet. The money has moved all the
   // same, so it counts toward cash here; leaving it out makes a new company look overdrawn until
   // every deposit is reviewed.
-  const waitingBank = await ctx.db.query<Record<string, any>>(
+  const waitingBankP = ctx.db.query<Record<string, any>>(
     `select t.posted_date as day, sa.ledger_account_id as account_id,
             -- the other half is in one of our own bank accounts: a movement, not money in or out
             coalesce(t.suggestion->>'method' = 'transfer' and exists (
               select 1 from source_transactions o
                 join source_accounts osa on osa.id = o.source_account_id
                 join accounts oa on oa.id = osa.ledger_account_id
-               where o.id::text = t.suggestion->>'counterpartTransactionId' and oa.subtype = 'bank'), false) as internal,
+               where o.id = (case when t.suggestion->>'counterpartTransactionId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (t.suggestion->>'counterpartTransactionId')::uuid end) and oa.subtype = 'bank'), false) as internal,
             -- suggested as money raised or borrowed: it is cash, but it is not what the company earns
             coalesce((select fa.type = 'equity' or fa.subtype = 'long_term_liability' from accounts fa
-                       where fa.id::text = t.suggestion->>'accountId'), false) as financing,
+                       where fa.id = (case when t.suggestion->>'accountId' ~* '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (t.suggestion->>'accountId')::uuid end)), false) as financing,
             coalesce(sum(t.amount) filter (where t.amount > 0), 0) as money_in,
             coalesce(-sum(t.amount) filter (where t.amount < 0), 0) as money_out,
             count(*) as n
@@ -438,6 +439,17 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
       group by 1, 2, 3, 4`,
     [ctx.companyId, asOf],
   );
+  // card charges that have arrived but are still in review are owed all the same
+  const waitingP = ctx.db.query<{ amount: number }>(
+    `select coalesce(sum(t.amount), 0) as amount
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+      where t.company_id = $1 and sa.kind = 'credit_card'
+        and t.status in ('needs_review', 'proposed') and t.posted_date <= $2::date`,
+    [ctx.companyId, asOf],
+  );
+  // the three reads above go at once: in turn they cost three round trips
+  const [cashAccounts, waitingBank, waiting] = await Promise.all([cashAccountsP, waitingBankP, waitingP]);
   const waitingByAccount = new Map<string, number>();
   let cashNotYetPosted = 0;
   let cashTransactionsInReview = 0;
@@ -463,15 +475,6 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
   const cards = cashAccounts.filter((a) => a.subtype === 'credit_card');
   const totalCash = banks.reduce((s, a) => s + a.balance + a.notYetPosted, 0);
 
-  // card charges that have arrived but are still in review are owed all the same
-  const waiting = await ctx.db.query<{ amount: number }>(
-    `select coalesce(sum(t.amount), 0) as amount
-       from source_transactions t
-       join source_accounts sa on sa.id = t.source_account_id
-      where t.company_id = $1 and sa.kind = 'credit_card'
-        and t.status in ('needs_review', 'proposed') and t.posted_date <= $2::date`,
-    [ctx.companyId, asOf],
-  );
   // signed from the card's point of view, so spending is negative
   const cardsNotYetPosted = -Number(waiting[0]?.amount ?? 0);
 

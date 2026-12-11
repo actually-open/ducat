@@ -192,14 +192,14 @@ export async function listTransactions(
     f.direction ?? null,
     patterns.length ? patterns : null,
   ];
-  const [count] = await ctx.db.query<{ n: number }>(
-    `select count(*) as n from source_transactions t where ${where}`,
-    params,
-  );
-  const rows = await ctx.db.query<Record<string, any>>(
-    `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $11 offset $12`,
-    [...params, limit, f.offset ?? 0],
-  );
+  // the count and the page at once
+  const [[count], rows] = await Promise.all([
+    ctx.db.query<{ n: number }>(`select count(*) as n from source_transactions t where ${where}`, params),
+    ctx.db.query<Record<string, any>>(
+      `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $11 offset $12`,
+      [...params, limit, f.offset ?? 0],
+    ),
+  ]);
   return { transactions: rows.map(toTxn), total: count?.n ?? 0 };
 }
 

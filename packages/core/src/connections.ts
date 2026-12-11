@@ -145,16 +145,18 @@ export interface SourceAccount {
 
 export async function listConnections(ctx: Ctx): Promise<Connection[]> {
   requireRead(ctx);
-  const rows = await ctx.db.query<Record<string, any>>(
-    `select * from connections where company_id = $1 and status <> 'disconnected' order by created_at`,
-    [ctx.companyId],
-  );
-  const accounts = await ctx.db.query<Record<string, any>>(
-    `select sa.*, a.name as ledger_account_name
-       from source_accounts sa join accounts a on a.id = sa.ledger_account_id
-      where sa.company_id = $1 order by sa.created_at`,
-    [ctx.companyId],
-  );
+  const [rows, accounts] = await Promise.all([
+    ctx.db.query<Record<string, any>>(
+      `select * from connections where company_id = $1 and status <> 'disconnected' order by created_at`,
+      [ctx.companyId],
+    ),
+    ctx.db.query<Record<string, any>>(
+      `select sa.*, a.name as ledger_account_name
+         from source_accounts sa join accounts a on a.id = sa.ledger_account_id
+        where sa.company_id = $1 order by sa.created_at`,
+      [ctx.companyId],
+    ),
+  ]);
   return rows.map((r) => ({
     id: r.id,
     provider: r.provider,
@@ -508,7 +510,7 @@ async function postOpeningBalances(ctx: Ctx, connectionId: string): Promise<void
                              current_date), 'YYYY-MM-DD') as opening_date
        from source_accounts sa
       where sa.company_id = $1 and sa.connection_id = $2 and sa.reported_balance is not null
-        and not exists (select 1 from entry_lines l where l.account_id = sa.ledger_account_id)`,
+        and not exists (select 1 from entry_lines l where l.company_id = sa.company_id and l.account_id = sa.ledger_account_id)`,
     [ctx.companyId, connectionId],
   );
   if (rows.length === 0) return;
@@ -558,7 +560,7 @@ async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Prom
                 where e.company_id = sa.company_id and e.source_type = 'opening' and e.source_id = sa.id
                   and not exists (select 1 from journal_entries r where r.reverses_entry_id = e.id)
                 order by e.created_at desc limit 1) as opening_id,
-              exists (select 1 from entry_lines l where l.account_id = sa.ledger_account_id) as has_lines
+              exists (select 1 from entry_lines l where l.company_id = sa.company_id and l.account_id = sa.ledger_account_id) as has_lines
          from source_accounts sa
         where sa.company_id = $1 and sa.id = $2 and sa.reported_balance is not null`,
       [ctx.companyId, sourceId, ids],
@@ -636,7 +638,8 @@ export async function balanceCheck(ctx: Ctx): Promise<BalanceCheck[]> {
   requireRead(ctx);
   const rows = await ctx.db.query<Record<string, any>>(
     `select sa.id, sa.name, sa.kind, sa.reported_balance,
-            coalesce((select sum(l.debit) - sum(l.credit) from entry_lines l where l.account_id = sa.ledger_account_id), 0) as net_debit,
+            coalesce((select sum(l.debit) - sum(l.credit) from entry_lines l
+                       where l.company_id = sa.company_id and l.account_id = sa.ledger_account_id), 0) as net_debit,
             coalesce((select sum(t.amount) from source_transactions t
                        where t.source_account_id = sa.id and t.status in ('needs_review', 'proposed')), 0) as unposted
        from source_accounts sa

@@ -626,12 +626,8 @@ export function companyRoutes(deps: Deps): Router {
   // ------------------------------------------------------------ connections
   r.get('/connections', async (req, res) => {
     const ctx = ctxOf(req);
-    res.json({
-      providers: core.availableProviders(),
-      providerInfo: providerInfo(),
-      connections: await core.listConnections(ctx),
-      balances: await core.balanceCheck(ctx),
-    });
+    const [connections, balances] = await Promise.all([core.listConnections(ctx), core.balanceCheck(ctx)]);
+    res.json({ providers: core.availableProviders(), providerInfo: providerInfo(), connections, balances });
   });
   r.post('/connections', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
