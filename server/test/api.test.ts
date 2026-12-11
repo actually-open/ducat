@@ -1231,10 +1231,12 @@ describe('iMessage through Photon', () => {
     photon().useQueue(async (request) => void queued.push(request));
     try {
       before = sentTexts.length;
-      await deliver(text('0005', 'how much cash?'));
+      const first = text('0005', 'how much cash?');
+      const second = text('0005', 'and receivables?');
+      await deliver(first);
       // a second text while the first waits: it is not part of the first one's thread
-      await deliver(text('0005', 'and receivables?'));
-      expect(queued.map((q) => q.text)).toEqual(['how much cash?', 'and receivables?']);
+      await deliver(second);
+      expect(queued.map((q) => q.messageId)).toEqual([first.id, second.id]);
       expect(sentTexts.length).toBe(before);
 
       nextAsk = async (_ctx, _q, opts) => {
@@ -1247,12 +1249,20 @@ describe('iMessage through Photon', () => {
       expect(sentTexts.at(-1)!.text).toBe('Cash is fine.');
       expect(asked.at(-1)!.context).not.toContain('and receivables?');
 
+      // a text Photon never delivered from this phone is not answered, whatever the event says
+      before = sentTexts.length;
+      await photon().replier.answer({ linkId: queued[0]!.linkId, messageId: 'spc-forged' }, (_id, run) => run());
+      expect(sentTexts.length).toBe(before);
+
       // the model is down: the job is left to try again, and after the last try the person hears so
       nextAsk = async () => {
         throw new Error('socket hang up');
       };
       before = sentTexts.length;
       await expect(photon().replier.answer(queued[1]!, (_id, run) => run())).rejects.toThrow('socket hang up');
+      // the second text's thread has the first one's answer, sent after the second arrived
+      expect(asked.at(-1)!.question).toBe('and receivables?');
+      expect(asked.at(-1)!.context).toContain('You: Cash is fine.');
       expect(sentTexts.length).toBe(before);
       await photon().replier.failed(queued[1]!);
       expect(sentTexts.at(-1)!.text).toBe(GAVE_UP);

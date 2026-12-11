@@ -285,9 +285,15 @@ describe('assistant', () => {
       message([{ type: 'text', text: 'Proposed.' }], 'end_turn'),
     ];
     requests.length = 0;
+    const turns = replies.slice();
     await createAsk(client, config, null)(ctx, 'Accrue 100 of rent.');
     const sent = JSON.stringify(requests[1]!.body.messages.at(-1).content);
     expect(sent, sent).not.toContain('"error"');
+    // the same tool call run again, as when a step is retried after its result was lost: still one proposal
+    replies = turns;
+    await createAsk(client, config, null)(ctx, 'Accrue 100 of rent.');
+    const open = (await core.listProposals(ctx, { status: 'open' })).filter((p) => p.summary.includes('Accrue rent'));
+    expect(open).toHaveLength(1);
     const [proposal] = await core.listProposals(ctx, { status: 'open' });
     expect(proposal!.actorKind).toBe('agent');
     expect(proposal!.actorLabel).toContain('Ducat assistant');

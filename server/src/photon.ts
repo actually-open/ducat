@@ -310,7 +310,7 @@ export function createPhoton(deps: PhotonDeps) {
       quietly('reaction', message.status?.react(WORKING));
       quietly('typing', message.status?.typing(true));
     }
-    const request: ReplyRequest = { linkId: link.id, messageId: message.id, text };
+    const request: ReplyRequest = { linkId: link.id, messageId: message.id };
     if (queue) {
       try {
         await queue(request);
@@ -350,7 +350,8 @@ export function createPhoton(deps: PhotonDeps) {
   async function threadBefore(linkId: string, messageId: string): Promise<string | undefined> {
     const thread = await core.recentMessages(db, linkId, 24);
     const at = thread.findLastIndex((m) => m.direction === 'in' && m.externalId === messageId);
-    const earlier = (at >= 0 ? thread.slice(0, at) : thread).slice(-11);
+    // what Ducat has said since counts (an answer to the text before this one); what they texted after does not
+    const earlier = thread.filter((m, i) => at < 0 || i < at || (i > at && m.direction === 'out')).slice(-11);
     return earlier.length
       ? `Earlier in this text thread (oldest first):\n${earlier
           .map(
@@ -370,8 +371,14 @@ export function createPhoton(deps: PhotonDeps) {
     if (!link) return;
     const ctx = await userCtx(link);
     if (!ctx) return;
+    // only a text Photon delivered from this phone is answered, whatever the event says
+    const [received] = await db.query<{ body: string }>(
+      `select body from messages where link_id = $1 and direction = 'in' and external_id = $2`,
+      [link.id, request.messageId],
+    );
+    if (!received) return;
+    const text = received.body;
     const status = statusOf(link, request.messageId, held);
-    const { text } = request;
 
     let reply: string;
     if (deps.ask) {
