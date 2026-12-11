@@ -6,17 +6,16 @@ import { Platform, StyleSheet, useColorScheme, type ImageStyle, type TextStyle, 
 
 /**
  * The brand palette ("The Counting House"): black for text and the primary action, gold as the only
- * highlight, and a warm page with lighter cards on it. The page and cards are the brand's beige and
- * off white pulled about halfway toward neutral: at full strength the beige read as cream across a
- * whole phone screen.
+ * highlight, and a warm page with lighter cards on it. Every value here is the web app's own (the custom
+ * properties in web/src/styles/base.css), so the two read as one product; change them together.
  */
 const palette = {
   black: '#1E1E1B',
   /** Cards. The brand's off white is #F7F7F5. */
-  offWhite: '#FDFDFC',
+  offWhite: '#FCFCFB',
   /** The page. The brand's beige is #F0EEE5. */
-  beige: '#F4F3EF',
-  beige2: '#D3D0C6',
+  beige: '#F5F4F1',
+  beige2: '#D5D2CA',
   /** Decoration only: too faint for text on the page. */
   greyish: '#9E9A89',
   gold: '#D5BF90',
@@ -64,52 +63,53 @@ const light: Theme = {
   dark: false,
   bg: palette.beige,
   surface: palette.offWhite,
-  sunken: '#F1F0EC',
+  sunken: '#F7F6F3',
   text: palette.black,
-  textSecondary: '#5D5C55',
-  textTertiary: '#88867C',
+  textSecondary: '#5D5C56',
+  textTertiary: '#8B8980',
   hairline: '#E6E4DE',
   line: palette.beige2,
   primary: palette.black,
-  onPrimary: palette.offWhite,
+  onPrimary: '#F7F7F5',
   gold: palette.gold,
   onGold: palette.black,
-  goldSoft: '#F2ECDE',
-  positive: '#5F6628',
-  positiveSoft: '#E9E9D8',
-  negative: '#6B2A2E',
-  negativeSoft: '#F0DEDB',
+  goldSoft: '#EFE8D8',
+  positive: '#0A9C35',
+  positiveSoft: '#E2F6E4',
+  negative: '#E2410B',
+  negativeSoft: '#FFE8DE',
   pressed: 'rgba(30, 30, 27, 0.06)',
-  surfacePressed: '#F0F0EE',
-  positiveOnPrimary: palette.gold,
-  negativeOnPrimary: '#D9958C',
-  overlay: 'rgba(30, 30, 27, 0.35)',
+  surfacePressed: '#F1F0EE',
+  positiveOnPrimary: '#1FD236',
+  negativeOnPrimary: '#FF6A33',
+  overlay: 'rgba(30, 30, 27, 0.36)',
 };
 
 const dark: Theme = {
   dark: true,
-  bg: palette.black,
-  surface: '#272723',
-  sunken: palette.black,
-  text: palette.beige,
+  bg: '#121210',
+  surface: '#1A1A17',
+  sunken: '#20201C',
+  text: '#F0EEE5',
   textSecondary: '#B5B1A3',
   textTertiary: '#8F8B7C',
-  hairline: '#3A3933',
-  line: '#4A4940',
-  primary: palette.beige,
+  hairline: '#2C2B27',
+  line: '#3B3A34',
+  primary: '#F0EEE5',
   onPrimary: palette.black,
   gold: palette.gold,
   onGold: palette.black,
-  goldSoft: '#45402F',
-  positive: '#B9BF7A',
-  positiveSoft: '#2F3122',
-  negative: '#D9958C',
-  negativeSoft: '#3D2625',
+  // the web's translucent tints, flattened onto the card colour
+  goldSoft: '#383429',
+  positive: '#1FD236',
+  positiveSoft: '#163414',
+  negative: '#FF6A33',
+  negativeSoft: '#3F2313',
   pressed: 'rgba(240, 238, 229, 0.07)',
-  surfacePressed: '#353531',
-  positiveOnPrimary: '#5F6628',
-  negativeOnPrimary: '#6B2A2E',
-  overlay: 'rgba(0, 0, 0, 0.55)',
+  surfacePressed: '#252521',
+  positiveOnPrimary: '#0A9C35',
+  negativeOnPrimary: '#E2410B',
+  overlay: 'rgba(0, 0, 0, 0.62)',
 };
 
 export function useTheme(): Theme {
@@ -135,8 +135,8 @@ export function themed<T extends Styles>(factory: (t: Theme) => T & Styles): () 
 }
 
 export const space = { xs: 4, sm: 8, md: 12, lg: 16, xl: 20, xxl: 28 } as const;
-/** sm: small wells. md: inputs. lg: cards. pill: buttons and badges. */
-export const radius = { sm: 8, md: 14, lg: 20, pill: 999 } as const;
+/** As on the web: sm for small wells, md for inputs and tracks, lg for cards and notices, pill for buttons and badges. */
+export const radius = { sm: 8, md: 10, lg: 16, pill: 999 } as const;
 export const hairlineWidth = Math.max(StyleSheet.hairlineWidth, 0.5);
 /** Minimum comfortable touch target. */
 export const touch = 48;

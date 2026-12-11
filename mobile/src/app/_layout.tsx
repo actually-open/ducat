@@ -66,7 +66,7 @@ function Root() {
           <Stack.Screen name="select-company" />
         </Stack.Protected>
         <Stack.Protected guard={!signedIn}>
-          <Stack.Screen name="sign-in" options={{ animation: 'fade' }} />
+          <Stack.Screen name="sign-in" options={{ animation: 'fade', contentStyle: { backgroundColor: '#1E1E1B' } }} />
         </Stack.Protected>
       </Stack>
     );
@@ -75,7 +75,8 @@ function Root() {
   return (
     <ThemeProvider value={navigationTheme}>
       {content}
-      <StatusBar style="auto" />
+      {/* the first screen is a painting with a dark fade at the top, whatever the theme */}
+      <StatusBar style={session.status === 'signedOut' ? 'light' : 'auto'} />
     </ThemeProvider>
   );
 }

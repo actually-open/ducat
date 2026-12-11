@@ -149,10 +149,21 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
   router.post('/auth/browser-step', attempts, async (req, res) => {
     const input = body(
       req,
-      z.object({ purpose: z.enum(['passkey', 'second_step']), ticket: ticket.optional(), redirect: z.string(), challenge: z.string().min(20).max(200) }),
+      z.object({
+        purpose: z.enum(['sign_in', 'passkey', 'second_step']),
+        ticket: ticket.optional(),
+        redirect: z.string(),
+        challenge: z.string().min(20).max(200),
+      }),
     );
     const redirect = appRedirect(input.redirect, deps.production);
     if (!redirect) throw new core.FlorinError('validation', 'That is not a link back into the Ducat app.');
+    if (input.purpose === 'sign_in') {
+      // the whole sign-in happens on the web app's own pages, which then hand the session back
+      const query = new URLSearchParams({ redirect, challenge: input.challenge });
+      res.json({ url: `${deps.webUrl}/app/sign-in?${query}` });
+      return;
+    }
     const data = { redirect, handoff: input.challenge };
     if (input.purpose === 'passkey') {
       const made = await core.createStep(deps.db, { purpose: 'passkey_login', data });
@@ -163,6 +174,23 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     await core.readStep(deps.db, input.ticket, ['second_step']);
     await core.mergeStepData(deps.db, input.ticket, data);
     res.json({ url: `${deps.webUrl}/login/verify#ticket=${input.ticket}` });
+  });
+
+  /**
+   * The web app's "open the Ducat app" page, once someone is signed in there: a single-use code for the phone
+   * app, bound to the challenge the app sent, on a link back into it. Only a person's session can ask, and a
+   * cookie-authenticated write has to come from the web app's own pages (see `authenticate`).
+   */
+  router.post('/auth/app-handoff', attempts, requireSession, async (req, res) => {
+    const input = body(
+      req,
+      z.object({ redirect: z.string(), challenge: z.string().min(20).max(200), linked: z.enum(['google', 'apple']).optional() }),
+    );
+    const redirect = appRedirect(input.redirect, deps.production);
+    if (!redirect) throw new core.FlorinError('validation', 'That is not a link back into the Ducat app.');
+    const code = await core.createHandoff(deps.db, req.auth!.user.id, input.challenge);
+    // `linked` only says what the web page was told as the sign-in finished, so the app can say it too
+    res.json({ redirect: withParams(redirect, { code, ...(input.linked ? { linked: input.linked } : {}) }) });
   });
 
   // ------------------------------------------------------------------ the account's own keys

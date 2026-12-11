@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { Accounts, AccountLedger } from './screens/Accounts';
+import { AppSignIn } from './screens/AppSignIn';
 import { BankAccounts } from './screens/BankAccounts';
 import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
 import { Close } from './screens/Close';
@@ -14,6 +15,7 @@ import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
 import { Transactions } from './screens/Transactions';
 import { Shell } from './shell/Shell';
+import { takeLinked } from './lib/linked';
 import { CompanyProvider } from './state/company';
 import { useSession } from './state/session';
 import { Wordmark } from './ui/Icon';
@@ -39,19 +41,6 @@ const FixScreen = lazy(() => import('./screens/Fix').then((m) => ({ default: m.F
 /** Pages anyone may read, shown without waiting to learn who is signed in. */
 const PUBLIC_PAGE = /^\/(privacy|terms|legal\/(privacy|terms))\/?$/;
 
-/**
- * The server adds ?linked=google (or apple) when a sign-in has just been joined to an account that already
- * existed. Taken from the address once, as the page loads, before any redirect can drop it.
- */
-let linkedOnArrival: string | null = (() => {
-  const url = new URL(window.location.href);
-  const linked = url.searchParams.get('linked');
-  if (!linked) return null;
-  url.searchParams.delete('linked');
-  window.history.replaceState(window.history.state, '', `${url.pathname}${url.search}${url.hash}`);
-  return linked === 'google' ? 'Google' : linked === 'apple' ? 'Apple' : null;
-})();
-
 /** Everything behind sign-in. Remembers where the person was headed. */
 function RequireSession() {
   const { session, signedOut } = useSession();
@@ -71,13 +60,13 @@ function RequireSession() {
 function LinkedNotice() {
   const toast = useToast();
   useEffect(() => {
-    if (!linkedOnArrival) return;
+    const linked = takeLinked();
+    if (!linked) return;
     toast({
-      title: `${linkedOnArrival} is now how you sign in`,
+      title: `${linked === 'google' ? 'Google' : 'Apple'} is now how you sign in`,
       body: `It was joined to the account you already had. That account's password was removed and its other sessions were signed out.`,
       key: 'linked',
     });
-    linkedOnArrival = null;
   }, [toast]);
   return null;
 }
@@ -152,6 +141,7 @@ export function App() {
         <Route path="/login" element={<Login />} />
         <Route path="/login/verify" element={<VerifyPage />} />
         <Route path="/login/passkey" element={<AppPasskeyPage />} />
+        <Route path="/app/sign-in" element={<AppSignIn />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/oauth/consent" element={<OAuthConsent />} />
         {/* an invitation link: open to anyone holding it, signed in or not */}

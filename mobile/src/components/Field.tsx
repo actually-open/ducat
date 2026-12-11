@@ -1,7 +1,7 @@
 import { useState, type Ref } from 'react';
 import { Text, TextInput, View, type TextInputInstance, type TextInputProps } from 'react-native';
 
-import { hairlineWidth, noFocusRing, radius, space, themed, touch, type, useTheme } from '@/lib/theme';
+import { noFocusRing, radius, space, themed, touch, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
   label: { ...type.caption, color: t.textSecondary, marginBottom: 6, marginLeft: 2 },
@@ -12,8 +12,9 @@ const useStyles = themed((t) => ({
     paddingHorizontal: space.lg,
     paddingVertical: space.md,
     borderRadius: radius.md,
-    borderWidth: hairlineWidth,
-    borderColor: t.hairline,
+    // the web's inputs: a firmer line than a card's, darkening to the text colour on focus
+    borderWidth: 1,
+    borderColor: t.line,
     backgroundColor: t.surface,
     color: t.text,
     // the border shows focus; browsers would otherwise add their own ring
