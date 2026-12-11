@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Proposal, ProposalStatus } from '@florin/shared';
 import { errorMessage, isNotFound } from '../lib/api';
@@ -28,6 +28,8 @@ import {
 } from '../ui/primitives';
 
 type Tab = 'open' | 'approved' | 'rejected';
+/** Proposals loaded at first; Show more loads more. */
+const PAGE = 50;
 const isTab = (value: string | null): value is Tab => value === 'open' || value === 'approved' || value === 'rejected';
 
 const STATUS_TONE: Record<ProposalStatus, Tone> = { open: 'accent', approved: 'pos', rejected: 'neg', superseded: 'neutral', withdrawn: 'neutral' };
@@ -73,11 +75,15 @@ export function Proposals() {
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<Proposal | null>(null);
 
-  const query = useQuery(() => api.proposals({ status: tab, limit: 200 }), [api, tab], true, [versions.proposals]);
-  // A categorization proposal only names the account; the bank transaction says what it is for.
+  // a page at a time: each proposal is built with its preview, and two hundred at once kept the page waiting
+  const [limit, setLimit] = useState(PAGE);
+  useEffect(() => setLimit(PAGE), [tab]);
+  const query = useQuery(() => api.proposals({ status: tab, limit }), [api, tab, limit], true, [versions.proposals]);
+  // A categorization proposal only names the account; the bank transaction says what it is for. A proposal
+  // changing is what changes which transactions are proposed, so new bank transactions need not reload this.
   const proposed = useQuery(
     () => api.transactions({ status: 'proposed', limit: 200 }),
-    [api, versions.proposals, versions.transactions],
+    [api, versions.proposals],
     tab === 'open',
   );
   const subjects = useMemo(() => new Map((proposed.data?.transactions ?? []).map((t) => [t.id, t])), [proposed.data]);
@@ -286,6 +292,13 @@ export function Proposals() {
                 <ul className="proposal-list">{group.items.map(row)}</ul>
               </Card>
             ),
+          )}
+          {(query.data?.length ?? 0) >= limit && (
+            <div className="proposals-more">
+              <Button onClick={() => setLimit((n) => n + PAGE * 2)} busy={query.refreshing}>
+                Show more
+              </Button>
+            </div>
           )}
         </div>
       )}

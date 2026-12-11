@@ -1277,6 +1277,14 @@ a.chain-link:hover {
   color: var(--text);
   font-weight: 550;
 }
+
+/* the next page of proposals, under the list */
+.proposals-more {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0 8px;
+}
+
 .proposal-list {
   display: flex;
   flex-direction: column;

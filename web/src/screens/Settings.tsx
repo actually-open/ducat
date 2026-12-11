@@ -4,7 +4,7 @@ import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
 import { client, errorMessage } from '../lib/api';
 import { dateTime, day, decimal, plural, sourceKindLabel, timeAgo } from '../lib/format';
-import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
+import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Icon, type IconName } from '../ui/Icon';
@@ -747,10 +747,8 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   useEffect(() => {
     if (wasSyncing.current && !syncing) invalidate('transactions', 'entries', 'accounts');
     wasSyncing.current = syncing;
-    if (!syncing) return;
-    const timer = setInterval(() => void reload(), 3000);
-    return () => clearInterval(timer);
-  }, [syncing, reload, invalidate]);
+  }, [syncing, invalidate]);
+  usePolling(reload, 3000, syncing);
 
   const done = (title: string, outcome: Outcome) => {
     setAdding(false);
@@ -1625,11 +1623,7 @@ export function MessagingSection() {
   // while a code is waiting to be texted, look for the phone to appear
   const reload = query.reload;
   const waiting = !!started && (query.data?.links ?? []).some((l) => l.id === started.id && l.status === 'pending');
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => void reload(), 4000);
-    return () => clearInterval(timer);
-  }, [waiting, reload]);
+  usePolling(reload, 4000, waiting);
   const justLinked = !!started && (query.data?.links ?? []).some((l) => l.id === started.id && l.status === 'linked');
 
   const links = (query.data?.links ?? []).filter((l) => l.status !== 'revoked');

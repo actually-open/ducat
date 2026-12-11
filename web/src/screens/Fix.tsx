@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import type { FixRun, Problem } from '@florin/shared';
 import { timeAgo } from '../lib/format';
-import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
+import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
@@ -23,20 +23,18 @@ export function FixScreen() {
   useDocumentTitle('Fix the books');
 
   // while a run works, look in on it every few seconds; when it ends, everything it touched is reloaded
-  useEffect(() => {
-    if (!running) return;
-    const timer = setInterval(async () => {
+  usePolling(
+    async () => {
+      if (!running) return;
       const now = await api.fixRun(running.id).catch(() => null);
       if (now && now.status !== 'running') {
-        clearInterval(timer);
         invalidate('transactions', 'entries', 'connections');
-        void runs.reload();
-        void checks.reload();
+        await Promise.all([runs.reload(), checks.reload()]);
       }
-    }, 3000);
-    return () => clearInterval(timer);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [running?.id]);
+    },
+    3000,
+    !!running,
+  );
 
   const fix = () =>
     start.run(async () => {

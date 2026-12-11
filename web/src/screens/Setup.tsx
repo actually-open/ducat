@@ -3,7 +3,7 @@ import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import type { Company, MessagingLink } from '@florin/shared';
 import painting from '../assets/landing/landscape-5.jpg';
 import { client } from '../lib/api';
-import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
+import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
 import { formatPhone, toE164 } from '../lib/phone';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
@@ -391,11 +391,7 @@ function TextDucat({ onFinish, onLinked }: { onFinish: () => void; onLinked: (li
     // the same phone linking again has already replaced it on the server, which is fine
     if (replaced) void api.revokeLink(old).then(reload, reload);
   }, [replacing, newId, replaced, api, reload]);
-  useEffect(() => {
-    if (!waiting) return;
-    const timer = setInterval(() => void reload(), 3000);
-    return () => clearInterval(timer);
-  }, [waiting, reload]);
+  usePolling(reload, 3000, waiting);
 
   // a line of Ducat's own has one number for everybody; a shared line gives each phone its own, so it asks whose
   const ownLine = !!query.data?.lineNumber;
