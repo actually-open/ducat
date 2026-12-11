@@ -493,7 +493,8 @@ a.activity-item:hover {
   max-width: none;
 }
 .txn-table .col-date {
-  width: 76px;
+  /* "Nov 25, 2025" and the cell's padding; any narrower and the date runs into the description */
+  width: 124px;
 }
 .txn-table .col-account {
   width: 180px;
@@ -541,7 +542,7 @@ a.activity-item:hover {
     display: none;
   }
   .txn-table .col-date {
-    width: 72px;
+    width: 116px;
   }
   .txn-table .col-category {
     width: 38%;
@@ -3443,23 +3444,6 @@ a.setup-step-link:hover .setup-step-dot {
 .person-role-label {
   color: var(--text-2);
   font-size: 13.5px;
-}
-.role-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  margin: 0;
-}
-.role-item {
-  display: grid;
-  grid-template-columns: 110px minmax(0, 1fr);
-  gap: 12px;
-}
-.role-item dt {
-  font-weight: 500;
-}
-.role-item dd {
-  margin: 0;
 }
 .invite-actions {
   display: flex;

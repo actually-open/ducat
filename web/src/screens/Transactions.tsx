@@ -75,6 +75,33 @@ function avatarOf(name: string): { letters: string; hue: number } {
 /** Raised when the logos kept in the repository change, so a browser asks again for one it was told was missing. */
 const LOGO_VERSION = 2;
 
+/**
+ * True for a logo with nothing to see on the white tile it sits on: white artwork, or an empty
+ * image. Those showed as a blank white square; the letters say more. A logo from another site
+ * cannot be read back (the canvas is tainted), so it counts as fine.
+ */
+function blankLogo(img: HTMLImageElement): boolean {
+  try {
+    const size = 16;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    if (!g) return false;
+    g.drawImage(img, 0, 0, size, size);
+    const px = g.getImageData(0, 0, size, size).data;
+    for (let i = 0; i < px.length; i += 4) {
+      const alpha = px[i + 3]!;
+      if (alpha < 40) continue;
+      // anything darker than near-white shows on the tile
+      if (Math.min(px[i]!, px[i + 1]!, px[i + 2]!) < 225) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function TxnAvatar({ name, logo, companyId }: { name: string; logo: SourceTransaction['logo']; companyId: string }) {
   const { letters, hue } = avatarOf(name);
   const src = logo?.url ?? (logo?.domain ? `/api/c/${companyId}/logos/${encodeURIComponent(logo.domain)}?v=${LOGO_VERSION}` : null);
@@ -82,7 +109,17 @@ export function TxnAvatar({ name, logo, companyId }: { name: string; logo: Sourc
   if (src && failed !== src) {
     return (
       <span className="txn-avatar has-logo" aria-hidden="true">
-        <img src={src} alt="" loading="lazy" decoding="async" referrerPolicy="no-referrer" onError={() => setFailed(src)} />
+        <img
+          src={src}
+          alt=""
+          loading="lazy"
+          decoding="async"
+          referrerPolicy="no-referrer"
+          onError={() => setFailed(src)}
+          onLoad={(e) => {
+            if (blankLogo(e.currentTarget)) setFailed(src);
+          }}
+        />
       </span>
     );
   }
