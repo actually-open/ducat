@@ -158,6 +158,8 @@ export interface TxnSearch {
   offset?: number;
 }
 
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
+
 export async function listTransactions(
   ctx: Ctx,
   f: TxnSearch = {},
@@ -165,14 +167,15 @@ export async function listTransactions(
   requireRead(ctx);
   const statuses = f.status ? (Array.isArray(f.status) ? f.status : [f.status]) : null;
   const limit = Math.min(Math.max(f.limit ?? 50, 1), 1000);
-  const patterns = f.textAny?.map((s) => s.trim()).filter(Boolean).map((s) => `%${s}%`) ?? [];
+  const textPattern = f.text?.trim() ? `%${escapeLike(f.text.trim())}%` : null;
+  const patterns = f.textAny?.map((s) => s.trim()).filter(Boolean).map((s) => `%${escapeLike(s)}%`) ?? [];
   const where = `
      t.company_id = $1
      and ($2::text[] is null or t.status = any($2::text[]))
      and ($3::uuid is null or t.source_account_id = $3::uuid)
      and ($4::date is null or t.posted_date >= $4::date)
      and ($5::date is null or t.posted_date <= $5::date)
-     and ($6::text is null or t.description ilike '%' || $6 || '%' or t.merchant_name ilike '%' || $6 || '%')
+     and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6)
      and ($7::bigint is null or abs(t.amount) >= $7::bigint)
      and ($8::bigint is null or abs(t.amount) <= $8::bigint)
      and ($9::text is null or ($9 = 'in' and t.amount > 0) or ($9 = 'out' and t.amount < 0))
@@ -183,7 +186,7 @@ export async function listTransactions(
     f.sourceAccountId ?? null,
     f.from ?? null,
     f.to ?? null,
-    f.text?.trim() || null,
+    textPattern,
     f.minAmount ?? null,
     f.maxAmount ?? null,
     f.direction ?? null,
