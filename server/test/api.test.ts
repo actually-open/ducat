@@ -9,7 +9,7 @@ import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
 import type { ReplyRequest } from '../src/jobs';
-import { createPhoton, GAVE_UP } from '../src/photon';
+import { createPhoton, GAVE_UP, PROPOSAL_ALERT_EVERY_MS } from '../src/photon';
 import { walletProvider } from '../src/providers/wallet';
 import type { Inbound } from '../src/spectrum';
 
@@ -1425,6 +1425,30 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.length).toBe(before + 2);
     expect(sentTexts.at(-1)!.text).toContain('Fixed the books: 6 changes applied');
     before += 1;
+
+    // an agent's proposals a few seconds apart: one text, then the rest wait their turn and go as one
+    const proposalsFrom = sentTexts.length;
+    const proposed = (summary: string) =>
+      core.emit(db, a.companyId, 'proposal.created', { proposalId: null, summary, changeSet: null, actor: 'Claude (for Mo)', channel: 'mcp' });
+    for (const summary of ['Categorize as Employee Benefits', 'Categorize as Employee Benefits', 'Categorize as Bank Fees', 'Categorize as Employee Benefits']) {
+      await proposed(summary);
+      await photon().dispatch();
+    }
+    expect(sentTexts.length).toBe(proposalsFrom + 1);
+    expect(sentTexts.at(-1)!.text).toContain('Claude (for Mo) proposed: Categorize as Employee Benefits');
+    const realNow = Date.now;
+    try {
+      Date.now = () => realNow() + PROPOSAL_ALERT_EVERY_MS + 1000;
+      await photon().dispatch();
+      expect(sentTexts.length).toBe(proposalsFrom + 2);
+      expect(sentTexts.at(-1)!.text).toMatch(/^3 new proposals to review: Employee Benefits \(2\), Bank Fees\. Reply "approve all"/);
+      // nothing more is held
+      await photon().dispatch();
+      expect(sentTexts.length).toBe(proposalsFrom + 2);
+    } finally {
+      Date.now = realNow;
+    }
+    before += 2;
 
     // this phone was linked without a number of its own being kept, so the line's is the one to text
     const asked = assignedTo.length;
