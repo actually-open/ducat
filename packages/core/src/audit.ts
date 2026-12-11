@@ -92,6 +92,16 @@ export async function emit(db: Db, companyId: string, type: EventType, payload: 
   ]);
 }
 
+/** Several events in one insert, in the order given. */
+export async function emitMany(db: Db, companyId: string, events: { type: EventType; payload: unknown }[]): Promise<void> {
+  if (events.length === 0) return;
+  await db.query(
+    `insert into events (company_id, type, payload)
+     select $1, e.type, e.payload from unnest($2::text[], $3::jsonb[]) with ordinality as e(type, payload, n) order by e.n`,
+    [companyId, events.map((e) => e.type), events.map((e) => JSON.stringify(e.payload))],
+  );
+}
+
 export interface FlorinEvent {
   id: number;
   companyId: string;

@@ -150,7 +150,9 @@ export function authenticate(deps: Deps): RequestHandler {
     const fromHeader = bearer(req);
     const token = fromHeader ?? cookie(req, SESSION_COOKIE);
     if (token) {
-      const resolved = await resolveToken(deps.db, token);
+      // a company route also needs the caller's role there: read it in the same query
+      const companyId = /^\/c\/([^/]+)/.exec(req.path)?.[1];
+      const resolved = await resolveToken(deps.db, token, { companyId });
       if (resolved && resolved.kind !== 'oauth_refresh') {
         req.auth = resolved;
         // a cookie-authenticated write must come from our own pages

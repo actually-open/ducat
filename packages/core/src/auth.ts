@@ -247,21 +247,36 @@ export interface ResolvedToken {
   name: string | null;
   clientId: string | null;
   clientName: string | null;
+  /**
+   * The user's role in the company asked about with resolveToken's companyId, read in the same query so a
+   * company request costs one round trip, not two. Null when they are not a member.
+   */
+  membership?: { companyId: string; role: Role | null };
 }
 
-export async function resolveToken(db: Db, token: string): Promise<ResolvedToken | null> {
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+/** last_used_at is shown to the day; writing it on every request cost a pool connection each time. */
+const LAST_USED_EVERY_MS = 5 * 60 * 1000;
+
+export async function resolveToken(db: Db, token: string, opts: { companyId?: string } = {}): Promise<ResolvedToken | null> {
   if (!token) return null;
+  const companyId = opts.companyId && UUID.test(opts.companyId) ? opts.companyId : null;
   const [row] = await db.query<Record<string, any>>(
-    `select t.*, u.email, u.name as user_name
+    `select t.*, u.email, u.name as user_name, m.role as member_role
        from access_tokens t join users u on u.id = t.user_id
+       left join memberships m on m.user_id = t.user_id and m.company_id = $2::uuid
       where t.token_hash = $1 and t.revoked_at is null
         and (t.expires_at is null or t.expires_at > now())`,
-    [sha256(token)],
+    [sha256(token), companyId],
   );
   if (!row) return null;
-  // best effort; never blocks the request
-  db.query(`update access_tokens set last_used_at = now() where id = $1`, [row.id]).catch(() => {});
+  const lastUsed = row.last_used_at ? new Date(row.last_used_at).getTime() : 0;
+  if (Date.now() - lastUsed > LAST_USED_EVERY_MS) {
+    // best effort; never blocks the request
+    db.query(`update access_tokens set last_used_at = now() where id = $1`, [row.id]).catch(() => {});
+  }
   return {
+    ...(companyId ? { membership: { companyId, role: (row.member_role as Role | null) ?? null } } : {}),
     tokenId: row.id,
     kind: row.kind,
     user: { id: row.user_id, email: row.email, name: row.user_name },
@@ -464,7 +479,8 @@ export async function ctxFromToken(
   if (resolved.companyId && resolved.companyId !== companyId) {
     fail('forbidden', 'This token is for a different company.');
   }
-  const role = await membership(db, resolved.user.id, companyId);
+  const role =
+    resolved.membership?.companyId === companyId ? resolved.membership.role : await membership(db, resolved.user.id, companyId);
   if (!role) fail('not_found', 'Company not found.');
   const isSession = resolved.kind === 'session';
   const actor: Actor = isSession
