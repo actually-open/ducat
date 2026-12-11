@@ -16,6 +16,7 @@ const LABELS: Record<string, string> = {
   proposals: 'Proposals',
   close: 'Close',
   ledger: 'Journal entry',
+  v: 'From Ducat',
 };
 const labelOf = (path: string): string | undefined => {
   const sub = path.replace(/^\/c\/[^/]+\/?/, '').split('?')[0]!;

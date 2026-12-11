@@ -88,6 +88,15 @@ export interface OnchainRef {
   explorerName: string | null;
 }
 
+// ---- from core/merchants.ts
+
+export interface MerchantLogo {
+  /** A logo the bank sent, ready to show. */
+  url: string | null;
+  /** The business's website, to find its icon on when there is no url. */
+  domain: string | null;
+}
+
 // ---- from core/transactions.ts
 
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
@@ -125,11 +134,8 @@ export interface SourceTransaction {
   category: { accountId: string; accountName: string; accountCode: string }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
-  /**
-   * The logo of whoever it was with: `url` when the bank sent one, else `domain`, the website to find an
-   * icon on. Null when neither is known, and the initials stand in.
-   */
-  logo: { url: string | null; domain: string | null } | null;
+  /** Whose logo to show: one the bank sent, or the website of a business Ducat recognizes. */
+  logo: MerchantLogo | null;
 }
 
 export interface TransferCandidate {
@@ -551,4 +557,79 @@ export interface FlorinEvent {
   type: EventType;
   payload: any;
   createdAt: string;
+}
+
+// ---- from core/views.ts
+
+/**
+ * A view: a short page the assistant writes for one answer, opened from a link in a message. It is
+ * written in a small markup, markdown with a few components on lines of their own:
+ *
+ *   # Stripe this fall
+ *   Payouts are down **11%** on last year.
+ *   <Stat label="Paid out" value="$162,449" note="Oct 16 to Dec 11" />
+ *   <Chart source="merchant_by_month" text="stripe" from="2026-01-01" />
+ *   <Transactions text="stripe" from="2026-10-16" limit="8" title="Latest payouts" />
+ *   <Link page="profit_and_loss" from="2026-10-01" to="2026-11-30">Open the P&L</Link>
+ *
+ * Nothing in it runs. The markup is read here into blocks, each checked: a chart is drawn from the
+ * ledger when the view is made, a transactions block is a search that is run again each time the view
+ * is opened (so it shows only what the person may see, as it is now), and a link must be one of the
+ * app's pages. Anything else is refused with the line it is on, so the assistant can correct it.
+ */
+
+export type ViewBlock =
+  | { type: 'text'; text: string }
+  | { type: 'stat'; label: string; value: string; note?: string; tone?: 'up' | 'down' }
+  | { type: 'chart'; chartId: string }
+  | {
+      type: 'transactions';
+      title?: string;
+      text?: string;
+      from?: string;
+      to?: string;
+      sourceAccountId?: string;
+      /** In whole currency units. */
+      minAmount?: number;
+      tab: 'review' | 'proposed' | 'posted' | 'excluded' | 'all';
+      limit: number;
+      /** The transactions page with the same filters. */
+      path: string;
+    }
+  | { type: 'link'; label: string; path: string };
+
+/** A chart's figures as the app draws them: money values are in whole currency units. */
+export interface ChartData {
+  kind: 'line' | 'area' | 'column' | 'bar';
+  title: string;
+  subtitle?: string;
+  unit: 'money' | 'number' | 'percent';
+  currency?: string;
+  series: { name: string; points: { x: string; y: number }[] }[];
+  source: string;
+}
+
+/** A block as the app is sent it: a chart with its figures. */
+export type ViewBlockOut = Exclude<ViewBlock, { type: 'chart' }> | { type: 'chart'; chartId: string; spec: ChartData };
+
+export interface View {
+  id: string;
+  title: string;
+  description: string;
+  blocks: ViewBlockOut[];
+  createdBy: string;
+  createdAt: string;
+}
+
+/** A view as the list of views shows it. */
+export interface ViewSummary {
+  id: string;
+  title: string;
+  description: string;
+  createdBy: string;
+  createdAt: string;
+  /** Its first chart, for a thumbnail. */
+  chartId: string | null;
+  charts: number;
+  transactionLists: number;
 }

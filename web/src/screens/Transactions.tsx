@@ -72,7 +72,7 @@ function avatarOf(name: string): { letters: string; hue: number } {
  * Whoever the transaction was with: their logo when the bank sent one or their website is known, their
  * initials otherwise, and the initials again if the logo will not load.
  */
-function TxnAvatar({ name, logo, companyId }: { name: string; logo: SourceTransaction['logo']; companyId: string }) {
+export function TxnAvatar({ name, logo, companyId }: { name: string; logo: SourceTransaction['logo']; companyId: string }) {
   const { letters, hue } = avatarOf(name);
   const src = logo?.url ?? (logo?.domain ? `/api/c/${companyId}/logos/${encodeURIComponent(logo.domain)}` : null);
   const [failed, setFailed] = useState<string | null>(null);

@@ -226,3 +226,189 @@ export function MonthColumns({
     </div>
   );
 }
+
+// ------------------------------------------------------------------ any chart the assistant made
+
+/** A chart's figures as the server sends them: money values are in whole currency units. */
+export type ChartFigures = {
+  kind: 'line' | 'area' | 'column' | 'bar';
+  title: string;
+  subtitle?: string;
+  unit: 'money' | 'number' | 'percent';
+  currency?: string;
+  series: { name: string; points: { x: string; y: number }[] }[];
+  source: string;
+};
+
+/** The same colours as the chart pictures sent in messages: green for money in, red for money out. */
+const SERIES_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600'];
+const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
+const seriesColor = (spec: ChartFigures, i: number): string =>
+  spec.source === 'income_and_expenses_by_month' || spec.source === 'merchant_both_by_month'
+    ? i === 0
+      ? 'var(--pos)'
+      : 'var(--neg)'
+    : spec.series.length === 1
+      ? 'var(--tone)'
+      : SERIES_COLORS[i]!;
+
+/** A label for the x axis: a month as "Jan", a day as "Dec 3", anything else as it is. */
+function xLabel(x: string, short = true): string {
+  if (/^\d{4}-\d{2}$/.test(x)) return short ? monthLabel(x, true).split(' ')[0]! : monthLabel(x);
+  if (/^\d{4}-\d{2}-\d{2}$/.test(x)) {
+    return new Date(`${x}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric', ...(short ? {} : { year: 'numeric' }) });
+  }
+  return x;
+}
+
+function valueText(spec: ChartFigures, v: number, compact = false): string {
+  if (spec.unit === 'percent') return `${Math.round(v * 10) / 10}%`;
+  if (spec.unit === 'number') return compact ? Intl.NumberFormat('en-US', { notation: 'compact' }).format(v) : v.toLocaleString('en-US');
+  return formatMoney(Math.round(v * 100), spec.currency ?? 'USD', compact ? { compact: true } : undefined);
+}
+
+/**
+ * Any chart the assistant made, drawn live: lines, areas, columns or bars, one to four series, with the
+ * figures for the label under the pointer. Taps work as hovers on a phone.
+ */
+export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; height?: number }) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const gradient = useId();
+  const first = spec.series[0]!;
+  const n = first.points.length;
+  const single = spec.series.length === 1;
+  const ys = first.points.map((p) => p.y);
+  // one series takes its colour from where it ends (a line) or from what it measures (columns)
+  const down = single && (spec.kind === 'line' || spec.kind === 'area' ? ys[n - 1]! < ys[0]! : OUTGOING.has(spec.source) || ys.every((y) => y <= 0));
+
+  if (spec.kind === 'bar') {
+    const max = Math.max(...ys.map(Math.abs), 1);
+    return (
+      <div className={`figures-bars ${down || OUTGOING.has(spec.source) ? 'chart-down' : 'chart-up'}`}>
+        {first.points.map((p) => (
+          <div key={p.x} className="figures-bar-row" title={`${p.x}: ${valueText(spec, p.y)}`}>
+            <span className="figures-bar-name">{p.x}</span>
+            <span className="figures-bar-track">
+              <span className="figures-bar-fill" style={{ width: `${Math.max(1.5, (Math.abs(p.y) / max) * 100)}%`, background: p.y < 0 ? 'var(--neg)' : undefined }} />
+            </span>
+            <span className="figures-bar-value num">{valueText(spec, p.y, true)}</span>
+          </div>
+        ))}
+      </div>
+    );
+  }
+
+  const pad = { top: 16, right: 12, bottom: 26, left: 56 };
+  const innerW = Math.max(0, width - pad.left - pad.right);
+  const innerH = height - pad.top - pad.bottom;
+  const all = spec.series.flatMap((s) => s.points.map((p) => p.y));
+  const columns = spec.kind === 'column';
+  const { lo, hi, step } = niceScale(Math.min(columns ? 0 : Math.min(...all), ...all), Math.max(columns ? 0 : Math.max(...all), ...all));
+  const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
+  const slot = innerW / Math.max(n, 1);
+  const x = (i: number) => (columns ? pad.left + slot * i + slot / 2 : pad.left + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW));
+  const grid: number[] = [];
+  for (let v = lo; v <= hi + step / 2; v += step) grid.push(v);
+  // as many x labels as fit, always the last
+  const every = Math.max(1, Math.ceil((n * 46) / Math.max(innerW, 1)));
+  const shown = first.points.flatMap((p, i) => (i % every === 0 || i === n - 1 ? [i] : [])).filter((i, k, list) => i === n - 1 || list[k + 1] == null || list[k + 1]! - i >= every / 2);
+  const groupW = Math.min(slot * 0.72, spec.series.length * 28);
+  const barW = (groupW - 2 * (spec.series.length - 1)) / spec.series.length;
+  const zero = y(Math.max(lo, Math.min(hi, 0)));
+  const active = hover != null ? hover : null;
+
+  return (
+    <div
+      ref={ref}
+      className={`chart ${down ? 'chart-down' : 'chart-up'}`}
+      style={{ height }}
+      onMouseLeave={() => setHover(null)}
+      onMouseMove={(e) => {
+        if (innerW <= 0) return;
+        const rect = e.currentTarget.getBoundingClientRect();
+        const at = e.clientX - rect.left - pad.left;
+        const index = columns ? Math.floor(at / slot) : Math.round((at / (innerW || 1)) * (n - 1));
+        const clamped = Math.max(0, Math.min(n - 1, index));
+        if (clamped !== hover) setHover(clamped);
+      }}
+    >
+      {width > 0 && (
+        <svg width={width} height={height} role="img" aria-label={spec.title}>
+          <defs>
+            <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
+              <stop offset="0%" stopColor="var(--tone)" stopOpacity="0.12" />
+              <stop offset="100%" stopColor="var(--tone)" stopOpacity="0" />
+            </linearGradient>
+          </defs>
+          {grid.map((v) => (
+            <g key={v}>
+              <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} className="chart-grid" />
+              <text x={pad.left - 10} y={y(v)} textAnchor="end" dominantBaseline="central" className="chart-label">
+                {valueText(spec, v, true)}
+              </text>
+            </g>
+          ))}
+          {shown.map((i) => (
+            <text key={i} x={x(i)} y={height - 7} textAnchor={!columns && i === n - 1 ? 'end' : !columns && i === 0 ? 'start' : 'middle'} className="chart-label">
+              {xLabel(first.points[i]!.x)}
+            </text>
+          ))}
+          {columns && active != null && <rect x={pad.left + slot * active} y={pad.top} width={slot} height={innerH} className="figures-hover-band" />}
+          {spec.series.map((s, si) => {
+            const color = seriesColor(spec, si);
+            if (columns) {
+              return (
+                <g key={s.name}>
+                  {s.points.map((p, i) => {
+                    const h = Math.max(1, Math.abs(y(p.y) - zero));
+                    const bx = pad.left + slot * i + (slot - groupW) / 2 + si * (barW + 2);
+                    const fill = single ? (p.y < 0 || OUTGOING.has(spec.source) ? 'var(--neg)' : 'var(--pos)') : color;
+                    return <rect key={p.x} x={bx} y={p.y >= 0 ? zero - h : zero} width={Math.max(1, barW)} height={h} rx={Math.min(4, barW / 2)} fill={fill} opacity={active == null || active === i ? 1 : 0.45} />;
+                  })}
+                </g>
+              );
+            }
+            const line = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)} ${y(p.y).toFixed(1)}`).join(' ');
+            return (
+              <g key={s.name}>
+                {spec.kind === 'area' && single && <path d={`${line} L${x(n - 1)} ${pad.top + innerH} L${x(0)} ${pad.top + innerH} Z`} fill={`url(#${gradient})`} />}
+                <path d={line} className="chart-line" style={{ stroke: color }} />
+                {active != null && <circle cx={x(active)} cy={y(s.points[active]!.y)} r={4.5} className="chart-dot" style={{ fill: color }} />}
+              </g>
+            );
+          })}
+          {columns && lo < 0 && <line x1={pad.left} x2={width - pad.right} y1={zero} y2={zero} className="chart-rule" />}
+          {!columns && active != null && <line x1={x(active)} x2={x(active)} y1={pad.top} y2={pad.top + innerH} className="chart-rule" />}
+        </svg>
+      )}
+      {width > 0 && active != null && (
+        <div className="chart-tip figures-tip" style={{ left: Math.max(pad.left + 70, Math.min(width - 80, x(active))), top: 4 }}>
+          <span className="chart-tip-date">{xLabel(first.points[active]!.x, false)}</span>
+          {spec.series.map((s, si) => (
+            <span key={s.name} className="figures-tip-row">
+              {!single && <span className="figures-swatch" style={{ background: seriesColor(spec, si) }} />}
+              {!single && <span className="muted">{s.name}</span>}
+              <span className="chart-tip-value num">{valueText(spec, s.points[active]!.y)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** The series' names beside their colours, for a chart of more than one. */
+export function FiguresLegend({ spec }: { spec: ChartFigures }) {
+  if (spec.series.length < 2) return null;
+  return (
+    <div className="figures-legend">
+      {spec.series.map((s, i) => (
+        <span key={s.name}>
+          <span className="figures-swatch" style={{ background: seriesColor(spec, i) }} />
+          {s.name}
+        </span>
+      ))}
+    </div>
+  );
+}

@@ -14,6 +14,7 @@ const WANTED = {
   'accounts.ts': ['AccountType', 'Account'],
   'entries.ts': ['SourceType', 'EntryLine', 'Entry'],
   'onchain.ts': ['OnchainRef'],
+  'merchants.ts': ['MerchantLogo'],
   'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'TransferCandidate'],
   'rules.ts': ['RuleConditions', 'RuleActions', 'Rule'],
   'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'Proposal'],
@@ -25,6 +26,7 @@ const WANTED = {
   'messaging.ts': ['LinkSettings', 'MessagingLink'],
   'members.ts': ['Member', 'Invite', 'InvitePreview'],
   'audit.ts': ['AuditEvent', 'EventType', 'FlorinEvent'],
+  'views.ts': ['ViewBlock', 'ChartData', 'ViewBlockOut', 'View', 'ViewSummary'],
 };
 
 function extract(source, name, file) {
