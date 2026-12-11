@@ -304,20 +304,47 @@ export async function getProposal(ctx: Ctx, id: string): Promise<Proposal> {
     id,
   ]);
   if (!row) fail('not_found', `No proposal ${id} in this company.`);
-  const proposal = toProposal(row!);
-  proposal.preview = await previewFor(ctx, ctx.db, proposal.kind, proposal.payload, false).catch(() => []);
-  const comments = await ctx.db.query<Record<string, any>>(
-    `select * from proposal_comments where company_id = $1 and proposal_id = $2 order by created_at`,
-    [ctx.companyId, id],
-  );
-  proposal.comments = comments.map((c) => ({
-    id: c.id,
-    actorKind: c.actor_kind,
-    actorLabel: c.actor_label,
-    body: c.body,
-    createdAt: new Date(c.created_at).toISOString(),
-  }));
-  return proposal;
+  const [proposal] = await withDetail(ctx, [row!]);
+  return proposal!;
+}
+
+/** Previews built at once; the pool has 10 connections and other requests need some. */
+const PREVIEW_CONCURRENCY = 8;
+
+/**
+ * Previews and comments for proposal rows. Comments come in one query; previews a few at a time, since
+ * one each in turn took about 300ms apiece against a remote database and a list of 200 never finished.
+ */
+async function withDetail(ctx: Ctx, rows: Record<string, any>[]): Promise<Proposal[]> {
+  const proposals = rows.map(toProposal);
+  const comments = proposals.length
+    ? await ctx.db.query<Record<string, any>>(
+        `select * from proposal_comments where company_id = $1 and proposal_id = any($2::uuid[]) order by created_at`,
+        [ctx.companyId, proposals.map((p) => p.id)],
+      )
+    : [];
+  const byProposal = new Map<string, Proposal['comments']>();
+  for (const c of comments) {
+    const list = byProposal.get(c.proposal_id) ?? [];
+    list.push({
+      id: c.id,
+      actorKind: c.actor_kind,
+      actorLabel: c.actor_label,
+      body: c.body,
+      createdAt: new Date(c.created_at).toISOString(),
+    });
+    byProposal.set(c.proposal_id, list);
+  }
+  let next = 0;
+  const worker = async () => {
+    while (next < proposals.length) {
+      const p = proposals[next++]!;
+      p.preview = await previewFor(ctx, ctx.db, p.kind, p.payload, false).catch(() => []);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(PREVIEW_CONCURRENCY, proposals.length) }, worker));
+  for (const p of proposals) p.comments = byProposal.get(p.id) ?? [];
+  return proposals;
 }
 
 export async function listProposals(
@@ -325,17 +352,25 @@ export async function listProposals(
   f: { status?: ProposalStatus; changeSet?: string; limit?: number } = {},
 ): Promise<Proposal[]> {
   requireRead(ctx);
-  const rows = await ctx.db.query<{ id: string }>(
-    `select id from proposals
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select * from proposals
       where company_id = $1
         and ($2::text is null or status = $2)
         and ($3::text is null or change_set = $3)
       order by created_at desc limit $4`,
     [ctx.companyId, f.status ?? null, f.changeSet ?? null, Math.min(f.limit ?? 100, 300)],
   );
-  const out: Proposal[] = [];
-  for (const r of rows) out.push(await getProposal(ctx, r.id));
-  return out;
+  return withDetail(ctx, rows);
+}
+
+/** How many proposals there are, without building each one. */
+export async function countProposals(ctx: Ctx, f: { status?: ProposalStatus } = {}): Promise<number> {
+  requireRead(ctx);
+  const [row] = await ctx.db.query<{ n: number | string }>(
+    `select count(*) as n from proposals where company_id = $1 and ($2::text is null or status = $2)`,
+    [ctx.companyId, f.status ?? null],
+  );
+  return Number(row?.n ?? 0);
 }
 
 async function openProposal(ctx: Ctx, db: Db, id: string): Promise<Proposal> {

@@ -114,8 +114,11 @@ export function companyRoutes(deps: Deps): Router {
 
   // ------------------------------------------------------------ company
   const companyView = async (ctx: core.Ctx) => {
-    const [company, counts] = await Promise.all([core.getCompany(ctx), core.reviewCounts(ctx)]);
-    const openProposals = (await core.listProposals(ctx, { status: 'open', limit: 300 })).length;
+    const [company, counts, openProposals] = await Promise.all([
+      core.getCompany(ctx),
+      core.reviewCounts(ctx),
+      core.countProposals(ctx, { status: 'open' }),
+    ]);
     return {
       ...company,
       role: ctx.role,
