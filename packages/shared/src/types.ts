@@ -411,6 +411,11 @@ export interface BalanceCheck {
   unposted: number;
   /** reported - ledger - unposted. Zero means the books agree with the bank. */
   difference: number | null;
+  /**
+   * Lines marked posted whose entry was reversed or is gone: nothing books them, and they are not counted as
+   * unposted either, so they show up as a difference. Amounts signed as the bank reports them.
+   */
+  onReversedEntries: { count: number; total: number };
 }
 
 export interface SyncOutcome extends CategorizeResult {
@@ -672,6 +677,8 @@ export interface ViewSummary {
 
 export type ProblemCode =
   | 'bank_mismatch'
+  | 'bank_line_on_reversed_entry'
+  | 'bank_entry_without_line'
   | 'card_debit_balance'
   | 'negative_cash'
   | 'uncategorized'

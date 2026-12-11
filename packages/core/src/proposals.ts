@@ -545,12 +545,8 @@ export async function approveProposal(ctx: Ctx, id: string, opts: { comment?: st
       }
       case 'reverse': {
         const payload = p.payload as ProposalPayloads['reverse'];
+        // its bank lines go back to the review queue with it
         entryId = await reverseEntryIn(ctx, tx, payload.entryId, { date: payload.date, memo: payload.memo });
-        await tx.query(
-          `update source_transactions set status = 'needs_review', entry_id = null
-            where company_id = $1 and entry_id = $2`,
-          [ctx.companyId, payload.entryId],
-        );
         break;
       }
       case 'rule': {

@@ -11,8 +11,8 @@ import { findTransferCandidates } from './transactions';
  * Finding and fixing what is wrong in the books.
  *
  * The checks here are plain queries: a bank account that does not agree with the bank, a credit card the
- * company is owed money on, money parked in Uncategorized, transfers never matched, a review queue left to
- * age. They say what is wrong and give the figures; they change nothing.
+ * company is owed money on, a bank line left on a reversed entry or an entry no bank line points at, money
+ * parked in Uncategorized, transfers never matched, a review queue left to age. They say what is wrong and give the figures; they change nothing.
  *
  * A fix run hands them to the assistant, which looks into each one and proposes corrections as one change
  * set, each with its reason. The person who started the run can post, so the set is applied for them; what
@@ -21,6 +21,8 @@ import { findTransferCandidates } from './transactions';
 
 export type ProblemCode =
   | 'bank_mismatch'
+  | 'bank_line_on_reversed_entry'
+  | 'bank_entry_without_line'
   | 'card_debit_balance'
   | 'negative_cash'
   | 'uncategorized'
@@ -67,6 +69,70 @@ export async function checkBooks(ctx: Ctx, opts: { month?: string } = {}): Promi
       title: `${b.name} is ${dollars(Math.abs(b.difference))} ${b.difference > 0 ? 'under' : 'over'} what the bank reports`,
       detail: `The bank says ${dollars(b.reported!)}; the ledger has ${dollars(b.ledger)} and ${dollars(b.unposted)} is still waiting for review.`,
       facts: { sourceAccountId: b.sourceAccountId, kind: b.kind, reported: b.reported, ledger: b.ledger, unposted: b.unposted, difference: b.difference },
+    });
+  }
+
+  // a bank line marked posted whose entry was reversed (or is gone): nothing books it and it is not waiting for
+  // review either, so its account stops agreeing with the bank without anything saying why
+  const orphaned = await ctx.db.query<{ id: string; posted_date: string; amount: number; description: string; account: string; entry_id: string | null; entry_number: number | null }>(
+    `select t.id, t.posted_date::text, t.amount, t.description, sa.name as account, t.entry_id, e.entry_number
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+       left join journal_entries e on e.company_id = t.company_id and e.id = t.entry_id
+      where t.company_id = $1 and t.status = 'posted' and t.posted_date <= $2::date
+        and (e.id is null
+             or exists (select 1 from journal_entries r where r.company_id = e.company_id and r.reverses_entry_id = e.id))
+      order by t.posted_date, t.id`,
+    [ctx.companyId, until],
+  );
+  if (orphaned.length) {
+    const total = orphaned.reduce((sum, t) => sum + Number(t.amount), 0);
+    problems.push({
+      code: 'bank_line_on_reversed_entry',
+      severity: 'high',
+      title: `${orphaned.length} bank line${orphaned.length === 1 ? ' is' : 's are'} marked posted on a reversed entry`,
+      detail: `Their entries were reversed and nothing replaced them, so ${dollars(Math.abs(total))} of bank activity is booked nowhere. Each needs categorizing (or matching) again.`,
+      facts: {
+        transactions: orphaned.slice(0, 50).map((t) => ({
+          transactionId: t.id,
+          date: t.posted_date,
+          amount: Number(t.amount),
+          description: t.description,
+          account: t.account,
+          entryId: t.entry_id,
+          entryNumber: t.entry_number,
+        })),
+      },
+    });
+  }
+
+  // an entry posted from a bank line that no line points at: a second entry for one line, or one left behind
+  const stray = await ctx.db.query<{ id: string; entry_number: number; entry_date: string; memo: string; source_id: string | null; total: number }>(
+    `select e.id, e.entry_number, e.entry_date::text, e.memo, e.source_id,
+            (select coalesce(sum(l.debit), 0) from entry_lines l where l.company_id = e.company_id and l.entry_id = e.id) as total
+       from journal_entries e
+      where e.company_id = $1 and e.source_type = 'bank' and e.reverses_entry_id is null and e.entry_date <= $2::date
+        and not exists (select 1 from journal_entries r where r.company_id = e.company_id and r.reverses_entry_id = e.id)
+        and not exists (select 1 from source_transactions t where t.company_id = e.company_id and t.entry_id = e.id)
+      order by e.entry_number`,
+    [ctx.companyId, until],
+  );
+  if (stray.length) {
+    problems.push({
+      code: 'bank_entry_without_line',
+      severity: 'high',
+      title: `${stray.length} entr${stray.length === 1 ? 'y was' : 'ies were'} posted from a bank line that no longer points at ${stray.length === 1 ? 'it' : 'them'}`,
+      detail: 'Usually a second entry for one bank line, which counts the money twice. Reverse the extra one.',
+      facts: {
+        entries: stray.slice(0, 50).map((e) => ({
+          entryId: e.id,
+          entryNumber: e.entry_number,
+          date: e.entry_date,
+          memo: e.memo,
+          total: Number(e.total),
+          sourceTransactionId: e.source_id,
+        })),
+      },
     });
   }
 
