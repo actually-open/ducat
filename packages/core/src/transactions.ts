@@ -5,6 +5,7 @@ import { ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './en
 import { merchantLogo, type MerchantLogo } from './merchants';
 import { assertDate } from './money';
 import { detectOnchain, isSaneHash, normalizeNetwork, onchainRef, type OnchainRef } from './onchain';
+import { closedThrough } from './periods';
 
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
 
@@ -148,11 +149,16 @@ export interface TxnSearch {
   from?: string;
   to?: string;
   text?: string;
+  /** Case-insensitive match if any of these substrings appear in description or merchant_name. */
+  textAny?: string[];
+  direction?: 'in' | 'out';
   minAmount?: number;
   maxAmount?: number;
   limit?: number;
   offset?: number;
 }
+
+const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 
 export async function listTransactions(
   ctx: Ctx,
@@ -160,32 +166,38 @@ export async function listTransactions(
 ): Promise<{ transactions: SourceTransaction[]; total: number }> {
   requireRead(ctx);
   const statuses = f.status ? (Array.isArray(f.status) ? f.status : [f.status]) : null;
-  const limit = Math.min(Math.max(f.limit ?? 50, 1), 500);
+  const limit = Math.min(Math.max(f.limit ?? 50, 1), 1000);
+  const textPattern = f.text?.trim() ? `%${escapeLike(f.text.trim())}%` : null;
+  const patterns = f.textAny?.map((s) => s.trim()).filter(Boolean).map((s) => `%${escapeLike(s)}%`) ?? [];
   const where = `
      t.company_id = $1
      and ($2::text[] is null or t.status = any($2::text[]))
      and ($3::uuid is null or t.source_account_id = $3::uuid)
      and ($4::date is null or t.posted_date >= $4::date)
      and ($5::date is null or t.posted_date <= $5::date)
-     and ($6::text is null or t.description ilike '%' || $6 || '%' or t.merchant_name ilike '%' || $6 || '%')
+     and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6)
      and ($7::bigint is null or abs(t.amount) >= $7::bigint)
-     and ($8::bigint is null or abs(t.amount) <= $8::bigint)`;
+     and ($8::bigint is null or abs(t.amount) <= $8::bigint)
+     and ($9::text is null or ($9 = 'in' and t.amount > 0) or ($9 = 'out' and t.amount < 0))
+     and ($10::text[] is null or t.description ilike any($10::text[]) or coalesce(t.merchant_name, '') ilike any($10::text[]))`;
   const params = [
     ctx.companyId,
     statuses,
     f.sourceAccountId ?? null,
     f.from ?? null,
     f.to ?? null,
-    f.text?.trim() || null,
+    textPattern,
     f.minAmount ?? null,
     f.maxAmount ?? null,
+    f.direction ?? null,
+    patterns.length ? patterns : null,
   ];
   const [count] = await ctx.db.query<{ n: number }>(
     `select count(*) as n from source_transactions t where ${where}`,
     params,
   );
   const rows = await ctx.db.query<Record<string, any>>(
-    `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $9 offset $10`,
+    `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $11 offset $12`,
     [...params, limit, f.offset ?? 0],
   );
   return { transactions: rows.map(toTxn), total: count?.n ?? 0 };
@@ -572,4 +584,99 @@ export async function reviewCounts(ctx: Ctx): Promise<Record<TxnStatus, number>>
   const counts: Record<TxnStatus, number> = { pending: 0, needs_review: 0, proposed: 0, posted: 0, excluded: 0 };
   for (const r of rows) counts[r.status] = r.n;
   return counts;
+}
+
+export interface BulkCategorizeFilter {
+  sourceAccountId?: string;
+  from?: string;
+  to?: string;
+  text?: string;
+  textAny?: string[];
+  direction?: 'in' | 'out';
+  minAmount?: number;
+  maxAmount?: number;
+  limit?: number;
+}
+
+export interface BulkCategorizeResult {
+  matched: number;
+  posted: number;
+  totalAmount: number;
+  skippedClosed: number;
+  failed: { transactionId: string; date: string; description: string; error: string }[];
+  sample: { id: string; date: string; description: string; amount: number; account: string }[];
+}
+
+/**
+ * Categorize and post every unposted transaction in the review queue matching a filter.
+ * Skips transactions dated in closed periods rather than failing the whole batch.
+ */
+export async function categorizeMatchingTransactions(
+  ctx: Ctx,
+  filter: BulkCategorizeFilter,
+  input: Omit<CategorizeInput, 'splits'>,
+): Promise<BulkCategorizeResult> {
+  requirePost(ctx);
+  const hasFilter =
+    Boolean(filter.text?.trim()) ||
+    Boolean(filter.textAny?.some((s) => s.trim())) ||
+    Boolean(filter.sourceAccountId) ||
+    Boolean(filter.direction) ||
+    Boolean(filter.from) ||
+    Boolean(filter.to) ||
+    filter.minAmount != null ||
+    filter.maxAmount != null;
+  if (!hasFilter) fail('validation', 'Provide at least one filter (text, textAny, sourceAccountId, direction, or dates) before bulk-categorizing.');
+  if (!input.accountId) fail('validation', 'Provide accountId.');
+
+  const { transactions, total } = await listTransactions(ctx, {
+    status: ['needs_review', 'proposed'],
+    sourceAccountId: filter.sourceAccountId,
+    from: filter.from,
+    to: filter.to,
+    text: filter.text,
+    textAny: filter.textAny,
+    direction: filter.direction,
+    minAmount: filter.minAmount,
+    maxAmount: filter.maxAmount,
+    limit: Math.min(Math.max(filter.limit ?? 1000, 1), 1000),
+  });
+
+  const closed = await closedThrough(ctx);
+  let posted = 0;
+  let totalAmount = 0;
+  let skippedClosed = 0;
+  const failed: BulkCategorizeResult['failed'] = [];
+  const sample: BulkCategorizeResult['sample'] = [];
+
+  for (const txn of transactions) {
+    if (txn.pending) continue;
+    if (closed && txn.date <= closed && !input.postOn) {
+      skippedClosed++;
+      continue;
+    }
+    try {
+      await categorizeTransaction(ctx, txn.id, input);
+      posted++;
+      totalAmount += Math.abs(txn.amount);
+      if (sample.length < 10) {
+        sample.push({
+          id: txn.id,
+          date: txn.date,
+          description: txn.merchantName ?? txn.description,
+          amount: txn.amount,
+          account: txn.sourceAccountName,
+        });
+      }
+    } catch (err) {
+      failed.push({
+        transactionId: txn.id,
+        date: txn.date,
+        description: txn.merchantName ?? txn.description,
+        error: err instanceof Error ? err.message : String(err),
+      });
+    }
+  }
+
+  return { matched: total, posted, totalAmount, skippedClosed, failed, sample };
 }

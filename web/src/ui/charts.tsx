@@ -240,8 +240,8 @@ export type ChartFigures = {
   source: string;
 };
 
-/** The same colours as the chart pictures sent in messages: green for money in, red for money out. */
-const SERIES_COLORS = ['#257de0', '#f47230', '#00b894', '#f2a600'];
+/** The same colours as the chart pictures sent in messages: stone vs ink for two-series comparisons, editorial tones for 3-4. */
+const SERIES_COLORS = ['var(--text)', '#c5a667', '#5e7c6e', '#b56345'];
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 const seriesColor = (spec: ChartFigures, i: number): string =>
   spec.source === 'income_and_expenses_by_month' || spec.source === 'merchant_both_by_month'
@@ -250,7 +250,11 @@ const seriesColor = (spec: ChartFigures, i: number): string =>
       : 'var(--neg)'
     : spec.series.length === 1
       ? 'var(--tone)'
-      : SERIES_COLORS[i]!;
+      : spec.series.length === 2
+        ? i === 0
+          ? 'var(--line-strong)'
+          : 'var(--text)'
+        : SERIES_COLORS[i] ?? 'var(--text)';
 
 /** A label for the x axis: a month as "Jan", a day as "Dec 3", anything else as it is. */
 function xLabel(x: string, short = true): string {

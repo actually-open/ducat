@@ -47,12 +47,12 @@ describe('chart picture', () => {
     expect(svg).toContain('>Jul to Dec 2026</text>');
     expect(svg).toContain('>Jul</text>');
     expect(svg).toContain('>$1.2K</text>');
-    // the web app's chart colours: --down for a loss, --up for a gain
-    expect(svg).toContain('fill="#ff5000"');
-    expect(svg).toContain('fill="#00c805"');
-    // the site bottom left, the black Ducat tile top right, nothing else in the footer
-    expect(svg).toContain('>www.ducat.tax</text>');
-    expect(svg).toMatch(/<g transform="translate\(548 20\)[^"]*"><rect width="240" height="240" rx="36" fill="#1e1e1b"\/>/);
+    // Ducat editorial semantic colours: terracotta for a loss, emerald for a gain
+    expect(svg).toContain('fill="#d9461e"');
+    expect(svg).toContain('fill="#128c4a"');
+    // warm beige card and quiet Ducat footer lockup
+    expect(svg).toContain('fill="#f4f1e8"');
+    expect(svg).toContain('>ducat.tax</text>');
     expect(svg).not.toContain('Figures from the ledger');
   });
 
@@ -65,28 +65,31 @@ describe('chart picture', () => {
   it('colors a line by where it ended and leads with the last figure', () => {
     const points = (ys: number[]) => ys.map((y, i) => ({ x: `2026-11-${String(i + 1).padStart(2, '0')}`, y }));
     const up = renderChartSvg(spec({ kind: 'area', title: 'Cash', source: 'cash_trend', series: [{ name: 'Cash', points: points([100, 90, 140]) }] }));
-    expect(up).toContain('stroke="#00c805"');
+    expect(up).toContain('stroke="#128c4a"');
     expect(up).toContain('>$140.00</text>');
     expect(up).toContain('▲ $40.00 (40%)');
     const down = renderChartSvg(spec({ kind: 'line', title: 'Cash', series: [{ name: 'Cash', points: points([100, 120, 75]) }] }));
-    expect(down).toContain('stroke="#ff5000"');
-    // the change beside the last figure is text, so it takes the web app's text red
-    expect(down).toMatch(/fill="#e2410b"[^>]*>▼ \$25\.00 \(-25%\)/);
+    expect(down).toContain('stroke="#d9461e"');
+    expect(down).toMatch(/fill="#c93b17"[^>]*>▼ \$25\.00 \(-25%\)/);
   });
 
-  it('gives several series their own colors and a legend', () => {
+  it('gives two-series comparisons stone vs ink colors, totals, and inline per-period % pills', () => {
     const svg = renderChartSvg(
       spec({
+        title: 'Stripe payouts',
         series: [
-          { name: 'Income', points: months.map((x) => ({ x, y: 5 })) },
-          { name: 'Expenses', points: months.map((x) => ({ x, y: 3 })) },
+          { name: '2025', points: [{ x: 'Oct 16–31', y: 74600 }, { x: 'Nov', y: 69194 }, { x: 'Dec 1–11', y: 38347 }] },
+          { name: '2026', points: [{ x: 'Oct 16–31', y: 75100 }, { x: 'Nov', y: 56441 }, { x: 'Dec 1–11', y: 30908 }] },
         ],
       }),
     );
-    expect(svg).toContain('>Income</text>');
-    expect(svg).toContain('>Expenses</text>');
-    expect(svg).toContain('#257de0');
-    expect(svg).toContain('#f47230');
+    expect(svg).toContain('#cec7b4');
+    expect(svg).toContain('#1e1e1b');
+    expect(svg).toContain('>$162,449</text>');
+    expect(svg).toContain('▼ 10.8% vs 2025');
+    expect(svg).toContain('>+0.7%</text>');
+    expect(svg).toContain('>-18.4%</text>');
+    expect(svg).toContain('>-19.4%</text>');
   });
 
   it('ranks names in a bar chart', () => {
@@ -254,6 +257,6 @@ describe('links the assistant sends', () => {
     expect(svg).toContain('>Waiting for review</text>');
     expect(svg).toContain('>1,685 transactions</text>');
     expect(svg).toContain('>TRANSACTIONS</text>');
-    expect(svg).toContain('>www.ducat.tax</text>');
+    expect(svg).toContain('>ducat.tax</text>');
   });
 });

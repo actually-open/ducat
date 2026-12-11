@@ -517,12 +517,17 @@ export async function commentOnProposal(ctx: Ctx, id: string, body: string): Pro
 /** Approve every open proposal in a change set, all or nothing. */
 export async function approveChangeSet(ctx: Ctx, changeSet: string): Promise<Proposal[]> {
   requirePost(ctx);
-  const open = await listProposals(ctx, { status: 'open', changeSet });
+  const open = await ctx.db.query<{ id: string }>(
+    `select id from proposals
+      where company_id = $1 and status = 'open' and change_set = $2
+      order by created_at asc`,
+    [ctx.companyId, changeSet],
+  );
   if (open.length === 0) fail('not_found', `No open proposals in change set "${changeSet}".`);
   return ctx.db.tx(async (tx) => {
     const inTx = { ...ctx, db: tx };
     const done: Proposal[] = [];
-    for (const p of open.reverse()) done.push(await approveProposal(inTx, p.id));
+    for (const p of open) done.push(await approveProposal(inTx, p.id));
     return done;
   });
 }
