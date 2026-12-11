@@ -456,9 +456,13 @@ export function Shell() {
 
 /** A company's tile: the icon from its website when it has one, its initials otherwise. */
 /** A filled speech bubble, as on the Messages icon. */
+/** The Messages app's bubble: a wide oval with its tail at the lower left, white on the green tile. */
 const Bubble = () => (
-  <svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true">
-    <path fill="currentColor" d="M12 4.500c-4.700 0-8.500 3.100-8.500 7 0 2.200 1.200 4.100 3.100 5.400-.200 1-.700 2-1.500 2.800 1.600-.100 3-.700 4.100-1.600.900.200 1.800.400 2.800.400 4.700 0 8.500-3.100 8.500-7s-3.800-7-8.500-7z" />
+  <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true">
+    <path
+      fill="currentColor"
+      d="M12 3.6C17.2 3.6 21.2 6.9 21.2 11S17.2 18.4 12 18.4c-1.1 0-2.1-.15-3.05-.45-1.05.95-2.65 1.65-4.65 1.8.9-.8 1.5-1.8 1.75-2.9C4 15.5 2.8 13.4 2.8 11c0-4.1 4-7.4 9.2-7.4z"
+    />
   </svg>
 );
 
