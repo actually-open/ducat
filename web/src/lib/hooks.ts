@@ -64,6 +64,36 @@ export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enab
   };
 }
 
+/**
+ * Call fn every `ms` while `active`, waiting for each call to finish before the next is scheduled, and
+ * skipping turns while the tab is hidden. A fixed interval piled requests up when the server was slow.
+ */
+export function usePolling(fn: () => Promise<unknown>, ms: number, active: boolean): void {
+  const latest = useRef(fn);
+  latest.current = fn;
+  useEffect(() => {
+    if (!active) return;
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const tick = async () => {
+      if (stopped) return;
+      if (document.visibilityState !== 'hidden') {
+        try {
+          await latest.current();
+        } catch {
+          // the next turn tries again
+        }
+      }
+      if (!stopped) timer = setTimeout(tick, ms);
+    };
+    timer = setTimeout(tick, ms);
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+    };
+  }, [active, ms]);
+}
+
 export function useDebounced<T>(value: T, ms = 250): T {
   const [debounced, setDebounced] = useState(value);
   useEffect(() => {

@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { client, errorMessage } from '../lib/api';
 import { initials } from '../lib/format';
@@ -10,7 +10,7 @@ import { useSession } from '../state/session';
 import { Popover } from '../ui/AccountPicker';
 import { Icon, type IconName, Mark } from '../ui/Icon';
 import { Modal, useToast } from '../ui/overlay';
-import { Button, cx, Field, FormError, IconButton, Input, Kbd } from '../ui/primitives';
+import { Button, cx, Field, FormError, IconButton, Input, Kbd, Spinner } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
 
@@ -390,7 +390,16 @@ export function Shell() {
           </header>
           <main className="main" ref={mainRef} id="main">
             <div className="main-inner">
-              <Outlet />
+              {/* a screen loaded on first use waits here, inside the app's frame */}
+              <Suspense
+                fallback={
+                  <div className="center-pad">
+                    <Spinner size={20} />
+                  </div>
+                }
+              >
+                <Outlet />
+              </Suspense>
             </div>
           </main>
         </div>

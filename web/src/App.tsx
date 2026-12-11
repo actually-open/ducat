@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { Accounts, AccountLedger } from './screens/Accounts';
 import { BankAccounts } from './screens/BankAccounts';
@@ -7,17 +7,8 @@ import { Close } from './screens/Close';
 import { Home } from './screens/Home';
 import { AppPasskeyPage, VerifyPage } from './screens/KeyStep';
 import { AcceptInvite } from './screens/People';
-import { LandingPage } from './screens/LandingPage';
 import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
 import { ProposalDetail, Proposals } from './screens/Proposals';
-import { Reports } from './screens/Reports';
-import { ApiKeys } from './screens/ApiKeys';
-import { Taxes } from './screens/Taxes';
-import { Privacy, Terms } from './screens/Legal';
-import { BuildOwn } from './screens/BuildOwn';
-import { Changelog } from './screens/Changelog';
-import { ViewScreen, ViewsScreen } from './screens/View';
-import { FixScreen } from './screens/Fix';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
@@ -28,6 +19,25 @@ import { useSession } from './state/session';
 import { Wordmark } from './ui/Icon';
 import { useToast } from './ui/overlay';
 import { EmptyState, ErrorState, LinkButton } from './ui/primitives';
+
+/**
+ * Screens most visits never open, each loaded the first time it is: the front page and legal pages are for
+ * visitors, the rest for an occasional visit inside the app. The others come with the app itself.
+ */
+const LandingPage = lazy(() => import('./screens/LandingPage').then((m) => ({ default: m.LandingPage })));
+const Privacy = lazy(() => import('./screens/Legal').then((m) => ({ default: m.Privacy })));
+const Terms = lazy(() => import('./screens/Legal').then((m) => ({ default: m.Terms })));
+const Reports = lazy(() => import('./screens/Reports').then((m) => ({ default: m.Reports })));
+const ApiKeys = lazy(() => import('./screens/ApiKeys').then((m) => ({ default: m.ApiKeys })));
+const Taxes = lazy(() => import('./screens/Taxes').then((m) => ({ default: m.Taxes })));
+const BuildOwn = lazy(() => import('./screens/BuildOwn').then((m) => ({ default: m.BuildOwn })));
+const Changelog = lazy(() => import('./screens/Changelog').then((m) => ({ default: m.Changelog })));
+const ViewsScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewsScreen })));
+const ViewScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewScreen })));
+const FixScreen = lazy(() => import('./screens/Fix').then((m) => ({ default: m.FixScreen })));
+
+/** Pages anyone may read, shown without waiting to learn who is signed in. */
+const PUBLIC_PAGE = /^\/(privacy|terms|legal\/(privacy|terms))\/?$/;
 
 /**
  * The server adds ?linked=google (or apple) when a sign-in has just been joined to an account that already
@@ -126,7 +136,8 @@ function NotFound({ inShell = false }: { inShell?: boolean }) {
 
 export function App() {
   const { loading, error, session, refresh } = useSession();
-  if (loading) return <FullscreenSpinner />;
+  const { pathname } = useLocation();
+  if (loading && !PUBLIC_PAGE.test(pathname)) return <FullscreenSpinner />;
   if (error !== undefined && !session) {
     return (
       <div className="fullscreen-state">
@@ -136,55 +147,57 @@ export function App() {
   }
 
   return (
-    <Routes>
-      <Route path="/login" element={<Login />} />
-      <Route path="/login/verify" element={<VerifyPage />} />
-      <Route path="/login/passkey" element={<AppPasskeyPage />} />
-      <Route path="/signup" element={<Signup />} />
-      <Route path="/oauth/consent" element={<OAuthConsent />} />
-      {/* an invitation link: open to anyone holding it, signed in or not */}
-      <Route path="/invite/:token" element={<AcceptInvite />} />
-      {/* the legal pages, for anyone; Awaken's addresses lead to them too */}
-      <Route path="/privacy" element={<Privacy />} />
-      <Route path="/terms" element={<Terms />} />
-      <Route path="/legal/privacy" element={<Navigate to="/privacy" replace />} />
-      <Route path="/legal/terms" element={<Navigate to="/terms" replace />} />
-      {/* The front page for a visitor. Someone signed in goes on to their books from the same address. */}
-      {!session && <Route path="/" element={<LandingPage />} />}
-      <Route element={<RequireSession />}>
-        <Route path="/" element={<Landing />} />
-        <Route path="/setup/:companyId" element={<SetupRoute />} />
-        <Route path="/setup/:companyId/:step" element={<SetupRoute />} />
-        <Route path="/c/:companyId" element={<CompanyRoute />}>
-          <Route index element={<Home />} />
-          <Route path="transactions" element={<Transactions />} />
-          <Route path="ledger" element={<Ledger />} />
-          <Route path="ledger/new" element={<NewEntry />} />
-          <Route path="ledger/:entryId" element={<EntryDetail />} />
-          <Route path="accounts" element={<BankAccounts />} />
-          <Route path="accounts/:accountId" element={<MovedToChart />} />
-          <Route path="chart" element={<Accounts />} />
-          <Route path="chart/:accountId" element={<AccountLedger />} />
-          <Route path="reports" element={<Navigate to="profit-and-loss" replace />} />
-          <Route path="reports/:report" element={<Reports />} />
-          <Route path="proposals" element={<Proposals />} />
-          <Route path="proposals/:proposalId" element={<ProposalDetail />} />
-          <Route path="rules" element={<Rules />} />
-          <Route path="close" element={<Close />} />
-          <Route path="close/:month" element={<Close />} />
-          <Route path="api-keys" element={<ApiKeys />} />
-          <Route path="taxes" element={<Taxes />} />
-          <Route path="build" element={<BuildOwn />} />
-          <Route path="changelog" element={<Changelog />} />
-          <Route path="views" element={<ViewsScreen />} />
-          <Route path="fix" element={<FixScreen />} />
-          <Route path="v/:viewId" element={<ViewScreen />} />
-          <Route path="settings" element={<Settings />} />
-          <Route path="settings/:section" element={<Settings />} />
-          <Route path="*" element={<NotFound inShell />} />
+    <Suspense fallback={<FullscreenSpinner />}>
+      <Routes>
+        <Route path="/login" element={<Login />} />
+        <Route path="/login/verify" element={<VerifyPage />} />
+        <Route path="/login/passkey" element={<AppPasskeyPage />} />
+        <Route path="/signup" element={<Signup />} />
+        <Route path="/oauth/consent" element={<OAuthConsent />} />
+        {/* an invitation link: open to anyone holding it, signed in or not */}
+        <Route path="/invite/:token" element={<AcceptInvite />} />
+        {/* the legal pages, for anyone; Awaken's addresses lead to them too */}
+        <Route path="/privacy" element={<Privacy />} />
+        <Route path="/terms" element={<Terms />} />
+        <Route path="/legal/privacy" element={<Navigate to="/privacy" replace />} />
+        <Route path="/legal/terms" element={<Navigate to="/terms" replace />} />
+        {/* The front page for a visitor. Someone signed in goes on to their books from the same address. */}
+        {!session && <Route path="/" element={<LandingPage />} />}
+        <Route element={<RequireSession />}>
+          <Route path="/" element={<Landing />} />
+          <Route path="/setup/:companyId" element={<SetupRoute />} />
+          <Route path="/setup/:companyId/:step" element={<SetupRoute />} />
+          <Route path="/c/:companyId" element={<CompanyRoute />}>
+            <Route index element={<Home />} />
+            <Route path="transactions" element={<Transactions />} />
+            <Route path="ledger" element={<Ledger />} />
+            <Route path="ledger/new" element={<NewEntry />} />
+            <Route path="ledger/:entryId" element={<EntryDetail />} />
+            <Route path="accounts" element={<BankAccounts />} />
+            <Route path="accounts/:accountId" element={<MovedToChart />} />
+            <Route path="chart" element={<Accounts />} />
+            <Route path="chart/:accountId" element={<AccountLedger />} />
+            <Route path="reports" element={<Navigate to="profit-and-loss" replace />} />
+            <Route path="reports/:report" element={<Reports />} />
+            <Route path="proposals" element={<Proposals />} />
+            <Route path="proposals/:proposalId" element={<ProposalDetail />} />
+            <Route path="rules" element={<Rules />} />
+            <Route path="close" element={<Close />} />
+            <Route path="close/:month" element={<Close />} />
+            <Route path="api-keys" element={<ApiKeys />} />
+            <Route path="taxes" element={<Taxes />} />
+            <Route path="build" element={<BuildOwn />} />
+            <Route path="changelog" element={<Changelog />} />
+            <Route path="views" element={<ViewsScreen />} />
+            <Route path="fix" element={<FixScreen />} />
+            <Route path="v/:viewId" element={<ViewScreen />} />
+            <Route path="settings" element={<Settings />} />
+            <Route path="settings/:section" element={<Settings />} />
+            <Route path="*" element={<NotFound inShell />} />
+          </Route>
         </Route>
-      </Route>
-      <Route path="*" element={<NotFound />} />
-    </Routes>
+        <Route path="*" element={<NotFound />} />
+      </Routes>
+    </Suspense>
   );
 }
