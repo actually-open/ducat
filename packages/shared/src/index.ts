@@ -275,8 +275,11 @@ export function createClient(options: ClientOptions = {}) {
     secondStepVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/second-step/verify', { ticket, response }),
     secondStepRecovery: (ticket: string, code: string) => post<StepResult>('/auth/second-step/recovery', { ticket, code }),
     /** The phone app asks which web page to open in the system browser for a step it cannot do itself. */
-    browserStep: (input: { purpose: 'passkey' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
+    browserStep: (input: { purpose: 'sign_in' | 'passkey' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
       post<{ url: string }>('/auth/browser-step', input),
+    /** From the web app, signed in: the link back into the phone app that started a sign-in, with its code. */
+    appHandoff: (redirect: string, challenge: string, linked?: AuthProviderId) =>
+      post<{ redirect: string }>('/auth/app-handoff', { redirect, challenge, ...(linked ? { linked } : {}) }),
     accountSecurity: () => get<AccountSecurity>('/account/security'),
     keyOptions: (kind: AccountKeyKind) => post<{ ticket: string; options: KeyOptions }>('/account/keys/options', { kind }),
     /** `recoveryCodes` come once, with the first security key. */

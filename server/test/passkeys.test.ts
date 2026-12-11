@@ -417,6 +417,38 @@ describe('the phone app', () => {
     expect((await post('/auth/handoff', { code, verifier: 'x'.repeat(40) }, { mobile: true })).status).toBe(401);
   });
 
+  it('signs the app in through the web sign-in page', async () => {
+    const me = await person();
+    const sent = await post('/auth/browser-step', { purpose: 'sign_in', redirect: 'florin://auth', challenge }, { mobile: true });
+    expect(sent.status).toBe(200);
+    const page = new URL(sent.data.url);
+    expect(`${page.origin}${page.pathname}`).toBe(`${WEB}/app/sign-in`);
+    expect(page.searchParams.get('redirect')).toBe('florin://auth');
+    expect(page.searchParams.get('challenge')).toBe(challenge);
+
+    // nobody signed in on the web: nothing to hand over
+    expect((await post('/auth/app-handoff', { redirect: 'florin://auth', challenge })).status).toBe(401);
+
+    // signed in on the web page, it hands the session back to the app
+    const done = await post('/auth/app-handoff', { redirect: 'florin://auth', challenge }, { cookie: me.cookie });
+    expect(done.status).toBe(200);
+    const back = new URL(done.data.redirect);
+    expect(back.protocol).toBe('florin:');
+    const code = back.searchParams.get('code')!;
+    const session = await post('/auth/handoff', { code, verifier }, { mobile: true });
+    expect(session.status).toBe(201);
+    expect((await call('GET', '/me', { token: session.data.token })).data.user.id).toBe(me.id);
+    expect((await post('/auth/handoff', { code, verifier }, { mobile: true })).status).toBe(401);
+  });
+
+  it('hands a web session only to the app, and only to a person', async () => {
+    const me = await person();
+    expect((await post('/auth/browser-step', { purpose: 'sign_in', redirect: 'https://evil.example/', challenge }, { mobile: true })).status).toBe(400);
+    expect((await post('/auth/app-handoff', { redirect: 'https://evil.example/', challenge }, { cookie: me.cookie })).status).toBe(400);
+    const key = await core.issueToken(db, { userId: me.id, kind: 'api_token', scopes: ['ledger:read'], name: 'script' });
+    expect((await post('/auth/app-handoff', { redirect: 'florin://auth', challenge }, { token: key.token })).status).toBe(403);
+  });
+
   it('will not send a finished sign-in anywhere but the app', async () => {
     const res = await post('/auth/browser-step', { purpose: 'passkey', redirect: 'https://evil.example/', challenge }, { mobile: true });
     expect(res.status).toBe(400);

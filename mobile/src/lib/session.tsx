@@ -1,8 +1,6 @@
 import {
   ApiError,
   createClient,
-  type AuthProvider,
-  type AuthProviderId,
   type Client,
   type CompanyClient,
   type CompanySummary,
@@ -33,32 +31,6 @@ export function describeError(err: unknown): string {
   return 'Something went wrong.';
 }
 
-const PROVIDER_NAMES: Record<AuthProviderId, string> = { google: 'Google', apple: 'Apple' };
-
-/** Why a sign-in with Google or Apple came back without signing anyone in. */
-function socialProblem(code: string, provider: AuthProviderId): string {
-  const name = PROVIDER_NAMES[provider];
-  switch (code) {
-    case 'email_exists':
-      return `There is already an account for that email, and ${name} has not confirmed the address is yours. Sign in with your email and password.`;
-    case 'no_email':
-      return `${name} did not share an email address, which Ducat needs to create your account.`;
-    case 'expired':
-      return 'That sign-in ran out of time. Try again.';
-    case 'not_configured':
-      return `${name} sign-in is not set up on this server yet. Use your email instead.`;
-    default:
-      return `${name} could not sign you in. Try again, or use your email.`;
-  }
-}
-
-/** Google and Apple, as the server offers them. Empty if it offers neither, or cannot be reached. */
-export function fetchAuthProviders(): Promise<AuthProvider[]> {
-  return mobileClient()
-    .authProviders()
-    .catch(() => []);
-}
-
 type Status = 'loading' | 'unreachable' | 'signedOut' | 'signedIn';
 
 interface SessionValue {
@@ -76,10 +48,11 @@ interface SessionValue {
    * Resolves false if the account has a security key and the person closed the browser sheet that asks for it.
    */
   signIn: (input: { email: string; password: string }) => Promise<boolean>;
-  /** Opens Ducat's passkey page in a browser sheet. Resolves false if the person closed it. */
-  signInWithPasskey: () => Promise<boolean>;
-  /** Opens the provider's sign-in in a browser sheet. Resolves false if the person closed it. */
-  signInWithProvider: (provider: AuthProviderId) => Promise<boolean>;
+  /**
+   * Opens Ducat's sign-in page in a browser sheet: email, Google, Apple, a passkey or a security key, all on the
+   * web app's own pages. Resolves false if the person closed it.
+   */
+  signInWithBrowser: () => Promise<boolean>;
   signOut: () => Promise<void>;
   selectCompany: (id: string) => Promise<void>;
   /** Re-read the user and their companies. */
@@ -194,8 +167,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   );
 
   /**
-   * Run a step in the system browser: sign-in with Google or Apple, or one of Ducat's own pages for a passkey
-   * or a security key, which the app cannot talk to itself. The sheet ends on a link back into the app that
+   * Run a sign-in in the system browser, on the web app's own pages: the whole sign-in, or only the security
+   * key that an email sign-in asks for, which the app cannot talk to itself. The sheet ends on a link back into the app that
    * carries a one-time code. Only whoever holds this verifier can swap that code for a session, so another
    * app that catches the link gets nothing. Resolves null if the person closed the sheet.
    */
@@ -234,39 +207,23 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     [keep, throughBrowser],
   );
 
-  const signInWithPasskey = useCallback<SessionValue['signInWithPasskey']>(async () => {
+  const signInWithBrowser = useCallback<SessionValue['signInWithBrowser']>(async () => {
     const back = await throughBrowser(
-      async (redirect, challenge) => (await mobileClient().browserStep({ purpose: 'passkey', redirect, challenge })).url,
+      async (redirect, challenge) => (await mobileClient().browserStep({ purpose: 'sign_in', redirect, challenge })).url,
     );
     const code = back?.one('code');
     if (!back || !code) return false;
     const session = await mobileClient().authHandoff(code, back.verifier);
     await keep(session, session.user.email);
+    const linked = back.one('linked');
+    if (linked === 'google' || linked === 'apple') {
+      Alert.alert(
+        `${linked === 'google' ? 'Google' : 'Apple'} is now how you sign in`,
+        "It was joined to the account you already had. That account's password was removed and its other sessions were signed out.",
+      );
+    }
     return true;
   }, [keep, throughBrowser]);
-
-  const signInWithProvider = useCallback<SessionValue['signInWithProvider']>(
-    async (provider) => {
-      // an account with a security key is taken past Ducat's page for it on the way back; the code is the same
-      const back = await throughBrowser((redirect, challenge) => mobileClient().authStartUrl(provider, { client: 'mobile', redirect, challenge }));
-      if (!back) return false;
-      const problem = back.one('error');
-      if (problem === 'cancelled') return false;
-      const code = back.one('code');
-      if (problem || !code) throw new Error(socialProblem(problem ?? 'failed', provider));
-
-      const session = await mobileClient().authHandoff(code, back.verifier);
-      await keep(session, session.user.email);
-      if (back.one('linked')) {
-        Alert.alert(
-          `${PROVIDER_NAMES[provider]} is now how you sign in`,
-          "It was joined to the account you already had. That account's password was removed and its other sessions were signed out.",
-        );
-      }
-      return true;
-    },
-    [keep, throughBrowser],
-  );
 
   const signOut = useCallback(async () => {
     // best effort: the server forgets the token; the phone forgets it regardless
@@ -308,14 +265,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       notice,
       lastEmail,
       signIn,
-      signInWithPasskey,
-      signInWithProvider,
+      signInWithBrowser,
       signOut,
       selectCompany,
       refresh,
       retry,
     }),
-    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithPasskey, signInWithProvider, signOut, selectCompany, refresh, retry],
+    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, selectCompany, refresh, retry],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

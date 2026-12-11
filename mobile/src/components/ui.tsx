@@ -54,6 +54,8 @@ const useStyles = themed((t) => ({
   buttonPrimary: { backgroundColor: t.primary, borderColor: t.primary },
   buttonOutline: { backgroundColor: 'transparent', borderColor: t.line },
   buttonQuiet: { backgroundColor: 'transparent' },
+  // on a painting or a photo, where the brand black would sink into the dark of it
+  buttonInverse: { backgroundColor: '#F7F7F5', borderColor: '#F7F7F5' },
   buttonLabel: { ...type.bodyMedium, textAlign: 'center', flexShrink: 1 },
   pressedPrimary: { opacity: 0.85 },
   pressed: { backgroundColor: t.pressed },
@@ -70,7 +72,7 @@ const useStyles = themed((t) => ({
   rowTitle: { ...type.body, color: t.text },
   rowSubtitle: { ...type.small, color: t.textSecondary, marginTop: 1 },
   note: {
-    borderRadius: radius.md,
+    borderRadius: radius.lg,
     paddingHorizontal: space.lg,
     paddingVertical: space.md,
     borderWidth: hairlineWidth,
@@ -183,7 +185,8 @@ export function SectionLabel({ children, style }: { children: string; style?: St
 interface ButtonProps {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'danger' | 'quiet';
+  /** `inverse` is the light pill for a dark picture behind it, whatever the theme. */
+  variant?: 'primary' | 'secondary' | 'danger' | 'quiet' | 'inverse';
   loading?: boolean;
   disabled?: boolean;
   /** Drawn before the label: a provider's mark on a sign-in button. */
@@ -195,7 +198,7 @@ interface ButtonProps {
 export function Button({ label, onPress, variant = 'primary', loading, disabled, icon, style, accessibilityHint }: ButtonProps) {
   const s = useStyles();
   const t = useTheme();
-  const color = variant === 'primary' ? t.onPrimary : variant === 'danger' ? t.negative : t.text;
+  const color = variant === 'primary' ? t.onPrimary : variant === 'inverse' ? '#1E1E1B' : variant === 'danger' ? t.negative : t.text;
   const blocked = disabled || loading;
   return (
     <Pressable
@@ -210,7 +213,8 @@ export function Button({ label, onPress, variant = 'primary', loading, disabled,
         variant === 'primary' && s.buttonPrimary,
         (variant === 'secondary' || variant === 'danger') && s.buttonOutline,
         variant === 'quiet' && s.buttonQuiet,
-        pressed && (variant === 'primary' ? s.pressedPrimary : s.pressed),
+        variant === 'inverse' && s.buttonInverse,
+        pressed && (variant === 'primary' || variant === 'inverse' ? s.pressedPrimary : s.pressed),
         disabled && s.disabled,
         style,
       ]}
@@ -270,7 +274,7 @@ export function Row({ title, subtitle, left, right, onPress, chevron, accessibil
 interface MoneyProps {
   amount: number;
   currency?: string;
-  /** Show the sign, and tint the figure: olive for money in, burgundy for money out. */
+  /** Show the sign, and tint the figure: green for money in, orange-red for money out, as on the web. */
   signed?: boolean;
   style?: StyleProp<TextStyle>;
 }
