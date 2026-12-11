@@ -63,6 +63,16 @@ export const env = {
     /** A dedicated line's number, shown in Settings. A shared line gives each phone its own. */
     lineNumber: process.env.SPECTRUM_LINE_NUMBER || undefined,
   },
+  /**
+   * Background jobs through Inngest: syncs and website reading survive a deploy, retry on their own and run one at
+   * a time per bank connection. With neither keys nor INNGEST_DEV they run inside this process instead.
+   */
+  inngest: {
+    eventKey: process.env.INNGEST_EVENT_KEY || undefined,
+    signingKey: process.env.INNGEST_SIGNING_KEY || undefined,
+    /** 1 for the local dev server (npx inngest-cli dev), or its URL. */
+    dev: process.env.INNGEST_DEV || undefined,
+  },
 };
 
 export type Env = typeof env;

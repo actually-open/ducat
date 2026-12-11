@@ -20,6 +20,7 @@ const RELEASES: Release[] = [
       { title: 'Stripe Treasury', detail: 'Financial accounts held at Stripe, including those of a connected account.' },
       { title: 'Ramp', detail: 'Corporate card spending, payments to Ramp and cash back, from a Ramp developer app.' },
       { title: 'Charts by iMessage', detail: 'Ask Ducat for a chart of spending, cash or anything in your books, and it texts back a picture.' },
+      { title: 'A daily sync', detail: 'Every morning Ducat reads the last 30 days of each bank connection again, to pick up anything a bank sent late or changed. Syncs also carry on through updates, and a bank reconnected is never stored twice.' },
       { title: 'Answers with links', detail: 'Ask Ducat something by text and the answer comes with a link to the page behind it, filtered to match. Its preview is the chart, so "show me Stripe over time" arrives as a chart you can tap.' },
       { title: 'Business logos', detail: 'Transactions show the logo of the business they were with, when the bank sends one or Ducat knows the business.' },
       { title: 'Your whole history', detail: 'A new bank or card shows its last year straight away, then fetches everything before that on its next sync, without a text for each old payment.' },

@@ -3,7 +3,6 @@ import * as core from '@florin/core';
 import { z } from 'zod';
 import { renderChartPng } from './chart-image';
 import { iconSoon } from './favicon';
-import { researchLater } from './research';
 import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
 import { describeError } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
@@ -132,7 +131,7 @@ export function companyRoutes(deps: Deps): Router {
       // a different site may describe a different business; an owner's own words are left alone
       if (next) {
         const { name } = await core.getCompany(ctx);
-        researchLater(deps.research, { name, website: next }, (text) => core.setCompanyAboutFromWebsite(ctx.db, ctx.companyId, next, text));
+        await deps.jobs?.research({ companyId: ctx.companyId, name, website: next }).catch(() => undefined);
       }
     }
     if (about !== undefined) await core.setCompanyAbout(ctx, about);
@@ -579,10 +578,8 @@ export function companyRoutes(deps: Deps): Router {
       return;
     }
     // A bank's first pull can be months of history, each line categorized: far too long to hold a click for.
-    // Answer now and carry on; a failure is recorded on the connection, which then shows as needing attention.
-    void core.syncConnection(ctx, connectionId, { model: deps.model }).catch((err) => {
-      console.error(`[sync] the first sync of connection ${connectionId} failed: ${err instanceof Error ? err.message : String(err)}`);
-    });
+    // Answer now and leave it to a job; a failure is recorded on the connection, which then shows as needing attention.
+    await deps.jobs!.sync({ companyId: ctx.companyId, connectionId, reason: 'First sync' });
     res.status(201).json({ connectionId, newTransactions: 0, posted: [], queued: [], needsInput: [], syncing: true });
   });
   r.post('/connections/:id/sync', async (req, res) => {

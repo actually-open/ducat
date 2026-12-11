@@ -459,6 +459,70 @@ describe('feeds, categorization and reports', () => {
     expect((await cashSummary(owner, { asOf: '2026-03-31' })).totalCash).toBe(1_000_000);
   });
 
+  it('never stores a bank transaction twice: reconnecting, a second login, or two syncs at once', async () => {
+    let sent = 0;
+    registerProvider({
+      id: 'ramp',
+      connect: async (credentials) => ({ displayName: 'Twice Bank', externalId: credentials.org ?? null }),
+      sync: async () => {
+        sent += 1;
+        return {
+          accounts: [{ externalId: 'twice-chk', name: 'Checking', kind: 'checking', balance: 0 }],
+          transactions: [
+            { accountExternalId: 'twice-chk', transaction: { externalId: 't1', postedDate: '2026-04-01', amount: -12_500, description: 'FIGMA' } },
+            { accountExternalId: 'twice-chk', transaction: { externalId: 't2', postedDate: '2026-04-02', amount: 12_500, description: 'REFUND' } },
+          ],
+          cursor: `c${sent}`,
+        };
+      },
+    });
+    const { owner, acct } = await newCompany('Twice Co');
+    const count = async () =>
+      Number((await db.query<{ n: string }>(`select count(*) as n from source_transactions where company_id = $1`, [owner.companyId]))[0]!.n);
+    const accounts = async () =>
+      (await db.query<{ id: string; connection_id: string }>(`select id, connection_id from source_accounts where company_id = $1`, [owner.companyId]));
+
+    const first = await createConnection(owner, { provider: 'ramp', credentials: { org: 'org-1' } });
+    await syncConnection(owner, first.id);
+    expect(await count()).toBe(2);
+    const [account] = await accounts();
+
+    // two syncs at once store each transaction once, and neither fails
+    await Promise.all([syncConnection(owner, first.id), syncConnection(owner, first.id)]);
+    expect(await count()).toBe(2);
+
+    // the same login while it works is refused
+    await expectError(createConnection(owner, { provider: 'ramp', credentials: { org: 'org-1' } }), 'conflict');
+
+    // once it has stopped working, connecting it again replaces it and keeps the same account and history
+    await db.query(`update connections set status = 'error' where id = $1`, [first.id]);
+    const second = await createConnection(owner, { provider: 'ramp', credentials: { org: 'org-1' } });
+    expect((await db.query<{ status: string }>(`select status from connections where id = $1`, [first.id]))[0]!.status).toBe('disconnected');
+    await syncConnection(owner, second.id);
+    expect(await count()).toBe(2);
+    expect(await accounts()).toEqual([{ id: account!.id, connection_id: second.id }]);
+
+    // a provider that names no login: disconnected and connected again, the account still moves over
+    await db.query(`update connections set status = 'disconnected' where id = $1`, [second.id]);
+    const third = await createConnection(owner, { provider: 'ramp', credentials: {} });
+    await syncConnection(owner, third.id);
+    expect(await count()).toBe(2);
+    expect(await accounts()).toEqual([{ id: account!.id, connection_id: third.id }]);
+
+    // two people categorizing the same transaction at once: one entry, and the other is told it is posted
+    const figma = (await listTransactions(owner, { text: 'figma', limit: 1 })).transactions[0]!;
+    const results = await Promise.allSettled([
+      categorizeTransaction(owner, figma.id, { accountId: acct('6300') }),
+      categorizeTransaction(owner, figma.id, { accountId: acct('6300') }),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const entries = await db.query(
+      `select 1 from entry_lines l join journal_entries e on e.id = l.entry_id where e.company_id = $1 and l.account_id = $2`,
+      [owner.companyId, acct('6300')],
+    );
+    expect(entries).toHaveLength(1);
+  });
+
   it('lets a passing provider failure go by quietly, and marks a refused one broken once', async () => {
     let failure: (Error & { retryable?: boolean }) | null = null;
     registerProvider({

@@ -2,6 +2,7 @@ import { createHash, createHmac, createPublicKey, timingSafeEqual, verify as ver
 import * as core from '@florin/core';
 import { type Request, type Response, Router } from 'express';
 import type { Deps } from '../http';
+import { inlineJobs, type Jobs } from '../jobs';
 import { plaidConfig, webhookVerificationKey } from './plaid';
 
 /**
@@ -150,36 +151,15 @@ async function connectionsWithAccount(db: core.Db, provider: core.ProviderId, ac
 }
 
 /**
- * Runs syncs in the background, one at a time per connection. A burst of
- * webhooks for the same connection becomes the sync in flight plus one more.
+ * Hands a webhook's connection to the jobs, which sync one connection at a time: a burst of webhooks for the
+ * same connection becomes one sync, or the sync in flight plus one more.
  */
 function syncQueue(deps: Deps) {
-  const running = new Map<string, { again: boolean }>();
+  const jobs = (): Jobs => (deps.jobs ??= inlineJobs({ db: deps.db, model: deps.model, research: deps.research }));
   return (label: string, conn: ConnectionRef): void => {
-    const current = running.get(conn.id);
-    if (current) {
-      current.again = true;
-      return;
-    }
-    const state = { again: false };
-    running.set(conn.id, state);
-    void (async () => {
-      try {
-        do {
-          state.again = false;
-          try {
-            await core.syncConnection(core.systemCtx(deps.db, conn.company_id, `${label} webhook`), conn.id, {
-              model: deps.model,
-            });
-          } catch (err) {
-            // syncConnection has already recorded the error on the connection
-            console.error(`[${label.toLowerCase()} webhook] sync of ${conn.id} failed: ${(err as Error).message}`);
-          }
-        } while (state.again);
-      } finally {
-        running.delete(conn.id);
-      }
-    })();
+    jobs()
+      .sync({ companyId: conn.company_id, connectionId: conn.id, reason: `${label} webhook` })
+      .catch((err) => console.error(`[${label.toLowerCase()} webhook] could not queue a sync of ${conn.id}: ${(err as Error).message}`));
   };
 }
 

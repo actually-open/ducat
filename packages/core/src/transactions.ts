@@ -251,6 +251,7 @@ export async function ingestTransactions(
            (company_id, source_account_id, external_id, posted_date, occurred_at, amount, currency,
             description, merchant_name, pending, status, raw)
          values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+         on conflict (source_account_id, external_id) do nothing
          returning id`,
         [
           ctx.companyId,
@@ -267,9 +268,11 @@ export async function ingestTransactions(
           JSON.stringify(rawWith(t.raw, onchain ?? undefined)),
         ],
       );
-      created.push(row!.id);
+      // another sync stored it a moment ago: the bank's own id says it is the same transaction
+      if (!row) continue;
+      created.push(row.id);
       if (!opts.quiet) await emit(tx, ctx.companyId, 'transaction.new', {
-        transactionId: row!.id,
+        transactionId: row.id,
         sourceAccountId,
         sourceAccountName: account!.name,
         amount: t.amount,
@@ -333,6 +336,9 @@ export function linesForCategorization(
 
 /** Post the entry for a transaction inside an existing transaction. */
 export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: CategorizeInput): Promise<string> {
+  // Held until the transaction ends: a second categorization of the same row waits here, then finds it posted,
+  // so two at once can never post two entries for one bank transaction.
+  await tx.query(`select 1 from source_transactions where company_id = $1 and id = $2 for update`, [ctx.companyId, txnId]);
   const txn = await getTransaction(ctx, txnId, tx);
   if (txn.status === 'posted') {
     fail('conflict', 'This transaction is already posted. Recategorize it instead.');

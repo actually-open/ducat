@@ -1,4 +1,5 @@
 import type { Researcher } from './research';
+import type { Jobs } from './jobs';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import {
   ALL_SCOPES,
@@ -37,6 +38,8 @@ export interface Deps {
   /** Reads a company's website and says what the business does, in a few sentences; null when it learns nothing. */
   research?: Researcher;
   model: ModelSuggester | null;
+  /** Syncs and website reading after a request is answered. Default: run inside this process. */
+  jobs?: Jobs;
   /** Answers a question with the agent loop; null when no model is configured. */
   ask: Ask | null;
   messaging: {
