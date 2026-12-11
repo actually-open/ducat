@@ -395,9 +395,12 @@ export interface CashSummary {
   averageMonthlyNet: number;
   /** Months of cash left at the average burn, or null when cash is not falling. */
   runwayMonths: number | null;
-  /** Total cash at each of the last 90 days, oldest first. */
+  /** Total cash on each day back to the first bank movement (at least 90 days, at most five years), oldest first. */
   trend: { date: string; cash: number }[];
 }
+
+/** How far back the cash trend goes at most: five years of days. */
+const TREND_MAX_DAYS = 5 * 366;
 
 export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promise<CashSummary> {
   requireRead(ctx);
@@ -449,7 +452,16 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
     [ctx.companyId, asOf],
   );
   // the three reads above go at once: in turn they cost three round trips
-  const [cashAccounts, waitingBank, waiting] = await Promise.all([cashAccountsP, waitingBankP, waitingP]);
+  // the first bank movement, for how far back the trend goes
+  const firstP = ctx.db.query<{ first: string | null }>(
+    `select min(e.entry_date)::text as first
+       from entry_lines l
+       join journal_entries e on e.id = l.entry_id
+       join accounts a on a.id = l.account_id
+      where l.company_id = $1 and a.subtype = 'bank' and e.entry_date <= $2::date`,
+    [ctx.companyId, asOf],
+  );
+  const [cashAccounts, waitingBank, waiting, [firstRow]] = await Promise.all([cashAccountsP, waitingBankP, waitingP, firstP]);
   const waitingByAccount = new Map<string, number>();
   let cashNotYetPosted = 0;
   let cashTransactionsInReview = 0;
@@ -478,8 +490,14 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
   // signed from the card's point of view, so spending is negative
   const cardsNotYetPosted = -Number(waiting[0]?.amount ?? 0);
 
+  // the trend goes back to the first bank movement, at least 90 days and at most five years
+  const firstWaiting = waitingBank.reduce<string | null>((min, w) => (min === null || w.day < min ? w.day : min), null);
+  const earliest = [firstRow?.first ?? null, firstWaiting].filter((d): d is string => !!d).sort()[0];
+  const spanDays = earliest ? Math.round((Date.parse(asOf) - Date.parse(earliest)) / 86400000) + 1 : 0;
+  const trendDays = Math.min(Math.max(spanDays, 90), TREND_MAX_DAYS);
+
   // daily net movement across bank accounts, for the trend and the monthly figures
-  const start = isoDate(new Date(Date.parse(asOf) - 89 * 86400000));
+  const start = isoDate(new Date(Date.parse(asOf) - (trendDays - 1) * 86400000));
   const flowStart = addMonths(startOfMonth(asOf), -3);
   const daily = await ctx.db.query<{ day: string; money_in: number; money_out: number; financing: number; opening: number }>(
     `select e.entry_date as day,
@@ -531,7 +549,7 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
 
   const trend: { date: string; cash: number }[] = [];
   let running = totalCash;
-  for (let i = 0; i < 90; i++) {
+  for (let i = 0; i < trendDays; i++) {
     const day = isoDate(new Date(Date.parse(asOf) - i * 86400000));
     trend.push({ date: day, cash: running });
     running -= days.get(day)?.net ?? 0;

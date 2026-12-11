@@ -54,10 +54,21 @@ export function CashTrendChart({
     const grid: number[] = [];
     for (let v = lo; v <= hi + step / 2; v += step) grid.push(v);
     const labels: { i: number; label: string }[] = [];
-    if (points.length > 45) {
+    const spanDays = (Date.parse(points[points.length - 1]!.date) - Date.parse(points[0]!.date)) / 86400000;
+    if (spanDays > 45) {
+      // where each month begins (points may be thinned out, so the first point in it), then at most eight of them
+      const starts: number[] = [];
       points.forEach((p, i) => {
-        if (p.date.endsWith('-01') && i > 2 && i < points.length - 3) labels.push({ i, label: monthLabel(p.date.slice(0, 7), true).split(' ')[0] ?? '' });
+        if (i > 2 && i < points.length - 3 && p.date.slice(0, 7) !== points[i - 1]!.date.slice(0, 7)) starts.push(i);
       });
+      const months = [1, 2, 3, 6, 12].find((m) => Math.ceil(starts.length / m) <= 8) ?? 12;
+      const longer = spanDays > 400;
+      for (const i of starts) {
+        const month = Number(points[i]!.date.slice(5, 7));
+        if ((month - 1) % months !== 0) continue;
+        const name = monthLabel(points[i]!.date.slice(0, 7), true).split(' ')[0] ?? '';
+        labels.push({ i, label: longer && (month === 1 || months === 12) ? `${name} ’${points[i]!.date.slice(2, 4)}` : name });
+      }
     } else {
       // a month or less: a date every week (every other day for a week), counted back from today
       for (let i = points.length - 1; i >= 0; i -= points.length <= 10 ? 2 : 7) {
@@ -93,7 +104,7 @@ export function CashTrendChart({
       }}
     >
       {model && first && last && (
-        <svg width={width} height={height} role="img" aria-label={`Cash over the last ${points.length} days`}>
+        <svg width={width} height={height} role="img" aria-label={`Cash from ${first.date} to ${last.date}`}>
           <defs>
             <linearGradient id={gradient} x1="0" x2="0" y1="0" y2="1">
               <stop offset="0%" stopColor="var(--tone)" stopOpacity="0.11" />
