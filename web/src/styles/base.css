@@ -526,7 +526,7 @@ td.num {
 /* the number to text Ducat, at the foot of the sidebar */
 .side-text {
   /* Messages green, so the way to text Ducat stands out from the rest of the sidebar */
-  --messages: linear-gradient(180deg, #4cd964 0%, #1fb84a 100%);
+  --messages: linear-gradient(180deg, #67f27d 0%, #12c33a 100%);
   display: flex;
   align-items: center;
   gap: 2px;
