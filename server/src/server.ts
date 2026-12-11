@@ -42,9 +42,11 @@ const deps: Deps = {
   messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
 };
 deps.jobs = createJobs(
-  { db, model, research: deps.research, syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) },
+  { db, model, research: deps.research, replier: photon.replier, syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) },
   env.inngest,
 );
+// under Inngest an answer survives a deploy; inline, texts are answered as they arrive, as before
+if (deps.jobs.kind === 'inngest') photon.useQueue(deps.jobs.reply);
 
 // A fresh development database gets a demo company so there is something to look at.
 if (!env.production && process.env.FLORIN_SEED_DEMO !== 'off') {

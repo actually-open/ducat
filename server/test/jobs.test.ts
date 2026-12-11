@@ -3,7 +3,7 @@ import * as core from '@florin/core';
 import { InngestTestEngine } from '@inngest/test';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { DAILY_DAYS, inlineJobs, inngestJobs, nextDailyRun } from '../src/jobs';
+import { DAILY_DAYS, inlineJobs, inngestJobs, nextDailyRun, type Replier, type ReplyRequest } from '../src/jobs';
 
 let db: core.Db;
 let companyId: string;
@@ -91,7 +91,8 @@ describe('background jobs', () => {
       const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inngest`);
       expect(res.status).toBe(200);
       const body = (await res.json()) as { function_count?: number };
-      expect(body.function_count).toBe(4);
+      // the failure handler for answering texts is a function of its own
+      expect(body.function_count).toBe(6);
     } finally {
       server.close();
     }
@@ -158,5 +159,66 @@ describe('background jobs', () => {
     expect(sent).toHaveLength(result.connections);
     expect(sent[0]!.data.from).toBe(result.from);
     expect(sent[0]!.id).toBe(`daily-${sent[0]!.data.connectionId}-${result.from}`);
+  });
+
+  it('answers texts from one phone one after another, and says so when an answer fails', async () => {
+    const order: string[] = [];
+    const told: string[] = [];
+    let release: () => void = () => undefined;
+    const replier: Replier = {
+      answer: async (request) => {
+        order.push(`start ${request.text}`);
+        if (request.text === 'first') await new Promise<void>((r) => (release = r));
+        if (request.text === 'broken') throw new Error('model down');
+        order.push(`end ${request.text}`);
+      },
+      failed: async (request) => void told.push(request.text),
+    };
+    const jobs = inlineJobs({ db, model: null, replier, log: () => undefined });
+    const ask = (text: string, linkId = 'link-a'): ReplyRequest => ({ linkId, messageId: `m-${text}`, text });
+    const first = jobs.reply(ask('first'));
+    const second = jobs.reply(ask('second'));
+    const other = jobs.reply(ask('other phone', 'link-b'));
+    await other;
+    expect(order).toEqual(['start first', 'start other phone', 'end other phone']);
+    release();
+    await Promise.all([first, second]);
+    expect(order.slice(3)).toEqual(['end first', 'start second', 'end second']);
+
+    await jobs.reply(ask('broken'));
+    expect(told).toEqual(['broken']);
+  });
+
+  it('answers a text on Inngest with every piece checkpointed, one text at a time per phone', async () => {
+    const seen: { request: ReplyRequest; result: unknown }[] = [];
+    const replier: Replier = {
+      answer: async (request, step) => {
+        const thought = await step('think 1', async () => ({ text: 'Cash is fine.' }));
+        await step('send the reply', async () => void seen.push({ request, result: thought }));
+      },
+      failed: async () => undefined,
+    };
+    const jobs = inngestJobs({ db, model: null, replier, log: () => undefined }, { dev: '1' });
+    const fn = jobs.functions!['imessage-reply']!;
+    const opts = (fn as unknown as { opts: Record<string, any> }).opts;
+    expect(opts.concurrency).toEqual({ key: 'event.data.linkId', limit: 1 });
+    expect(opts.idempotency).toBe('event.data.messageId');
+    expect(opts.retries).toBeGreaterThan(0);
+
+    const request = { linkId: 'link-a', messageId: 'spc-1', text: 'cash?' };
+    const run = await new InngestTestEngine({ function: fn }).execute({ events: [{ name: 'ducat/imessage.reply', data: request }] as never });
+    const steps = (run.ctx as unknown as { step: { run: { mock: { calls: unknown[][] } } } }).step.run.mock.calls.map((c) => c[0]);
+    expect(steps).toEqual(['think 1', 'send the reply']);
+    expect(seen).toEqual([{ request, result: { text: 'Cash is fine.' } }]);
+  });
+
+  it('texts the person when every try at an answer has failed', async () => {
+    const told: ReplyRequest[] = [];
+    const replier: Replier = { answer: async () => undefined, failed: async (request) => void told.push(request) };
+    const jobs = inngestJobs({ db, model: null, replier, log: () => undefined }, { dev: '1' });
+    const onFailure = (jobs.functions!['imessage-reply'] as unknown as { opts: { onFailure: (ctx: unknown) => Promise<void> } }).opts.onFailure;
+    const request = { linkId: 'link-a', messageId: 'spc-2', text: 'cash?' };
+    await onFailure({ event: { data: { event: { data: request } } }, error: new Error('model down') });
+    expect(told).toEqual([request]);
   });
 });

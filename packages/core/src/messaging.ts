@@ -174,6 +174,12 @@ export async function findLinkBySender(db: Db, senderId: string): Promise<Messag
   return row ? toLink(row) : null;
 }
 
+/** A linked phone by its id; null once it is unlinked. */
+export async function findLink(db: Db, id: string): Promise<MessagingLink | null> {
+  const [row] = await db.query<Record<string, any>>(`select * from messaging_links where id = $1 and status = 'linked'`, [id]);
+  return row ? toLink(row) : null;
+}
+
 export async function revokeBySender(db: Db, senderId: string): Promise<void> {
   await db.query(`update messaging_links set status = 'revoked' where sender_id = $1 and status = 'linked'`, [senderId]);
 }
@@ -196,6 +202,8 @@ export interface ThreadMessage {
   transactionId: string | null;
   proposalId: string | null;
   createdAt: string;
+  /** The provider's id for an inbound text. */
+  externalId: string | null;
 }
 
 export async function recordMessage(
@@ -225,6 +233,7 @@ export async function recentMessages(db: Db, linkId: string, limit = 12): Promis
       transactionId: r.source_transaction_id as string | null,
       proposalId: r.proposal_id as string | null,
       createdAt: new Date(r.created_at).toISOString(),
+      externalId: (r.external_id as string | null) ?? null,
     }))
     .reverse();
 }

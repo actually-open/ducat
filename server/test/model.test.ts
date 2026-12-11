@@ -1,6 +1,7 @@
 import * as core from '@florin/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createAsk, createClient, createSuggester, DEFAULT_MODEL, describeError, ownerActionTools } from '../src/model';
+import Anthropic from '@anthropic-ai/sdk';
+import { createAsk, createClient, createSuggester, DEFAULT_MODEL, describeError, ownerActionTools, worthRetrying } from '../src/model';
 
 /**
  * These tests replace the network with canned Messages API responses. They
@@ -293,6 +294,68 @@ describe('assistant', () => {
     // and nothing was posted
     const entries = await core.searchEntries(ctx, { text: 'Accrue rent' });
     expect(entries.total).toBe(0);
+  });
+
+  it('sums up rather than going quiet when it runs out of steps', async () => {
+    requests.length = 0;
+    replies = [
+      message([{ type: 'tool_use', id: 'toolu_1', name: 'get_cash_summary', input: {} }], 'tool_use'),
+      message([{ type: 'tool_use', id: 'toolu_2', name: 'get_cash_summary', input: {} }], 'tool_use'),
+      message([{ type: 'text', text: 'I checked cash twice: you have plenty. Ask me to categorize next.' }], 'end_turn'),
+    ];
+    const answer = await createAsk(client, config, null)(ctx, 'Clean up the books', { style: 'text', maxIterations: 2 });
+    expect(answer).toBe('I checked cash twice: you have plenty. Ask me to categorize next.');
+    expect(requests).toHaveLength(3);
+    // the last request asks for words, not tools, after the last tool results
+    expect(requests[2]!.body.tool_choice).toEqual({ type: 'none' });
+    const last = requests[2]!.body.messages.at(-1);
+    expect(last.content.map((b: any) => b.type)).toEqual(['tool_result', 'text']);
+    expect(last.content[1].text).toContain('Do not call any more tools');
+  });
+
+  it('sums up when the model stops without a word', async () => {
+    requests.length = 0;
+    replies = [message([], 'end_turn'), message([{ type: 'text', text: 'Done: nothing needed changing.' }], 'end_turn')];
+    expect(await createAsk(client, config, null)(ctx, 'Anything to fix?')).toBe('Done: nothing needed changing.');
+    expect(requests).toHaveLength(2);
+    expect(requests[1]!.body.tool_choice).toEqual({ type: 'none' });
+  });
+
+  it('checkpoints every model call and tool call, so a resumed answer repeats none of them', async () => {
+    const done = new Map<string, unknown>();
+    const ids: string[] = [];
+    // stands in for Inngest: a step that has finished returns what it returned before
+    const step = async <T>(id: string, run: () => Promise<T>): Promise<T> => {
+      ids.push(id);
+      if (!done.has(id)) done.set(id, JSON.parse(JSON.stringify((await run()) ?? null)));
+      return done.get(id) as T;
+    };
+    const turns = () => [
+      message([{ type: 'tool_use', id: 'toolu_1', name: 'get_cash_summary', input: {} }], 'tool_use'),
+      message([{ type: 'text', text: 'You have cash.' }], 'end_turn'),
+    ];
+    const ask = createAsk(client, config, null);
+    requests.length = 0;
+    replies = turns();
+    expect(await ask(ctx, 'How much cash?', { step })).toBe('You have cash.');
+    expect(ids).toEqual(['read the company', 'think 1', 'tool 1.1 get_cash_summary', 'think 2', 'finish the reply']);
+    expect(requests).toHaveLength(2);
+
+    // the same answer run again, as after a restart: nothing goes to the model
+    ids.length = 0;
+    requests.length = 0;
+    replies = [];
+    expect(await ask(ctx, 'How much cash?', { step })).toBe('You have cash.');
+    expect(requests).toHaveLength(0);
+  });
+
+  it('tries a model call again when the model is briefly down, not when it refuses the request', () => {
+    expect(worthRetrying(new Error('socket hang up'))).toBe(true);
+    expect(worthRetrying(Anthropic.APIError.generate(503, {}, 'busy', new Headers()))).toBe(true);
+    expect(worthRetrying(Anthropic.APIError.generate(429, {}, 'slow down', new Headers()))).toBe(true);
+    expect(worthRetrying(Anthropic.APIError.generate(400, {}, 'bad request', new Headers()))).toBe(false);
+    expect(worthRetrying(Anthropic.APIError.generate(402, {}, 'no credits', new Headers()))).toBe(false);
+    expect(worthRetrying(new core.FlorinError('forbidden', 'no'))).toBe(false);
   });
 
   it('says so when the model declines', async () => {
