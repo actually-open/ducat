@@ -91,10 +91,37 @@ function detailOf(body: unknown): string | null {
   return null;
 }
 
-function failure(provider: string, status: number, body: unknown, secrets: (string | null | undefined)[]): ProviderError {
+/** A provider's own message that says nothing about what was wrong. */
+const GENERIC = /^(bad request|invalid request|error|an error occurred|unprocessable entity|not found)\.?$/i;
+
+/**
+ * Which request failed, for a person who has to work out why: the method, the path and the query,
+ * with every credential taken out.
+ */
+function requestOf(method: string, target: URL, secrets: (string | null | undefined)[]): string {
+  const query = [...target.searchParams]
+    .filter(([key]) => !/token|secret|key|password|signature/i.test(key))
+    .map(([key, value]) => `${key}=${value}`)
+    .join('&');
+  return scrub(`${method} ${target.pathname}${query ? `?${query}` : ''}`, secrets);
+}
+
+function failure(
+  provider: string,
+  status: number,
+  body: unknown,
+  secrets: (string | null | undefined)[],
+  request?: string,
+): ProviderError {
   const raw = detailOf(body);
-  const detail = raw ? scrub(raw.replace(/\s+/g, ' '), secrets).slice(0, 160) : null;
-  const tail = detail ? `: ${detail}` : '.';
+  let detail = raw ? scrub(raw.replace(/\s+/g, ' '), secrets).slice(0, 160) : null;
+  // "Bad request" alone tells nobody anything: show the rest of what the provider said
+  if ((!detail || GENERIC.test(detail)) && body != null && typeof body === 'object') {
+    const rest = scrub(JSON.stringify(body), secrets).slice(0, 300);
+    if (rest !== '{}' && rest !== '[]') detail = detail ? `${detail} ${rest}` : rest;
+  }
+  const where = request && status >= 400 && status < 500 && status !== 401 && status !== 429 ? ` (${request})` : '';
+  const tail = detail ? `: ${detail}${where}` : `${where}.`;
   let message: string;
   if (status === 401) message = `${provider} did not accept these credentials.`;
   else if (status === 403) message = `${provider} refused access (check what this token is allowed to read)${tail}`;
@@ -164,7 +191,8 @@ export async function requestJson<T>(provider: string, url: string, opts: Reques
         continue;
       }
     }
-    throw failure(provider, res.status, parsed, secrets);
+    // a body that is not JSON is still the provider's explanation
+    throw failure(provider, res.status, parsed ?? (text || null), secrets, requestOf(opts.method ?? (sent !== undefined ? 'POST' : 'GET'), target, secrets));
   }
 }
 

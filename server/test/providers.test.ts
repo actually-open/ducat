@@ -115,6 +115,18 @@ describe('provider http helper', () => {
     expect(err.message).not.toContain('secret-abc-123');
     expect(err.message.length).toBeLessThan(220);
 
+    // a bare "Bad request" says which request it was and what else the provider sent, credentials hidden
+    stubFetch(() => ({ status: 400, body: { message: 'Bad request', errors: [{ field: 'posted_at_start', reason: 'too far in the past' }] } }));
+    const bare = (await requestJson('Brex', 'https://api.example.test/v2/transactions/card/primary', {
+      query: { posted_at_start: '2000-01-01T00:00:00Z', cursor: null, api_key: 'secret-abc-123' },
+      secrets: ['secret-abc-123'],
+    }).catch((e) => e)) as ProviderError;
+    expect(bare.message).toContain('Brex returned an error (HTTP 400): Bad request {');
+    expect(bare.message).toContain('too far in the past');
+    expect(bare.message).toContain('(GET /v2/transactions/card/primary?posted_at_start=2000-01-01T00:00:00Z)');
+    expect(bare.message).not.toContain('secret-abc-123');
+    expect(bare.message).not.toContain('api_key');
+
     stubFetch(() => ({ status: 401, body: { message: 'nope' } }));
     await expect(requestJson('Brex', 'https://api.example.test/x')).rejects.toThrow('Brex did not accept these credentials.');
     stubFetch(() => ({ status: 502 }));
