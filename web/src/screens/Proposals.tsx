@@ -79,14 +79,6 @@ export function Proposals() {
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => setLimit(PAGE), [tab]);
   const query = useQuery(() => api.proposals({ status: tab, limit }), [api, tab, limit], true, [versions.proposals]);
-  // A categorization proposal only names the account; the bank transaction says what it is for. A proposal
-  // changing is what changes which transactions are proposed, so new bank transactions need not reload this.
-  const proposed = useQuery(
-    () => api.transactions({ status: 'proposed', limit: 200 }),
-    [api, versions.proposals],
-    tab === 'open',
-  );
-  const subjects = useMemo(() => new Map((proposed.data?.transactions ?? []).map((t) => [t.id, t])), [proposed.data]);
 
   /** Proposals in the same change set are shown together, where the first of them appears. */
   const groups = useMemo(() => {
@@ -151,7 +143,7 @@ export function Proposals() {
 
   const row = (p: Proposal) => {
     const total = previewTotal(p);
-    const subject = p.transactionId ? subjects.get(p.transactionId) : undefined;
+    const subject = p.subject;
     return (
       <li key={p.id}>
         <div
@@ -165,12 +157,32 @@ export function Proposals() {
         >
           <div className="proposal-row-main">
             {subject ? (
-              <p className="proposal-summary" title={`${subject.merchantName || subject.description}: ${p.summary}`}>
-                {subject.merchantName || subject.description}
-                <span className="proposal-subject">
-                  {day(subject.date)} · {p.summary}
-                </span>
-              </p>
+              <>
+                <p className="proposal-summary" title={`${subject.description}\n${p.summary}`}>
+                  {subject.merchantName || subject.description}
+                </p>
+                <p className="proposal-subject">
+                  <span>{day(subject.date)}</span>
+                  <span className="faint">·</span>
+                  <span>{subject.accountName}</span>
+                  {subject.to && (
+                    <>
+                      <span className="faint">·</span>
+                      <span className="proposal-move">
+                        {subject.from ? <span className="proposal-from">{subject.from}</span> : <span className="muted">Uncategorized</span>}
+                        <Icon name="arrowRight" size={12} />
+                        <span className="proposal-to">{subject.to}</span>
+                      </span>
+                    </>
+                  )}
+                  {!subject.to && (
+                    <>
+                      <span className="faint">·</span>
+                      <span>{p.summary}</span>
+                    </>
+                  )}
+                </p>
+              </>
             ) : (
               <p className="proposal-summary" title={p.summary}>
                 {p.summary}
@@ -186,7 +198,11 @@ export function Proposals() {
           </div>
           <div className="proposal-row-side">
             {p.confidence != null && <ConfidenceMeter value={p.confidence} />}
-            {total > 0 && <Money value={total} currency={currency} className="proposal-amount" />}
+            {subject ? (
+              <Money value={subject.amount} currency={currency} className="proposal-amount" />
+            ) : (
+              total > 0 && <Money value={total} currency={currency} className="proposal-amount" />
+            )}
             {p.status !== 'open' && <Badge tone={STATUS_TONE[p.status]}>{STATUS_LABEL[p.status]}</Badge>}
             {p.status === 'open' && canPost && (
               <span className="proposal-actions" onClick={(e) => e.stopPropagation()}>

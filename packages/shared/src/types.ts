@@ -194,6 +194,20 @@ export interface PreviewLine {
   credit: number;
 }
 
+export interface ProposalSubject {
+  date: string;
+  description: string;
+  merchantName: string | null;
+  /** Signed minor units from the account's point of view: positive is money in. */
+  amount: number;
+  /** The bank or card account it came through. */
+  accountName: string;
+  /** Where it is categorized now; null when it is not posted yet. */
+  from: string | null;
+  /** Where the proposal would put it. */
+  to: string | null;
+}
+
 export interface Proposal {
   id: string;
   kind: ProposalKind;
@@ -216,6 +230,8 @@ export interface Proposal {
   /** The lines this would post, where that applies. */
   preview: PreviewLine[];
   comments: { id: string; actorKind: string; actorLabel: string; body: string; createdAt: string }[];
+  /** The bank transaction it is about, and the category it moves from and to, so a list can say what it is. */
+  subject: ProposalSubject | null;
 }
 
 // ---- from core/reports.ts

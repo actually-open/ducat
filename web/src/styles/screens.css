@@ -1318,9 +1318,34 @@ a.chain-link:hover {
   white-space: nowrap;
 }
 .proposal-subject {
-  margin-left: 8px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin-top: 2px;
   color: var(--text-2);
-  font-weight: 400;
+  font-size: 13px;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.proposal-subject > span {
+  flex: none;
+}
+.proposal-subject > .proposal-move {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.proposal-from {
+  color: var(--text-2);
+}
+.proposal-to {
+  color: var(--text);
+  font-weight: 550;
 }
 .proposal-meta {
   display: flex;

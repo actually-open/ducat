@@ -17,7 +17,7 @@ const WANTED = {
   'merchants.ts': ['MerchantLogo'],
   'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'TransferCandidate'],
   'rules.ts': ['RuleConditions', 'RuleActions', 'Rule'],
-  'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'Proposal'],
+  'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'ProposalSubject', 'Proposal'],
   'reports.ts': ['ReportRow', 'ReportSection', 'TrialBalance', 'ProfitAndLoss', 'BalanceSheet', 'LedgerLine', 'LedgerAccount', 'CashSummary'],
   'periods.ts': ['PeriodStatus', 'Period', 'CloseStep'],
   'connections.ts': ['ProviderId', 'SourceKind', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
