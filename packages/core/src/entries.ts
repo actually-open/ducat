@@ -211,7 +211,13 @@ export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<
   }
 }
 
-/** Post the mirror image of an entry. The original is left untouched. */
+/**
+ * Post the mirror image of an entry. The original is left untouched.
+ *
+ * Every bank line the entry booked goes back to the review queue, unlinked: a line left posted on a reversed
+ * entry is booked by nothing, and its account stops agreeing with the bank. Both sides of a transfer go back,
+ * not only the one being corrected. A caller that books a line again (a recategorize) does so after this.
+ */
 export async function reverseEntryIn(
   ctx: Ctx,
   tx: Db,
@@ -221,6 +227,11 @@ export async function reverseEntryIn(
   const original = await getEntry({ ...ctx, db: tx }, entryId);
   if (original.reversedByEntryId) fail('conflict', `Entry #${original.entryNumber} has already been reversed.`);
   if (original.reversesEntryId) fail('validation', 'A reversing entry cannot itself be reversed; post a new entry.');
+  await tx.query(
+    `update source_transactions set status = 'needs_review', entry_id = null
+      where company_id = $1 and entry_id = $2`,
+    [ctx.companyId, original.id],
+  );
   return postEntryIn(ctx, tx, {
     date: opts.date ?? original.date,
     memo: opts.memo ?? `Reversal of #${original.entryNumber}: ${original.memo}`.trim(),
@@ -242,14 +253,8 @@ export async function reverseEntry(ctx: Ctx, entryId: string, opts: { date?: str
   requirePost(ctx);
   try {
     const id = await ctx.db.tx(async (tx) => {
-      const reversalId = await reverseEntryIn(ctx, tx, entryId, opts);
       // a bank transaction whose entry was reversed goes back to the review queue
-      await tx.query(
-        `update source_transactions set status = 'needs_review', entry_id = null
-          where company_id = $1 and entry_id = $2`,
-        [ctx.companyId, entryId],
-      );
-      return reversalId;
+      return reverseEntryIn(ctx, tx, entryId, opts);
     });
     return await getEntry(ctx, id);
   } catch (err) {

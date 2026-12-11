@@ -489,12 +489,9 @@ export async function recategorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Cat
   if (txn.status !== 'posted' || !txn.entryId) {
     fail('conflict', 'Only a posted transaction can be recategorized.');
   }
-  // corrected forward, the old entry is reversed on the same later date: the closed month stays as it was
+  // corrected forward, the old entry is reversed on the same later date: the closed month stays as it was.
+  // Reversing unlinks every line it booked, so the other side of a transfer goes back for review too.
   await reverseEntryIn(ctx, tx, txn.entryId!, { date: forwardDate(txn.date, input.postOn) ?? undefined });
-  await tx.query(
-    `update source_transactions set status = 'needs_review', entry_id = null where company_id = $1 and id = $2`,
-    [ctx.companyId, txnId],
-  );
   return categorizeIn(ctx, tx, txnId, input);
 }
 
@@ -607,35 +604,78 @@ export async function findTransferCandidates(ctx: Ctx, db: Db = ctx.db): Promise
     .map((p) => ({ out: byId.get(p.outId)!, in: byId.get(p.inId)!, daysApart: p.days }));
 }
 
-/** Record two transactions as the two sides of one transfer between own accounts. */
+/**
+ * Record two transactions as the two sides of one transfer between own accounts.
+ *
+ * Idempotent for the pair: matched again (a second click, a retry, two requests at once) it gives back the
+ * entry it already posted. Both rows are locked first, in id order, so two matches of the same pair cannot both
+ * pass the status check and post two entries. A transfer entry still in the books for these lines, whose link
+ * was lost, is linked again rather than posted a second time; any other entry still booking one of the lines
+ * stops the match until it is reversed.
+ */
 export async function matchTransferIn(ctx: Ctx, tx: Db, idA: string, idB: string, explanation?: string): Promise<string> {
-  const a = await getTransaction(ctx, idA, tx);
-  const b = await getTransaction(ctx, idB, tx);
-  for (const t of [a, b]) {
+  if (idA === idB) fail('validation', 'A transfer needs two different transactions.');
+  const locked = await tx.query<Record<string, any>>(
+    `${TXN_SELECT} where t.company_id = $1 and t.id = any($2::uuid[]) order by t.id for update of t`,
+    [ctx.companyId, [idA, idB]],
+  );
+  const byId = new Map(locked.map((r) => [r.id as string, toTxn(r)]));
+  const a = byId.get(idA);
+  const b = byId.get(idB);
+  if (!a) fail('not_found', `No transaction ${idA} in this company.`);
+  if (!b) fail('not_found', `No transaction ${idB} in this company.`);
+  // this pair is already matched: the same answer again, not a second entry
+  if (a!.status === 'posted' && b!.status === 'posted' && a!.entryId && a!.entryId === b!.entryId) return a!.entryId;
+  for (const t of [a!, b!]) {
     if (t.status === 'posted' || t.status === 'pending' || t.status === 'excluded') {
       fail('conflict', `Transaction "${t.description}" is ${t.status} and cannot be matched as a transfer.`);
     }
   }
-  if (a.sourceAccountId === b.sourceAccountId) fail('validation', 'A transfer needs two different accounts.');
-  if (a.amount !== -b.amount) fail('validation', 'The two sides of a transfer must be equal and opposite.');
-  const out = a.amount < 0 ? a : b;
-  const inn = a.amount < 0 ? b : a;
+  if (a!.sourceAccountId === b!.sourceAccountId) fail('validation', 'A transfer needs two different accounts.');
+  if (a!.amount !== -b!.amount) fail('validation', 'The two sides of a transfer must be equal and opposite.');
+  const out = a!.amount < 0 ? a! : b!;
+  const inn = a!.amount < 0 ? b! : a!;
   const amount = Math.abs(out.amount);
-  const entryId = await postEntryIn(ctx, tx, {
-    date: inn.date > out.date ? inn.date : out.date,
-    memo: `Transfer from ${out.sourceAccountName} to ${inn.sourceAccountName}`,
-    sourceType: 'bank',
-    sourceId: out.id,
-    explanation: explanation ?? 'Matched as a transfer between own accounts',
-    lines: [
-      { accountId: inn.ledgerAccountId, debit: amount },
-      { accountId: out.ledgerAccountId, credit: amount },
-    ],
-  });
+
+  // an entry still standing that was posted for one of these lines, which no line points at any more
+  const standing = await tx.query<{ id: string; entry_number: number; is_this_transfer: boolean }>(
+    `select e.id, e.entry_number,
+            (select count(*) from entry_lines l where l.company_id = e.company_id and l.entry_id = e.id) = 2
+              and exists (select 1 from entry_lines l where l.company_id = e.company_id and l.entry_id = e.id
+                             and l.account_id = $4 and l.debit = $6)
+              and exists (select 1 from entry_lines l where l.company_id = e.company_id and l.entry_id = e.id
+                             and l.account_id = $5 and l.credit = $6) as is_this_transfer
+       from journal_entries e
+      where e.company_id = $1 and e.source_type = 'bank' and e.source_id = any($2::uuid[]) and e.reverses_entry_id is null
+        and not exists (select 1 from journal_entries r where r.company_id = e.company_id and r.reverses_entry_id = e.id)
+        and not exists (select 1 from source_transactions s where s.company_id = e.company_id and s.entry_id = e.id
+                           and s.id <> all($3::uuid[]))
+      order by e.entry_number`,
+    [ctx.companyId, [out.id, inn.id], [out.id, inn.id], inn.ledgerAccountId, out.ledgerAccountId, amount],
+  );
+  const same = standing.find((e) => e.is_this_transfer);
+  const other = standing.find((e) => !e.is_this_transfer);
+  if (other) {
+    fail('conflict', `Entry #${other.entry_number} still books one of these transactions. Reverse it before matching them as a transfer.`);
+  }
+
+  const entryId =
+    same?.id ??
+    (await postEntryIn(ctx, tx, {
+      date: inn.date > out.date ? inn.date : out.date,
+      memo: `Transfer from ${out.sourceAccountName} to ${inn.sourceAccountName}`,
+      sourceType: 'bank',
+      sourceId: out.id,
+      explanation: explanation ?? 'Matched as a transfer between own accounts',
+      lines: [
+        { accountId: inn.ledgerAccountId, debit: amount },
+        { accountId: out.ledgerAccountId, credit: amount },
+      ],
+    }));
   await tx.query(
     `update source_transactions set status = 'posted', entry_id = $2
       where company_id = $1 and id = any($3::uuid[])`,
-    [ctx.companyId, entryId, [a.id, b.id]],
+    [ctx.companyId, entryId, [out.id, inn.id]],
   );
   return entryId;
 }

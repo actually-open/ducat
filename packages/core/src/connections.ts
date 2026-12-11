@@ -682,6 +682,11 @@ export interface BalanceCheck {
   unposted: number;
   /** reported - ledger - unposted. Zero means the books agree with the bank. */
   difference: number | null;
+  /**
+   * Lines marked posted whose entry was reversed or is gone: nothing books them, and they are not counted as
+   * unposted either, so they show up as a difference. Amounts signed as the bank reports them.
+   */
+  onReversedEntries: { count: number; total: number };
 }
 
 /** Compare each connected account's ledger balance with the balance the institution reports. */
@@ -692,8 +697,17 @@ export async function balanceCheck(ctx: Ctx): Promise<BalanceCheck[]> {
             coalesce((select sum(l.debit) - sum(l.credit) from entry_lines l
                        where l.company_id = sa.company_id and l.account_id = sa.ledger_account_id), 0) as net_debit,
             coalesce((select sum(t.amount) from source_transactions t
-                       where t.source_account_id = sa.id and t.status in ('needs_review', 'proposed')), 0) as unposted
+                       where t.source_account_id = sa.id and t.status in ('needs_review', 'proposed')), 0) as unposted,
+            orphan.n as orphaned, orphan.total as orphaned_total
        from source_accounts sa
+       cross join lateral (
+         select count(*)::int as n, coalesce(sum(t.amount), 0) as total
+           from source_transactions t
+           left join journal_entries e on e.company_id = t.company_id and e.id = t.entry_id
+          where t.source_account_id = sa.id and t.status = 'posted'
+            and (e.id is null
+                 or exists (select 1 from journal_entries r where r.company_id = e.company_id and r.reverses_entry_id = e.id))
+       ) orphan
       where sa.company_id = $1
       order by sa.created_at`,
     [ctx.companyId],
@@ -712,6 +726,7 @@ export async function balanceCheck(ctx: Ctx): Promise<BalanceCheck[]> {
       ledger,
       unposted,
       difference: r.reported_balance == null ? null : r.reported_balance - ledger - unposted,
+      onReversedEntries: { count: r.orphaned, total: Number(r.orphaned_total) },
     };
   });
 }
