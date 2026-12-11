@@ -1,4 +1,4 @@
-import { audit, emit } from './audit';
+import { audit, emit, emitMany } from './audit';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
@@ -208,6 +208,9 @@ export async function listTransactions(
  * changes nothing, and a pending authorization is replaced when it settles
  * rather than duplicated. Returns the ids that are new or newly settled.
  */
+/** New rows stored per insert while syncing. */
+const INGEST_BATCH = 200;
+
 export async function ingestTransactions(
   ctx: Ctx,
   sourceAccountId: string,
@@ -223,51 +226,62 @@ export async function ingestTransactions(
       [ctx.companyId, sourceAccountId],
     );
     if (!account) fail('not_found', `No source account ${sourceAccountId}.`);
+    // one row per bank id: the first one wins, as it did when they were stored one by one
+    const seen = new Set<string>();
+    const rows: IncomingTransaction[] = [];
     for (const t of incoming) {
       assertDate(t.postedDate, 'postedDate');
-      if (!Number.isInteger(t.amount) || t.amount === 0) continue;
-      const [existing] = await tx.query<{ id: string; pending: boolean; status: TxnStatus; onchain: StoredOnchain | null; onchain_type: string | null }>(
-        `select id, pending, status, raw->'${ONCHAIN_KEY}' as onchain, jsonb_typeof(raw->'${ONCHAIN_KEY}') as onchain_type
-           from source_transactions where source_account_id = $1 and external_id = $2`,
-        [sourceAccountId, t.externalId],
-      );
-      const pending = t.pending ?? false;
-      const onchain = storedOnchain(t.network, t.txHash);
-      if (existing) {
-        // what is already known about its chain outlives a feed that says nothing about it
-        const kept = onchain ?? (existing.onchain_type ? existing.onchain : undefined);
-        if (existing.pending && !pending && existing.status === 'pending') {
-          await tx.query(
-            `update source_transactions
-                set pending = false, status = 'needs_review', amount = $2, posted_date = $3,
-                    description = $4, merchant_name = $5, raw = $6::jsonb
-              where id = $1`,
-            [
-              existing.id,
-              t.amount,
-              t.postedDate,
-              t.description,
-              t.merchantName ?? null,
-              JSON.stringify(rawWith(t.raw, kept)),
-            ],
-          );
-          settled.push(existing.id);
-        } else if (onchain && !existing.onchain_type) {
-          // the same row imported again, this time with its network or hash: worth keeping
-          await tx.query(SET_ONCHAIN_SQL, [existing.id, JSON.stringify(onchain)]);
-        }
+      if (!Number.isInteger(t.amount) || t.amount === 0 || seen.has(t.externalId)) continue;
+      seen.add(t.externalId);
+      rows.push(t);
+    }
+    if (rows.length === 0) return;
+    // what is already stored, read in one query: one select per row made a first sync take minutes
+    const known = await tx.query<{ id: string; external_id: string; pending: boolean; status: TxnStatus; onchain: StoredOnchain | null; onchain_type: string | null }>(
+      `select id, external_id, pending, status, raw->'${ONCHAIN_KEY}' as onchain, jsonb_typeof(raw->'${ONCHAIN_KEY}') as onchain_type
+         from source_transactions where source_account_id = $1 and external_id = any($2::text[])`,
+      [sourceAccountId, rows.map((t) => t.externalId)],
+    );
+    const existingById = new Map(known.map((k) => [k.external_id, k]));
+    const fresh: IncomingTransaction[] = [];
+    for (const t of rows) {
+      const existing = existingById.get(t.externalId);
+      if (!existing) {
+        fresh.push(t);
         continue;
       }
-      const [row] = await tx.query<{ id: string }>(
-        `insert into source_transactions
-           (company_id, source_account_id, external_id, posted_date, occurred_at, amount, currency,
-            description, merchant_name, pending, status, raw)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
-         on conflict (source_account_id, external_id) do nothing
-         returning id`,
-        [
-          ctx.companyId,
-          sourceAccountId,
+      const pending = t.pending ?? false;
+      const onchain = storedOnchain(t.network, t.txHash);
+      // what is already known about its chain outlives a feed that says nothing about it
+      const kept = onchain ?? (existing.onchain_type ? existing.onchain : undefined);
+      if (existing.pending && !pending && existing.status === 'pending') {
+        await tx.query(
+          `update source_transactions
+              set pending = false, status = 'needs_review', amount = $2, posted_date = $3,
+                  description = $4, merchant_name = $5, raw = $6::jsonb
+            where id = $1`,
+          [
+            existing.id,
+            t.amount,
+            t.postedDate,
+            t.description,
+            t.merchantName ?? null,
+            JSON.stringify(rawWith(t.raw, kept)),
+          ],
+        );
+        settled.push(existing.id);
+      } else if (onchain && !existing.onchain_type) {
+        // the same row imported again, this time with its network or hash: worth keeping
+        await tx.query(SET_ONCHAIN_SQL, [existing.id, JSON.stringify(onchain)]);
+      }
+    }
+    for (let i = 0; i < fresh.length; i += INGEST_BATCH) {
+      const batch = fresh.slice(i, i + INGEST_BATCH);
+      const params: unknown[] = [ctx.companyId, sourceAccountId];
+      const values = batch.map((t) => {
+        const pending = t.pending ?? false;
+        const at = params.length;
+        params.push(
           t.externalId,
           t.postedDate,
           t.occurredAt ?? null,
@@ -277,21 +291,41 @@ export async function ingestTransactions(
           t.merchantName ?? null,
           pending,
           pending ? 'pending' : 'needs_review',
-          JSON.stringify(rawWith(t.raw, onchain ?? undefined)),
-        ],
-      );
-      // another sync stored it a moment ago: the bank's own id says it is the same transaction
-      if (!row) continue;
-      created.push(row.id);
-      if (!opts.quiet) await emit(tx, ctx.companyId, 'transaction.new', {
-        transactionId: row.id,
-        sourceAccountId,
-        sourceAccountName: account!.name,
-        amount: t.amount,
-        date: t.postedDate,
-        description: t.merchantName ?? t.description,
-        pending,
+          JSON.stringify(rawWith(t.raw, storedOnchain(t.network, t.txHash) ?? undefined)),
+        );
+        const n = (k: number) => `$${at + k}`;
+        return `($1, $2, ${n(1)}, ${n(2)}::date, ${n(3)}::timestamptz, ${n(4)}::bigint, ${n(5)}, ${n(6)}, ${n(7)}, ${n(8)}::boolean, ${n(9)}, ${n(10)}::jsonb)`;
       });
+      const inserted = await tx.query<{ id: string; external_id: string }>(
+        `insert into source_transactions
+           (company_id, source_account_id, external_id, posted_date, occurred_at, amount, currency,
+            description, merchant_name, pending, status, raw)
+         values ${values.join(', ')}
+         on conflict (source_account_id, external_id) do nothing
+         returning id, external_id`,
+        params,
+      );
+      // another sync stored some a moment ago: the bank's own id says they are the same transactions
+      const idOf = new Map(inserted.map((r) => [r.external_id, r.id]));
+      const events: { type: 'transaction.new'; payload: unknown }[] = [];
+      for (const t of batch) {
+        const id = idOf.get(t.externalId);
+        if (!id) continue;
+        created.push(id);
+        events.push({
+          type: 'transaction.new',
+          payload: {
+            transactionId: id,
+            sourceAccountId,
+            sourceAccountName: account!.name,
+            amount: t.amount,
+            date: t.postedDate,
+            description: t.merchantName ?? t.description,
+            pending: t.pending ?? false,
+          },
+        });
+      }
+      if (!opts.quiet) await emitMany(tx, ctx.companyId, events);
     }
   });
   return { created, settled };
@@ -353,10 +387,24 @@ export function linesForCategorization(
 
 /** Post the entry for a transaction inside an existing transaction. */
 export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: CategorizeInput): Promise<string> {
+  return (await categorizeLocked(ctx, tx, txnId, input)).entryId;
+}
+
+/** categorizeIn, also giving back the transaction as it was read under the lock, before it was posted. */
+async function categorizeLocked(
+  ctx: Ctx,
+  tx: Db,
+  txnId: string,
+  input: CategorizeInput,
+): Promise<{ entryId: string; before: SourceTransaction }> {
   // Held until the transaction ends: a second categorization of the same row waits here, then finds it posted,
-  // so two at once can never post two entries for one bank transaction.
-  await tx.query(`select 1 from source_transactions where company_id = $1 and id = $2 for update`, [ctx.companyId, txnId]);
-  const txn = await getTransaction(ctx, txnId, tx);
+  // so two at once can never post two entries for one bank transaction. Locked and read in one query.
+  const [locked] = await tx.query<Record<string, any>>(`${TXN_SELECT} where t.company_id = $1 and t.id = $2 for update of t`, [
+    ctx.companyId,
+    txnId,
+  ]);
+  if (!locked) fail('not_found', `No transaction ${txnId} in this company.`);
+  const txn = toTxn(locked!);
   if (txn.status === 'posted') {
     fail('conflict', 'This transaction is already posted. Recategorize it instead.');
   }
@@ -382,7 +430,7 @@ export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Categ
     [ctx.companyId, txnId, entryId],
   );
   await emit(tx, ctx.companyId, 'transaction.posted', { transactionId: txnId, entryId, actor: ctx.actor.label });
-  return entryId;
+  return { entryId, before: txn };
 }
 
 /** A date to post a correction on instead of the transaction's own, checked; null when there is none. */
@@ -394,10 +442,18 @@ function forwardDate(txnDate: string, postOn: string | null | undefined): string
 }
 
 export async function categorizeTransaction(ctx: Ctx, txnId: string, input: CategorizeInput): Promise<SourceTransaction> {
+  await postCategorization(ctx, txnId, input);
+  return getTransaction(ctx, txnId);
+}
+
+/**
+ * categorizeTransaction without reading the transaction back afterwards, for loops over many that only need
+ * to know each one posted. Gives back the new entry's id.
+ */
+export async function postCategorization(ctx: Ctx, txnId: string, input: CategorizeInput): Promise<string> {
   requirePost(ctx);
-  await ctx.db.tx(async (tx) => {
-    const before = await getTransaction(ctx, txnId, tx);
-    await categorizeIn(ctx, tx, txnId, input);
+  return ctx.db.tx(async (tx) => {
+    const { before, entryId } = await categorizeLocked(ctx, tx, txnId, input);
     // a rule's suggestion taken as it stands counts as the rule having matched
     const s = before.suggestion;
     if (s?.method === 'rule' && s.ruleId && s.accountId === input.accountId) {
@@ -412,8 +468,19 @@ export async function categorizeTransaction(ctx: Ctx, txnId: string, input: Cate
         where company_id = $1 and source_transaction_id = $2 and status = 'open'`,
       [ctx.companyId, txnId],
     );
+    return entryId;
   });
-  return getTransaction(ctx, txnId);
+}
+
+/** Several transactions by id in one query, in no particular order; ids not in this company are left out. */
+export async function getTransactions(ctx: Ctx, ids: string[], db: Db = ctx.db): Promise<SourceTransaction[]> {
+  requireRead(ctx);
+  if (ids.length === 0) return [];
+  const rows = await db.query<Record<string, any>>(`${TXN_SELECT} where t.company_id = $1 and t.id = any($2::uuid[])`, [
+    ctx.companyId,
+    ids,
+  ]);
+  return rows.map(toTxn);
 }
 
 /** Reverse a posted transaction's entry and post a corrected one. */
@@ -521,18 +588,23 @@ export async function findTransferCandidates(ctx: Ctx, db: Db = ctx.db): Promise
     [ctx.companyId],
   );
   const used = new Set<string>();
-  const result: TransferCandidate[] = [];
+  const pairs: { outId: string; inId: string; days: number }[] = [];
   for (const r of rows) {
     if (used.has(r.out_id) || used.has(r.in_id)) continue;
     used.add(r.out_id);
     used.add(r.in_id);
-    result.push({
-      out: await getTransaction(ctx, r.out_id, db),
-      in: await getTransaction(ctx, r.in_id, db),
-      daysApart: r.days,
-    });
+    pairs.push({ outId: r.out_id, inId: r.in_id, days: r.days });
   }
-  return result;
+  if (pairs.length === 0) return [];
+  // both sides of every pair in one query: two each in turn took about half a second a pair
+  const txns = await db.query<Record<string, any>>(`${TXN_SELECT} where t.company_id = $1 and t.id = any($2::uuid[])`, [
+    ctx.companyId,
+    [...used],
+  ]);
+  const byId = new Map(txns.map((r) => [r.id as string, toTxn(r)]));
+  return pairs
+    .filter((p) => byId.has(p.outId) && byId.has(p.inId))
+    .map((p) => ({ out: byId.get(p.outId)!, in: byId.get(p.inId)!, daysApart: p.days }));
 }
 
 /** Record two transactions as the two sides of one transfer between own accounts. */
@@ -656,7 +728,7 @@ export async function categorizeMatchingTransactions(
       continue;
     }
     try {
-      await categorizeTransaction(ctx, txn.id, input);
+      await postCategorization(ctx, txn.id, input);
       posted++;
       totalAmount += Math.abs(txn.amount);
       if (sample.length < 10) {

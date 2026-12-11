@@ -5,6 +5,7 @@ import { Router, type Request, type Response } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
 import { renderChartPng } from './chart-image';
+import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
 import { describeError, ownerActionTools } from './model';
@@ -272,7 +273,7 @@ export function companyRoutes(deps: Deps): Router {
     const skipped: { id: string; reason: string }[] = [];
     for (const txnId of ids) {
       try {
-        await core.categorizeTransaction(ctx, txnId, { accountId, explanation: `Categorized by ${ctx.actor.label}` });
+        await core.postCategorization(ctx, txnId, { accountId, explanation: `Categorized by ${ctx.actor.label}` });
         posted.push(txnId);
       } catch (err) {
         if (!(err instanceof core.FlorinError)) throw err;
@@ -316,9 +317,14 @@ export function companyRoutes(deps: Deps): Router {
     const skipped: { id: string; reason: string }[] = [];
     /** Set when one category suggestion was accepted, so the caller can offer an undo. */
     let entryId: string | null = null;
+    // every one read in one query up front, not one each in the loop
+    const byId = new Map((await core.getTransactions(ctx, ids)).map((t) => [t.id, t]));
     for (const txnId of ids) {
+      // the other half of a transfer accepted a moment ago
+      if (accepted.includes(txnId)) continue;
       try {
-        const txn = await core.getTransaction(ctx, txnId);
+        const txn = byId.get(txnId);
+        if (!txn) throw new core.FlorinError('not_found', `No transaction ${txnId} in this company.`);
         const s = txn.suggestion;
         if (txn.status !== 'needs_review' || !s) {
           skipped.push({ id: txnId, reason: 'No suggestion to accept.' });
@@ -326,12 +332,11 @@ export function companyRoutes(deps: Deps): Router {
           await core.matchTransfer(ctx, txnId, s.counterpartTransactionId);
           accepted.push(txnId, s.counterpartTransactionId);
         } else if (s.accountId) {
-          const posted = await core.categorizeTransaction(ctx, txnId, {
+          entryId = await core.postCategorization(ctx, txnId, {
             accountId: s.accountId,
             contactName: s.contactName ?? null,
             explanation: `Suggested by ${s.method} (${s.reason}), accepted by ${ctx.actor.label}`,
           });
-          entryId = posted.entryId ?? null;
           accepted.push(txnId);
         } else skipped.push({ id: txnId, reason: 'No suggestion to accept.' });
       } catch (err) {
@@ -384,8 +389,10 @@ export function companyRoutes(deps: Deps): Router {
         id(req),
       ]),
     ]);
-    const transactions = [];
-    for (const row of linked) transactions.push(await core.getTransaction(ctx, row.id));
+    const transactions = await core.getTransactions(
+      ctx,
+      linked.map((row) => row.id),
+    );
     res.json({ ...entry, history, transactions });
   });
   r.post('/entries', async (req, res) => {
@@ -712,26 +719,14 @@ export function companyRoutes(deps: Deps): Router {
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
-    let last = int(req.headers['last-event-id']) ?? (await core.latestEventId(ctx.db, ctx.companyId));
+    const last = int(req.headers['last-event-id']) ?? (await core.latestEventId(ctx.db, ctx.companyId));
     res.write(`: connected\n\n`);
-    let busy = false;
-    const timer = setInterval(async () => {
-      if (busy) return;
-      busy = true;
-      try {
-        const events = await core.listEvents(ctx.db, ctx.companyId, last);
-        for (const e of events) {
-          res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`);
-          last = e.id;
-        }
-        if (events.length === 0) res.write(`: keep-alive\n\n`);
-      } catch {
-        // the next tick retries
-      } finally {
-        busy = false;
-      }
-    }, 1500);
-    req.on('close', () => clearInterval(timer));
+    const stop = subscribe(ctx.db, ctx.companyId, {
+      last,
+      send: (e) => res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`),
+      keepAlive: () => res.write(`: keep-alive\n\n`),
+    });
+    req.on('close', stop);
   });
 
   // ------------------------------------------------------------ agent access (MCP tokens)

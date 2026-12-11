@@ -176,25 +176,18 @@ export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<
       ],
     );
     const entryId = entry!.id;
-    let lineNo = 0;
-    for (const line of input.lines) {
-      lineNo += 1;
-      await tx.query(
-        `insert into entry_lines (company_id, entry_id, line_no, account_id, debit, credit, contact_id, memo, tags)
-         values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[])`,
-        [
-          ctx.companyId,
-          entryId,
-          lineNo,
-          line.accountId,
-          line.debit ?? 0,
-          line.credit ?? 0,
-          line.contactId ?? null,
-          line.memo ?? null,
-          line.tags ?? [],
-        ],
-      );
-    }
+    // one statement for every line: a line each cost a round trip to the database
+    const params: unknown[] = [ctx.companyId, entryId];
+    const rows = input.lines.map((line, i) => {
+      const at = params.length;
+      params.push(i + 1, line.accountId, line.debit ?? 0, line.credit ?? 0, line.contactId ?? null, line.memo ?? null, line.tags ?? []);
+      return `($1, $2, $${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6}, $${at + 7}::text[])`;
+    });
+    await tx.query(
+      `insert into entry_lines (company_id, entry_id, line_no, account_id, debit, credit, contact_id, memo, tags)
+       values ${rows.join(', ')}`,
+      params,
+    );
     await audit(
       ctx,
       input.reversesEntryId ? 'entry.reversed' : 'entry.posted',

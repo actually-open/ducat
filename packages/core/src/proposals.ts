@@ -14,6 +14,7 @@ import {
   matchTransferIn,
   recategorizeIn,
   type CategorizeInput,
+  type SourceTransaction,
 } from './transactions';
 
 export type ProposalKind =
@@ -123,13 +124,34 @@ async function namedLines(ctx: Ctx, db: Db, lines: LineInput[]): Promise<Preview
  * a proposal is created (so an agent hears about mistakes at once) and again
  * when it is displayed.
  */
+type TxnReader = (id: string) => Promise<SourceTransaction>;
+
+/** Reads each transaction once for the life of one call: building a proposal looked the same one up twice. */
+function txnReader(ctx: Ctx, db: Db): TxnReader {
+  const seen = new Map<string, Promise<SourceTransaction>>();
+  return (id) => {
+    let found = seen.get(id);
+    if (!found) {
+      found = getTransaction(ctx, id, db);
+      seen.set(id, found);
+    }
+    return found;
+  };
+}
+
 /** The dates a proposal would post on if approved. */
-async function datesTouched(ctx: Ctx, db: Db, kind: ProposalKind, payload: any): Promise<(string | null | undefined)[]> {
+async function datesTouched(
+  ctx: Ctx,
+  db: Db,
+  kind: ProposalKind,
+  payload: any,
+  read: TxnReader = txnReader(ctx, db),
+): Promise<(string | null | undefined)[]> {
   switch (kind) {
     case 'categorize':
     case 'recategorize': {
       const p = payload as ProposalPayloads['categorize'];
-      const txn = await getTransaction(ctx, p.transactionId, db);
+      const txn = await read(p.transactionId);
       if (p.postOn) return [p.postOn];
       // a recategorize reverses the old entry on its own date
       const old = kind === 'recategorize' && txn.entryId ? await getEntry({ ...ctx, db }, txn.entryId) : null;
@@ -139,7 +161,7 @@ async function datesTouched(ctx: Ctx, db: Db, kind: ProposalKind, payload: any):
       return [(payload as ProposalPayloads['journal_entry']).date];
     case 'transfer': {
       const p = payload as ProposalPayloads['transfer'];
-      return [(await getTransaction(ctx, p.transactionIdA, db)).date, (await getTransaction(ctx, p.transactionIdB, db)).date];
+      return [(await read(p.transactionIdA)).date, (await read(p.transactionIdB)).date];
     }
     case 'reverse': {
       const p = payload as ProposalPayloads['reverse'];
@@ -150,12 +172,19 @@ async function datesTouched(ctx: Ctx, db: Db, kind: ProposalKind, payload: any):
   }
 }
 
-async function previewFor(ctx: Ctx, db: Db, kind: ProposalKind, payload: any, strict: boolean): Promise<PreviewLine[]> {
+async function previewFor(
+  ctx: Ctx,
+  db: Db,
+  kind: ProposalKind,
+  payload: any,
+  strict: boolean,
+  read: TxnReader = txnReader(ctx, db),
+): Promise<PreviewLine[]> {
   switch (kind) {
     case 'categorize':
     case 'recategorize': {
       const p = payload as ProposalPayloads['categorize'];
-      const txn = await getTransaction(ctx, p.transactionId, db);
+      const txn = await read(p.transactionId);
       if (strict) {
         if (kind === 'categorize' && !['needs_review', 'proposed'].includes(txn.status)) {
           fail('conflict', `Transaction is ${txn.status}; ${txn.status === 'posted' ? 'use a recategorize proposal' : 'it cannot be categorized'}.`);
@@ -174,8 +203,7 @@ async function previewFor(ctx: Ctx, db: Db, kind: ProposalKind, payload: any, st
     }
     case 'transfer': {
       const p = payload as ProposalPayloads['transfer'];
-      const a = await getTransaction(ctx, p.transactionIdA, db);
-      const b = await getTransaction(ctx, p.transactionIdB, db);
+      const [a, b] = await Promise.all([read(p.transactionIdA), read(p.transactionIdB)]);
       if (a.amount !== -b.amount) fail('validation', 'The two sides of a transfer must be equal and opposite.');
       if (a.sourceAccountId === b.sourceAccountId) fail('validation', 'A transfer needs two different accounts.');
       const out = a.amount < 0 ? a : b;
@@ -231,17 +259,18 @@ export interface NewProposal<K extends ProposalKind = ProposalKind> {
 export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: NewProposal<K>): Promise<Proposal> {
   requirePropose(ctx);
   if (!input.summary?.trim()) fail('validation', 'A proposal needs a one-line summary.');
-  const id = await ctx.db.tx(async (tx) => {
+  const made = await ctx.db.tx(async (tx): Promise<{ id: string; proposal?: Proposal }> => {
     if (input.idempotencyKey) {
       const [existing] = await tx.query<{ id: string }>(
         `select id from proposals where company_id = $1 and idempotency_key = $2`,
         [ctx.companyId, input.idempotencyKey],
       );
-      if (existing) return existing.id;
+      if (existing) return { id: existing.id };
     }
-    await previewFor(ctx, tx, input.kind, input.payload, true);
+    const read = txnReader(ctx, tx);
+    const preview = await previewFor(ctx, tx, input.kind, input.payload, true, read);
     // nothing dated in a closed month can change, so a proposal to change it is refused now, not on approval
-    await assertOpenDates(ctx, await datesTouched(ctx, tx, input.kind, input.payload), tx);
+    await assertOpenDates(ctx, await datesTouched(ctx, tx, input.kind, input.payload, read), tx);
     const transactionId =
       input.kind === 'categorize' || input.kind === 'recategorize'
         ? (input.payload as ProposalPayloads['categorize']).transactionId
@@ -261,12 +290,12 @@ export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: Ne
         );
       }
     }
-    const [row] = await tx.query<{ id: string }>(
+    const [row] = await tx.query<Record<string, any>>(
       `insert into proposals
          (company_id, change_set, kind, summary, reasoning, confidence, payload, source_transaction_id,
           actor_kind, actor_id, actor_label, channel, idempotency_key)
        values ($1, $2, $3, $4, $5, $6, $7::jsonb, $8, $9, $10, $11, $12, $13)
-       returning id`,
+       returning *`,
       [
         ctx.companyId,
         input.changeSet ?? null,
@@ -292,9 +321,13 @@ export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: Ne
       actor: ctx.actor.label,
       channel: ctx.actor.channel,
     });
-    return row!.id;
+    // the proposal as just written, with the preview already worked out: reading it back cost the preview again
+    const proposal = toProposal(row!);
+    proposal.preview = preview;
+    proposal.comments = [];
+    return { id: row!.id, proposal };
   });
-  return getProposal(ctx, id);
+  return made.proposal ?? getProposal(ctx, made.id);
 }
 
 export async function getProposal(ctx: Ctx, id: string): Promise<Proposal> {
