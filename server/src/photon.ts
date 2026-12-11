@@ -162,8 +162,10 @@ export function createPhoton(deps: PhotonDeps) {
   // ---------------------------------------------------------------- inbound
 
   async function userCtx(link: core.MessagingLink): Promise<core.Ctx | null> {
-    const role = await core.membership(db, link.userId, link.companyId);
-    const [user] = await db.query<{ name: string }>(`select name from users where id = $1`, [link.userId]);
+    const [role, [user]] = await Promise.all([
+      core.membership(db, link.userId, link.companyId),
+      db.query<{ name: string }>(`select name from users where id = $1`, [link.userId]),
+    ]);
     if (!role || !user) return null;
     return {
       db,
@@ -232,10 +234,14 @@ export function createPhoton(deps: PhotonDeps) {
   type Selector = { change_set?: string; proposal_ids?: string[]; matching?: string[]; except_matching?: string[] };
 
   /** The open proposals the person named: a change set or ids, narrowed by words in their summaries. */
-  async function selected(ctx: core.Ctx, input: Selector, saidAt: Date): Promise<{ id: string; summary: string }[]> {
+  async function selected(
+    ctx: core.Ctx,
+    input: Selector,
+    saidAt: Date,
+  ): Promise<{ id: string; summary: string; kind: core.ProposalKind }[]> {
     if (!input.change_set && !input.proposal_ids?.length) core.fail('validation', 'Name a change_set or proposal_ids.');
-    const rows = await db.query<{ id: string; summary: string }>(
-      `select id, summary from proposals
+    const rows = await db.query<{ id: string; summary: string; kind: core.ProposalKind }>(
+      `select id, summary, kind from proposals
         where company_id = $1 and status = 'open'
           and (change_set = $2 or id = any($3::uuid[]))
           and created_at <= $4
@@ -291,9 +297,14 @@ export function createPhoton(deps: PhotonDeps) {
       run: async (ctx, input: any) => {
         if (!saysApprove(inboundText)) core.fail('forbidden', 'The person has not approved these. Ask them to reply "approve".');
         const chosen = await selected(ctx, input, saidAt);
-        const proposals = await Promise.all(chosen.map((p) => core.getProposal(ctx, p.id)));
+        // only what posts as a journal entry counts toward the limit: build just those, not all of a change set
+        // of hundreds at once, which held every connection in the pool
+        const counted = await core.listProposalsById(
+          ctx,
+          chosen.filter((p) => !CATEGORIZING.has(p.kind)).map((p) => p.id),
+        );
         const limit = await limitFor(ctx);
-        if (limited(proposals) > limit) {
+        if (limited(counted) > limit) {
           core.fail('forbidden', `The journal entries in these are over the ${core.formatMoney(limit)} limit for approving by text. Approve them at ${deps.webUrl}/c/${ctx.companyId}/proposals`);
         }
         const done = await db.tx(async (tx) => {

@@ -396,6 +396,17 @@ export async function listProposals(
   return withDetail(ctx, rows);
 }
 
+/** These proposals with their previews, built a few at once; ids not in this company are left out. */
+export async function listProposalsById(ctx: Ctx, ids: string[]): Promise<Proposal[]> {
+  requireRead(ctx);
+  if (ids.length === 0) return [];
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select * from proposals where company_id = $1 and id = any($2::uuid[]) order by created_at`,
+    [ctx.companyId, ids],
+  );
+  return withDetail(ctx, rows);
+}
+
 /** How many proposals there are, without building each one. */
 export async function countProposals(ctx: Ctx, f: { status?: ProposalStatus } = {}): Promise<number> {
   requireRead(ctx);
