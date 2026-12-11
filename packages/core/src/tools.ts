@@ -871,32 +871,43 @@ export const TOOLS: ToolDef<any>[] = [
       let proposed = 0;
       let totalAmount = 0;
       let skippedClosed = 0;
+      const failed: { transactionId: string; date: string; description: string; error: string }[] = [];
       for (const txn of transactions) {
         if (txn.pending) continue;
         if (closed && txn.date <= closed) {
           skippedClosed++;
           continue;
         }
-        await createProposal(ctx, {
-          kind: 'categorize',
-          payload: {
+        try {
+          await createProposal(ctx, {
+            kind: 'categorize',
+            payload: {
+              transactionId: txn.id,
+              accountId: i.account_id,
+              contactName: i.contact_name,
+              memo: i.memo,
+            },
+            summary: `Categorize ${txn.merchantName ?? txn.description} (${money(txn.amount)})`,
+            reasoning: i.reasoning ?? null,
+            changeSet: i.change_set ?? null,
+          });
+          proposed++;
+          totalAmount += Math.abs(txn.amount);
+        } catch (err) {
+          failed.push({
             transactionId: txn.id,
-            accountId: i.account_id,
-            contactName: i.contact_name,
-            memo: i.memo,
-          },
-          summary: `Categorize ${txn.merchantName ?? txn.description} (${money(txn.amount)})`,
-          reasoning: i.reasoning ?? null,
-          changeSet: i.change_set ?? null,
-        });
-        proposed++;
-        totalAmount += Math.abs(txn.amount);
+            date: txn.date,
+            description: txn.merchantName ?? txn.description,
+            error: err instanceof Error ? err.message : String(err),
+          });
+        }
       }
       return {
         matched: total,
         proposed,
         total_amount: money(totalAmount),
         skipped_closed: skippedClosed,
+        failed: failed.slice(0, 10),
         change_set: i.change_set ?? null,
         url: link(env, ctx, '/transactions'),
       };
