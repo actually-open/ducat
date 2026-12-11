@@ -1,0 +1,162 @@
+import type { AddressInfo } from 'node:net';
+import * as core from '@florin/core';
+import { InngestTestEngine } from '@inngest/test';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { createApp } from '../src/app';
+import { DAILY_DAYS, inlineJobs, inngestJobs, nextDailyRun } from '../src/jobs';
+
+let db: core.Db;
+let companyId: string;
+
+beforeAll(async () => {
+  db = await core.connect({});
+  await core.migrate(db);
+  const user = await core.signUp(db, { email: 'jobs@example.test', name: 'Jo', password: 'correct-horse-battery' });
+  companyId = (await core.createCompany(db, user.id, { name: 'Jobs Co', postingPolicy: 'review_all' })).id;
+});
+
+afterAll(async () => {
+  await db.close();
+});
+
+describe('background jobs', () => {
+  it('runs the daily pass at the next 07:00 UTC', () => {
+    expect(nextDailyRun(new Date('2026-12-10T06:59:00Z')).toISOString()).toBe('2026-12-10T07:00:00.000Z');
+    expect(nextDailyRun(new Date('2026-12-10T07:00:00Z')).toISOString()).toBe('2026-12-11T07:00:00.000Z');
+    expect(DAILY_DAYS).toBe(30);
+  });
+
+  it('syncs a connection one at a time in this process, folding a burst into one more sync', async () => {
+    const calls: { from?: string }[] = [];
+    let release: () => void = () => undefined;
+    let hold = false;
+    core.registerProvider({
+      id: 'meow',
+      history: true,
+      connect: async () => ({ displayName: 'Slow Bank' }),
+      sync: async (_credentials, _cursor, opts) => {
+        calls.push({ from: opts?.from });
+        if (hold) {
+          hold = false;
+          await new Promise<void>((r) => (release = r));
+        }
+        return {
+          accounts: [{ externalId: 'slow-chk', name: 'Checking', kind: 'checking', balance: 0 }],
+          transactions: [{ accountExternalId: 'slow-chk', transaction: { externalId: 's1', postedDate: '2026-04-01', amount: -500, description: 'COFFEE' } }],
+          cursor: 'c',
+        };
+      },
+    });
+    const owner = core.systemCtx(db, companyId, 'Test');
+    const { id } = await core.createConnection({ ...owner, actor: { kind: 'user', id: 'u', label: 'Owner', channel: 'web' } } as core.Ctx, {
+      provider: 'meow',
+      credentials: { token: 'x' },
+    });
+    // the first sync has run once already, so a later `from` reaches the provider rather than the one-time history read
+    await core.syncConnection(owner, id);
+    await db.query(`update connections set history_synced_at = now() where id = $1`, [id]);
+    calls.length = 0;
+    hold = true;
+
+    const jobs = inlineJobs({ db, model: null, log: () => undefined });
+    await jobs.sync({ companyId, connectionId: id, reason: 'Webhook' });
+    await vi.waitFor(() => expect(calls).toHaveLength(1));
+    // while it runs: three more requests, one asking to look back 30 days
+    await jobs.sync({ companyId, connectionId: id, reason: 'Webhook' });
+    await jobs.sync({ companyId, connectionId: id, reason: 'Daily sync', from: '2026-11-10' });
+    await jobs.sync({ companyId, connectionId: id, reason: 'Webhook' });
+    release();
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    await new Promise((r) => setTimeout(r, 50));
+    expect(calls).toEqual([{ from: undefined }, { from: '2026-11-10' }]);
+    const [row] = await db.query<{ n: string }>(`select count(*) as n from source_transactions where company_id = $1`, [companyId]);
+    expect(Number(row!.n)).toBe(1);
+  });
+
+  it('serves its functions to Inngest at /api/inngest', async () => {
+    const jobs = inngestJobs({ db, model: null }, { dev: '1' });
+    expect(jobs.kind).toBe('inngest');
+    const app = createApp({
+      db,
+      webUrl: 'http://web.test',
+      apiUrl: 'http://api.test',
+      production: false,
+      model: null,
+      ask: null,
+      jobs,
+      messaging: { configured: false, lineNumber: null, assign: async () => null },
+    });
+    const server = app.listen(0);
+    try {
+      const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inngest`);
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { function_count?: number };
+      expect(body.function_count).toBe(4);
+    } finally {
+      server.close();
+    }
+  });
+
+  it('runs a sync on Inngest as checkpointed steps: fetch, categorize in batches, finish', async () => {
+    let fail: Error | null = null;
+    core.registerProvider({
+      id: 'mercury',
+      history: true,
+      connect: async () => ({ displayName: 'Step Bank' }),
+      sync: async () => {
+        if (fail) throw fail;
+        return {
+          accounts: [{ externalId: 'step-chk', name: 'Checking', kind: 'checking', balance: 0 }],
+          transactions: Array.from({ length: 45 }, (_, i) => ({
+            accountExternalId: 'step-chk',
+            transaction: { externalId: `step-${i}`, postedDate: '2026-05-01', amount: -(100 + i), description: `VENDOR ${i}` },
+          })),
+          cursor: 'c',
+        };
+      },
+    });
+    const owner = { ...core.systemCtx(db, companyId, 'Test'), actor: { kind: 'user', id: 'u', label: 'Owner', channel: 'web' } } as core.Ctx;
+    const { id } = await core.createConnection(owner, { provider: 'mercury', credentials: { token: 'x' } });
+    const jobs = inngestJobs({ db, model: null }, { dev: '1' });
+    // a fresh engine per run: one keeps the step results of its last run
+    const engine = () => new InngestTestEngine({ function: jobs.functions!['sync-connection']! });
+    const event = { name: 'ducat/connection.sync', data: { companyId, connectionId: id, reason: 'Webhook', from: '' } };
+
+    const first = await engine().execute({ events: [event] as never });
+    expect(first.result).toEqual({ newTransactions: 45, posted: 0 });
+    const steps = (first.ctx as unknown as { step: { run: { mock: { calls: unknown[][] } } } }).step.run.mock.calls.map((c) => c[0]);
+    expect(steps).toEqual(['fetch from the bank', 'categorize 1-40', 'categorize 41-45', 'finish']);
+
+    // run again: the bank's ids match what is stored, so nothing new
+    const again = await engine().execute({ events: [event] as never });
+    expect(again.result).toEqual({ newTransactions: 0, posted: 0 });
+    const [row] = await db.query<{ n: string }>(
+      `select count(*) as n from source_transactions t join source_accounts a on a.id = t.source_account_id where a.connection_id = $1`,
+      [id],
+    );
+    expect(Number(row!.n)).toBe(45);
+
+    // refused credentials are not tried again; a bank that was down is
+    fail = new Error('Mercury refused the token.');
+    expect((await engine().execute({ events: [event] as never })).error).toMatchObject({ name: 'NonRetriableError' });
+    fail = Object.assign(new Error('Mercury did not answer in time.'), { retryable: true });
+    expect((await engine().execute({ events: [event] as never })).error).toMatchObject({ message: 'Mercury did not answer in time.' });
+    expect((await engine().execute({ events: [event] as never })).error).not.toMatchObject({ name: 'NonRetriableError' });
+  });
+
+  it('sends one sync a day per connection, keyed so a repeated cron does not sync twice', async () => {
+    const jobs = inngestJobs({ db, model: null }, { dev: '1' });
+    let sent: { id?: string; data: { from: string; connectionId: string } }[] = [];
+    const t = new InngestTestEngine({
+      function: jobs.functions!['daily-sync']!,
+      steps: [{ id: 'sync each', handler: () => ({ ids: [] }) }],
+    });
+    const run = await t.execute({ events: [{ name: 'inngest/scheduled.timer', data: { cron: '0 7 * * *' } }] as never });
+    const result = run.result as { connections: number; from: string };
+    expect(result.connections).toBeGreaterThanOrEqual(2);
+    sent = (run.ctx as unknown as { step: { sendEvent: { mock: { calls: unknown[][] } } } }).step.sendEvent.mock.calls[0]![1] as typeof sent;
+    expect(sent).toHaveLength(result.connections);
+    expect(sent[0]!.data.from).toBe(result.from);
+    expect(sent[0]!.id).toBe(`daily-${sent[0]!.data.connectionId}-${result.from}`);
+  });
+});

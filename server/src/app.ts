@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { authenticate, bearer, body, clearSessionCookie, type Deps, errorHandler, openSession, rateLimit, requireSession, SESSION_COOKIE } from './http';
 import { iconSoon } from './favicon';
 import { pageLinkRouter } from './page-links';
-import { researchLater } from './research';
+import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
 import { serveWeb } from './webhost';
@@ -24,6 +24,9 @@ export interface Mounts {
 export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   const app = express();
   app.disable('x-powered-by');
+  // routers reach the jobs through deps; without Inngest they run in this process
+  deps.jobs ??= inlineJobs({ db: deps.db, model: deps.model, research: deps.research });
+  const jobs = deps.jobs;
   if (deps.production) app.set('trust proxy', 1);
 
   // The web app may call with its cookie. Any other origin (the mobile app's
@@ -59,6 +62,9 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     await deps.db.query('select 1');
     res.json({ ok: true });
   });
+
+  // Inngest calls in here to run each job's steps; the SDK checks the request is signed with the signing key
+  if (jobs.handler) app.use('/api/inngest', jobs.handler);
 
   for (const router of mounts.root ?? []) app.use(router);
   // links the assistant sends: a preview for anyone holding one, then the app
@@ -125,7 +131,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const website = company.website;
     const icon = website ? await iconSoon(deps.fetchIcon, website, (found) => core.setCompanyIcon(deps.db, company.id, website, found)) : null;
     // what the company does is read off the same site, for the categorizer; it lands on its own a little later
-    if (website) researchLater(deps.research, { name: company.name, website }, (about) => core.setCompanyAboutFromWebsite(deps.db, company.id, website, about));
+    if (website) await jobs.research({ companyId: company.id, name: company.name, website }).catch(() => undefined);
     res.status(201).json({ ...company, icon });
   });
 

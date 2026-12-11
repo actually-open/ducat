@@ -5,6 +5,7 @@ import { categorizeTransactions, type CategorizeResult, type ModelSuggester } fr
 import { type Ctx, fail, requireHumanAdmin, requirePropose, requireRead } from './ctx';
 import type { Db } from './db';
 import { postEntryIn, reverseEntryIn } from './entries';
+import { assertDate } from './money';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -191,11 +192,29 @@ export async function createConnection(
     externalId = info.externalId ?? null;
     credentials = info.credentials ?? credentials;
   }
+  // The same login connected twice would sync every account twice over. One that works is refused; one that
+  // has stopped working is replaced, which is what connecting it again means.
+  const [same] = externalId
+    ? await ctx.db.query<{ id: string; display_name: string; status: string }>(
+        `select id, display_name, status from connections
+          where company_id = $1 and provider = $2 and external_id = $3 and status <> 'disconnected'
+          order by (status = 'active') desc limit 1`,
+        [ctx.companyId, input.provider, externalId],
+      )
+    : [];
+  if (same?.status === 'active') {
+    fail('conflict', `${same.display_name} is already connected. Sync it instead, or disconnect it first to connect it again.`);
+  }
   const [row] = await ctx.db.query<{ id: string }>(
     `insert into connections (company_id, provider, display_name, external_id, credentials)
      values ($1, $2, $3, $4, $5) returning id`,
     [ctx.companyId, input.provider, displayName, externalId, encryptCredentials(credentials)],
   );
+  if (same) {
+    // its accounts move to the new connection on its first sync (ensureSourceAccount)
+    await ctx.db.query(`update connections set status = 'disconnected', credentials = null where id = $1`, [same.id]);
+    await audit(ctx, 'connection.replaced', 'connection', same.id, { by: row!.id });
+  }
   await audit(ctx, 'connection.created', 'connection', row!.id, { provider: input.provider, displayName });
   return { id: row!.id };
 }
@@ -231,6 +250,29 @@ export async function ensureSourceAccount(
       ]);
     }
     return existing.id;
+  }
+  // The same bank account seen before through an earlier connection to the same provider (the bank was
+  // disconnected and connected again): it moves to this connection with its history, ledger account and
+  // review queue, rather than a second copy of every transaction arriving under a new account.
+  const [earlier] = await db.query<{ id: string }>(
+    `select sa.id from source_accounts sa
+       join connections old on old.company_id = sa.company_id and old.id = sa.connection_id
+       join connections cur on cur.company_id = sa.company_id and cur.id = $2
+      where sa.company_id = $1 and sa.external_id = $3 and old.provider = cur.provider and old.id <> cur.id
+      order by (old.status = 'active') asc, sa.created_at desc
+      limit 1`,
+    [companyId, connectionId, account.externalId],
+  );
+  if (earlier) {
+    await db.query(
+      `update source_accounts
+          set connection_id = $2,
+              reported_balance = coalesce($3::bigint, reported_balance),
+              reported_balance_at = case when $3::bigint is null then reported_balance_at else now() end
+        where id = $1`,
+      [earlier.id, connectionId, account.balance ?? null],
+    );
+    return earlier.id;
   }
   const parentCode =
     account.kind === 'credit_card' ? SYSTEM.creditCards : account.kind === 'processor' ? '1300' : account.kind === 'wallet' ? DIGITAL_ASSETS : SYSTEM.cash;
@@ -286,10 +328,33 @@ export interface SyncOutcome extends CategorizeResult {
 export async function syncConnection(
   ctx: Ctx,
   connectionId: string,
-  opts: { model?: ModelSuggester | null } = {},
+  opts: { model?: ModelSuggester | null; from?: string } = {},
 ): Promise<SyncOutcome> {
+  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from });
+  const categorized = await categorizeTransactions(ctx, fetched.fresh, { model: opts.model, quiet: fetched.quiet || undefined });
+  await finishSync(ctx, fetched, categorized.posted.length);
+  return { connectionId, newTransactions: fetched.fresh.length, ...categorized };
+}
+
+/** What a sync brought in, before it is categorized: small enough to hand from one job step to the next. */
+export interface FetchedSync {
+  connectionId: string;
+  displayName: string;
+  /** New and newly settled transactions, to categorize. */
+  fresh: string[];
+  /** Old history being filled in: categorize without telling anyone about each. */
+  quiet: boolean;
+}
+
+/**
+ * The first half of a sync: ask the provider, store what is new, and move the cursor on. Safe to run again: a
+ * transaction already stored is matched on the bank's own id. `from` re-reads from that day on providers that
+ * can, which a daily pass uses to pick up anything a webhook or a cursor missed.
+ */
+export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string } = {}): Promise<FetchedSync> {
   // a sync can post to the ledger and spend on the model: not for viewers or read-only keys
   requirePropose(ctx);
+  if (opts.from) assertDate(opts.from, 'from');
   const [conn] = await ctx.db.query<Record<string, any>>(
     `select * from connections where company_id = $1 and id = $2`,
     [ctx.companyId, connectionId],
@@ -302,7 +367,8 @@ export async function syncConnection(
   const fullHistory = history && provider.history === true;
   let result: SyncResult;
   try {
-    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, fullHistory ? { from: HISTORY_FROM } : undefined);
+    const from = fullHistory ? HISTORY_FROM : provider.history && opts.from ? opts.from : undefined;
+    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, from ? { from } : undefined);
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // The provider did not answer, was down, or asked us to slow down: the next scheduled sync will
@@ -350,15 +416,36 @@ export async function syncConnection(
   );
   if (older.size) await moveOpeningBalances(ctx, older);
   await postOpeningBalances(ctx, connectionId);
-  const categorized = await categorizeTransactions(ctx, fresh, { ...opts, quiet: fullHistory || undefined });
+  return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory };
+}
+
+/** The last of a sync, once what it brought in is categorized: tell whoever is listening, and check balances. */
+export async function finishSync(ctx: Ctx, fetched: FetchedSync, posted: number): Promise<void> {
   await emit(ctx.db, ctx.companyId, 'connection.synced', {
-    connectionId,
-    displayName: conn!.display_name,
-    newTransactions: fresh.length,
-    posted: categorized.posted.length,
+    connectionId: fetched.connectionId,
+    displayName: fetched.displayName,
+    newTransactions: fetched.fresh.length,
+    posted,
   });
   await checkLowBalance(ctx);
-  return { connectionId, newTransactions: fresh.length, ...categorized };
+}
+
+/**
+ * Connections a scheduled pass should sync: every live feed (not file imports), oldest first. `syncedBefore`
+ * leaves out the ones synced since then.
+ */
+export async function connectionsToSync(
+  db: Db,
+  opts: { syncedBefore?: Date; limit?: number } = {},
+): Promise<{ id: string; company_id: string; display_name: string }[]> {
+  return db.query(
+    `select id, company_id, display_name from connections
+      where provider <> 'csv' and status in ('active', 'error')
+        and ($1::timestamptz is null or last_synced_at is null or last_synced_at < $1::timestamptz)
+      order by last_synced_at nulls first
+      limit $2`,
+    [opts.syncedBefore?.toISOString() ?? null, opts.limit ?? 500],
+  );
 }
 
 /**

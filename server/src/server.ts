@@ -13,7 +13,7 @@ import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton } from './photon';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
-import { startSyncLoop } from './sync';
+import { createJobs } from './jobs';
 
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 const applied = await migrate(db);
@@ -41,6 +41,10 @@ const deps: Deps = {
   ask,
   messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
 };
+deps.jobs = createJobs(
+  { db, model, research: deps.research, syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) },
+  env.inngest,
+);
 
 // A fresh development database gets a demo company so there is something to look at.
 if (!env.production && process.env.FLORIN_SEED_DEMO !== 'off') {
@@ -59,7 +63,7 @@ const app = createApp(deps, {
 });
 
 photon.start();
-const stopSync = startSyncLoop(db, model, { everyMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) });
+const stopJobs = deps.jobs.start();
 
 const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
@@ -70,11 +74,18 @@ const server = app.listen(env.port, () => {
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
   console.log(`  passkeys: bound to ${env.passkeyRpId ?? new URL(env.webUrl).hostname}`);
   console.log(`  MCP:      ${env.mcpUrl}`);
+  console.log(
+    `  jobs:     ${
+      deps.jobs!.kind === 'inngest'
+        ? `Inngest${env.inngest.dev ? ' dev server' : ''}, served at ${env.apiUrl}/api/inngest`
+        : 'in this process (no INNGEST_EVENT_KEY and INNGEST_SIGNING_KEY, or INNGEST_DEV)'
+    }`,
+  );
   if (env.production) console.log(`  web app:  ${webDir ? `served from ${webDir}` : 'not built, so not served here'}`);
 });
 
 const shutdown = async (): Promise<void> => {
-  stopSync();
+  stopJobs();
   server.close();
   // closing Photon's connection is a network call; do not let it hold up the exit
   await Promise.race([photon.stop().catch(() => {}), new Promise((r) => setTimeout(r, 3000).unref())]);
