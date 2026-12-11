@@ -8,7 +8,8 @@ import type { Deps } from '../src/http';
 import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
-import { createPhoton } from '../src/photon';
+import type { ReplyRequest } from '../src/jobs';
+import { createPhoton, GAVE_UP } from '../src/photon';
 import { walletProvider } from '../src/providers/wallet';
 import type { Inbound } from '../src/spectrum';
 
@@ -1216,6 +1217,57 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.at(-1)!.text).toContain('Paused');
     const links = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
     expect(links.json.links[0].settings.paused).toBe(true);
+  });
+
+  it('hands a text to the jobs to answer, and texts the person when every try failed', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550005' } });
+    let before = sentTexts.length;
+    await deliver(text('0005', link.json.linkCode));
+    await settle(() => sentTexts.length >= before + 4);
+
+    const queued: ReplyRequest[] = [];
+    photon().useQueue(async (request) => void queued.push(request));
+    try {
+      before = sentTexts.length;
+      await deliver(text('0005', 'how much cash?'));
+      // a second text while the first waits: it is not part of the first one's thread
+      await deliver(text('0005', 'and receivables?'));
+      expect(queued.map((q) => q.text)).toEqual(['how much cash?', 'and receivables?']);
+      expect(sentTexts.length).toBe(before);
+
+      nextAsk = async (_ctx, _q, opts) => {
+        expect(opts!.step).toBeDefined();
+        return 'Cash is fine.';
+      };
+      const ids: string[] = [];
+      await photon().replier.answer(queued[0]!, (id, run) => (ids.push(id), run()));
+      expect(ids).toEqual(['read the thread', 'send the reply']);
+      expect(sentTexts.at(-1)!.text).toBe('Cash is fine.');
+      expect(asked.at(-1)!.context).not.toContain('and receivables?');
+
+      // the model is down: the job is left to try again, and after the last try the person hears so
+      nextAsk = async () => {
+        throw new Error('socket hang up');
+      };
+      before = sentTexts.length;
+      await expect(photon().replier.answer(queued[1]!, (_id, run) => run())).rejects.toThrow('socket hang up');
+      expect(sentTexts.length).toBe(before);
+      await photon().replier.failed(queued[1]!);
+      expect(sentTexts.at(-1)!.text).toBe(GAVE_UP);
+    } finally {
+      photon().useQueue(undefined);
+    }
+
+    // answered here, with no jobs: a failure still gets a text
+    nextAsk = async () => {
+      throw new Error('socket hang up');
+    };
+    before = sentTexts.length;
+    await deliver(text('0005', 'cash again?'));
+    await settle(() => sentTexts.length > before);
+    expect(sentTexts.at(-1)!.text).toBe(GAVE_UP);
   });
 
   it('sends a chart as a picture and shows what it is doing as a reaction', async () => {

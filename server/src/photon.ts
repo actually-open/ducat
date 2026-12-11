@@ -1,8 +1,9 @@
 import * as core from '@florin/core';
 import { z } from 'zod';
 import type { Env } from './env';
-import { type Ask, type ChartImage, describeError, ownerActionTools } from './model';
-import { type Inbound, type Line, spectrumLine } from './spectrum';
+import type { ReplyRequest } from './jobs';
+import { type Ask, type ChartImage, describeError, ownerActionTools, runNow, type Step, worthRetrying } from './model';
+import { type Inbound, type Line, type Status, spectrumLine } from './spectrum';
 import { startFix } from './fixer';
 
 /**
@@ -41,6 +42,11 @@ export function splitLinks(reply: string): { text: string; links: string[] } {
   return { text, links };
 }
 
+/** What the person is told when every try at an answer failed. */
+export const GAVE_UP = 'Sorry, I could not finish answering that. Please send it again in a minute.';
+/** What the person is told when an answer is taking a while. */
+export const STILL_WORKING = 'Still working on this, it is taking a little longer.';
+
 export function emojiFor(tool: string): string {
   if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
   if (tool === 'link_to_page') return '🔗';
@@ -74,6 +80,8 @@ export interface PhotonDeps {
   ask: Ask | null;
   /** The connection to Photon. Replaced in tests; otherwise made from the config. */
   line?: Line;
+  /** Hands a text to the jobs to answer. Without it, each text is answered here as it arrives. */
+  queue?: (request: ReplyRequest) => Promise<void>;
   log?: (message: string) => void;
 }
 
@@ -298,56 +306,126 @@ export function createPhoton(deps: PhotonDeps) {
     }
 
     // a reaction on their text says what the assistant is doing while it works
-    const status = message.status;
-    const quietly = (what: string, step: Promise<void> | undefined) =>
-      void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
     if (deps.ask) {
-      quietly('reaction', status?.react(WORKING));
-      quietly('typing', status?.typing(true));
+      quietly('reaction', message.status?.react(WORKING));
+      quietly('typing', message.status?.typing(true));
     }
+    const request: ReplyRequest = { linkId: link.id, messageId: message.id, text };
+    if (queue) {
+      try {
+        await queue(request);
+        return;
+      } catch (err) {
+        log(`queueing the answer failed, answering here: ${(err as Error).message}`);
+      }
+    }
+    try {
+      await answer(request, runNow, message.status);
+    } catch (err) {
+      log(`agent failed: ${(err as Error).message}`);
+      await failed(request, message.status);
+    }
+  }
+
+  const quietly = (what: string, step: Promise<void> | undefined) => void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
+
+  /** The reaction and typing bubble on a text, found again by its id when the answer runs somewhere else. */
+  function statusOf(link: core.MessagingLink, messageId: string, held?: Status): () => Promise<Status | undefined> {
+    let found: Promise<Status | undefined> | undefined;
+    return () =>
+      (found ??= held
+        ? Promise.resolve(held)
+        : line?.statusFor && link.spaceId
+          ? line
+              .statusFor({ spaceId: link.spaceId, line: routeOf(link).line }, messageId)
+              .then((s) => s ?? undefined)
+              .catch((err) => {
+                log(`finding the text failed: ${(err as Error).message}`);
+                return undefined;
+              })
+          : Promise.resolve(undefined));
+  }
+
+  /** The thread before the text being answered, as the model reads it. */
+  async function threadBefore(linkId: string, messageId: string): Promise<string | undefined> {
+    const thread = await core.recentMessages(db, linkId, 24);
+    const at = thread.findLastIndex((m) => m.direction === 'in' && m.externalId === messageId);
+    const earlier = (at >= 0 ? thread.slice(0, at) : thread).slice(-11);
+    return earlier.length
+      ? `Earlier in this text thread (oldest first):\n${earlier
+          .map(
+            (m) =>
+              `${m.direction === 'in' ? 'Them' : 'You'}: ${m.body}${m.transactionId ? ` [transaction ${m.transactionId}]` : ''}${m.proposalId ? ` [proposal ${m.proposalId}]` : ''}`,
+          )
+          .join('\n')}`
+      : undefined;
+  }
+
+  /**
+   * Answer one text. Each piece runs through `step`, so under Inngest a restart resumes after the last finished
+   * piece and nothing (a chart, a proposal, the reply) is done twice. Throws when trying again could help.
+   */
+  async function answer(request: ReplyRequest, step: Step, held?: Status): Promise<void> {
+    const link = await core.findLink(db, request.linkId);
+    if (!link) return;
+    const ctx = await userCtx(link);
+    if (!ctx) return;
+    const status = statusOf(link, request.messageId, held);
+    const { text } = request;
 
     let reply: string;
-    try {
-      if (deps.ask) {
-        const thread = await core.recentMessages(db, link.id, 12);
-        // the last row is the message being answered
-        const earlier = thread.slice(0, -1);
-        const context = earlier.length
-          ? `Earlier in this text thread (oldest first):\n${earlier
-              .map(
-                (m) =>
-                  `${m.direction === 'in' ? 'Them' : 'You'}: ${m.body}${m.transactionId ? ` [transaction ${m.transactionId}]` : ''}${m.proposalId ? ` [proposal ${m.proposalId}]` : ''}`,
-              )
-              .join('\n')}`
-          : undefined;
+    if (deps.ask) {
+      const context = await step('read the thread', () => threadBefore(link.id, request.messageId));
+      try {
         reply = await deps.ask(ctx, text, {
           style: 'text',
           context,
+          step,
           extraTools: [approveByText(text), fixByText(text), ...ownerActionTools(ctx, text)],
-          onStatus: (tool) => quietly('reaction', status?.react(emojiFor(tool))),
+          onStatus: async (tool) => quietly('reaction', (await status())?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
           },
+          onSlow: async () => {
+            await send(link, STILL_WORKING);
+            quietly('typing', (await status())?.typing(true));
+          },
         });
-      } else {
-        reply = await plainAnswer(ctx);
-      }
-    } catch (err) {
-      log(`agent failed: ${(err as Error).message}`);
-      reply = `${describeError(err)} Try again in a minute.`;
-    }
-    // the last reaction stays on their text, saying what the assistant did for this answer
-    if (deps.ask) quietly('typing', status?.typing(false));
-    const { text: words, links } = splitLinks(reply);
-    if (words) await send(link, words.slice(0, 3000));
-    for (const url of links.slice(0, 3)) {
-      try {
-        await sendLink(link, url);
       } catch (err) {
-        log(`link failed: ${(err as Error).message}`);
+        if (worthRetrying(err)) throw err;
+        // asking again would go the same way: say what happened now
+        log(`agent failed: ${(err as Error).message}`);
+        reply = `${describeError(err)} Try again in a minute.`;
       }
+    } else {
+      reply = await step('summarize', () => plainAnswer(ctx));
     }
+    await step('send the reply', async () => {
+      // the last reaction stays on their text, saying what the assistant did for this answer
+      if (deps.ask) quietly('typing', (await status())?.typing(false));
+      const { text: words, links } = splitLinks(reply);
+      if (words) await send(link, words.slice(0, 3000));
+      for (const url of links.slice(0, 3)) {
+        try {
+          await sendLink(link, url);
+        } catch (err) {
+          log(`link failed: ${(err as Error).message}`);
+        }
+      }
+    });
   }
+
+  /** Every try at an answer failed: say so, rather than leave the text unanswered. */
+  async function failed(request: ReplyRequest, held?: Status): Promise<void> {
+    const link = await core.findLink(db, request.linkId);
+    if (!link) return;
+    const status = await statusOf(link, request.messageId, held)();
+    quietly('typing', status?.typing(false));
+    quietly('reaction', status?.react('⚠️'));
+    await send(link, GAVE_UP);
+  }
+
+  let queue = deps.queue;
 
   /** One inbound text. Photon may deliver the same one twice; the second is dropped. */
   async function receive(message: Inbound): Promise<void> {
@@ -500,6 +578,12 @@ export function createPhoton(deps: PhotonDeps) {
     assign,
     dispatch,
     receive,
+    /** For the jobs: answers texts handed to them. */
+    replier: { answer: (request: ReplyRequest, step: Step) => answer(request, step), failed: (request: ReplyRequest) => failed(request) },
+    /** Hand texts to the jobs from now on, rather than answering each as it arrives. */
+    useQueue(next: ((request: ReplyRequest) => Promise<void>) | undefined): void {
+      queue = next;
+    },
     /** Open the connection for inbound texts and start turning events into alerts. */
     start(intervalMs = 2000): void {
       if (line && !listening) {

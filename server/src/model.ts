@@ -167,6 +167,10 @@ export interface AskOptions {
   /** How many tool rounds the answer may take; 30 unless a longer job needs more. */
   maxIterations?: number;
   effort?: 'low' | 'medium' | 'high';
+  /** Checkpoints each model call and tool call; see Step. */
+  step?: Step;
+  /** Called once when an answer has taken longer than SLOW_AFTER_MS, to tell the person it is still coming. */
+  onSlow?: () => void | Promise<void>;
 }
 
 export interface ChartImage {
@@ -252,79 +256,158 @@ export function agentCtx(ctx: core.Ctx): core.Ctx {
 
 export type Ask = (ctx: core.Ctx, question: string, opts?: AskOptions) => Promise<string>;
 
+/**
+ * Runs one piece of an answer once. Inngest's step.run where the answer is durable: a restart part-way resumes
+ * after the last finished piece, and a failed piece is retried on its own. Elsewhere, a plain call.
+ */
+export type Step = <T>(id: string, run: () => Promise<T>) => Promise<T>;
+
+export const runNow: Step = (_id, run) => run();
+
+/** One model request; a request that hangs is given up on and tried again rather than waited on forever. */
+const MODEL_TIMEOUT_MS = 3 * 60_000;
+/** After this long working on one answer, the person is told it is still coming. */
+export const SLOW_AFTER_MS = 60_000;
+
+const WRAP_UP = 'You have used the steps you get for this message. Do not call any more tools. Reply to the person now: what you did, what you found, and what is left, if anything.';
+
+type Block = Anthropic.Beta.BetaContentBlock;
+type Turn = { content: Block[]; stop_reason: string | null; began: number; at: number };
+
+const textOf = (content: Block[]): string =>
+  content
+    .filter((b): b is Anthropic.Beta.BetaTextBlock => b.type === 'text')
+    .map((b) => b.text)
+    .join('\n')
+    .trim();
+
 export function createAsk(client: Anthropic, config: ModelConfig, suggester: core.ModelSuggester | null): Ask {
   const toolEnv: core.ToolEnv = { webUrl: config.webUrl, model: suggester };
   return async (ctx, question, opts = {}) => {
+    const step = opts.step ?? runNow;
     const agent = agentCtx(ctx);
-    const company = await core.getCompany(ctx);
     const extra = [...(opts.extraTools ?? []), chartImageTool(opts.onImage)];
     const defs = [...core.toolsFor(agent), ...extra];
-    const tools = defs.map((def) =>
-      betaZodTool({
-        name: def.name,
-        description: def.description,
-        inputSchema: z.object(def.input),
-        run: async (input) => {
-          await Promise.resolve(opts.onStatus?.(def.name)).catch((err) => console.error('assistant status failed', err));
-          // extra tools carry their own authority; registry tools run as the agent
-          const result = extra.includes(def)
-            ? await def
-                .run(ctx, input, toolEnv)
-                .then((r) => ({ ok: true as const, result: r }))
-                .catch((err) => {
-                  if (err instanceof core.FlorinError) return { ok: false as const, code: err.code, error: err.message };
-                  throw err;
-                })
-            : await core.callTool(agent, toolEnv, def.name, input);
-          return JSON.stringify(result.ok ? result.result : { error: result.error, code: result.code });
-        },
-      }),
-    );
+    const byName = new Map(defs.map((def) => [def.name, def]));
+    const tools = defs.map((def) => {
+      const { input_schema } = betaZodTool({ name: def.name, description: def.description, inputSchema: z.object(def.input), run: () => '' }) as unknown as Anthropic.Beta.BetaTool;
+      return { name: def.name, description: def.description, input_schema };
+    });
+
+    /** One tool call, answered with its result or the error, for the model to read. */
+    const runTool = async (use: Anthropic.Beta.BetaToolUseBlock): Promise<Anthropic.Beta.BetaToolResultBlockParam> => {
+      const answer = (content: string, isError = false) => ({ type: 'tool_result' as const, tool_use_id: use.id, content, ...(isError ? { is_error: true } : {}) });
+      const def = byName.get(use.name);
+      if (!def) return answer(`Error: there is no tool named ${use.name}.`, true);
+      const input = z.object(def.input).safeParse(use.input);
+      if (!input.success) return answer(`Error: the input does not fit the tool: ${input.error.message}`, true);
+      await Promise.resolve(opts.onStatus?.(def.name)).catch((err) => console.error('assistant status failed', err));
+      try {
+        // extra tools carry their own authority; registry tools run as the agent
+        const result = extra.includes(def)
+          ? await def
+              .run(ctx, input.data, toolEnv)
+              .then((r) => ({ ok: true as const, result: r }))
+              .catch((err) => {
+                if (err instanceof core.FlorinError) return { ok: false as const, code: err.code, error: err.message };
+                throw err;
+              })
+          : await core.callTool(agent, toolEnv, def.name, input.data);
+        return answer(JSON.stringify(result.ok ? result.result : { error: result.error, code: result.code }));
+      } catch (err) {
+        return answer(`Error: ${(err as Error).message}`, true);
+      }
+    };
+
     const history = [...(opts.history ?? [])];
     while (history[0]?.role === 'assistant') history.shift();
     const style =
       opts.style === 'text'
         ? 'This reply is sent as a text message: plain text only, no markdown, no tables. Keep it to two or three short sentences, under 300 characters unless a list of figures needs more; a link on its own line does not count, and it goes out as a preview.'
         : 'Light markdown is fine. Put a link from link_to_page or make_view on its own line, as the bare URL: the app shows it as a preview.';
-    const final = await client.beta.messages.toolRunner({
-      model: config.model,
-      max_tokens: 16000,
-      max_iterations: opts.maxIterations ?? 30,
-      ...ROUTING,
-      output_config: { effort: opts.effort ?? 'medium' },
-      cache_control: { type: 'ephemeral' },
-      // The runner otherwise keeps the conversation as a thread on Anthropic's own servers and sends only the new
-      // messages after a tool runs. OpenRouter holds no thread, so that request arrives with no messages (a 400).
-      thread: false,
-      system: ASSISTANT_SYSTEM,
-      tools,
-      messages: [
-        ...history.map((m) => ({ role: m.role, content: m.content })),
-        {
-          role: 'user' as const,
-          content: `Company: ${company.name} (${company.baseCurrency}). Today is ${core.isoDate()}. ${
-            company.closedThrough
-              ? `The books are closed through ${company.closedThrough}: read and report on any month, but propose changes only for later dates. If a person asks to correct something closed, propose it with post_on in the first open month for them to approve. `
-              : ''
-          }${style}${
-            company.about ? `\n\nAbout the company: ${company.about.text}` : ''
-          }${
-            opts.context ? `\n\n${opts.context}` : ''
-          }\n\n${question}`,
-        },
-      ],
+    // read once: a run resumed later still answers with the day and the company it started with
+    const intro = await step('read the company', async () => {
+      const company = await core.getCompany(ctx);
+      return `Company: ${company.name} (${company.baseCurrency}). Today is ${core.isoDate()}. ${
+        company.closedThrough
+          ? `The books are closed through ${company.closedThrough}: read and report on any month, but propose changes only for later dates. If a person asks to correct something closed, propose it with post_on in the first open month for them to approve. `
+          : ''
+      }${style}${company.about ? `\n\nAbout the company: ${company.about.text}` : ''}`;
     });
-    if (final.stop_reason === 'refusal') return 'I can’t help with that one.';
-    const text = final.content
-      .filter((b) => b.type === 'text')
-      .map((b) => b.text)
-      .join('\n')
-      .trim();
-    if (text) return await tidyLinks(ctx, text, config.webUrl);
-    return final.stop_reason === 'tool_use'
-      ? 'That took more steps than I am allowed in one go. Ask me for a narrower piece of it.'
-      : 'I could not put together an answer for that.';
+    const messages: Anthropic.Beta.BetaMessageParam[] = [
+      ...history.map((m) => ({ role: m.role, content: m.content })),
+      { role: 'user', content: `${intro}${opts.context ? `\n\n${opts.context}` : ''}\n\n${question}` },
+    ];
+
+    // OpenRouter holds no conversation between requests, so each one carries all of it
+    const think = async (extra: { tool_choice?: { type: 'none' } } = {}): Promise<Turn> => {
+      const began = Date.now();
+      const response = await client.beta.messages.create(
+        {
+          model: config.model,
+          max_tokens: 16000,
+          ...ROUTING,
+          output_config: { effort: opts.effort ?? 'medium' },
+          cache_control: { type: 'ephemeral' },
+          system: ASSISTANT_SYSTEM,
+          tools,
+          messages,
+          ...extra,
+        } as Anthropic.Beta.MessageCreateParamsNonStreaming,
+        { timeout: MODEL_TIMEOUT_MS, maxRetries: 2 },
+      );
+      return { content: response.content, stop_reason: response.stop_reason, began, at: Date.now() };
+    };
+
+    let last: Turn | null = null;
+    let began: number | undefined;
+    let toldSlow = false;
+    for (let round = 1; round <= (opts.maxIterations ?? 30); round++) {
+      const turn = await step(`think ${round}`, () => think());
+      began ??= turn.began;
+      last = turn;
+      if (turn.stop_reason === 'refusal') return 'I can’t help with that one.';
+      const uses = turn.content.filter((b): b is Anthropic.Beta.BetaToolUseBlock => b.type === 'tool_use');
+      if (turn.stop_reason === 'pause_turn') {
+        messages.push({ role: 'assistant', content: turn.content });
+        continue;
+      }
+      if (turn.stop_reason !== 'tool_use' || !uses.length) break;
+      messages.push({ role: 'assistant', content: turn.content });
+      const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+      // one at a time, in the model's order: a later call may depend on an earlier one's change
+      for (const [i, use] of uses.entries()) results.push(await step(`tool ${round}.${i + 1} ${use.name}`, () => runTool(use)));
+      messages.push({ role: 'user', content: results });
+      if (opts.onSlow && !toldSlow && turn.at - began > SLOW_AFTER_MS) {
+        toldSlow = true;
+        await step('say it is still working', () => Promise.resolve(opts.onSlow!()).catch((err) => console.error('assistant progress failed', err)));
+      }
+    }
+
+    let text = last && last.stop_reason !== 'tool_use' ? textOf(last.content) : '';
+    if (!text) {
+      // out of steps, or it stopped without a word: never leave the person with nothing, ask it to sum up
+      if (last && last.stop_reason !== 'tool_use' && last.stop_reason !== 'pause_turn' && !last.content.some((b) => b.type === 'tool_use')) {
+        if (last.content.length) messages.push({ role: 'assistant', content: last.content });
+      }
+      const tail = messages.at(-1)!;
+      if (tail.role === 'user' && Array.isArray(tail.content)) tail.content = [...tail.content, { type: 'text', text: WRAP_UP }];
+      else messages.push({ role: 'user', content: WRAP_UP });
+      const wrap = await step('sum up', () => think({ tool_choice: { type: 'none' } }));
+      if (wrap.stop_reason === 'refusal') return 'I can’t help with that one.';
+      text = textOf(wrap.content);
+    }
+    if (!text) return 'I worked on this but could not write up an answer. Ask me again, or ask for a narrower piece of it.';
+    return await step('finish the reply', () => tidyLinks(ctx, text, config.webUrl));
   };
+}
+
+/** Whether asking the model again could go differently: it was slow, busy or briefly down, not refused. */
+export function worthRetrying(err: unknown): boolean {
+  if (err instanceof core.FlorinError) return false;
+  if (err instanceof Anthropic.APIConnectionError) return true;
+  if (err instanceof Anthropic.APIError) return err.status === undefined || err.status === 408 || err.status === 409 || err.status === 429 || err.status >= 500;
+  return true;
 }
 
 /**
