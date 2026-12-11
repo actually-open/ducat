@@ -484,7 +484,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'check_balances',
     title: 'Books versus bank',
     description:
-      'Compares each connected account\'s ledger balance with the balance the institution reports. A non-zero difference means something is missing, duplicated or miscategorized.',
+      'Compares each connected account\'s ledger balance with the balance the institution reports. A non-zero difference means something is missing, duplicated or miscategorized. posted_on_reversed_entries counts bank lines marked posted whose entry was reversed, which nothing books.',
     scope: 'read',
     input: {},
     run: async (ctx) =>
@@ -495,7 +495,10 @@ export const TOOLS: ToolDef<any>[] = [
         ledger: money(b.ledger),
         not_yet_posted: money(b.unposted),
         difference: b.difference == null ? null : money(b.difference),
-        in_step: b.difference === 0,
+        in_step: b.difference === 0 && b.onReversedEntries.count === 0,
+        // lines marked posted that nothing books: their entry was reversed. check_books lists them.
+        posted_on_reversed_entries: b.onReversedEntries.count,
+        posted_on_reversed_entries_total: money(b.onReversedEntries.total),
       })),
   }),
   tool({
