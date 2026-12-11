@@ -23,8 +23,9 @@ import {
   type Proposal,
 } from './proposals';
 import { balanceSheet, cashSummary, generalLedger, profitAndLoss, spendByVendor, trialBalance } from './reports';
-import { listRules, previewRule } from './rules';
+import { createRule, listRules, previewRule } from './rules';
 import {
+  categorizeMatchingTransactions,
   categorizeTransaction,
   findTransferCandidates,
   listTransactions,
@@ -248,11 +249,13 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'search_transactions',
     title: 'Search bank and card transactions',
     description:
-      'Source transactions from connected accounts, newest first. Filter by status (needs_review, proposed, posted, pending, excluded), text, dates, account or amount. Amounts are signed from the account: negative is money out.',
+      'Source transactions from connected accounts, newest first. Filter by status (needs_review, proposed, posted, pending, excluded), text or text_any (any of several keywords, e.g. ["USDC", "USDT", "PYUSD"]), direction ("in" for deposits/receives, "out" for spend), dates, account or amount. Amounts are signed from the account: negative is money out.',
     scope: 'read',
     input: {
       status: z.enum(['needs_review', 'proposed', 'posted', 'pending', 'excluded']).optional(),
       text: z.string().optional().describe('Matches merchant or description.'),
+      text_any: z.array(z.string().min(1)).max(20).optional().describe('Matches if merchant or description contains any of these strings (e.g. ["USDC", "USDT", "PYUSD", "DAI"]).'),
+      direction: z.enum(['in', 'out']).optional().describe('"in" for money received/deposits (amount > 0), "out" for money spent (amount < 0).'),
       from: date('Earliest date.').optional(),
       to: date('Latest date.').optional(),
       source_account_id: uuid('A connected account id from get_company.').optional(),
@@ -265,6 +268,8 @@ export const TOOLS: ToolDef<any>[] = [
       const { transactions, total } = await listTransactions(ctx, {
         status: i.status,
         text: i.text,
+        textAny: i.text_any,
+        direction: i.direction,
         from: i.from,
         to: i.to,
         sourceAccountId: i.source_account_id,
@@ -818,6 +823,86 @@ export const TOOLS: ToolDef<any>[] = [
       ),
   }),
   tool({
+    name: 'propose_bulk_categorization',
+    title: 'Propose categorizing all matching transactions',
+    description:
+      'Create categorization proposals for every unposted transaction in the review queue matching a filter (text, text_any, source_account_id, direction, dates, amounts) in one call instead of listing individual transaction IDs. Skips closed months.',
+    scope: 'propose',
+    input: {
+      text: z.string().optional().describe('Matches merchant or description.'),
+      text_any: z.array(z.string().min(1)).max(20).optional().describe('Matches if merchant or description contains any of these strings (e.g. ["USDC", "USDT", "PYUSD", "DAI"]).'),
+      source_account_id: uuid('Limit to one connected account from get_company.').optional(),
+      direction: z.enum(['in', 'out']).optional().describe('"in" for deposits/receives, "out" for payments/spend.'),
+      from: date('Earliest date.').optional(),
+      to: date('Latest date.').optional(),
+      min_amount: amount('Smallest absolute amount.').optional(),
+      max_amount: amount('Largest absolute amount.').optional(),
+      account_id: uuid('Income, expense or balance-sheet account to categorize to.'),
+      contact_name: z.string().optional(),
+      memo: z.string().optional(),
+      reasoning: z.string().optional(),
+      change_set: z.string().max(80).optional().describe('A short label grouping these proposals, e.g. "stripe-revenue".'),
+      limit: z.number().int().min(1).max(500).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const hasFilter =
+        Boolean(i.text?.trim()) ||
+        Boolean(i.text_any?.some((s) => s.trim())) ||
+        Boolean(i.source_account_id) ||
+        Boolean(i.direction) ||
+        Boolean(i.from) ||
+        Boolean(i.to) ||
+        Boolean(i.min_amount) ||
+        Boolean(i.max_amount);
+      if (!hasFilter) throw new FlorinError('validation', 'Provide at least one filter before bulk-proposing.');
+      const { transactions, total } = await listTransactions(ctx, {
+        status: ['needs_review', 'proposed'],
+        sourceAccountId: i.source_account_id,
+        from: i.from,
+        to: i.to,
+        text: i.text,
+        textAny: i.text_any,
+        direction: i.direction,
+        minAmount: i.min_amount ? Math.abs(parseMoney(i.min_amount)) : undefined,
+        maxAmount: i.max_amount ? Math.abs(parseMoney(i.max_amount)) : undefined,
+        limit: i.limit ?? 500,
+      });
+      const closed = await closedThrough(ctx);
+      let proposed = 0;
+      let totalAmount = 0;
+      let skippedClosed = 0;
+      for (const txn of transactions) {
+        if (txn.pending) continue;
+        if (closed && txn.date <= closed) {
+          skippedClosed++;
+          continue;
+        }
+        await createProposal(ctx, {
+          kind: 'categorize',
+          payload: {
+            transactionId: txn.id,
+            accountId: i.account_id,
+            contactName: i.contact_name,
+            memo: i.memo,
+          },
+          summary: `Categorize ${txn.merchantName ?? txn.description} (${money(txn.amount)})`,
+          reasoning: i.reasoning ?? null,
+          changeSet: i.change_set ?? null,
+        });
+        proposed++;
+        totalAmount += Math.abs(txn.amount);
+      }
+      return {
+        matched: total,
+        proposed,
+        total_amount: money(totalAmount),
+        skipped_closed: skippedClosed,
+        change_set: i.change_set ?? null,
+        url: link(env, ctx, '/transactions'),
+      };
+    },
+  }),
+  tool({
     name: 'propose_rule',
     title: 'Propose a categorization rule',
     description: 'Propose a rule that categorizes future transactions automatically. The reply shows how many existing transactions it would have matched.',
@@ -826,6 +911,7 @@ export const TOOLS: ToolDef<any>[] = [
       name: z.string().min(1),
       text_contains: z.string().optional().describe('Case-insensitive match on merchant or description.'),
       direction: z.enum(['in', 'out']).optional(),
+      source_account_id: uuid('Limit the rule to one connected account from get_company.').optional(),
       amount_min: amount('Smallest absolute amount.').optional(),
       amount_max: amount('Largest absolute amount.').optional(),
       account_id: uuid('Account the rule categorizes to.'),
@@ -837,6 +923,7 @@ export const TOOLS: ToolDef<any>[] = [
       const conditions = {
         textContains: i.text_contains,
         direction: i.direction,
+        sourceAccountId: i.source_account_id,
         amountMin: i.amount_min ? Math.abs(parseMoney(i.amount_min)) : undefined,
         amountMax: i.amount_max ? Math.abs(parseMoney(i.amount_max)) : undefined,
       };
@@ -1000,6 +1087,107 @@ export const TOOLS: ToolDef<any>[] = [
           explanation: i.reasoning ? `${ctx.actor.label}: ${i.reasoning}` : null,
         }),
       ),
+  }),
+  tool({
+    name: 'review_matching_transactions',
+    title: 'Categorize and post all matching transactions',
+    description:
+      'Bulk-review and post every unposted transaction in the review queue matching a filter (text, text_any, source_account_id, direction, from/to dates, amounts) to one account in a single call. Optionally creates a categorization rule for future transactions. Needs the ledger:post scope.',
+    scope: 'post',
+    input: {
+      text: z.string().optional().describe('Case-insensitive match on merchant or description (e.g. "Stripe").'),
+      text_any: z.array(z.string().min(1)).max(20).optional().describe('Matches if merchant or description contains any of these strings (e.g. ["USDC", "USDT", "PYUSD", "DAI"]).'),
+      source_account_id: uuid('Limit to one connected account from get_company.').optional(),
+      direction: z.enum(['in', 'out']).optional().describe('"in" for deposits/receives (amount > 0), "out" for payments/spend (amount < 0).'),
+      from: date('Earliest transaction date.').optional(),
+      to: date('Latest transaction date.').optional(),
+      min_amount: amount('Smallest absolute amount.').optional(),
+      max_amount: amount('Largest absolute amount.').optional(),
+      account_id: uuid('Ledger account to categorize matching transactions to.'),
+      contact_name: z.string().optional(),
+      memo: z.string().optional(),
+      reasoning: z.string().optional(),
+      create_rule: z.boolean().optional().describe('Also create an active rule for future matching transactions (uses text, direction, source_account_id, min/max amount).'),
+      rule_name: z.string().optional().describe('Name for the rule when create_rule is true.'),
+      limit: z.number().int().min(1).max(1000).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const result = await categorizeMatchingTransactions(
+        ctx,
+        {
+          text: i.text,
+          textAny: i.text_any,
+          sourceAccountId: i.source_account_id,
+          direction: i.direction,
+          from: i.from,
+          to: i.to,
+          minAmount: i.min_amount ? Math.abs(parseMoney(i.min_amount)) : undefined,
+          maxAmount: i.max_amount ? Math.abs(parseMoney(i.max_amount)) : undefined,
+          limit: i.limit,
+        },
+        {
+          accountId: i.account_id,
+          contactName: i.contact_name,
+          memo: i.memo,
+          explanation: i.reasoning ? `${ctx.actor.label}: ${i.reasoning}` : null,
+        },
+      );
+      let ruleCreated: { id: string; name: string } | null = null;
+      if (i.create_rule && (i.text?.trim() || i.source_account_id || i.direction || i.min_amount || i.max_amount)) {
+        const rule = await createRule(ctx, {
+          name: i.rule_name?.trim() || `${i.text?.trim() || 'Auto'} rule`,
+          conditions: {
+            textContains: i.text?.trim() || undefined,
+            direction: i.direction,
+            sourceAccountId: i.source_account_id,
+            amountMin: i.min_amount ? Math.abs(parseMoney(i.min_amount)) : undefined,
+            amountMax: i.max_amount ? Math.abs(parseMoney(i.max_amount)) : undefined,
+          },
+          actions: { accountId: i.account_id, contactName: i.contact_name },
+        });
+        ruleCreated = { id: rule.id, name: rule.name };
+      }
+      return {
+        matched: result.matched,
+        posted: result.posted,
+        total_amount: money(result.totalAmount),
+        skipped_closed: result.skippedClosed,
+        failed: result.failed.slice(0, 10),
+        rule_created: ruleCreated,
+        sample: result.sample.map((s) => ({ ...s, amount: money(s.amount) })),
+        url: link(env, ctx, '/transactions'),
+      };
+    },
+  }),
+  tool({
+    name: 'create_rule',
+    title: 'Create a categorization rule',
+    description: 'Create an active rule that automatically categorizes matching future transactions. Needs the ledger:post scope.',
+    scope: 'post',
+    input: {
+      name: z.string().min(1),
+      text_contains: z.string().optional().describe('Case-insensitive match on merchant or description.'),
+      direction: z.enum(['in', 'out']).optional(),
+      source_account_id: uuid('Limit the rule to one connected account from get_company.').optional(),
+      amount_min: amount('Smallest absolute amount.').optional(),
+      amount_max: amount('Largest absolute amount.').optional(),
+      account_id: uuid('Account the rule categorizes to.'),
+      contact_name: z.string().optional(),
+    },
+    run: async (ctx, i) => {
+      const rule = await createRule(ctx, {
+        name: i.name,
+        conditions: {
+          textContains: i.text_contains,
+          direction: i.direction,
+          sourceAccountId: i.source_account_id,
+          amountMin: i.amount_min ? Math.abs(parseMoney(i.amount_min)) : undefined,
+          amountMax: i.amount_max ? Math.abs(parseMoney(i.amount_max)) : undefined,
+        },
+        actions: { accountId: i.account_id, contactName: i.contact_name },
+      });
+      return { id: rule.id, name: rule.name, active: rule.isActive, conditions: rule.conditions, account_id: rule.actions.accountId };
+    },
   }),
   tool({
     name: 'set_transaction_onchain',

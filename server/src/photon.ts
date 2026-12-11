@@ -1,7 +1,7 @@
 import * as core from '@florin/core';
 import { z } from 'zod';
 import type { Env } from './env';
-import { type Ask, type ChartImage, describeError } from './model';
+import { type Ask, type ChartImage, describeError, ownerActionTools } from './model';
 import { type Inbound, type Line, spectrumLine } from './spectrum';
 import { startFix } from './fixer';
 
@@ -47,7 +47,7 @@ export function emojiFor(tool: string): string {
   if (tool === 'make_view') return '🧩';
   if (tool === 'check_books' || tool === 'fix_books_by_text') return '🔧';
   if (tool.startsWith('propose_')) return '✍️';
-  if (tool.startsWith('approve_')) return '✅';
+  if (tool.startsWith('approve_') || tool === 'review_matching_transactions' || tool === 'categorize_transaction' || tool === 'create_rule') return '✅';
   if (tool === 'run_report') return '🧾';
   if (/cash|balance/.test(tool)) return '💵';
   if (/^(search|list|get)_/.test(tool) && /transaction|entr|ledger|review/.test(tool)) return '🔍';
@@ -323,7 +323,7 @@ export function createPhoton(deps: PhotonDeps) {
         reply = await deps.ask(ctx, text, {
           style: 'text',
           context,
-          extraTools: [approveByText(text), fixByText(text)],
+          extraTools: [approveByText(text), fixByText(text), ...ownerActionTools(ctx, text)],
           onStatus: (tool) => quietly('reaction', status?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
