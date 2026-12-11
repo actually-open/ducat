@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { renderChartPng } from './chart-image';
 import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
-import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
+import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
 import { describeError, ownerActionTools } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
@@ -112,6 +112,12 @@ export function companyRoutes(deps: Deps): Router {
   const r = Router({ mergeParams: true });
   r.use(companyContext(deps));
   const id = (req: Request, name = 'id'): string => String(req.params[name]);
+  // What costs a model call, a bank's API or a fetch of someone's website is limited per person, so a
+  // leaked key or a loop in a client cannot run up the bill or the banks' quotas.
+  const byPerson = (req: Request): string => req.auth?.user.id ?? req.ip ?? 'unknown';
+  const askLimit = rateLimit(30, 60_000, byPerson);
+  const heavyLimit = rateLimit(10, 60_000, byPerson);
+  const logoLimit = rateLimit(300, 60_000, byPerson);
 
   // ------------------------------------------------------------ company
   const companyView = async (ctx: core.Ctx) => {
@@ -555,7 +561,7 @@ export function companyRoutes(deps: Deps): Router {
     res.json({ problems: await core.checkBooks(ctxOf(req), { month }) });
   });
   /** Fix the books: the assistant corrects what it can, and it is applied for whoever asked. */
-  r.post('/fix-runs', async (req, res) => {
+  r.post('/fix-runs', heavyLimit, async (req, res) => {
     const { month } = body(req, z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }));
     res.status(202).json(await startFix({ ask: deps.ask }, ctxOf(req), { month }));
   });
@@ -583,7 +589,7 @@ export function companyRoutes(deps: Deps): Router {
    * A business's icon, for a transaction's logo. Only a bare host name; the icon fetcher keeps to public
    * addresses and checks that what comes back is a small image.
    */
-  r.get('/logos/:domain', async (req, res) => {
+  r.get('/logos/:domain', logoLimit, async (req, res) => {
     ctxOf(req);
     const domain = core.siteHost(String(req.params.domain));
     if (!domain || domain !== String(req.params.domain).toLowerCase()) throw new core.FlorinError('not_found', 'No logo.');
@@ -593,7 +599,16 @@ export function companyRoutes(deps: Deps): Router {
       res.set('Cache-Control', 'private, max-age=86400').status(404).end();
       return;
     }
-    res.set('Cache-Control', 'private, max-age=604800').type(icon.type).send(icon.body);
+    // An icon is someone else's file. Opened on its own, an SVG is a page on this origin: the sandbox keeps
+    // anything in it that the image check missed from running.
+    res
+      .set({
+        'Cache-Control': 'private, max-age=604800',
+        'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox",
+        'X-Content-Type-Options': 'nosniff',
+      })
+      .type(icon.type)
+      .send(icon.body);
   });
   r.get('/charts/:id/image.png', async (req, res) => {
     const chart = await core.getChart(ctxOf(req), id(req));
@@ -651,7 +666,7 @@ export function companyRoutes(deps: Deps): Router {
     await deps.jobs!.sync({ companyId: ctx.companyId, connectionId, reason: 'First sync' });
     res.status(201).json({ connectionId, newTransactions: 0, posted: [], queued: [], needsInput: [], syncing: true });
   });
-  r.post('/connections/:id/sync', async (req, res) => {
+  r.post('/connections/:id/sync', heavyLimit, async (req, res) => {
     res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model }));
   });
   r.patch('/connections/:id', requireSession, async (req, res) => {
@@ -686,7 +701,7 @@ export function companyRoutes(deps: Deps): Router {
     await deps.jobs!.sync({ companyId: ctx.companyId, connectionId: connection.id, reason: 'Reconnected' });
     res.json(connection);
   });
-  r.post('/import/csv', async (req, res) => {
+  r.post('/import/csv', heavyLimit, async (req, res) => {
     const input = body(
       req,
       z.object({
@@ -698,7 +713,7 @@ export function companyRoutes(deps: Deps): Router {
     res.status(201).json(await core.importCsv(ctxOf(req), input, { model: deps.model }));
   });
   /** Re-run the categorizer over whatever is still waiting. */
-  r.post('/categorize', async (req, res) => {
+  r.post('/categorize', heavyLimit, async (req, res) => {
     const ctx = ctxOf(req);
     const result = await core.recategorizeWaiting(ctx, { model: deps.model });
     const [withSuggestion] = await ctx.db.query<{ n: number }>(
@@ -712,6 +727,7 @@ export function companyRoutes(deps: Deps): Router {
   // ------------------------------------------------------------ live events
   r.get('/events', async (req, res) => {
     const ctx = ctxOf(req);
+    core.requireRead(ctx);
     const after = int(req.query.after);
     if (after === undefined) {
       res.json({ latest: await core.latestEventId(ctx.db, ctx.companyId), events: [] });
@@ -722,6 +738,17 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.get('/events/stream', async (req: Request, res: Response) => {
     const ctx = ctxOf(req);
+    core.requireRead(ctx);
+    const tokenId = req.auth!.tokenId;
+    /** Whether the person still belongs here and still holds the key they connected with. */
+    const stillAllowed = async (): Promise<boolean> => {
+      const [row] = await ctx.db.query(
+        `select 1 from access_tokens t join memberships m on m.user_id = t.user_id and m.company_id = $2
+          where t.id = $1 and t.revoked_at is null and (t.expires_at is null or t.expires_at > now())`,
+        [tokenId, ctx.companyId],
+      );
+      return Boolean(row);
+    };
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
       'Cache-Control': 'no-cache, no-transform',
@@ -733,7 +760,18 @@ export function companyRoutes(deps: Deps): Router {
     const stop = subscribe(ctx.db, ctx.companyId, {
       last,
       send: (e) => res.write(`id: ${e.id}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`),
-      keepAlive: () => res.write(`: keep-alive\n\n`),
+      // each keep-alive also checks the stream is still theirs: a removed member or a signed-out session stops here
+      keepAlive: () => {
+        stillAllowed()
+          .then((ok) => {
+            if (ok) res.write(`: keep-alive\n\n`);
+            else {
+              stop();
+              res.end();
+            }
+          })
+          .catch(() => res.write(`: keep-alive\n\n`));
+      },
     });
     req.on('close', stop);
   });
@@ -829,7 +867,7 @@ export function companyRoutes(deps: Deps): Router {
   });
 
   // ------------------------------------------------------------ ask
-  r.post('/ask', async (req, res) => {
+  r.post('/ask', askLimit, async (req, res) => {
     const input = body(
       req,
       z.object({

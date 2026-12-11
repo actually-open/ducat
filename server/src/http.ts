@@ -127,11 +127,15 @@ export function appRedirect(value: unknown, production: boolean, scheme = 'flori
 export const withParams = (url: string, params: Record<string, string>): string =>
   `${url}${url.includes('?') ? '&' : '?'}${new URLSearchParams(params)}`;
 
-/** A small fixed-window limiter for sign-in and sign-up. In-memory: one process. */
-export function rateLimit(max: number, windowMs: number): RequestHandler {
+/**
+ * A small fixed-window limiter. In-memory: one process. Keyed by the caller's address unless `keyOf` says
+ * otherwise; a request `keyOf` gives no key for is let through.
+ */
+export function rateLimit(max: number, windowMs: number, keyOf: (req: Request) => string | null = (req) => req.ip ?? 'unknown'): RequestHandler {
   const hits = new Map<string, { n: number; reset: number }>();
   return (req, _res, next) => {
-    const key = req.ip ?? 'unknown';
+    const key = keyOf(req);
+    if (key === null) return next();
     const now = Date.now();
     const hit = hits.get(key);
     if (!hit || hit.reset < now) {
@@ -181,6 +185,22 @@ export const requireSession: RequestHandler = (req, _res, next) => {
   if (!req.auth) throw new FlorinError('unauthorized', 'Sign in to continue.');
   if (req.auth.kind !== 'session') throw new FlorinError('forbidden', 'This needs a signed-in session, not an API token.');
   next();
+};
+
+/** How long after signing in a person may change how they sign in without doing it again. */
+export const RECENT_SIGN_IN_MS = 30 * 60 * 1000;
+
+/**
+ * People only, and only soon after they signed in. Adding a passkey, removing a security key or making new
+ * recovery codes would turn a stolen session into a way in that outlasts it.
+ */
+export const requireRecentSignIn: RequestHandler = (req, res, next) => {
+  requireSession(req, res, () => {
+    if (Date.now() - req.auth!.issuedAt.getTime() > RECENT_SIGN_IN_MS) {
+      throw new FlorinError('forbidden', 'To change how you sign in, sign out and sign in again first. This keeps a borrowed session from changing it.');
+    }
+    next();
+  });
 };
 
 function channelOf(req: Request): Channel {

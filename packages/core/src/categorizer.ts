@@ -141,6 +141,11 @@ export async function categorizeTransactions(
     model?: ModelSuggester | null;
     /** A second pass over transactions people already know about: do not announce them again. */
     quiet?: boolean;
+    /**
+     * Queue every suggestion for a person, whatever the company's posting policy. For lines that did not come
+     * from a bank feed, such as a file someone who may only propose imported.
+     */
+    holdForReview?: boolean;
   } = {},
 ): Promise<CategorizeResult> {
   const result: CategorizeResult = { posted: [], queued: [], needsInput: [] };
@@ -150,7 +155,7 @@ export async function categorizeTransactions(
     `select name, posting_policy, settings->'about'->>'text' as about from companies where id = $1`,
     [ctx.companyId],
   );
-  const policy = company?.posting_policy ?? 'review_all';
+  const policy = opts.holdForReview ? 'review_all' : (company?.posting_policy ?? 'review_all');
   const closedTo = await closedThrough(ctx);
   const wanted = new Set(txnIds);
 
@@ -300,7 +305,7 @@ export async function categorizeTransactions(
   for (const txn of txns) {
     const s = suggestions.get(txn.id) ?? null;
     if (s && !s.accountName && s.accountId) {
-      const [a] = await ctx.db.query<{ name: string }>(`select name from accounts where id = $1`, [s.accountId]);
+      const [a] = await ctx.db.query<{ name: string }>(`select name from accounts where id = $1 and company_id = $2`, [s.accountId, ctx.companyId]);
       s.accountName = a?.name;
     }
     const autoPost =

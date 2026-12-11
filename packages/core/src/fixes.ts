@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { SYSTEM } from './accounts';
 import { balanceCheck } from './connections';
 import { type Ctx, fail, requirePost, requirePropose, requireRead } from './ctx';
@@ -326,7 +327,8 @@ export async function startFixRun(ctx: Ctx, opts: { month?: string } = {}): Prom
   if (opts.month !== undefined && !/^\d{4}-\d{2}$/.test(opts.month)) fail('validation', 'month must be in YYYY-MM form.');
   // what only a person can do is shown to them, never handed to the fixer
   const problems = (await checkBooks(ctx, { month: opts.month })).filter((p) => !FOR_A_PERSON.includes(p.code));
-  const changeSet = `fix-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
+  // the random part keeps anyone else from filing proposals under a run's name for it to apply
+  const changeSet = `fix-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}-${randomBytes(4).toString('hex')}`;
   const [row] = await ctx.db.query<Record<string, any>>(
     `insert into fix_runs (company_id, status, problems, change_set, started_by, month)
      values ($1, $2, $3::jsonb, $4, $5, $6) returning *, false as stale`,
@@ -381,15 +383,20 @@ export async function getFixRun(ctx: Ctx, id: string): Promise<FixRun> {
 }
 
 /**
- * Apply what a fix run proposed, oldest first (an account it created comes before what is posted to it).
+ * Apply what a fix run proposed, oldest first. Only what the assistant proposed for this person during the
+ * run: a proposal someone else filed under the same change set waits for a person like any other. (an account it created comes before what is posted to it).
  * Each is applied on its own: one that no longer fits, because the transaction moved on, is left open with
  * the reason instead of stopping the rest.
  */
 export async function applyFixRun(ctx: Ctx, changeSet: string): Promise<{ proposed: number; applied: number; failed: { id: string; error: string }[] }> {
   requirePost(ctx);
   const open = await ctx.db.query<{ id: string }>(
-    `select id from proposals where company_id = $1 and change_set = $2 and status = 'open' order by created_at, id`,
-    [ctx.companyId, changeSet],
+    `select p.id from proposals p
+       join fix_runs r on r.company_id = p.company_id and r.change_set = p.change_set
+      where p.company_id = $1 and p.change_set = $2 and p.status = 'open'
+        and p.actor_kind = 'agent' and p.actor_id = $3 and p.created_at >= r.started_at
+      order by p.created_at, p.id`,
+    [ctx.companyId, changeSet, ctx.actor.id ?? null],
   );
   let applied = 0;
   const failed: { id: string; error: string }[] = [];

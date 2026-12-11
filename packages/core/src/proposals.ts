@@ -623,6 +623,14 @@ export async function updateProposal(
   requirePropose(ctx);
   await ctx.db.tx(async (tx) => {
     const p = await openProposal(ctx, tx, id);
+    // Whoever proposed it may revise it, and so may anyone who could post it themselves. Anyone else would be
+    // changing what a reviewer is about to approve under a summary they already read.
+    const [by] = await tx.query<{ actor_kind: string; actor_id: string | null }>(
+      `select actor_kind, actor_id from proposals where company_id = $1 and id = $2`,
+      [ctx.companyId, id],
+    );
+    const theirs = by?.actor_kind === ctx.actor.kind && by.actor_id != null && by.actor_id === (ctx.actor.id ?? null);
+    if (!theirs) requirePost(ctx);
     if (patch.payload !== undefined) await previewFor(ctx, tx, p.kind, patch.payload, true);
     await tx.query(
       `update proposals

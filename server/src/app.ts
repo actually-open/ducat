@@ -7,7 +7,7 @@ import { pageLinkRouter } from './page-links';
 import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
-import { serveWeb } from './webhost';
+import { securityHeaders, serveWeb } from './webhost';
 
 /** Extra routers (MCP, OAuth, webhooks) mounted at the root before the error handler. */
 export interface Mounts {
@@ -28,6 +28,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   deps.jobs ??= inlineJobs({ db: deps.db, model: deps.model, research: deps.research });
   const jobs = deps.jobs;
   if (deps.production) app.set('trust proxy', 1);
+  app.use(securityHeaders(deps.production));
 
   // The web app may call with its cookie. Any other origin (the mobile app's
   // web preview, a script) gets no credentials, so only a bearer token works.
@@ -78,6 +79,10 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   };
 
   const attempts = rateLimit(deps.authAttemptsPerMinute ?? 20, 60_000);
+  // and per account, so guesses at one password spread over many addresses still run out
+  const perAccount = rateLimit(10, 15 * 60_000, (req) =>
+    typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : null,
+  );
   api.post('/auth/signup', attempts, async (req, res) => {
     const input = body(
       req,
@@ -92,7 +97,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     if (input.companyName) await core.createCompany(deps.db, user.id, { name: input.companyName });
     await startSession(req, res, user);
   });
-  api.post('/auth/login', attempts, async (req, res) => {
+  api.post('/auth/login', attempts, perAccount, async (req, res) => {
     const input = body(req, z.object({ email: z.string().email(), password: z.string().min(1) }));
     const user = await core.logIn(deps.db, input.email, input.password);
     // an account with a security key is not signed in by its password alone
@@ -139,7 +144,10 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   api.get('/invites/:token', async (req, res) => {
     const preview = await core.previewInvite(deps.db, String(req.params.token));
     if (!preview) throw new core.FlorinError('not_found', 'This invitation has expired, been used or been revoked. Ask for a new one.');
-    res.json(preview);
+    // Ducat does not confirm the address an account signs up with, so a link that has leaked must not say
+    // which address to sign up as: only the invited person, once signed in, sees it whole.
+    const forThem = req.auth?.user.email.trim().toLowerCase() === preview.email;
+    res.json(forThem ? preview : { ...preview, email: core.maskEmail(preview.email) });
   });
   api.post('/invites/:token/accept', requireSession, async (req, res) => {
     const { companyId } = await core.acceptInvite(deps.db, req.auth!.user, String(req.params.token));

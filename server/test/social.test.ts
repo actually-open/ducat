@@ -171,7 +171,7 @@ describe('sign-in with Google', () => {
     });
     const oldSession = signup.headers.get('set-cookie')!.split(';')[0]!;
 
-    const res = await signIn({ sub: 'g-400', email: 'grace@example.test', email_verified: true, name: 'Grace H' });
+    const res = await signIn({ sub: 'g-400', email: 'grace@example.test', email_verified: true, hd: 'example.test', name: 'Grace H' });
     expect(res.location).toBe('http://web.test/?linked=google');
     expect((await json(await get('/api/me', res.session))).user.name).toBe('Grace');
     // whoever set that password may not have been Grace: it and the session it opened stop working
@@ -193,6 +193,64 @@ describe('sign-in with Google', () => {
     const res = await signIn({ sub: 'g-500', email: 'linus@example.test', email_verified: false });
     expect(res.location).toBe('http://web.test/login?error=email_exists&provider=google');
     expect(res.session).toBeUndefined();
+  });
+
+  it('does not join an account on the word of Google about an address outside Gmail and Workspace', async () => {
+    await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'margaret@example.test', name: 'Margaret', password: 'correct-horse-battery' }),
+    });
+    // verified once, but example.test is neither gmail.com nor a Workspace domain (no hd)
+    const res = await signIn({ sub: 'g-510', email: 'margaret@example.test', email_verified: true });
+    expect(res.location).toBe('http://web.test/login?error=email_exists&provider=google');
+    expect(res.session).toBeUndefined();
+  });
+
+  it('withdraws every key whoever set the password left behind when the real owner signs in with Google', async () => {
+    const signup = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'hedy@example.test', name: 'Hedy', password: 'correct-horse-battery', companyName: 'Hedy Co' }),
+    });
+    const cookie = signup.headers.get('set-cookie')!.split(';')[0]!;
+    const company = (await json(signup)).companies[0].id;
+    const made = await fetch(`${base}/api/c/${company}/tokens`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', cookie },
+      body: JSON.stringify({ name: 'left behind', scopes: ['ledger:read'] }),
+    });
+    const apiToken = (await json(made)).token as string;
+    const asKey = () => fetch(`${base}/api/me`, { headers: { authorization: `Bearer ${apiToken}` } });
+    expect((await asKey()).status).toBe(200);
+
+    const res = await signIn({ sub: 'g-520', email: 'hedy@example.test', email_verified: true, hd: 'example.test' });
+    expect(res.location).toBe('http://web.test/?linked=google');
+    expect((await asKey()).status).toBe(401);
+  });
+
+  it('does not hand an account behind a security key to Google', async () => {
+    const key = new SoftKey({ origin: 'http://web.test', counts: true });
+    const signup = await fetch(`${base}/api/auth/signup`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'barbara@example.test', name: 'Barbara', password: 'correct-horse-battery' }),
+    });
+    const cookie = signup.headers.get('set-cookie')!.split(';')[0]!;
+    const post = (path: string, body: unknown) =>
+      fetch(`${base}/api${path}`, { method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body) });
+    const begun = await json(await post('/account/keys/options', { kind: 'security_key' }));
+    expect((await post('/account/keys', { ticket: begun.ticket, name: 'YubiKey', response: key.create(begun.options) })).status).toBe(201);
+
+    const res = await signIn({ sub: 'g-530', email: 'barbara@example.test', email_verified: true, hd: 'example.test' });
+    expect(res.location).toBe('http://web.test/login?error=email_exists&provider=google');
+    // the password still works, and still asks for the key
+    const login = await fetch(`${base}/api/auth/login`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'barbara@example.test', password: 'correct-horse-battery' }),
+    });
+    expect((await json(login)).secondStep).toBeTruthy();
   });
 
   it('sends a provider that is not set up back with a reason', async () => {
@@ -247,7 +305,7 @@ describe('sign-in from the phone app', () => {
 });
 
 describe('an account with a security key', () => {
-  const who = { sub: 'g-700', email: 'grace@example.test', email_verified: true, name: 'Grace' };
+  const who = { sub: 'g-700', email: 'grace@example.test', email_verified: true, hd: 'example.test', name: 'Grace' };
   const key = new SoftKey({ origin: 'http://web.test', counts: true });
   const send = (path: string, body: unknown, cookie?: string) =>
     fetch(`${base}/api${path}`, {

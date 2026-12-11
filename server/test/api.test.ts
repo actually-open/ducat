@@ -274,15 +274,18 @@ describe('sessions and tenancy', () => {
     expect((await call('GET', `${a.c}/company`, { cookie: a.cookie })).json.settings).not.toHaveProperty('invites');
 
     // anyone with the link sees what it offers; a wrong link shows nothing
+    // a leaked link does not say which address to sign up as; the invited person, signed in, sees it whole
     const preview = await call('GET', `/api/invites/${token}`);
-    expect(preview.json).toMatchObject({ email: b.email, role: 'accountant', companyName: 'Company ' + a.email.match(/\d+/)![0] });
+    expect(preview.json).toMatchObject({ email: `${b.email[0]}•••${b.email.slice(b.email.indexOf('@'))}`, role: 'accountant', companyName: 'Company ' + a.email.match(/\d+/)![0] });
+    expect((await call('GET', `/api/invites/${token}`, { cookie: b.cookie })).json.email).toBe(b.email);
     expect((await call('GET', '/api/invites/inv_not-a-real-token-at-all-xx')).status).toBe(404);
 
     // only the invited address can use it, and only signed in
     expect((await call('POST', `/api/invites/${token}/accept`)).status).toBe(401);
     const wrong = await call('POST', `/api/invites/${token}/accept`, { cookie: stranger.cookie });
     expect(wrong.status).toBe(403);
-    expect(wrong.json.error.message).toContain(b.email);
+    expect(wrong.json.error.message).not.toContain(b.email);
+    expect(wrong.json.error.message).toContain(b.email.slice(b.email.indexOf('@')));
 
     const joined = await call('POST', `/api/invites/${token}/accept`, { cookie: b.cookie });
     expect(joined.status).toBe(200);

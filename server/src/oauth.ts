@@ -160,17 +160,14 @@ export function oauthRouter(deps: Deps): Router {
       res.status(400).type('text/plain').send('This connection request is not valid: unknown client or redirect address.');
       return;
     }
-    const back = new URL(redirectUri);
-    const state = str(q.state);
-    const refuse = (error: string, description: string): void => {
-      back.searchParams.set('error', error);
-      back.searchParams.set('error_description', description);
-      if (state) back.searchParams.set('state', state);
-      res.redirect(302, back.toString());
+    // Anyone may register a client with any https address, so before the person has seen the consent screen
+    // a bad request is shown here rather than sent on: otherwise this would bounce visitors to any site.
+    const refuse = (description: string): void => {
+      res.status(400).type('text/plain').send(`This connection request is not valid: ${description}`);
     };
-    if (str(q.response_type) !== 'code') return refuse('unsupported_response_type', 'Only the code flow is supported.');
+    if (str(q.response_type) !== 'code') return refuse('only the code flow is supported.');
     if (!str(q.code_challenge) || (str(q.code_challenge_method) ?? 'plain') !== 'S256') {
-      return refuse('invalid_request', 'PKCE with S256 is required.');
+      return refuse('PKCE with S256 is required.');
     }
     const consent = new URL(`${deps.webUrl}/oauth/consent`);
     for (const key of ['client_id', 'redirect_uri', 'code_challenge', 'state', 'scope', 'resource']) {
@@ -225,6 +222,14 @@ export function oauthRouter(deps: Deps): Router {
           where code_hash = $1 and used_at is null and expires_at > now() returning *`,
         [sha(code)],
       );
+      if (!row) {
+        // A code used twice was seen by someone else: what the first use was given is withdrawn too.
+        const [spent] = await deps.db.query<Record<string, any>>(
+          `select user_id, company_id, client_id from oauth_codes where code_hash = $1 and used_at is not null`,
+          [sha(code)],
+        );
+        if (spent) await revokeGrant(deps.db, spent.user_id, spent.client_id, spent.company_id);
+      }
       const challenge = createHash('sha256').update(verifier).digest('base64url');
       if (
         !row ||
@@ -240,6 +245,16 @@ export function oauthRouter(deps: Deps): Router {
     if (grantType === 'refresh_token') {
       const presented = str(input.refresh_token);
       const resolved = presented ? await core.resolveToken(deps.db, presented) : null;
+      if (!resolved && presented) {
+        // A refresh token that was already exchanged is being used again: one of the two holders is not the
+        // client. Everything given under that grant stops working, and the client signs in afresh.
+        const [rotated] = await deps.db.query<Record<string, any>>(
+          `select user_id, company_id, client_id from access_tokens
+            where token_hash = $1 and kind = 'oauth_refresh' and revoked_at is not null`,
+          [sha(presented)],
+        );
+        if (rotated) await revokeGrant(deps.db, rotated.user_id, rotated.client_id, rotated.company_id);
+      }
       if (!resolved || resolved.kind !== 'oauth_refresh' || resolved.clientId !== client.clientId || !resolved.companyId) {
         return oauthError(res, 400, 'invalid_grant', 'The refresh token is invalid or has expired.');
       }
@@ -247,11 +262,18 @@ export function oauthRouter(deps: Deps): Router {
       if (!(await core.membership(deps.db, resolved.user.id, resolved.companyId))) {
         return oauthError(res, 400, 'invalid_grant', 'Access to this company has been removed.');
       }
-      await core.revokeToken(deps.db, resolved.user.id, resolved.tokenId);
+      // Exchanged once: of two requests with the same token, only the one that withdraws it gets new ones.
+      const [claimed] = await deps.db.query(
+        `update access_tokens set revoked_at = now() where id = $1 and revoked_at is null returning id`,
+        [resolved.tokenId],
+      );
+      if (!claimed) return oauthError(res, 400, 'invalid_grant', 'The refresh token is invalid or has expired.');
+      const role = await core.membership(deps.db, resolved.user.id, resolved.companyId);
       return issue(res, {
         userId: resolved.user.id,
         companyId: resolved.companyId,
-        scopes: resolved.scopes,
+        // no more than the person's role allows now
+        scopes: core.tokenScopes(resolved.scopes, role!),
         client,
       });
     }
@@ -266,6 +288,15 @@ export function oauthRouter(deps: Deps): Router {
   });
 
   return r;
+}
+
+/** Withdraw every token one client holds for one person in one company. */
+async function revokeGrant(db: core.Db, userId: string, clientId: string | null, companyId: string | null): Promise<void> {
+  await db.query(
+    `update access_tokens set revoked_at = now()
+      where user_id = $1 and client_id = $2 and company_id = $3 and kind in ('oauth_access', 'oauth_refresh') and revoked_at is null`,
+    [userId, clientId, companyId],
+  );
 }
 
 /** Routes under /api used by the consent screen. A signed-in person only. */

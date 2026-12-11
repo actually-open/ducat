@@ -10,6 +10,22 @@ import express, { type Express, type RequestHandler } from 'express';
  * one origin, which the sign-in cookie and the live event stream depend on.
  */
 
+/**
+ * Headers every answer carries, from the API and the web host alike. No page of Ducat's is meant to be
+ * framed by another site, nothing is to be read as a type other than the one it is sent as, and in
+ * production the browser keeps to https. The policy is kept to what cannot break the app's own scripts.
+ */
+export function securityHeaders(production: boolean): RequestHandler {
+  return (_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Content-Security-Policy', "frame-ancestors 'none'; object-src 'none'; base-uri 'self'");
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    if (production) res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+    next();
+  };
+}
+
 /** Serve the built app from `webDir`. Anything that is not a file gets index.html, because the app routes in the browser. */
 export function serveWeb(app: Express, webDir: string): void {
   const index = join(webDir, 'index.html');
@@ -80,9 +96,10 @@ export function forwardTo(target: URL): RequestHandler {
 }
 
 /** The web app as its own service: the built app, with /api and the assistant's /l links forwarded to the API. */
-export function createWebHost(opts: { webDir: string; api: URL }): Express {
+export function createWebHost(opts: { webDir: string; api: URL; production?: boolean }): Express {
   const app = express();
   app.disable('x-powered-by');
+  app.use(securityHeaders(opts.production ?? process.env.NODE_ENV === 'production'));
   app.get('/health', (_req, res) => {
     res.json({ ok: true });
   });

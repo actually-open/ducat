@@ -15,6 +15,21 @@ import { appRedirect as appLink, body, type Deps, setSessionCookie, withParams }
  * session token at /api/auth/handoff.
  */
 
+
+/**
+ * Whether the provider's word on an email address is enough to join an account that already uses it. Apple
+ * checks the addresses it hands out. Google says email_verified for any address someone once confirmed, but
+ * only owns the answer for Gmail and for Workspace domains (hd); an address at any other domain may since
+ * have passed to someone else, so Google's guidance is not to link on it.
+ */
+export function vouchesForEmail(provider: 'google' | 'apple', claims: Record<string, unknown>): boolean {
+  const verified = claims.email_verified === true || claims.email_verified === 'true';
+  if (!verified) return false;
+  if (provider === 'apple') return true;
+  const email = typeof claims.email === 'string' ? claims.email.trim().toLowerCase() : '';
+  return /@(gmail|googlemail)\.com$/.test(email) || (typeof claims.hd === 'string' && claims.hd !== '');
+}
+
 export interface SocialConfig {
   google?: { clientId: string; clientSecret: string };
   apple?: {
@@ -341,7 +356,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
           provider: id,
           subject: claims.sub as string,
           email: typeof claims.email === 'string' ? claims.email : null,
-          emailVerified: claims.email_verified === true || claims.email_verified === 'true',
+          emailVerified: vouchesForEmail(id, claims),
           name,
         });
       } catch (err) {
