@@ -30,6 +30,15 @@
         "web"
       ],
       "port": 8081
+    },
+    {
+      "name": "web-prod",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "pnpm --filter @florin/web build && pnpm --filter @florin/web exec vite preview --port 4173 --strictPort"
+      ],
+      "port": 4173
     }
   ]
 }

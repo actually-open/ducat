@@ -7,6 +7,7 @@ import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
 import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
 import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } from '../lib/hooks';
+import { q as queries, warmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
 import { Icon } from '../ui/Icon';
@@ -171,7 +172,7 @@ function AccountName({ name }: { name: string }) {
 
 export function Transactions() {
   useDocumentTitle('Transactions');
-  const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
+  const { api, accounts, company, versions, invalidate, canPost, currency, money, path, adjustCounts } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
   const [params, setParams] = useQueryParams();
@@ -188,23 +189,18 @@ export function Transactions() {
   const filtered = !!(q || from || to || account || min);
 
   const list = useQuery(
-    () =>
-      api.transactions({
-        status: TAB_STATUS[tab],
-        text: q || undefined,
-        from: from || undefined,
-        to: to || undefined,
-        sourceAccountId: account || undefined,
-        minAmount: min ? Math.round(min * 100) : undefined,
-        limit: PAGE,
-        offset: (page - 1) * PAGE,
-      }),
-    [api, tab, q, from, to, account, min, page],
-    true,
-    [versions.transactions],
+    ...queries.transactions(api, versions, {
+      status: TAB_STATUS[tab],
+      text: q || undefined,
+      from: from || undefined,
+      to: to || undefined,
+      sourceAccountId: account || undefined,
+      minAmount: min ? Math.round(min * 100) : undefined,
+      page,
+    }),
   );
-  const sources = useQuery(() => api.connections(), [api, versions.connections]);
-  const transfers = useQuery(() => api.transferCandidates(), [api, versions.transactions], tab === 'review' && canPost);
+  const sources = useQuery(...queries.connections(api, versions));
+  const transfers = useQuery(...queries.transferCandidates(api, versions), tab === 'review' && canPost);
 
   const rows = useMemo(() => list.data?.transactions ?? [], [list.data]);
   const total = list.data?.total ?? 0;
@@ -235,16 +231,39 @@ export function Transactions() {
     tableRef.current?.querySelector('tr[data-cursor="true"]')?.scrollIntoView({ block: 'nearest' });
   }, [cursor]);
 
-  /** Run a change against some rows: dim them while it runs, then refresh everything that depends on it. */
+  /**
+   * Run a change against some rows: dim them while it runs, then refresh everything that depends on it. A change
+   * that moves them to another tab (`movesTo`) takes them off this one at once, before the server answers, and
+   * puts them back if it says no.
+   */
   const act = useCallback(
-    async (ids: string[], fn: () => Promise<string | void>): Promise<boolean> => {
+    async (ids: string[], fn: () => Promise<string | void>, movesTo?: Tab): Promise<boolean> => {
       setBusy((b) => new Set([...b, ...ids]));
+      const before = list.data;
+      const leaving = movesTo && tab !== 'all' && tab !== movesTo && before ? before.transactions.filter((t) => ids.includes(t.id)) : [];
+      const countKey = (t: Tab) => (t === 'review' ? 'needs_review' : t === 'all' ? null : TAB_STATUS[t]);
+      const shift = (sign: 1 | -1) => {
+        const from = countKey(tab);
+        const to = movesTo ? countKey(movesTo) : null;
+        const change: Record<string, number> = {};
+        if (from) change[from] = -sign * leaving.length;
+        if (to) change[to] = (change[to] ?? 0) + sign * leaving.length;
+        adjustCounts(change);
+      };
+      if (leaving.length && before) {
+        list.setData({ ...before, transactions: before.transactions.filter((t) => !ids.includes(t.id)), total: Math.max(0, before.total - leaving.length) });
+        shift(1);
+      }
       try {
         const message = await fn();
         if (message) toast({ tone: 'success', key: 'txn', title: message });
         invalidate('transactions', 'entries');
         return true;
       } catch (err) {
+        if (leaving.length && before) {
+          list.setData(before);
+          shift(-1);
+        }
         toast({ tone: 'error', title: 'That did not go through', body: errorMessage(err) });
         return false;
       } finally {
@@ -255,7 +274,7 @@ export function Transactions() {
         });
       }
     },
-    [invalidate, toast],
+    [invalidate, toast, list, tab, adjustCounts],
   );
 
   /** Take back a categorization made a moment ago: the entry is reversed and the transaction returns to the inbox. */
@@ -285,7 +304,7 @@ export function Transactions() {
           : { label: 'Undo', onClick: () => undo(posted.entryId) },
         secondary: more ? { label: 'Undo', onClick: () => undo(posted.entryId) } : undefined,
       });
-    });
+    }, 'posted');
 
   const categorizeMany = (targets: SourceTransaction[], accountId: string, accountName: string) =>
     act(
@@ -305,6 +324,7 @@ export function Transactions() {
         setSelected(new Set());
         return result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')} to ${accountName}` : undefined;
       },
+      'posted',
     );
 
   const accept = (ids: string[]) =>
@@ -333,7 +353,7 @@ export function Transactions() {
         secondary: more ? { label: 'Undo', onClick: () => undo(entryId) } : undefined,
       });
       return undefined;
-    });
+    }, 'posted');
 
   const exclude = async (targets: SourceTransaction[]) => {
     if (targets.length === 0) return;
@@ -350,10 +370,11 @@ export function Transactions() {
     await act(
       targets.map((t) => t.id),
       async () => {
-        for (const t of targets) await api.exclude(t.id);
+        await Promise.all(targets.map((t) => api.exclude(t.id)));
         setSelected(new Set());
         return targets.length === 1 ? 'Transaction excluded' : `${targets.length} transactions excluded`;
       },
+      'excluded',
     );
   };
 
@@ -361,7 +382,7 @@ export function Transactions() {
     act([t.id], async () => {
       await api.restore(t.id);
       return 'Restored to the review inbox';
-    });
+    }, 'review');
 
   const match = (c: TransferCandidate) =>
     act([c.out.id, c.in.id], async () => {
@@ -603,6 +624,7 @@ export function Transactions() {
                       setCursor(index);
                       open(t.id);
                     }}
+                    onMouseEnter={() => warmQuery(company.id, queries.transaction(api, versions, t.id))}
                   >
                     {selectable && (
                       <td className="col-check" onClick={(e) => e.stopPropagation()}>
@@ -976,7 +998,7 @@ const monthOf = (date: string) => MONTH_NAMES[Number(date.slice(5, 7)) - 1]!;
 function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
   const toast = useToast();
-  const query = useQuery(() => api.transaction(id), [api, id, versions.transactions]);
+  const query = useQuery(...queries.transaction(api, versions, id));
   const txn = query.data;
 
   const [mode, setMode] = useState<'single' | 'split'>('single');

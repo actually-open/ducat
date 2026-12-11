@@ -335,6 +335,8 @@ export function createClient(options: ClientOptions = {}) {
       const c = `/c/${companyId}`;
       return {
         id: companyId,
+        /** Names this client in a cache key: two clients for one company read the same data. */
+        cacheKey: `company:${companyId}`,
         get: () => get<Company>(`${c}/company`),
         update: (body: {
           name?: string;

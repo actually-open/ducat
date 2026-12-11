@@ -6,6 +6,7 @@ import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, Sy
 import { client, errorMessage } from '../lib/api';
 import { dateTime, day, decimal, plural, sourceKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
+import { q as queries } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Icon, type IconName } from '../ui/Icon';
@@ -735,7 +736,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   const toast = useToast();
   const confirm = useConfirm();
   const [params] = useSearchParams();
-  const query = useQuery(() => api.connections(), [api, versions.connections, versions.transactions, versions.entries]);
+  const query = useQuery(...queries.connections(api, versions));
   const [busy, setBusy] = useState<Record<string, 'sync' | 'disconnect'>>({});
   // links such as "Import a statement" on the home page arrive with ?import and open the pop-up straight away
   const [importing, setImporting] = useState(() => !!params.get('import'));

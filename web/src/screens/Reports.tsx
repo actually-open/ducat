@@ -6,6 +6,7 @@ import { downloadCsv } from '../lib/csv';
 import { addDays, isIsoDay, monthWithin, rangePresets, startOfFiscalYear, startOfMonth } from '../lib/dates';
 import { ACCOUNT_TYPE_SINGULAR, decimal, fullDay, monthLabel } from '../lib/format';
 import { useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
+import { q } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { CashTrendChart, InOutBars, MonthColumns } from '../ui/charts';
 import { Icon } from '../ui/Icon';
@@ -127,7 +128,7 @@ function ProfitAndLossReport() {
   const compare = compareParam === 'previous_period' || compareParam === 'previous_year' ? compareParam : undefined;
   const preset = presets.find((p) => p.from === from && p.to === to)?.key ?? 'custom';
 
-  const query = useQuery(() => api.reports.profitAndLoss({ from, to, byMonth, compare }), [api, from, to, byMonth, compare, versions.entries]);
+  const query = useQuery(...q.profitAndLoss(api, versions, { from, to, byMonth, compare }));
   const data = query.data;
   const allMonths = byMonth ? (data?.months ?? []) : [];
   // Months before the books begin are all dashes; leaving them out keeps the months with figures on screen.

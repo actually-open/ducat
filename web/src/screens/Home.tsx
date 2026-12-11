@@ -4,6 +4,7 @@ import { isoToday } from '@florin/shared';
 import type { AuditEvent } from '@florin/shared';
 import { auditActionLabel, channelLabel, monthLabel, plural, splitAccountName, timeAgo } from '../lib/format';
 import { useDocumentTitle, useQuery } from '../lib/hooks';
+import { q } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { CashTrendChart } from '../ui/charts';
@@ -71,10 +72,10 @@ export function Home() {
   const [pointed, setPointed] = useState<{ date: string; cash: number } | null>(null);
   const [showEmpty, setShowEmpty] = useState(false);
 
-  const cash = useQuery(() => api.reports.cash(), [api, versions.entries, versions.transactions]);
-  const connections = useQuery(() => api.connections(), [api, versions.connections, versions.transactions, versions.entries]);
-  const checks = useQuery(() => api.checks(), [api, versions.connections, versions.transactions, versions.entries]);
-  const activity = useQuery(() => api.audit({ limit: 6 }), [api, versions.entries, versions.proposals, versions.rules, versions.periods, versions.accounts]);
+  const cash = useQuery(...q.cash(api, versions));
+  const connections = useQuery(...q.connections(api, versions));
+  const checks = useQuery(...q.checks(api, versions));
+  const activity = useQuery(...q.activity(api, versions));
 
   const counts = company.counts;
   const untouched =

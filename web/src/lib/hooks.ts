@@ -1,6 +1,8 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { keepPreviousData, useQuery as useTanstackQuery } from '@tanstack/react-query';
 import { errorMessage } from './api';
+import { isVersion, queryClient, queryKeyOf, useQueryScope } from './query';
 
 export interface Query<T> {
   data: T | undefined;
@@ -14,52 +16,44 @@ export interface Query<T> {
 }
 
 /**
- * Fetch on mount and whenever `deps` change. The previous result stays on
- * screen while the next one loads, and a slow response never overwrites a
- * newer one.
- */
-/**
- * quiet: deps that fetch again without showing it, such as the version a live event bumps; a list that
- * dimmed on every event flashes while a sync or a fix run is sending them.
+ * Fetch what `fn` returns, through the app's cache: a result seen before shows at once and refreshes behind
+ * it, the previous result stays on screen while a new ask loads, and a slow response never overwrites a newer
+ * one. `deps` are what is asked for; a topic version among them (or in `quiet`) says which topics the query
+ * reads, and a change to that topic refreshes it in place.
  */
 export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enabled = true, quiet: readonly unknown[] = []): Query<T> {
-  const [state, setState] = useState<{ data?: T; error?: unknown; busy: boolean; shown?: boolean }>({ busy: enabled });
-  const seq = useRef(0);
+  const scope = useQueryScope();
   const latest = useRef(fn);
   latest.current = fn;
-  const lastDeps = useRef<readonly unknown[] | null>(null);
-
-  const run = useCallback(async (shown = true) => {
-    const id = ++seq.current;
-    setState((s) => ({ ...s, busy: true, shown }));
+  const { key, topics } = queryKeyOf(scope, fn, [...deps, ...quiet.filter(isVersion)]);
+  const query = useTanstackQuery<T>({
+    queryKey: key,
+    queryFn: () => latest.current(),
+    enabled,
+    meta: { topics },
+    placeholderData: keepPreviousData,
+  });
+  // a reload asked for here shows as a refresh; one the event stream started does not
+  const [reloading, setReloading] = useState(false);
+  const refetch = query.refetch;
+  const reload = useCallback(async () => {
+    setReloading(true);
     try {
-      const data = await latest.current();
-      if (id === seq.current) setState({ data, busy: false });
-    } catch (error) {
-      if (id === seq.current) setState((s) => ({ data: s.data, error, busy: false }));
+      await refetch();
+    } finally {
+      setReloading(false);
     }
-  }, []);
-
-  useEffect(() => {
-    // only a change to what is asked for shows; a change to a quiet dep alone refreshes in place
-    const was = lastDeps.current;
-    const changed = !was || was.length !== deps.length || deps.some((d, i) => !Object.is(d, was[i]));
-    lastDeps.current = deps;
-    if (enabled) void run(changed);
-    return () => {
-      seq.current++;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, ...quiet, enabled, run]);
-
-  const setData = useCallback((data: T) => setState({ data, busy: false }), []);
-
+  }, [refetch]);
+  const keyRef = useRef(key);
+  keyRef.current = key;
+  const setData = useCallback((data: T) => void queryClient.setQueryData(keyRef.current, data), []);
+  const data = query.data;
   return {
-    data: state.data,
-    error: state.data === undefined ? state.error : undefined,
-    loading: state.busy && state.data === undefined && state.error === undefined,
-    refreshing: state.busy && state.data !== undefined && state.shown !== false,
-    reload: () => run(true),
+    data,
+    error: data === undefined ? (query.error ?? undefined) : undefined,
+    loading: enabled && data === undefined && query.error == null,
+    refreshing: data !== undefined && (query.isPlaceholderData || (reloading && query.isFetching)),
+    reload,
     setData,
   };
 }
