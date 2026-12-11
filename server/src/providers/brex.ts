@@ -92,6 +92,78 @@ const cardAccounts = (get: Get) => ifAllowed(get<Record<string, any>[]>('/v2/acc
 
 const NO_ACCESS = 'This Brex token cannot read accounts. Create one with read access to accounts and transactions.';
 
+/** What a Brex token has to allow, as Brex's token screen names each, and the call that proves it. */
+export const BREX_PERMISSIONS = [
+  { scope: 'accounts.card.readonly', label: 'View card account data' },
+  { scope: 'accounts.cash.readonly', label: 'View business accounts data' },
+  { scope: 'transactions.card.readonly', label: 'View card transaction data' },
+  { scope: 'transactions.cash.readonly', label: 'View cash transaction data' },
+] as const;
+type Scope = (typeof BREX_PERMISSIONS)[number]['scope'];
+
+/**
+ * True when the call worked, or found nothing to show (a 404: no such account here); false when Brex
+ * refused it for want of a permission. Anything else is thrown.
+ */
+async function allowed(call: Promise<unknown>): Promise<boolean> {
+  try {
+    await call;
+    return true;
+  } catch (err) {
+    if (err instanceof ProviderError && err.upstreamStatus === 404) return true;
+    if (err instanceof ProviderError && (err.upstreamStatus === 401 || err.upstreamStatus === 403)) {
+      if (err.upstreamStatus === 401) throw new ProviderError('Brex did not accept this token. Check that it was copied whole and has not been revoked.', 401);
+      return false;
+    }
+    throw err;
+  }
+}
+
+/**
+ * Try every permission Ducat reads with, so a token that lacks one is refused when it is added rather
+ * than failing on the first sync. Says which are missing, by the names Brex shows.
+ */
+async function checkPermissions(get: Get): Promise<void> {
+  const missing = new Set<Scope>();
+  let cash: Page<Record<string, any>> | null = null;
+  const [cardAccountsOk, cashAccountsOk] = await Promise.all([
+    allowed(get('/v2/accounts/card')),
+    allowed(get<Page<Record<string, any>>>('/v2/accounts/cash', { limit: 1 }).then((page) => (cash = page))),
+  ]);
+  if (!cardAccountsOk) missing.add('accounts.card.readonly');
+  if (!cashAccountsOk) missing.add('accounts.cash.readonly');
+  // limit only: the card list answers without a start date, so a date it dislikes cannot pass for a missing permission
+  if (!(await allowed(get('/v2/transactions/card/primary', { limit: 1 })))) missing.add('transactions.card.readonly');
+  const cashId = (cash as Page<Record<string, any>> | null)?.items?.[0]?.id;
+  if (typeof cashId === 'string' && !(await allowed(get(`/v2/transactions/cash/${encodeURIComponent(cashId)}`, { limit: 1 })))) {
+    missing.add('transactions.cash.readonly');
+  }
+  if (missing.size > 0) {
+    const names = BREX_PERMISSIONS.filter((p) => missing.has(p.scope)).map((p) => `${p.label} (${p.scope})`);
+    throw new ProviderError(
+      `This Brex token is missing ${missing.size === 1 ? 'a permission' : `${missing.size} permissions`} Ducat needs: ${names.join('; ')}. Create a new token with all four and paste it here.`,
+      403,
+    );
+  }
+}
+
+/**
+ * Brex documents posted_at_start as an RFC 3339 date-time but shows it with no offset
+ * ("2022-12-12T23:59:59.999"), and has answered a bare 400 to one ending in Z. Its own form goes
+ * first; the other is tried only when Brex says the request was bad.
+ */
+const START_FORMATS = [(day: string) => `${day}T00:00:00.000`, (day: string) => `${day}T00:00:00Z`];
+
+async function since<T>(get: Get, path: string, day: string): Promise<T[]> {
+  for (let i = 0; ; i++) {
+    try {
+      return await pages<T>(get, path, { posted_at_start: START_FORMATS[i]!(day) });
+    } catch (err) {
+      if (!(err instanceof ProviderError && err.upstreamStatus === 400) || i === START_FORMATS.length - 1) throw err;
+    }
+  }
+}
+
 function minor(money: Money | null | undefined): number | null {
   return money && Number.isInteger(money.amount) ? money.amount : null;
 }
@@ -138,9 +210,7 @@ export const brexProvider: Provider = {
   id: 'brex',
 
   async connect(credentials) {
-    const get = client(credentials);
-    const [cash, cards] = await Promise.all([cashAccounts(get), cardAccounts(get)]);
-    if (cash === null && cards === null) throw new ProviderError(NO_ACCESS, 403);
+    await checkPermissions(client(credentials));
     return { displayName: 'Brex' };
   },
 
@@ -150,7 +220,6 @@ export const brexProvider: Provider = {
     const get = client(credentials);
     const last = readCursor<Cursor>(cursor, 1)?.since;
     const from = opts?.from ?? (last ? shift(last, -OVERLAP_DAYS) : daysFromToday(-BACKFILL_DAYS));
-    const query = { posted_at_start: `${from}T00:00:00Z` };
 
     const [cash, cards] = await Promise.all([cashAccounts(get), cardAccounts(get)]);
     if (cash === null && cards === null) throw new ProviderError(NO_ACCESS, 403);
@@ -159,7 +228,7 @@ export const brexProvider: Provider = {
     const transactions: SyncResult['transactions'] = [];
 
     if (cards !== null) {
-      const items = (await ifAllowed(pages<Record<string, any>>(get, '/v2/transactions/card/primary', query))) ?? [];
+      const items = (await ifAllowed(since<Record<string, any>>(get, '/v2/transactions/card/primary', from))) ?? [];
       if (cards.length > 0 || items.length > 0) {
         const currency = currencyCode(cards[0]?.current_balance?.currency) ?? 'USD';
         const balances = cards
@@ -191,7 +260,7 @@ export const brexProvider: Provider = {
         balance: minor(account.current_balance),
       });
       const path = `/v2/transactions/cash/${encodeURIComponent(account.id)}`;
-      for (const t of (await ifAllowed(pages<Record<string, any>>(get, path, query))) ?? []) {
+      for (const t of (await ifAllowed(since<Record<string, any>>(get, path, from))) ?? []) {
         const transaction = cashTransaction(t);
         if (transaction) transactions.push({ accountExternalId: account.id, transaction });
       }

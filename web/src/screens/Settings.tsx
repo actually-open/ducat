@@ -1,4 +1,5 @@
-import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Popover } from '../ui/AccountPicker';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
@@ -514,6 +515,8 @@ interface Guide {
   /** Where the first step happens, opened in a new tab. */
   open?: { label: string; href: string };
   steps: ReactNode[];
+  /** The step that grants the key its permissions: the list of them shows under it. */
+  permissionsAt?: number;
 }
 const GUIDES: Record<string, Guide> = {
   mercury: {
@@ -538,10 +541,12 @@ const GUIDES: Record<string, Guide> = {
         Click <b>Create Token</b> and name it Ducat.
       </>,
       <>
-        For data access, choose the four that view card accounts, cash accounts, card transaction data and cash transaction data. Then select <b>Allow Access</b>.
+        Under data access, turn on the four permissions below, then select <b>Allow Access</b>. Ducat tries each one before it saves the token and
+        says which are missing.
       </>,
       <>Copy the token. Brex shows it only once.</>,
     ],
+    permissionsAt: 2,
   },
   stripe: {
     open: { label: 'Open Stripe', href: 'https://dashboard.stripe.com/apikeys' },
@@ -914,6 +919,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                       <ConnectionCard
                         key={c.id}
                         connection={c}
+                        provider={data.providerInfo.find((p) => p.id === c.provider)}
                         balances={data.balances}
                         busy={busy[c.id]}
                         canEdit={canPost}
@@ -976,6 +982,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                         <ConnectionCard
                           key={c.id}
                           connection={c}
+                          provider={data.providerInfo.find((p) => p.id === c.provider)}
                           balances={data.balances}
                           compact={setup}
                           busy={busy[c.id]}
@@ -1052,8 +1059,107 @@ function RenameDialog({
   );
 }
 
+/**
+ * Connect a connection again without losing anything it brought in: a new key for a provider that takes
+ * one, checked with the provider before it is saved, or the bank's own sign-in again through Plaid.
+ */
+function useReconnect(connection: Connection, provider: ProviderInfo | undefined) {
+  const { api, invalidate } = useCompany();
+  const toast = useToast();
+  const action = useAction();
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState<Record<string, string>>({});
+  const available = !!provider?.available && (provider.flow === 'credentials' || provider.flow === 'plaid_link') && provider.id !== 'wallet';
+
+  const finished = (c: Connection) => {
+    setOpen(false);
+    setValues({});
+    invalidate('connections');
+    toast({ tone: 'success', title: `${c.displayName} reconnected`, body: 'It is syncing now.' });
+  };
+
+  const viaPlaid = () =>
+    action.run(async () => {
+      const [{ linkToken }] = await Promise.all([api.plaidLinkToken(connection.id), loadPlaid()]);
+      if (!window.Plaid) throw new Error('Plaid could not be loaded.');
+      await new Promise<void>((resolve, reject) => {
+        const handler = window.Plaid!.create({
+          token: linkToken,
+          // update mode repairs the login it was opened for: nothing new to exchange
+          onSuccess: () => {
+            api.reconnect(connection.id, null).then((c) => {
+              finished(c);
+              resolve();
+            }, reject);
+          },
+          onExit: (error) => {
+            if (error) reject(new Error(error.display_message || error.error_message || 'The bank sign-in was not completed.'));
+            else resolve();
+          },
+        });
+        handler.open();
+      });
+    });
+
+  const start = () => {
+    action.setError(null);
+    if (provider?.flow === 'plaid_link') void viaPlaid();
+    else setOpen(true);
+  };
+  const close = () => {
+    setOpen(false);
+    setValues({});
+    action.setError(null);
+  };
+  const complete = !!provider && provider.fields.every((f) => f.optional || (values[f.key] ?? '').trim());
+  const formId = `reconnect-${connection.id}`;
+
+  const dialog =
+    open && provider ? (
+      <Modal
+        title={`Reconnect ${connection.displayName}`}
+        description="Its accounts, transactions and categories stay as they are. The new key replaces the old one once it passes the checks."
+        width={520}
+        busy={action.busy}
+        onClose={close}
+        footer={
+          <>
+            <Button onClick={close} disabled={action.busy}>
+              Cancel
+            </Button>
+            <Button variant="primary" type="submit" form={formId} busy={action.busy} disabled={!complete}>
+              Check and save
+            </Button>
+          </>
+        }
+      >
+        <form
+          id={formId}
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (!complete) return;
+            void action.run(async () => {
+              finished(await api.reconnect(connection.id, Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()]))));
+            });
+          }}
+        >
+          <CredentialSteps
+            provider={provider}
+            guide={guideFor(provider, null)}
+            values={values}
+            onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))}
+          />
+          <FormError message={action.error} />
+        </form>
+      </Modal>
+    ) : null;
+
+  return { available, start, busy: action.busy, error: open ? null : action.error, dialog };
+}
+
 function ConnectionCard({
   connection,
+  provider,
   balances,
   compact,
   busy,
@@ -1062,6 +1168,8 @@ function ConnectionCard({
   onDisconnect,
 }: {
   connection: Connection;
+  /** What connecting it takes, for reconnecting; missing when the server no longer offers it. */
+  provider?: ProviderInfo;
   balances: BalanceCheck[];
   /** Only the connection's own row, without the balance of each account under it. */
   compact?: boolean;
@@ -1086,8 +1194,13 @@ function ConnectionCard({
     });
   };
   const [renaming, setRenaming] = useState<{ kind: 'connection' | 'account'; id: string; name: string } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLSpanElement>(null);
+  const reconnect = useReconnect(connection, provider);
+  const closeMenu = useCallback(() => setMenuOpen(false), []);
   return (
     <Card flush className={cx('connection-card', folded && 'is-folded')}>
+      {reconnect.dialog}
       {renaming && (
         <RenameDialog
           title={renaming.kind === 'connection' ? 'Rename connection' : 'Rename account'}
@@ -1145,9 +1258,64 @@ function ConnectionCard({
                 Sync
               </Button>
             )}
-            <Button size="sm" variant="ghost" onClick={onDisconnect} busy={busy === 'disconnect'} disabled={!!busy}>
-              Disconnect
-            </Button>
+            <span ref={menuRef} className="connection-more">
+            <IconButton
+              icon="more"
+              label={`More for ${connection.displayName}`}
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              disabled={!!busy || reconnect.busy}
+              onClick={() => setMenuOpen((open) => !open)}
+            />
+            </span>
+            {menuOpen && (
+              <Popover anchor={menuRef.current} onClose={closeMenu} width={220}>
+                <div className="menu" role="menu">
+                  {reconnect.available && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        reconnect.start();
+                      }}
+                    >
+                      <Icon name="refresh" size={15} />
+                      <span className="menu-item-text">
+                        <span>Reconnect</span>
+                        <span className="menu-item-detail">{provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Save a new key'}</span>
+                      </span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setRenaming({ kind: 'connection', id: connection.id, name: connection.displayName });
+                    }}
+                  >
+                    <Icon name="pencil" size={15} />
+                    <span>Rename</span>
+                  </button>
+                  <div className="menu-divider" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="menu-item is-danger"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDisconnect();
+                    }}
+                  >
+                    <Icon name="x" size={15} />
+                    <span>Disconnect</span>
+                  </button>
+                </div>
+              </Popover>
+            )}
           </div>
         )}
         {!compact && connection.accounts.length > 0 && (
@@ -1164,6 +1332,14 @@ function ConnectionCard({
         <div className="connection-error">
           <Notice tone="neg" title="The last sync failed">
             {connection.lastError}
+            {canEdit && reconnect.available && (
+              <div className="connection-error-actions">
+                <Button size="sm" icon="refresh" onClick={reconnect.start} busy={reconnect.busy}>
+                  {provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Reconnect with a new key'}
+                </Button>
+              </div>
+            )}
+            <FormError message={reconnect.error} />
           </Notice>
         </div>
       )}
@@ -1241,6 +1417,91 @@ function ConnectionCard({
         </div>
       )}
     </Card>
+  );
+}
+
+/** How to get a key, what it must be allowed to do, and where to paste it: for connecting and reconnecting. */
+function CredentialSteps({
+  provider,
+  guide,
+  values,
+  onChange,
+}: {
+  provider: ProviderInfo;
+  guide: Guide;
+  values: Record<string, string>;
+  onChange: (key: string, value: string) => void;
+}) {
+  const permissions = provider.permissions && provider.permissions.length > 0 && (
+    <ul className="connect-permissions">
+      {provider.permissions.map((p) => (
+        <li key={p.scope}>
+          <Icon name="check" size={13} />
+          <span>{p.label}</span>
+          <code>{p.scope}</code>
+        </li>
+      ))}
+    </ul>
+  );
+  return (
+    <ol className="connect-steps">
+      {guide.steps.map((step, i) => (
+        <li key={i}>
+          <div className="connect-step-body">
+            <p>{step}</p>
+            {i === guide.permissionsAt && permissions}
+            {i === 0 && guide.open && (
+              <a className="btn btn-secondary btn-sm" href={guide.open.href} target="_blank" rel="noreferrer">
+                <Icon name="external" size={14} />
+                <span>{guide.open.label}</span>
+              </a>
+            )}
+          </div>
+        </li>
+      ))}
+      {guide.permissionsAt === undefined && permissions && (
+        <li>
+          <div className="connect-step-body">
+            <p>Give it these permissions. Ducat tries each one before it saves it, and says which are missing.</p>
+            {permissions}
+          </div>
+        </li>
+      )}
+      {provider.fields.length > 0 && (
+        <li>
+          <div className="connect-step-body">
+            {provider.fields.map((f, i) => (
+              <Field key={f.key} label={i === 0 ? `Paste the ${f.label.toLowerCase().replace('api', 'API')} here` : f.label}>
+                <Input
+                  type={f.secret ? 'password' : 'text'}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={f.placeholder}
+                  value={values[f.key] ?? ''}
+                  onChange={(e) => onChange(f.key, e.target.value)}
+                />
+              </Field>
+            ))}
+            {provider.allowIps && provider.allowIps.length > 0 && (
+              <details className="connect-ips">
+                <summary>Limit the key to Ducat's IP addresses (optional)</summary>
+                <p className="muted small">
+                  If {provider.name} lets you whitelist IPs for the key, add these. Ducat only calls {provider.name} from them.
+                </p>
+                <ul>
+                  {provider.allowIps.map((ip) => (
+                    <li key={ip}>
+                      <code>{ip}</code>
+                      <CopyButton text={ip} />
+                    </li>
+                  ))}
+                </ul>
+              </details>
+            )}
+          </div>
+        </li>
+      )}
+    </ol>
   );
 }
 
@@ -1407,55 +1668,7 @@ function ProviderCard({
               if (complete) void connect(Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
             }}
           >
-            <ol className="connect-steps">
-              {guide.steps.map((step, i) => (
-                <li key={i}>
-                  <div className="connect-step-body">
-                    <p>{step}</p>
-                    {i === 0 && guide.open && (
-                      <a className="btn btn-secondary btn-sm" href={guide.open.href} target="_blank" rel="noreferrer">
-                        <Icon name="external" size={14} />
-                        <span>{guide.open.label}</span>
-                      </a>
-                    )}
-                  </div>
-                </li>
-              ))}
-              {provider.fields.length > 0 && (
-                <li>
-                  <div className="connect-step-body">
-                    {provider.fields.map((f, i) => (
-                      <Field key={f.key} label={i === 0 ? `Paste the ${f.label.toLowerCase().replace('api', 'API')} here` : f.label}>
-                        <Input
-                          type={f.secret ? 'password' : 'text'}
-                          autoComplete="off"
-                          spellCheck={false}
-                          placeholder={f.placeholder}
-                          value={values[f.key] ?? ''}
-                          onChange={(e) => setValues((v) => ({ ...v, [f.key]: e.target.value }))}
-                        />
-                      </Field>
-                    ))}
-                    {provider.allowIps && provider.allowIps.length > 0 && (
-                      <details className="connect-ips">
-                        <summary>Limit the key to Ducat's IP addresses (optional)</summary>
-                        <p className="muted small">
-                          If {provider.name} lets you whitelist IPs for the key, add these. Ducat only calls {provider.name} from them.
-                        </p>
-                        <ul>
-                          {provider.allowIps.map((ip) => (
-                            <li key={ip}>
-                              <code>{ip}</code>
-                              <CopyButton text={ip} />
-                            </li>
-                          ))}
-                        </ul>
-                      </details>
-                    )}
-                  </div>
-                </li>
-              )}
-            </ol>
+            <CredentialSteps provider={provider} guide={guide} values={values} onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))} />
             <FormError message={action.error} />
           </form>
         </Modal>

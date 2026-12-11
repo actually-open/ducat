@@ -4341,3 +4341,37 @@ tr:hover .connection-rename {
 .close-form .close-actions {
   margin-top: 4px;
 }
+
+/* ---- reconnecting a connection, and what a key must be allowed to do ---- */
+.connection-more {
+  display: inline-flex;
+}
+.connection-error-actions {
+  margin-top: 10px;
+}
+.menu-item.is-danger {
+  color: var(--neg);
+}
+.connect-permissions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 10px 0 2px;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.connect-permissions li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+.connect-permissions .icon {
+  flex: none;
+  color: var(--pos);
+}
+.connect-permissions code {
+  color: var(--text-2);
+  font-size: 12px;
+}

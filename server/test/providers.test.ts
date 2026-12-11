@@ -319,9 +319,12 @@ describe('brex', () => {
     ],
   };
 
-  function stubBrex(opts: { cashForbidden?: boolean } = {}): Call[] {
+  function stubBrex(opts: { cashForbidden?: boolean; cardTxnsForbidden?: boolean; onlyZ?: boolean } = {}): Call[] {
     return stubFetch((call) => {
       const q = call.url.searchParams;
+      const start = q.get('posted_at_start');
+      if (opts.onlyZ && start && !start.endsWith('Z')) return { status: 400, body: { type: 'BAD_REQUEST', message: 'Bad request' } };
+      if (opts.cardTxnsForbidden && call.path === '/v2/transactions/card/primary') return { status: 403, body: { message: 'Forbidden' } };
       if (call.path === '/v2/accounts/card') {
         return { body: [{ id: 'card-acct', status: 'ACTIVE', current_balance: usd(734900), available_balance: usd(9000000), account_limit: usd(10000000) }] };
       }
@@ -354,7 +357,8 @@ describe('brex', () => {
 
     const cardCalls = calls.filter((c) => c.path === '/v2/transactions/card/primary');
     expect(cardCalls).toHaveLength(2);
-    expect(cardCalls[0]!.url.searchParams.get('posted_at_start')).toBe('2025-12-08T00:00:00Z');
+    // Brex's own example form, with no offset
+    expect(cardCalls[0]!.url.searchParams.get('posted_at_start')).toBe('2025-12-08T00:00:00.000');
     expect(cardCalls[1]!.url.searchParams.get('cursor')).toBe('card-2');
     expect(calls.every((c) => c.headers.get('authorization') === 'Bearer bxt_token')).toBe(true);
     expect(JSON.parse(result.cursor!)).toEqual({ v: 1, since: '2026-12-08' });
@@ -365,18 +369,35 @@ describe('brex', () => {
     const first = await brexProvider.sync({ apiToken: 'bxt_token' }, null);
     const calls = stubBrex();
     const second = await brexProvider.sync({ apiToken: 'bxt_token' }, first.cursor!);
-    expect(calls.find((c) => c.path === '/v2/transactions/cash/cash-1')!.url.searchParams.get('posted_at_start')).toBe('2026-12-03T00:00:00Z');
+    expect(calls.find((c) => c.path === '/v2/transactions/cash/cash-1')!.url.searchParams.get('posted_at_start')).toBe('2026-12-03T00:00:00.000');
     expect([...byId(second).keys()]).toEqual([...byId(first).keys()]);
   });
 
-  it('works with a token that can only see cards, and refuses one that can see nothing', async () => {
+  it('connects only a token with every permission, and names the ones missing', async () => {
+    stubBrex();
+    await expect(brexProvider.connect({ apiToken: 'bxt_token' })).resolves.toEqual({ displayName: 'Brex' });
+
+    stubBrex({ cashForbidden: true, cardTxnsForbidden: true });
+    const err = (await brexProvider.connect({ apiToken: 'bxt_token' }).catch((e) => e)) as ProviderError;
+    expect(err.message).toBe(
+      'This Brex token is missing 2 permissions Ducat needs: View business accounts data (accounts.cash.readonly); View card transaction data (transactions.card.readonly). Create a new token with all four and paste it here.',
+    );
+
+    stubFetch(() => ({ status: 401, body: { message: 'Unauthorized' } }));
+    await expect(brexProvider.connect({ apiToken: 'bxt_token' })).rejects.toThrow(/did not accept this token/);
+
+    // a token already saved that lost cash access still syncs its cards
     stubBrex({ cashForbidden: true });
     const result = await brexProvider.sync({ apiToken: 'bxt_token' }, null);
     expect(result.accounts.map((a) => a.externalId)).toEqual(['card']);
-    await expect(brexProvider.connect({ apiToken: 'bxt_token' })).resolves.toEqual({ displayName: 'Brex' });
+  });
 
-    stubFetch(() => ({ status: 403, body: { message: 'Forbidden' } }));
-    await expect(brexProvider.connect({ apiToken: 'bxt_token' })).rejects.toThrow(/cannot read accounts/);
+  it('asks again with a Z on the start date when Brex calls the first form a bad request', async () => {
+    const calls = stubBrex({ onlyZ: true });
+    const result = await brexProvider.sync({ apiToken: 'bxt_token' }, null);
+    expect(byId(result).has('c-purchase')).toBe(true);
+    const starts = calls.filter((c) => c.path === '/v2/transactions/card/primary').map((c) => c.url.searchParams.get('posted_at_start'));
+    expect(starts.slice(0, 2)).toEqual(['2025-12-08T00:00:00.000', '2025-12-08T00:00:00Z']);
   });
 });
 

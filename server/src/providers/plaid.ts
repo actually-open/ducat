@@ -90,16 +90,19 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
   }
 }
 
-/** A token that opens Plaid Link in the browser for this person. */
-export async function createLinkToken(userId: string): Promise<string> {
+/**
+ * A token that opens Plaid Link in the browser for this person. With an access token it opens Link in
+ * update mode, which repairs that login (a new password, consent again) and keeps its accounts.
+ */
+export async function createLinkToken(userId: string, accessToken?: string): Promise<string> {
   const publicUrl = process.env.PUBLIC_API_URL?.trim().replace(/\/$/, '');
   const res = await post<{ link_token: string }>('/link/token/create', {
     client_name: 'Ducat',
     language: 'en',
     country_codes: ['US'],
     user: { client_user_id: userId },
-    products: ['transactions'],
-    transactions: { days_requested: BACKFILL_DAYS },
+    // update mode takes the login it repairs and no products
+    ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], transactions: { days_requested: BACKFILL_DAYS } }),
     // Plaid can only call a public https address
     ...(publicUrl?.startsWith('https://') ? { webhook: `${publicUrl}/webhooks/plaid` } : {}),
   });
