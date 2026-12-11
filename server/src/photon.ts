@@ -70,6 +70,11 @@ export const welcome = (companyName: string): string[] => [
 ];
 /** Alerts for events older than this are stale (a backfill, or a long outage). */
 const ALERT_MAX_AGE_MS = 10 * 60 * 1000;
+/**
+ * At most one text about proposals per phone in this long. An agent can make dozens a few seconds
+ * apart, each its own text; the rest wait and go out together as one.
+ */
+export const PROPOSAL_ALERT_EVERY_MS = 30 * 60 * 1000;
 const CLAIM_BATCH = 500;
 const DEFAULT_ALERT_THRESHOLD = 500_000; // 5,000.00
 const DEFAULT_APPROVAL_LIMIT = 50_000; // 500.00
@@ -559,6 +564,8 @@ export function createPhoton(deps: PhotonDeps) {
     merchant?: string | null;
     transactionId?: string;
     proposalId?: string;
+    /** For a proposal: what it does in a few words, to count alike ones in a digest. */
+    proposal?: string;
   }
 
   async function alertFor(event: core.FlorinEvent, settings: core.CompanySettings): Promise<Alert | null> {
@@ -594,6 +601,7 @@ export function createPhoton(deps: PhotonDeps) {
         if (typeof p.changeSet === 'string' && p.changeSet.startsWith('fix-')) return null;
         return {
           proposalId: p.proposalId,
+          proposal: String(p.summary ?? 'a change').replace(/^categorize as /i, ''),
           text: `${p.actor ?? 'An agent'} proposed: ${p.summary}. Reply "approve" or review it at ${base}/proposals/${p.proposalId}`,
         };
       case 'period.locked': {
@@ -623,6 +631,50 @@ export function createPhoton(deps: PhotonDeps) {
     }
   }
 
+  /** Proposal alerts waiting for their phone's next turn, by link. */
+  const heldProposals = new Map<string, { link: core.MessagingLink; companyId: string; alerts: Alert[] }>();
+  /** When each phone was last texted about proposals; read from the thread once, so a restart keeps to it. */
+  const lastProposalText = new Map<string, number>();
+  async function lastProposalAt(linkId: string): Promise<number> {
+    const known = lastProposalText.get(linkId);
+    if (known !== undefined) return known;
+    const [row] = await db.query<{ at: string | Date | null }>(
+      `select max(created_at) as at from messages where link_id = $1 and direction = 'out' and proposal_id is not null`,
+      [linkId],
+    );
+    const at = row?.at ? new Date(row.at).getTime() : 0;
+    lastProposalText.set(linkId, at);
+    return at;
+  }
+
+  /** One text for the proposals held for a phone: the one itself, or how many and of what. */
+  function proposalText(companyId: string, alerts: Alert[]): string {
+    if (alerts.length === 1) return alerts[0]!.text;
+    const counts = new Map<string, number>();
+    for (const a of alerts) counts.set(a.proposal ?? 'other changes', (counts.get(a.proposal ?? 'other changes') ?? 0) + 1);
+    const kinds = [...counts].sort((a, b) => b[1] - a[1]);
+    const named = kinds.slice(0, 4).map(([what, n]) => (n > 1 ? `${what} (${n})` : what));
+    if (kinds.length > 4) named.push('more');
+    return `${alerts.length} new proposals to review: ${named.join(', ')}. Reply "approve all" or review them at ${deps.webUrl}/c/${companyId}/proposals`;
+  }
+
+  /** Send what is held for each phone whose turn has come. */
+  async function flushProposals(): Promise<number> {
+    let sent = 0;
+    for (const [linkId, held] of heldProposals) {
+      if (Date.now() - (await lastProposalAt(linkId)) < PROPOSAL_ALERT_EVERY_MS) continue;
+      heldProposals.delete(linkId);
+      const newest = held.alerts[held.alerts.length - 1]!;
+      try {
+        if (await send(held.link, proposalText(held.companyId, held.alerts), { proposalId: newest.proposalId })) sent++;
+        lastProposalText.set(linkId, Date.now());
+      } catch (err) {
+        log(`alert failed: ${(err as Error).message}`);
+      }
+    }
+    return sent;
+  }
+
   let draining = false;
   /** Turn new outbox events into texts. Safe to call on a timer. */
   async function dispatch(): Promise<number> {
@@ -647,9 +699,18 @@ export function createPhoton(deps: PhotonDeps) {
           );
           for (const link of links) {
             if (quiet(link.settings)) continue;
-            const mine = alerts.filter(
+            const wanted = alerts.filter(
               (a) => !muted(link.settings, a.merchant) && (a.amount === undefined || a.amount >= (link.settings.minAmount ?? 0)),
             );
+            // proposals wait for the phone's turn and go out together (flushProposals)
+            const proposals = wanted.filter((a) => a.proposal !== undefined);
+            if (proposals.length > 0) {
+              const held = heldProposals.get(link.id) ?? { link, companyId, alerts: [] };
+              held.link = link;
+              held.alerts.push(...proposals);
+              heldProposals.set(link.id, held);
+            }
+            const mine = wanted.filter((a) => a.proposal === undefined);
             // a burst (first sync, a batch import) becomes one text, not fifty
             const batch: Alert[] =
               mine.length > 4
@@ -675,6 +736,7 @@ export function createPhoton(deps: PhotonDeps) {
         }
         if (events.length < CLAIM_BATCH) break;
       }
+      sent += await flushProposals();
     } finally {
       draining = false;
     }
