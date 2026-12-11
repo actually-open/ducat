@@ -63,7 +63,14 @@ export interface Chart {
 }
 
 /** The ledger's own ready-made charts. */
-export const CHART_SOURCES = ['cash_trend', 'net_income_by_month', 'income_and_expenses_by_month', 'spend_by_vendor', 'expenses_by_account'] as const;
+export const CHART_SOURCES = [
+  'cash_trend',
+  'net_income_by_month',
+  'income_and_expenses_by_month',
+  'spend_by_vendor',
+  'expenses_by_account',
+  'merchant_by_month',
+] as const;
 export type ChartSource = (typeof CHART_SOURCES)[number];
 
 export interface ChartSourceInput {
@@ -74,6 +81,8 @@ export interface ChartSourceInput {
   to?: string;
   /** For the spending sources: how many to show, largest first. */
   top?: number;
+  /** For merchant_by_month: the name to match in the merchant or description, as the transaction search does. */
+  text?: string;
   title?: string;
 }
 
@@ -100,7 +109,9 @@ async function specFromSource(ctx: Ctx, input: ChartSourceInput): Promise<ChartS
   const company = await getCompany(ctx);
   const currency = company.baseCurrency;
   const to = assertDate(input.to ?? isoDate(), 'to');
-  const from = assertDate(input.from ?? startOfMonth(addMonths(to, -5)), 'from');
+  // one merchant over time reads best across a year; the others default to six months
+  const back = input.source === 'merchant_by_month' ? -11 : -5;
+  const from = assertDate(input.from ?? startOfMonth(addMonths(to, back)), 'from');
   if (from > to) fail('validation', 'from must be on or before to.');
   const top = Math.max(1, Math.min(input.top ?? 8, 15));
   const base = { unit: 'money' as const, currency, source: input.source };
@@ -151,6 +162,53 @@ async function specFromSource(ctx: Ctx, input: ChartSourceInput): Promise<ChartS
         title: input.title ?? 'Spend by vendor',
         subtitle: `Top ${rows.length}, ${span(from, to)}`,
         series: [{ name: 'Spend', points: rows.map((v) => ({ x: v.name.slice(0, 48), y: major(v.total) })) }],
+      });
+    }
+    case 'merchant_by_month': {
+      const text = input.text?.trim();
+      if (!text) fail('validation', 'merchant_by_month needs text: the name to match, such as "stripe".');
+      // every bank and card transaction, reviewed or not: the money moved either way
+      const rows = await ctx.db.query<{ month: string; money_in: number; money_out: number; n: number }>(
+        `select to_char(posted_date, 'YYYY-MM') as month,
+                coalesce(sum(amount) filter (where amount > 0), 0) as money_in,
+                coalesce(-sum(amount) filter (where amount < 0), 0) as money_out,
+                count(*) as n
+           from source_transactions
+          where company_id = $1 and status <> 'excluded' and not pending
+            and posted_date between $2 and $3
+            and (coalesce(merchant_name, '') ilike $4 or description ilike $4)
+          group by 1`,
+        [ctx.companyId, from, to, `%${text.replace(/[\\%_]/g, (c) => `\\${c}`)}%`],
+      );
+      if (!rows.length) fail('not_found', `No transactions matching "${text}" between ${from} and ${to}.`);
+      const byMonth = new Map(rows.map((r) => [r.month, r]));
+      const months: string[] = [];
+      for (let m = startOfMonth(from); m <= to; m = addMonths(m, 1)) months.push(m.slice(0, 7));
+      const sum = (key: 'money_in' | 'money_out') => rows.reduce((s, r) => s + Number(r[key]), 0);
+      const name = text.replace(/\b\w/g, (c) => c.toUpperCase());
+      const points = (key: 'money_in' | 'money_out') => months.map((m) => ({ x: m, y: major(Number(byMonth.get(m)?.[key] ?? 0)) }));
+      const received = sum('money_in');
+      const paid = sum('money_out');
+      if (received > 0 && paid > 0) {
+        return chartSpec.parse({
+          ...base,
+          source: 'merchant_both_by_month',
+          kind: 'column',
+          title: input.title ?? `${name} by month`,
+          subtitle: span(from, to),
+          series: [
+            { name: 'Received', points: points('money_in') },
+            { name: 'Paid', points: points('money_out') },
+          ],
+        });
+      }
+      return chartSpec.parse({
+        ...base,
+        source: received > 0 ? 'merchant_in_by_month' : 'merchant_out_by_month',
+        kind: 'column',
+        title: input.title ?? (received > 0 ? `Received from ${name} by month` : `Paid to ${name} by month`),
+        subtitle: span(from, to),
+        series: [{ name: received > 0 ? 'Received' : 'Paid', points: points(received > 0 ? 'money_in' : 'money_out') }],
       });
     }
     case 'expenses_by_account': {

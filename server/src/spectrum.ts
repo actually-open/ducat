@@ -1,4 +1,4 @@
-import { attachment, Spectrum } from '@spectrum-ts/core';
+import { attachment, richlink, Spectrum } from '@spectrum-ts/core';
 import { imessage } from '@spectrum-ts/imessage';
 
 /**
@@ -53,6 +53,8 @@ export interface Line {
   send(to: Conversation, text: string): Promise<void>;
   /** Send a picture into such a conversation. */
   sendImage(to: Conversation, png: Buffer, name: string): Promise<void>;
+  /** Send a link on its own, for the phone to unfurl into a preview. Without it a link goes as plain text. */
+  sendLink?(to: Conversation, url: string): Promise<void>;
   /**
    * The number this phone should text. A shared line gives each phone its own
    * number; null when Photon cannot say (not a phone number, a dedicated line,
@@ -114,6 +116,10 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
 
     async sendImage(to, png, name) {
       await (await spaceOf(to)).send(attachment(png, { name, mimeType: 'image/png' }));
+    },
+
+    async sendLink(to, url) {
+      await (await spaceOf(to)).send(richlink(url));
     },
 
     async assign(phoneNumber) {

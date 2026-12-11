@@ -1689,6 +1689,23 @@ tr.is-cursor .row-action,
   text-decoration: underline;
   text-underline-offset: 2px;
 }
+.md-link-card {
+  display: block;
+  max-width: 360px;
+  margin: 8px 0;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  transition: border-color 0.15s;
+}
+.md-link-card:hover {
+  border-color: var(--text-3, var(--line));
+}
+.md-link-card img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
 .md blockquote {
   padding-left: 12px;
   border-left: 2px solid var(--line-strong);

@@ -5,6 +5,8 @@ import { AddPasskeys1796873000000 } from './1796873000000-AddPasskeys';
 import { AddWallets1796900000000 } from './1796900000000-AddWallets';
 import { AddCharts1797000000000 } from './1797000000000-AddCharts';
 import { AddMeowTreasuryRamp1797100000000 } from './1797100000000-AddMeowTreasuryRamp';
+import { AddHistorySynced1797200000000 } from './1797200000000-AddHistorySynced';
+import { AddPageLinks1797300000000 } from './1797300000000-AddPageLinks';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -17,4 +19,6 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddWallets1796900000000,
   AddCharts1797000000000,
   AddMeowTreasuryRamp1797100000000,
+  AddHistorySynced1797200000000,
+  AddPageLinks1797300000000,
 ];

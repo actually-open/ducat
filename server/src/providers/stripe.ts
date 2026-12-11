@@ -160,7 +160,9 @@ export const stripeProvider: Provider = {
     return { displayName: name ? `Stripe (${name})` : 'Stripe', externalId: account?.id ?? null };
   },
 
-  async sync(credentials, cursor): Promise<SyncResult> {
+  history: true,
+
+  async sync(credentials, cursor, opts): Promise<SyncResult> {
     const get = client(credentials);
     const now = Math.floor(Date.now() / 1000);
     const state: Cursor = readCursor<Cursor>(cursor, 1) ?? {
@@ -168,6 +170,8 @@ export const stripeProvider: Provider = {
       newest: null,
       backfill: { floor: now - BACKFILL_SECONDS, after: null },
     };
+    // the full history: older pages are read a bounded number per sync, as the first year's were
+    if (opts?.from) state.backfill = { floor: Date.parse(`${opts.from}T00:00:00Z`) / 1000, after: null };
 
     const balance = await get<{
       available?: { amount: number; currency: string }[];

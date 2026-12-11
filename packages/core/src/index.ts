@@ -11,6 +11,7 @@ export * from './rules';
 export * from './proposals';
 export * from './categorizer';
 export * from './merchants';
+export * from './links';
 export * from './reports';
 export * from './charts';
 export * from './periods';

@@ -189,9 +189,11 @@ export const mercuryProvider: Provider = {
     return { displayName: business ? `Mercury (${business.legalBusinessName})` : 'Mercury' };
   },
 
-  async sync(credentials, cursor): Promise<SyncResult> {
+  history: true,
+
+  async sync(credentials, cursor, opts): Promise<SyncResult> {
     const client = api(credentials);
-    const from = readCursor<Cursor>(cursor, 1)?.from ?? daysFromToday(-BACKFILL_DAYS);
+    const from = opts?.from ?? readCursor<Cursor>(cursor, 1)?.from ?? daysFromToday(-BACKFILL_DAYS);
 
     const deposits = await depositAccounts(client);
     const treasuries = (

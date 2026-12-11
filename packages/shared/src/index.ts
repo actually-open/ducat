@@ -364,6 +364,8 @@ export function createClient(options: ClientOptions = {}) {
             from?: string;
             to?: string;
             sourceAccountId?: string;
+            /** In minor units, against the size of the amount either way. */
+            minAmount?: number;
             limit?: number;
             offset?: number;
           } = {},

@@ -20,8 +20,29 @@ const DAILY_CAP = 150;
 export const WORKING = '👀';
 
 /** The reaction for what the assistant is doing, by the tool it is about to use. */
+/** A link the assistant made with link_to_page: /l/ and its 22-character token. */
+const PAGE_LINK = /https?:\/\/[^\s/]+\/l\/[A-Za-z0-9_-]{22}\b/g;
+
+/**
+ * A reply as it goes out by text: the words, then each Ducat link on its own, so the phone shows it as
+ * a preview (the chart, or a card) rather than a bare address in the middle of a sentence.
+ */
+export function splitLinks(reply: string): { text: string; links: string[] } {
+  const links = [...new Set(reply.match(PAGE_LINK) ?? [])];
+  if (!links.length) return { text: reply, links };
+  const text = reply
+    .replace(PAGE_LINK, '')
+    // what pointed at the link has nothing to point at now
+    .replace(/\s*(?:\(\s*\)|[:\-–—]\s*$)/gm, '')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return { text, links };
+}
+
 export function emojiFor(tool: string): string {
   if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
+  if (tool === 'link_to_page') return '🔗';
   if (tool.startsWith('propose_')) return '✍️';
   if (tool.startsWith('approve_')) return '✅';
   if (tool === 'run_report') return '🧾';
@@ -95,6 +116,19 @@ export function createPhoton(deps: PhotonDeps) {
     }
     await line.sendImage({ spaceId: link.spaceId, line: routeOf(link).line }, image.png, image.name);
     await core.recordMessage(db, link, 'out', `[chart] ${image.title}`, {});
+    return true;
+  }
+
+  /** Send a Ducat link on its own, so it unfurls; a line that cannot sends it as text. */
+  async function sendLink(link: core.MessagingLink, url: string): Promise<boolean> {
+    if (!line?.sendLink) return send(link, url);
+    if (!link.spaceId) return false;
+    if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
+      log(`daily cap reached for link ${link.id}`);
+      return false;
+    }
+    await line.sendLink({ spaceId: link.spaceId, line: routeOf(link).line }, url);
+    await core.recordMessage(db, link, 'out', url, {});
     return true;
   }
 
@@ -275,7 +309,15 @@ export function createPhoton(deps: PhotonDeps) {
     }
     // the last reaction stays on their text, saying what the assistant did for this answer
     if (deps.ask) quietly('typing', status?.typing(false));
-    await send(link, reply.slice(0, 3000));
+    const { text: words, links } = splitLinks(reply);
+    if (words) await send(link, words.slice(0, 3000));
+    for (const url of links.slice(0, 3)) {
+      try {
+        await sendLink(link, url);
+      } catch (err) {
+        log(`link failed: ${(err as Error).message}`);
+      }
+    }
   }
 
   /** One inbound text. Photon may deliver the same one twice; the second is dropped. */

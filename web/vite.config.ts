@@ -8,6 +8,7 @@ export default defineConfig({
   plugins: [react()],
   server: {
     port: 5173,
-    proxy: { '/api': { target: api, changeOrigin: false } },
+    // /l/<token> is a link the assistant sent: the server answers it, with a preview and a way on to the app
+    proxy: { '/api': { target: api, changeOrigin: false }, '/l/': { target: api, changeOrigin: false } },
   },
 });
