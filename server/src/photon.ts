@@ -53,6 +53,7 @@ export function emojiFor(tool: string): string {
   if (tool === 'make_view') return '🧩';
   if (tool === 'check_books' || tool === 'fix_books_by_text') return '🔧';
   if (tool.startsWith('propose_')) return '✍️';
+  if (tool.startsWith('reject_')) return '🗑️';
   if (tool.startsWith('approve_') || tool === 'review_matching_transactions' || tool === 'categorize_transaction' || tool === 'create_rule') return '✅';
   if (tool === 'run_report') return '🧾';
   if (/cash|balance/.test(tool)) return '💵';
@@ -174,7 +175,19 @@ export function createPhoton(deps: PhotonDeps) {
     };
   }
 
-  const SAYS_APPROVE = /^\s*(yes|yep|yeah|y|ok|okay|approve|approved|confirm|do it|go ahead|looks good|lgtm)\b/i;
+  const SAYS_APPROVE = /^\s*(yes|yep|yeah|y|ok|okay|sure|confirm|do it|go ahead|looks good|lgtm)\b|\bapprov(e|ed|ing)\b/i;
+  const SAYS_DONT_APPROVE = /\b(don'?t|do not|not|never|no need to|stop)\s+(\w+\s+)?approv/i;
+  /** Their text says yes to something: a yes, or approve, and not "don't approve". */
+  const saysApprove = (text: string): boolean => SAYS_APPROVE.test(text) && !SAYS_DONT_APPROVE.test(text);
+  /** Their text turns something down: a no, a reject, or a correction such as "those are transfers". */
+  const SAYS_REJECT = /\b(no|nope|not|reject|decline|deny|discard|drop|remove|wrong|incorrect|transfers?)\b/i;
+
+  /**
+   * Kinds that only say how a bank transaction is booked: the owner can already do the same by text with
+   * review_matching_transactions, so approving them by text is not held to the amount limit. A journal entry,
+   * a reversal or an account change still is.
+   */
+  const CATEGORIZING = new Set<core.ProposalKind>(['categorize', 'recategorize', 'transfer', 'rule']);
 
   const SAYS_FIX = /\bfix(es|ed|ing)?\b/i;
 
@@ -202,29 +215,58 @@ export function createPhoton(deps: PhotonDeps) {
     };
   }
 
+  /** The total a text approval is held to: what posts journal entries, not how bank transactions are booked. */
+  const limited = (proposals: core.Proposal[]): number =>
+    proposals.filter((p) => !CATEGORIZING.has(p.kind)).reduce((sum, p) => sum + p.preview.reduce((s, line) => s + line.debit, 0), 0);
+
+  async function limitFor(ctx: core.Ctx): Promise<number> {
+    return (await core.getCompany(ctx)).settings.messageApprovalLimit ?? DEFAULT_APPROVAL_LIMIT;
+  }
+
+  const selector = {
+    change_set: z.string().max(80).optional().describe('Every open proposal in this change set.'),
+    proposal_ids: z.array(z.string().uuid()).max(500).optional().describe('These open proposals.'),
+    matching: z.array(z.string().min(1)).max(20).optional().describe('Only proposals whose summary contains any of these, e.g. ["STRIPE"].'),
+    except_matching: z.array(z.string().min(1)).max(20).optional().describe('Leave out proposals whose summary contains any of these, e.g. ["MEOW", "USDC"].'),
+  };
+  type Selector = { change_set?: string; proposal_ids?: string[]; matching?: string[]; except_matching?: string[] };
+
+  /** The open proposals the person named: a change set or ids, narrowed by words in their summaries. */
+  async function selected(ctx: core.Ctx, input: Selector): Promise<{ id: string; summary: string }[]> {
+    if (!input.change_set && !input.proposal_ids?.length) core.fail('validation', 'Name a change_set or proposal_ids.');
+    const rows = await db.query<{ id: string; summary: string }>(
+      `select id, summary from proposals
+        where company_id = $1 and status = 'open'
+          and (change_set = $2 or id = any($3::uuid[]))
+        order by created_at asc`,
+      [ctx.companyId, input.change_set ?? null, input.proposal_ids ?? []],
+    );
+    const has = (summary: string, words?: string[]) => Boolean(words?.some((w) => summary.toLowerCase().includes(w.toLowerCase())));
+    const chosen = rows.filter((r) => (!input.matching?.length || has(r.summary, input.matching)) && !has(r.summary, input.except_matching));
+    if (!chosen.length) core.fail('not_found', 'No open proposals match that.');
+    return chosen;
+  }
+
   /**
-   * Approving by text is the person's own decision, so it runs with their
-   * authority, not the agent's. Two checks do not depend on the model: the
-   * text they just sent must itself say yes, and the amount must be under the
-   * company's limit for approving by text.
+   * Approving by text is the person's own decision, so it runs with their authority, not the agent's. Two
+   * checks do not depend on the model: the text they just sent must itself say yes, and what would post as
+   * journal entries must be under the company's limit for approving by text.
    */
   function approveByText(inboundText: string): core.ToolDef<any> {
     return {
       name: 'approve_proposal_by_text',
       title: 'Approve a proposal by text',
       description:
-        'Approve one open proposal because the person just replied yes or approve to it in this conversation. Fails when the proposal is over the text approval limit; tell them to open the link instead.',
+        'Approve one open proposal because the person just replied yes or approve to it in this conversation. For many at once, use approve_proposals_by_text. Fails when a journal entry is over the text approval limit; tell them to open the link instead.',
       scope: 'post',
       input: { proposal_id: z.string().uuid().describe('The proposal they are approving.') },
       run: async (ctx, input: any) => {
-        if (!SAYS_APPROVE.test(inboundText)) {
+        if (!saysApprove(inboundText)) {
           core.fail('forbidden', 'The person has not approved this. Ask them to reply "approve".');
         }
         const proposal = await core.getProposal(ctx, input.proposal_id);
-        const company = await core.getCompany(ctx);
-        const limit = company.settings.messageApprovalLimit ?? DEFAULT_APPROVAL_LIMIT;
-        const amount = proposal.preview.reduce((sum, line) => sum + line.debit, 0);
-        if (amount > limit) {
+        const limit = await limitFor(ctx);
+        if (limited([proposal]) > limit) {
           core.fail(
             'forbidden',
             `This is over the ${core.formatMoney(limit)} limit for approving by text. Approve it at ${deps.webUrl}/c/${ctx.companyId}/proposals/${proposal.id}`,
@@ -232,6 +274,54 @@ export function createPhoton(deps: PhotonDeps) {
         }
         const done = await core.approveProposal(ctx, proposal.id, { comment: 'Approved by text message.' });
         return { approved: true, summary: done.summary, entry_id: done.resultingEntryId };
+      },
+    };
+  }
+
+  /** Many proposals at once, all or nothing, on the same two checks as one. */
+  function approveManyByText(inboundText: string): core.ToolDef<any> {
+    return {
+      name: 'approve_proposals_by_text',
+      title: 'Approve proposals by text',
+      description:
+        'Approve many open proposals at once, all or nothing, because the person just told you to approve them in this message: a whole change set, or some of it. Use matching or except_matching to leave out what they excluded (reject those with reject_proposals_by_text). Categorizations have no amount limit; journal entries over the text approval limit fail, and then they approve at the link.',
+      scope: 'post',
+      input: selector,
+      run: async (ctx, input: any) => {
+        if (!saysApprove(inboundText)) core.fail('forbidden', 'The person has not approved these. Ask them to reply "approve".');
+        const chosen = await selected(ctx, input);
+        const proposals = await Promise.all(chosen.map((p) => core.getProposal(ctx, p.id)));
+        const limit = await limitFor(ctx);
+        if (limited(proposals) > limit) {
+          core.fail('forbidden', `The journal entries in these are over the ${core.formatMoney(limit)} limit for approving by text. Approve them at ${deps.webUrl}/c/${ctx.companyId}/proposals`);
+        }
+        const done = await db.tx(async (tx) => {
+          const inTx = { ...ctx, db: tx };
+          for (const p of chosen) await core.approveProposal(inTx, p.id, { comment: 'Approved by text message.' });
+          return chosen.length;
+        });
+        return { approved: done };
+      },
+    };
+  }
+
+  /** Turning proposals down by text: nothing posts, so the only check is that their text says no to something. */
+  function rejectByText(inboundText: string): core.ToolDef<any> {
+    return {
+      name: 'reject_proposals_by_text',
+      title: 'Reject proposals by text',
+      description:
+        'Reject open proposals because the person just said in this message they are wrong or not wanted (for example "no, the Meow ones are transfers"): a change set, or some of it with matching. Nothing posts. Then make the right change if they said what it should be.',
+      scope: 'post',
+      input: { ...selector, reason: z.string().max(300).describe('Why, in their words.') },
+      run: async (ctx, input: any) => {
+        if (!SAYS_REJECT.test(inboundText)) core.fail('forbidden', 'The person has not turned these down.');
+        const chosen = await selected(ctx, input);
+        await db.tx(async (tx) => {
+          const inTx = { ...ctx, db: tx };
+          for (const p of chosen) await core.rejectProposal(inTx, p.id, { comment: `Rejected by text message: ${input.reason}` });
+        });
+        return { rejected: chosen.length };
       },
     };
   }
@@ -350,8 +440,8 @@ export function createPhoton(deps: PhotonDeps) {
   async function threadBefore(linkId: string, messageId: string): Promise<string | undefined> {
     const thread = await core.recentMessages(db, linkId, 24);
     const at = thread.findLastIndex((m) => m.direction === 'in' && m.externalId === messageId);
-    // what Ducat has said since counts (an answer to the text before this one); what they texted after does not
-    const earlier = thread.filter((m, i) => at < 0 || i < at || (i > at && m.direction === 'out')).slice(-11);
+    // Ducat's answers since count (to the text before this one); later texts and alerts do not, so a yes stays tied to what it answered
+    const earlier = thread.filter((m, i) => at < 0 || i < at || (i > at && m.direction === 'out' && !m.proposalId && !m.transactionId)).slice(-11);
     return earlier.length
       ? `Earlier in this text thread (oldest first):\n${earlier
           .map(
@@ -388,7 +478,7 @@ export function createPhoton(deps: PhotonDeps) {
           style: 'text',
           context,
           step,
-          extraTools: [approveByText(text), fixByText(text), ...ownerActionTools(ctx, text)],
+          extraTools: [approveByText(text), approveManyByText(text), rejectByText(text), fixByText(text), ...ownerActionTools(ctx, text)],
           onStatus: async (tool) => quietly('reaction', (await status())?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');

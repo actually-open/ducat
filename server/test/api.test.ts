@@ -1219,6 +1219,65 @@ describe('iMessage through Photon', () => {
     expect(links.json.links[0].settings.paused).toBe(true);
   });
 
+  it('approves and rejects a batch of proposals by text when the owner says so', async () => {
+    const a = await newOwner();
+    await reviewEverything(a);
+    await withDemoData(a);
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550006' } });
+    let before = sentTexts.length;
+    await deliver(text('0006', link.json.linkCode));
+    await settle(() => sentTexts.length >= before + 4);
+
+    // an agent proposes three categorizations as one change set
+    const token = (
+      await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes: ['ledger:read', 'ledger:propose'] } })
+    ).json.token as string;
+    const revenue = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json.find((x: any) => x.type === 'income');
+    const queue = await mcp(token, 'tools/call', { name: 'list_review_queue', arguments: { limit: 50 } });
+    const [t1, t2, t3] = JSON.parse(queue.json.result.content[0].text).transactions;
+    const proposed = await mcp(token, 'tools/call', {
+      name: 'propose_categorization',
+      arguments: { change_set: 'revenue-review', items: [t1, t2, t3].map((t: any) => ({ transaction_id: t.id, account_id: revenue.id, reasoning: 'Revenue.' })) },
+    });
+    expect(proposed.json.result.content[0].text).not.toContain('error');
+    const [p1, p2, p3] = JSON.parse(proposed.json.result.content[0].text).proposals.map((p: any) => p.proposal_id as string);
+    // a limit far below the batch: it holds journal entries, not categorizations
+    await db.query(`update companies set settings = settings || '{"messageApprovalLimit": 1}'::jsonb where id = $1`, [a.companyId]);
+
+    const results: unknown[] = [];
+    const use = (name: string, input: Record<string, unknown>) => {
+      nextAsk = async (ctx, _q, opts) => {
+        const tool = opts!.extraTools!.find((t) => t.name === name)!;
+        results.push(await tool.run(ctx, input, { webUrl: 'http://web.test' }).catch((err) => `refused: ${(err as Error).message}`));
+        return 'Done.';
+      };
+    };
+    const say = async (body: string) => {
+      before = sentTexts.length;
+      await deliver(text('0006', body));
+      await settle(() => sentTexts.length > before);
+    };
+    const status = async (id: string) => (await call('GET', `${a.c}/proposals/${id}`, { cookie: a.cookie })).json.status;
+
+    // "don't approve" is not a yes
+    use('approve_proposals_by_text', { change_set: 'revenue-review' });
+    await say("don't approve those yet");
+    expect(results.at(-1)).toMatch(/^refused/);
+    expect(await status(p1)).toBe('open');
+
+    // "no, that one is a transfer": that one is rejected, nothing posts
+    use('reject_proposals_by_text', { proposal_ids: [p1], reason: 'It is a transfer.' });
+    await say('No, the first one is a transfer');
+    expect(results.at(-1)).toEqual({ rejected: 1 });
+    expect(await status(p1)).toBe('rejected');
+
+    // "just approve them": the rest of the change set at once, however large
+    use('approve_proposals_by_text', { change_set: 'revenue-review' });
+    await say('Just approve them');
+    expect(results.at(-1)).toEqual({ approved: 2 });
+    expect([await status(p2), await status(p3)]).toEqual(['approved', 'approved']);
+  });
+
   it('hands a text to the jobs to answer, and texts the person when every try failed', async () => {
     const a = await newOwner();
     await withDemoData(a);
