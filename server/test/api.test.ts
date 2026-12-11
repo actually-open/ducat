@@ -1234,7 +1234,7 @@ describe('iMessage through Photon', () => {
     ).json.token as string;
     const revenue = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json.find((x: any) => x.type === 'income');
     const queue = await mcp(token, 'tools/call', { name: 'list_review_queue', arguments: { limit: 50 } });
-    const [t1, t2, t3] = JSON.parse(queue.json.result.content[0].text).transactions;
+    const [t1, t2, t3, t4] = JSON.parse(queue.json.result.content[0].text).transactions;
     const proposed = await mcp(token, 'tools/call', {
       name: 'propose_categorization',
       arguments: { change_set: 'revenue-review', items: [t1, t2, t3].map((t: any) => ({ transaction_id: t.id, account_id: revenue.id, reasoning: 'Revenue.' })) },
@@ -1245,8 +1245,9 @@ describe('iMessage through Photon', () => {
     await db.query(`update companies set settings = settings || '{"messageApprovalLimit": 1}'::jsonb where id = $1`, [a.companyId]);
 
     const results: unknown[] = [];
-    const use = (name: string, input: Record<string, unknown>) => {
+    const use = (name: string, input: Record<string, unknown>, first?: () => Promise<unknown>) => {
       nextAsk = async (ctx, _q, opts) => {
+        await first?.();
         const tool = opts!.extraTools!.find((t) => t.name === name)!;
         results.push(await tool.run(ctx, input, { webUrl: 'http://web.test' }).catch((err) => `refused: ${(err as Error).message}`));
         return 'Done.';
@@ -1271,11 +1272,20 @@ describe('iMessage through Photon', () => {
     expect(results.at(-1)).toEqual({ rejected: 1 });
     expect(await status(p1)).toBe('rejected');
 
-    // "just approve them": the rest of the change set at once, however large
-    use('approve_proposals_by_text', { change_set: 'revenue-review' });
+    // "just approve them": the rest of the change set at once, however large, but not what was added after
+    let late = '';
+    use('approve_proposals_by_text', { change_set: 'revenue-review' }, async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      const res = await mcp(token, 'tools/call', {
+        name: 'propose_categorization',
+        arguments: { change_set: 'revenue-review', items: [{ transaction_id: t4.id, account_id: revenue.id, reasoning: 'Late.' }] },
+      });
+      late = JSON.parse(res.json.result.content[0].text).proposals[0].proposal_id;
+    });
     await say('Just approve them');
     expect(results.at(-1)).toEqual({ approved: 2 });
     expect([await status(p2), await status(p3)]).toEqual(['approved', 'approved']);
+    expect(await status(late)).toBe('open');
   });
 
   it('hands a text to the jobs to answer, and texts the person when every try failed', async () => {

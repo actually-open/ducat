@@ -232,14 +232,15 @@ export function createPhoton(deps: PhotonDeps) {
   type Selector = { change_set?: string; proposal_ids?: string[]; matching?: string[]; except_matching?: string[] };
 
   /** The open proposals the person named: a change set or ids, narrowed by words in their summaries. */
-  async function selected(ctx: core.Ctx, input: Selector): Promise<{ id: string; summary: string }[]> {
+  async function selected(ctx: core.Ctx, input: Selector, saidAt: Date): Promise<{ id: string; summary: string }[]> {
     if (!input.change_set && !input.proposal_ids?.length) core.fail('validation', 'Name a change_set or proposal_ids.');
     const rows = await db.query<{ id: string; summary: string }>(
       `select id, summary from proposals
         where company_id = $1 and status = 'open'
           and (change_set = $2 or id = any($3::uuid[]))
+          and created_at <= $4
         order by created_at asc`,
-      [ctx.companyId, input.change_set ?? null, input.proposal_ids ?? []],
+      [ctx.companyId, input.change_set ?? null, input.proposal_ids ?? [], saidAt],
     );
     const has = (summary: string, words?: string[]) => Boolean(words?.some((w) => summary.toLowerCase().includes(w.toLowerCase())));
     const chosen = rows.filter((r) => (!input.matching?.length || has(r.summary, input.matching)) && !has(r.summary, input.except_matching));
@@ -279,7 +280,7 @@ export function createPhoton(deps: PhotonDeps) {
   }
 
   /** Many proposals at once, all or nothing, on the same two checks as one. */
-  function approveManyByText(inboundText: string): core.ToolDef<any> {
+  function approveManyByText(inboundText: string, saidAt: Date): core.ToolDef<any> {
     return {
       name: 'approve_proposals_by_text',
       title: 'Approve proposals by text',
@@ -289,7 +290,7 @@ export function createPhoton(deps: PhotonDeps) {
       input: selector,
       run: async (ctx, input: any) => {
         if (!saysApprove(inboundText)) core.fail('forbidden', 'The person has not approved these. Ask them to reply "approve".');
-        const chosen = await selected(ctx, input);
+        const chosen = await selected(ctx, input, saidAt);
         const proposals = await Promise.all(chosen.map((p) => core.getProposal(ctx, p.id)));
         const limit = await limitFor(ctx);
         if (limited(proposals) > limit) {
@@ -306,7 +307,7 @@ export function createPhoton(deps: PhotonDeps) {
   }
 
   /** Turning proposals down by text: nothing posts, so the only check is that their text says no to something. */
-  function rejectByText(inboundText: string): core.ToolDef<any> {
+  function rejectByText(inboundText: string, saidAt: Date): core.ToolDef<any> {
     return {
       name: 'reject_proposals_by_text',
       title: 'Reject proposals by text',
@@ -316,7 +317,7 @@ export function createPhoton(deps: PhotonDeps) {
       input: { ...selector, reason: z.string().max(300).describe('Why, in their words.') },
       run: async (ctx, input: any) => {
         if (!SAYS_REJECT.test(inboundText)) core.fail('forbidden', 'The person has not turned these down.');
-        const chosen = await selected(ctx, input);
+        const chosen = await selected(ctx, input, saidAt);
         await db.tx(async (tx) => {
           const inTx = { ...ctx, db: tx };
           for (const p of chosen) await core.rejectProposal(inTx, p.id, { comment: `Rejected by text message: ${input.reason}` });
@@ -462,12 +463,14 @@ export function createPhoton(deps: PhotonDeps) {
     const ctx = await userCtx(link);
     if (!ctx) return;
     // only a text Photon delivered from this phone is answered, whatever the event says
-    const [received] = await db.query<{ body: string }>(
-      `select body from messages where link_id = $1 and direction = 'in' and external_id = $2`,
+    const [received] = await db.query<{ body: string; created_at: Date }>(
+      `select body, created_at from messages where link_id = $1 and direction = 'in' and external_id = $2`,
       [link.id, request.messageId],
     );
     if (!received) return;
     const text = received.body;
+    // a yes covers what they could have seen when they said it, not what was proposed after
+    const saidAt = new Date(received.created_at);
     const status = statusOf(link, request.messageId, held);
 
     let reply: string;
@@ -478,7 +481,7 @@ export function createPhoton(deps: PhotonDeps) {
           style: 'text',
           context,
           step,
-          extraTools: [approveByText(text), approveManyByText(text), rejectByText(text), fixByText(text), ...ownerActionTools(ctx, text)],
+          extraTools: [approveByText(text), approveManyByText(text, saidAt), rejectByText(text, saidAt), fixByText(text), ...ownerActionTools(ctx, text)],
           onStatus: async (tool) => quietly('reaction', (await status())?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
