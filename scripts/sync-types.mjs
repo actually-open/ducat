@@ -27,6 +27,7 @@ const WANTED = {
   'members.ts': ['Member', 'Invite', 'InvitePreview'],
   'audit.ts': ['AuditEvent', 'EventType', 'FlorinEvent'],
   'views.ts': ['ViewBlock', 'ChartData', 'ViewBlockOut', 'View', 'ViewSummary'],
+  'fixes.ts': ['ProblemCode', 'Problem', 'FixRunStatus', 'FixRun'],
 };
 
 function extract(source, name, file) {

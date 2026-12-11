@@ -4002,9 +4002,6 @@ a.setup-step-link:hover .setup-step-dot {
 }
 
 /* ------------------------------------------------------------------ views the assistant made */
-.view-page {
-  max-width: 920px;
-}
 .view-byline {
   display: inline-flex;
   align-items: center;
@@ -4194,5 +4191,90 @@ a.setup-step-link:hover .setup-step-dot {
 @media (hover: none) {
   .view-tile-delete {
     opacity: 1;
+  }
+}
+
+/* ------------------------------------------------------------------ fixing the books */
+.fix-page {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  max-width: 920px;
+}
+.fix-running {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.fix-running-title {
+  font-weight: 600;
+}
+.fix-problems {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.fix-problem {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 14px 18px;
+}
+.fix-problem + .fix-problem {
+  border-top: 1px solid var(--line);
+}
+.fix-dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-top: 7px;
+  border-radius: 50%;
+}
+.fix-high {
+  background: var(--neg);
+}
+.fix-medium {
+  background: #f2a600;
+}
+.fix-low {
+  background: var(--text-3);
+}
+.fix-problem-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.fix-problem-title {
+  font-weight: 500;
+}
+.fix-problem-detail {
+  color: var(--text-2);
+  font-size: 13px;
+}
+.fix-severity {
+  flex: none;
+  color: var(--text-3);
+  font-size: 12px;
+}
+.fix-run-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.fix-run-when {
+  font-size: 12.5px;
+}
+.fix-report h2 {
+  margin: 14px 0 6px;
+  font-size: 14px;
+}
+.fix-report h2:first-child {
+  margin-top: 0;
+}
+@media (max-width: 640px) {
+  .fix-severity {
+    display: none;
   }
 }

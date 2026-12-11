@@ -7,6 +7,7 @@ import { balanceCheck, importCsv, listConnections } from './connections';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
 import { createView } from './views';
+import { checkBooks } from './fixes';
 import { ensureContact, getEntry, getEntryHistory, listContacts, postEntry, searchEntries, type Entry } from './entries';
 import { addMonths, isoDate, parseMoney, startOfMonth, toDecimal } from './money';
 import { closeStatus, listPeriods } from './periods';
@@ -645,6 +646,16 @@ export const TOOLS: ToolDef<any>[] = [
   }),
 
   tool({
+    name: 'check_books',
+    title: 'Check the books for problems',
+    description:
+      'Find what is wrong with the books now: an account that disagrees with its bank, a card showing the company is owed money, money left in Uncategorized, unmatched transfers, an old review queue. Each comes with its figures. Use it when asked whether anything is wrong, before a close, or before fixing.',
+    scope: 'read',
+    input: {},
+    run: async (ctx) => ({ problems: await checkBooks(ctx) }),
+  }),
+
+  tool({
     name: 'make_view',
     title: 'Make a view for the answer',
     description:
@@ -814,6 +825,7 @@ export const TOOLS: ToolDef<any>[] = [
       account_id: uuid('Account the rule categorizes to.'),
       contact_name: z.string().optional(),
       reasoning: z.string().optional(),
+      change_set: z.string().max(80).optional().describe('A short label grouping these proposals, e.g. "october-cleanup".'),
     },
     run: async (ctx, i, env) => {
       const conditions = {
@@ -827,6 +839,7 @@ export const TOOLS: ToolDef<any>[] = [
         kind: 'rule',
         payload: { name: i.name, conditions, actions: { accountId: i.account_id, contactName: i.contact_name } },
         summary: `New rule: ${i.name}`,
+        changeSet: i.change_set ?? null,
         reasoning: i.reasoning ?? `Would have matched ${preview.matchCount} existing transaction(s).`,
       });
       return { ...proposalView(p, env, ctx), would_match: preview.matchCount, sample: preview.sample.map((s) => ({ ...s, amount: money(s.amount) })) };
@@ -845,6 +858,7 @@ export const TOOLS: ToolDef<any>[] = [
       type: z.enum(['asset', 'liability', 'equity', 'income', 'cogs', 'expense', 'other_income', 'other_expense']).optional(),
       parent_id: uuid('Optional parent account for create.').optional(),
       reasoning: z.string().optional(),
+      change_set: z.string().max(80).optional().describe('A short label grouping these proposals, e.g. "october-cleanup".'),
     },
     run: async (ctx, i, env) => {
       let payload;
@@ -864,6 +878,7 @@ export const TOOLS: ToolDef<any>[] = [
           payload,
           summary: i.op === 'create' ? `Create account ${i.code} ${i.name}` : `${i.op === 'rename' ? 'Rename' : 'Deactivate'} an account`,
           reasoning: i.reasoning ?? null,
+          changeSet: i.change_set ?? null,
         }),
         env,
         ctx,
@@ -879,6 +894,7 @@ export const TOOLS: ToolDef<any>[] = [
       entry_id: uuid('The entry to reverse.'),
       date: date('Date of the reversal. Defaults to the original date.').optional(),
       reasoning: z.string(),
+      change_set: z.string().max(80).optional().describe('A short label grouping these proposals, e.g. "october-cleanup".'),
     },
     run: async (ctx, i, env) =>
       proposalView(
@@ -887,6 +903,7 @@ export const TOOLS: ToolDef<any>[] = [
           payload: { entryId: i.entry_id, date: i.date },
           summary: 'Reverse a journal entry',
           reasoning: i.reasoning,
+          changeSet: i.change_set ?? null,
         }),
         env,
         ctx,

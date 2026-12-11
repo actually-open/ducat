@@ -164,6 +164,9 @@ export interface AskOptions {
    * assistant can send charts (iMessage); elsewhere it hands out the image link.
    */
   onImage?: (image: ChartImage) => Promise<void>;
+  /** How many tool rounds the answer may take; 12 unless a longer job needs more. */
+  maxIterations?: number;
+  effort?: 'low' | 'medium' | 'high';
 }
 
 export interface ChartImage {
@@ -239,7 +242,8 @@ export function agentCtx(ctx: core.Ctx): core.Ctx {
     actor: {
       kind: 'agent',
       id: ctx.actor.id,
-      label: `Ducat assistant (for ${ctx.actor.label})`,
+      // a key is already labelled "name (for person)": name the person once, not twice
+      label: `Ducat assistant (for ${/\(for (.+)\)$/.exec(ctx.actor.label)?.[1] ?? ctx.actor.label})`,
       channel: ctx.actor.channel,
     },
     scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']),
@@ -285,9 +289,9 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
     const final = await client.beta.messages.toolRunner({
       model: config.model,
       max_tokens: 16000,
-      max_iterations: 12,
+      max_iterations: opts.maxIterations ?? 12,
       ...ROUTING,
-      output_config: { effort: 'medium' },
+      output_config: { effort: opts.effort ?? 'medium' },
       cache_control: { type: 'ephemeral' },
       // The runner otherwise keeps the conversation as a thread on Anthropic's own servers and sends only the new
       // messages after a tool runs. OpenRouter holds no thread, so that request arrives with no messages (a 400).

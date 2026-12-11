@@ -80,7 +80,8 @@ export type EventType =
   | 'connection.error'
   | 'connection.synced'
   | 'balance.low'
-  | 'period.locked';
+  | 'period.locked'
+  | 'fix.finished';
 
 export async function emit(db: Db, companyId: string, type: EventType, payload: unknown): Promise<void> {
   await db.query(`insert into events (company_id, type, payload) values ($1, $2, $3::jsonb)`, [

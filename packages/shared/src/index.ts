@@ -39,6 +39,8 @@ import type {
   SourceTransaction,
   View,
   ViewSummary,
+  Problem,
+  FixRun,
   SyncOutcome,
   TransferCandidate,
   TrialBalance,
@@ -375,6 +377,12 @@ export function createClient(options: ClientOptions = {}) {
         transaction: (id: string) => get<SourceTransaction>(`${c}/transactions/${id}`),
         /** A view the assistant wrote for an answer. */
         view: (id: string) => get<View>(`${c}/views/${id}`),
+        /** What is wrong with the books now. */
+        checks: () => get<{ problems: Problem[] }>(`${c}/checks`),
+        /** Fix the books: returns at once with the run, which says when it is done. */
+        startFix: () => post<FixRun>(`${c}/fix-runs`),
+        fixRuns: () => get<{ runs: FixRun[] }>(`${c}/fix-runs`),
+        fixRun: (id: string) => get<FixRun>(`${c}/fix-runs/${id}`),
         /** Every view the assistant made for the company, newest first. */
         views: () => get<{ views: ViewSummary[] }>(`${c}/views`),
         /** Delete a view; its link stops opening and its preview is no longer served. */

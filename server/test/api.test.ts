@@ -134,7 +134,10 @@ beforeAll(async () => {
       return website.includes('silent') ? null : `${name} sells widgets, according to ${website}.`;
     },
     model: null,
-    ask: null,
+    // no assistant, except for a test that puts one in place
+    get ask() {
+      return deskAsk;
+    },
     messaging: {
       configured: photon.configured,
       get lineNumber() {
@@ -156,6 +159,7 @@ afterAll(async () => {
   await db?.close();
 });
 
+let deskAsk: Ask | null = null;
 const iconsAskedFor: string[] = [];
 const researched: string[] = [];
 /** The research runs after the response, so a test waits for it to land. */
@@ -708,6 +712,66 @@ describe('API tokens and the MCP server', () => {
     expect(borrowed.json.result.isError).toBe(true);
   });
 
+  it('checks the books, and a fix run corrects them for the person who asked', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const accounts = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json as any[];
+    const uncategorized = accounts.find((x) => x.code === '6990');
+    const software = accounts.find((x) => x.code === '6200');
+    const [txn, other] = (await call('GET', `${a.c}/transactions?status=needs_review&limit=2`, { cookie: a.cookie })).json.transactions;
+    await call('POST', `${a.c}/transactions/${txn.id}/categorize`, { cookie: a.cookie, body: { accountId: uncategorized.id } });
+
+    const before = (await call('GET', `${a.c}/checks`, { cookie: a.cookie })).json.problems as any[];
+    expect(before.find((p) => p.code === 'uncategorized')).toMatchObject({ severity: 'medium', facts: { accountId: uncategorized.id, lines: 1 } });
+
+    // without an assistant there is nothing to fix with
+    expect((await call('POST', `${a.c}/fix-runs`, { cookie: a.cookie })).status).toBe(409);
+
+    // the assistant proposes in the run's change set; the run applies it for the owner
+    const questions: string[] = [];
+    deskAsk = async (ctx, question) => {
+      questions.push(question);
+      const changeSet = /change_set: (\S+)/.exec(question)![1]!;
+      const agent = { ...ctx, actor: { ...ctx.actor, kind: 'agent' as const, label: 'Ducat assistant' }, scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']) };
+      const proposed = await core.callTool(agent, { webUrl: 'http://web.test', model: null }, 'propose_recategorize', {
+        transaction_id: txn.id,
+        account_id: software.id,
+        reasoning: 'A software subscription.',
+        change_set: changeSet,
+      });
+      expect(proposed.ok).toBe(true);
+      // and something outside the run is left alone
+      const outside = await core.callTool(agent, { webUrl: 'http://web.test', model: null }, 'propose_categorization', {
+        items: [{ transaction_id: other.id, account_id: software.id, reasoning: 'Not part of the run.' }],
+        change_set: 'someone-else',
+      });
+      expect(outside.ok).toBe(true);
+      return '## Fixed\nMoved it to Software and Subscriptions.\n## Needs you\nNothing.';
+    };
+    try {
+      const started = await call('POST', `${a.c}/fix-runs`, { cookie: a.cookie });
+      expect(started.status).toBe(202);
+      expect(started.json.status).toBe('running');
+      expect(questions).toHaveLength(1);
+      expect(questions[0]).toContain('Uncategorized Expense');
+      let run = started.json;
+      for (let i = 0; i < 50 && run.status === 'running'; i++) {
+        await new Promise((r) => setTimeout(r, 50));
+        run = (await call('GET', `${a.c}/fix-runs/${run.id}`, { cookie: a.cookie })).json;
+      }
+      expect(run).toMatchObject({ status: 'done', proposed: 1, applied: 1 });
+      expect(run.summary).toContain('Moved it');
+      const after = (await call('GET', `${a.c}/transactions/${txn.id}`, { cookie: a.cookie })).json;
+      expect(after.category[0].accountId).toBe(software.id);
+      expect(((await call('GET', `${a.c}/checks`, { cookie: a.cookie })).json.problems as any[]).find((p) => p.code === 'uncategorized')).toBeUndefined();
+      const others = (await call('GET', `${a.c}/proposals?status=open`, { cookie: a.cookie })).json as any;
+      expect(JSON.stringify(others)).toContain('someone-else');
+      expect((await call('GET', `${a.c}/fix-runs`, { cookie: a.cookie })).json.runs[0].id).toBe(run.id);
+    } finally {
+      deskAsk = null;
+    }
+  });
+
   it('makes a view from markup, keeps it to Ducat, lists it and deletes it with its link', async () => {
     const a = await newOwner();
     await withDemoData(a);
@@ -1220,6 +1284,16 @@ describe('iMessage through Photon', () => {
     // dispatching again sends nothing: each event is claimed once
     await photon().dispatch();
     expect(sentTexts.length).toBe(before + 1);
+
+    // a fix run's proposals are not texted one by one: one text when the run ends
+    for (let i = 0; i < 6; i++) {
+      await core.emit(db, a.companyId, 'proposal.created', { proposalId: null, summary: 'Categorize', changeSet: 'fix-202612110042', actor: 'Ducat assistant', channel: 'api' });
+    }
+    await core.emit(db, a.companyId, 'fix.finished', { runId: null, status: 'done', proposed: 6, applied: 6, channel: 'web' });
+    await photon().dispatch();
+    expect(sentTexts.length).toBe(before + 2);
+    expect(sentTexts.at(-1)!.text).toContain('Fixed the books: 6 changes applied');
+    before += 1;
 
     // this phone was linked without a number of its own being kept, so the line's is the one to text
     const asked = assignedTo.length;

@@ -241,6 +241,17 @@ function component(companyId: string, name: string, a: Record<string, string>, i
   return fail('validation', `${at}: there is no <${name}>.`);
 }
 
+/** The title is already the page's heading: a first line that says it again is dropped. */
+function dropRepeatedTitle(blocks: { type: string; text?: string }[], title: string): void {
+  const first = blocks[0];
+  if (first?.type !== 'text' || typeof first.text !== 'string') return;
+  const [line, ...rest] = first.text.split('\n');
+  if (line!.replace(/^#+\s*/, '').trim().toLowerCase() !== title.trim().toLowerCase()) return;
+  const left = rest.join('\n').trim();
+  if (left) first.text = left;
+  else blocks.shift();
+}
+
 /** Make a view from markup, and the link that opens it. Its preview is its first chart, or a card. */
 export async function createView(
   ctx: Ctx,
@@ -251,16 +262,7 @@ export async function createView(
   if (!title) fail('validation', 'A view needs a title.');
   const description = (input.description ?? '').trim().slice(0, 160);
   const parsed = parseViewMarkup(ctx.companyId, input.markup);
-  // the title is already the page's heading: a first line that says it again is dropped
-  const first = parsed.blocks[0];
-  if (first?.type === 'text') {
-    const [line, ...rest] = first.text.split('\n');
-    if (line!.replace(/^#+\s*/, '').trim().toLowerCase() === title.toLowerCase()) {
-      const left = rest.join('\n').trim();
-      if (left) first.text = left;
-      else parsed.blocks.shift();
-    }
-  }
+  dropRepeatedTitle(parsed.blocks, title);
   if (parsed.blocks.length === 0) fail('validation', 'The view has nothing in it but its title.');
   const blocks: ViewBlock[] = [];
   for (const b of parsed.blocks) {
@@ -300,7 +302,9 @@ export async function getView(ctx: Ctx, id: string): Promise<View> {
     [ctx.companyId, id],
   );
   if (!row) fail('not_found', 'No such view.');
-  const blocks = row!.blocks as ViewBlock[];
+  const blocks = (row!.blocks as ViewBlock[]).map((b) => ({ ...b }));
+  // views made before this was checked on the way in
+  dropRepeatedTitle(blocks, row!.title);
   const chartIds = blocks.flatMap((b) => (b.type === 'chart' ? [b.chartId] : []));
   const specs = new Map<string, ChartData>();
   if (chartIds.length) {
