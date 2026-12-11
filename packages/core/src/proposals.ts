@@ -75,6 +75,22 @@ export interface Proposal {
   /** The lines this would post, where that applies. */
   preview: PreviewLine[];
   comments: { id: string; actorKind: string; actorLabel: string; body: string; createdAt: string }[];
+  /** The bank transaction it is about, and the category it moves from and to, so a list can say what it is. */
+  subject: ProposalSubject | null;
+}
+
+export interface ProposalSubject {
+  date: string;
+  description: string;
+  merchantName: string | null;
+  /** Signed minor units from the account's point of view: positive is money in. */
+  amount: number;
+  /** The bank or card account it came through. */
+  accountName: string;
+  /** Where it is categorized now; null when it is not posted yet. */
+  from: string | null;
+  /** Where the proposal would put it. */
+  to: string | null;
 }
 
 const toProposal = (r: Record<string, any>): Proposal => ({
@@ -97,6 +113,7 @@ const toProposal = (r: Record<string, any>): Proposal => ({
   createdAt: new Date(r.created_at).toISOString(),
   preview: [],
   comments: [],
+  subject: null,
 });
 
 async function namedLines(ctx: Ctx, db: Db, lines: LineInput[]): Promise<PreviewLine[]> {
@@ -375,9 +392,53 @@ async function withDetail(ctx: Ctx, rows: Record<string, any>[]): Promise<Propos
       p.preview = await previewFor(ctx, ctx.db, p.kind, p.payload, false).catch(() => []);
     }
   };
-  await Promise.all(Array.from({ length: Math.min(PREVIEW_CONCURRENCY, proposals.length) }, worker));
+  await Promise.all([Array.from({ length: Math.min(PREVIEW_CONCURRENCY, proposals.length) }, worker), attachSubjects(ctx, proposals)].flat());
   for (const p of proposals) p.comments = byProposal.get(p.id) ?? [];
   return proposals;
+}
+
+/** Each proposal's transaction, where it posts now and where it would go: two queries for the whole page. */
+async function attachSubjects(ctx: Ctx, proposals: Proposal[]): Promise<void> {
+  const txnIds = [...new Set(proposals.map((p) => p.transactionId ?? p.payload?.transactionId).filter((id): id is string => typeof id === 'string'))];
+  const targetIds = [
+    ...new Set(
+      proposals
+        .filter((p) => p.kind === 'categorize' || p.kind === 'recategorize')
+        .map((p) => p.payload?.accountId)
+        .filter((id): id is string => typeof id === 'string'),
+    ),
+  ];
+  if (!txnIds.length) return;
+  const [txns, targets] = await Promise.all([
+    ctx.db.query<Record<string, any>>(
+      `select t.id, t.posted_date::text as date, t.description, t.merchant_name, t.amount, sa.name as account_name,
+              (select string_agg(distinct a.name, ', ')
+                 from entry_lines l join accounts a on a.id = l.account_id
+                where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as current_category
+         from source_transactions t
+         join source_accounts sa on sa.id = t.source_account_id
+        where t.company_id = $1 and t.id = any($2::uuid[])`,
+      [ctx.companyId, txnIds],
+    ),
+    targetIds.length
+      ? ctx.db.query<{ id: string; name: string }>(`select id, name from accounts where company_id = $1 and id = any($2::uuid[])`, [ctx.companyId, targetIds])
+      : Promise.resolve([]),
+  ]);
+  const txnById = new Map(txns.map((t) => [t.id as string, t]));
+  const nameById = new Map(targets.map((a) => [a.id, a.name]));
+  for (const p of proposals) {
+    const t = txnById.get(p.transactionId ?? p.payload?.transactionId);
+    if (!t) continue;
+    p.subject = {
+      date: t.date,
+      description: t.description,
+      merchantName: t.merchant_name ?? null,
+      amount: Number(t.amount),
+      accountName: t.account_name,
+      from: t.current_category ?? null,
+      to: (p.kind === 'categorize' || p.kind === 'recategorize') && p.payload?.accountId ? (nameById.get(p.payload.accountId) ?? null) : null,
+    };
+  }
 }
 
 export async function listProposals(

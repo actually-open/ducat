@@ -893,6 +893,20 @@ describe('proposals', () => {
     expect(entry.explanation).toMatch(/Proposed by Claude .* approved by User/);
     expect((await getTransaction(owner, txn.id)).status).toBe('posted');
     await expectError(approveProposal(owner, proposal.id), 'conflict');
+
+    // a list says which transaction each is about, and where it moves it from and to
+    await createProposal(agent, { kind: 'recategorize', payload: { transactionId: txn.id, accountId: acct('6300') }, summary: 'Recategorize a posted transaction' });
+    const [moving] = await listProposals(owner, { status: 'open' });
+    const names = new Map((await listAccounts(owner)).map((a) => [a.id, a.name]));
+    expect(moving!.subject).toEqual({
+      date: '2026-03-05',
+      description: 'DELTA AIR LINES',
+      merchantName: null,
+      amount: -42018,
+      accountName: 'Bank',
+      from: names.get(acct('6400')),
+      to: names.get(acct('6300')),
+    });
   });
 
   it('validates a proposal when it is made, and returns a rejected one to the queue', async () => {
