@@ -7,7 +7,7 @@ import { z } from 'zod';
 import { renderChartPng } from './chart-image';
 import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
-import { describeError } from './model';
+import { describeError, ownerActionTools } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
 
@@ -839,7 +839,12 @@ export function companyRoutes(deps: Deps): Router {
       return;
     }
     try {
-      const answer = await deps.ask(ctxOf(req), input.question, { history: input.history, style: input.style ?? 'markdown' });
+      const ctx = ctxOf(req);
+      const answer = await deps.ask(ctx, input.question, {
+        history: input.history,
+        style: input.style ?? 'markdown',
+        extraTools: ownerActionTools(ctx, input.question),
+      });
       res.json({ answer, configured: true });
     } catch (err) {
       if (err instanceof core.FlorinError) throw err;
