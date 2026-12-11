@@ -9,6 +9,8 @@ import {
   categorizeTransaction,
   categorizeTransactions,
   closeStatus,
+  closedThrough,
+  closeThrough,
   connect,
   createCompany,
   createConnection,
@@ -21,6 +23,7 @@ import {
   FlorinError,
   generalLedger,
   getEntry,
+  getProposal,
   getTransaction,
   HISTORY_FROM,
   hourIn,
@@ -44,6 +47,9 @@ import {
   recategorizeWaiting,
   registerProvider,
   rejectProposal,
+  renameConnection,
+  renameSourceAccount,
+  reopenPeriod,
   reverseEntry,
   setPeriodStatus,
   setTransactionOnchain,
@@ -52,6 +58,7 @@ import {
   syncConnection,
   trialBalance,
   updateCompany,
+  withMask,
 } from '../src';
 
 let db: Db;
@@ -874,5 +881,127 @@ describe('proposals', () => {
     const entry = await getEntry(owner, approved.resultingEntryId!);
     expect(entry.sourceType).toBe('proposal');
     expect(entry.lines.find((l) => l.accountCode === '2000')!.contactName).toBe('WeWork');
+  });
+});
+
+describe('closing the books', () => {
+  const lines = (acct: (code: string) => string) => [
+    { accountId: acct('1000'), debit: 100 },
+    { accountId: acct('3000'), credit: 100 },
+  ];
+
+  it('makes closed months final: nothing is posted or proposed in them, and open proposals are withdrawn', async () => {
+    const { owner, agent, acct } = await newCompany();
+    await importCsv(owner, {
+      accountName: 'Bank',
+      csv: 'Date,Description,Amount\n2026-01-10,DELTA AIR LINES,-420.18\n2026-03-05,FIGMA,-45.00',
+    });
+    const txns = (await listTransactions(owner, {})).transactions;
+    const jan = txns.find((t) => t.date === '2026-01-10')!;
+    const open = await createProposal(agent, {
+      kind: 'categorize',
+      payload: { transactionId: jan.id, accountId: acct('6400') },
+      summary: 'Delta is travel',
+      reasoning: 'Airline',
+      confidence: 0.9,
+    });
+
+    // only a person who runs the company closes; a month that has not ended cannot be
+    await expectError(closeThrough(agent, '2026-01'), 'forbidden');
+    await expectError(closeThrough(owner, '2099-01'), 'validation');
+
+    await closeThrough(owner, '2026-01', { note: 'January is done' });
+    expect(await closedThrough(owner)).toBe('2026-01-31');
+    const withdrawn = await getProposal(owner, open.id);
+    expect(withdrawn.status).toBe('withdrawn');
+    expect(withdrawn.reviewNote).toMatch(/closed/);
+    expect((await getTransaction(owner, jan.id)).status).toBe('needs_review');
+
+    // nothing lands in January, whoever asks
+    await expectError(postEntry(owner, { date: '2026-01-20', lines: lines(acct) }), 'period_locked');
+    await expectError(
+      createProposal(agent, {
+        kind: 'categorize',
+        payload: { transactionId: jan.id, accountId: acct('6400') },
+        summary: 'Delta is travel',
+        reasoning: 'Airline',
+        confidence: 0.9,
+      }),
+      'period_locked',
+    );
+    await expectError(categorizeTransaction(owner, jan.id, { accountId: acct('6400') }), 'period_locked');
+
+    // a late arrival is posted in the first open month instead
+    const posted = await categorizeTransaction(owner, jan.id, { accountId: acct('6400'), postOn: '2026-02-01' });
+    expect(posted.status).toBe('posted');
+    expect((await getEntry(owner, posted.entryId!)).date).toBe('2026-02-01');
+    // and an agent may propose the same, dated in an open month
+    const mar = txns.find((t) => t.date === '2026-03-05')!;
+    const fine = await createProposal(agent, {
+      kind: 'categorize',
+      payload: { transactionId: mar.id, accountId: acct('6200') },
+      summary: 'Figma is software',
+      reasoning: 'Design tool',
+      confidence: 0.9,
+    });
+    expect(fine.status).toBe('open');
+  });
+
+  it('closes every open month before the one named, and reopening needs a reason and opens the months after', async () => {
+    const { owner, acct } = await newCompany();
+    await postEntry(owner, { date: '2026-01-15', lines: lines(acct) });
+    await postEntry(owner, { date: '2026-04-15', lines: lines(acct) });
+    await closeThrough(owner, '2026-03');
+    const status = (month: string) => listPeriods(owner).then((ps) => ps.find((p) => p.month === month)!.status);
+    expect(await status('2026-01')).toBe('locked');
+    expect(await status('2026-02')).toBe('locked');
+    expect(await status('2026-03')).toBe('locked');
+    expect(await status('2026-04')).toBe('open');
+
+    await expectError(reopenPeriod(owner, '2026-02', '  '), 'validation');
+    await reopenPeriod(owner, '2026-02', 'A missed invoice');
+    expect(await status('2026-01')).toBe('locked');
+    expect(await status('2026-02')).toBe('open');
+    expect(await status('2026-03')).toBe('open');
+    expect(await closedThrough(owner)).toBe('2026-01-31');
+    const reopened = (await listPeriods(owner)).find((p) => p.month === '2026-02')!;
+    expect(reopened.reopenReason).toBe('A missed invoice');
+    await postEntry(owner, { date: '2026-02-10', lines: lines(acct) });
+  });
+});
+
+describe('renaming connections', () => {
+  it('renames a connection and an account, and the ledger account takes the new name', async () => {
+    const { owner, agent } = await newCompany();
+    await importCsv(owner, { accountName: 'Bank', csv: 'Date,Description,Amount\n2026-03-05,FIGMA,-45.00' });
+    const [connection] = await listConnections(owner);
+    const account = connection!.accounts[0]!;
+    await expectError(renameConnection(agent, connection!.id, 'Ops'), 'forbidden');
+    await expectError(renameSourceAccount(owner, account.id, ' '), 'validation');
+
+    expect((await renameConnection(owner, connection!.id, 'Ops bank')).displayName).toBe('Ops bank');
+    const renamed = await renameSourceAccount(owner, account.id, 'Operating');
+    expect(renamed.name).toBe('Operating');
+    expect(renamed.ledgerAccountName).toBe('Operating');
+    expect((await listAccounts(owner)).find((a) => a.id === account.ledgerAccountId)!.name).toBe('Operating');
+  });
+
+  it('says the last digits once', () => {
+    expect(withMask('Checking', '5575')).toBe('Checking ••5575');
+    expect(withMask('Mercury Checking ••5575', '5575')).toBe('Mercury Checking ••5575');
+    expect(withMask('Treasury', null)).toBe('Treasury');
+  });
+});
+
+describe('payroll logos', () => {
+  it('knows the payroll and benefits providers by their bank descriptors', () => {
+    const domain = (description: string) => merchantLogo({ merchantName: null, description })?.domain ?? null;
+    expect(domain('GUSTO - NET 180247')).toBe('gusto.com');
+    expect(domain('ADP WAGE PAY')).toBe('adp.com');
+    expect(domain('PAYLOCITY CORP DES:PAYROLL')).toBe('paylocity.com');
+    expect(domain('WORKDAY INC')).toBe('workday.com');
+    expect(domain('CERIDIAN HCM')).toBe('dayforce.com');
+    expect(domain('Remote work stipend')).toBe(null);
+    expect(domain('ADPRO SUPPLY')).toBe(null);
   });
 });

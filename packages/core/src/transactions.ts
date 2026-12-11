@@ -293,6 +293,11 @@ export interface CategorizeInput {
   memo?: string | null;
   tags?: string[];
   explanation?: string | null;
+  /**
+   * Post on this date instead of the transaction's own: how a transaction in a closed month is corrected,
+   * in the first open month. Never earlier than the transaction.
+   */
+  postOn?: string | null;
 }
 
 /** Build the entry lines for a bank transaction categorized to one or more accounts. */
@@ -349,12 +354,15 @@ export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Categ
   const contactId = contactName
     ? await ensureContact(tx, ctx.companyId, contactName, txn.amount > 0 ? 'customer' : 'vendor')
     : null;
+  const postOn = forwardDate(txn.date, input.postOn);
   const entryId = await postEntryIn(ctx, tx, {
-    date: txn.date,
+    date: postOn ?? txn.date,
     memo: input.memo?.trim() || txn.merchantName || txn.description,
     sourceType: 'bank',
     sourceId: txn.id,
-    explanation: input.explanation ?? null,
+    explanation: [postOn ? `For a ${txn.date} transaction, posted ${postOn} because its month is closed.` : '', input.explanation ?? '']
+      .filter(Boolean)
+      .join(' ') || null,
     lines: linesForCategorization(txn, input, contactId),
   });
   await tx.query(
@@ -363,6 +371,14 @@ export async function categorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Categ
   );
   await emit(tx, ctx.companyId, 'transaction.posted', { transactionId: txnId, entryId, actor: ctx.actor.label });
   return entryId;
+}
+
+/** A date to post a correction on instead of the transaction's own, checked; null when there is none. */
+function forwardDate(txnDate: string, postOn: string | null | undefined): string | null {
+  if (!postOn) return null;
+  assertDate(postOn, 'postOn');
+  if (postOn < txnDate) fail('validation', 'A correction cannot be dated before the transaction.');
+  return postOn === txnDate ? null : postOn;
 }
 
 export async function categorizeTransaction(ctx: Ctx, txnId: string, input: CategorizeInput): Promise<SourceTransaction> {
@@ -394,7 +410,8 @@ export async function recategorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Cat
   if (txn.status !== 'posted' || !txn.entryId) {
     fail('conflict', 'Only a posted transaction can be recategorized.');
   }
-  await reverseEntryIn(ctx, tx, txn.entryId!);
+  // corrected forward, the old entry is reversed on the same later date: the closed month stays as it was
+  await reverseEntryIn(ctx, tx, txn.entryId!, { date: forwardDate(txn.date, input.postOn) ?? undefined });
   await tx.query(
     `update source_transactions set status = 'needs_review', entry_id = null where company_id = $1 and id = $2`,
     [ctx.companyId, txnId],
@@ -485,6 +502,9 @@ export async function findTransferCandidates(ctx: Ctx, db: Db = ctx.db): Promise
         and o.amount < 0
         and o.status in ('needs_review', 'proposed')
         and i.status in ('needs_review', 'proposed')
+        -- a closed month is final: a pair in one is for a person, posted in an open month
+        and least(o.posted_date, i.posted_date) > coalesce(
+          (select max(end_date) from periods p where p.company_id = $1 and p.status = 'locked'), '0001-01-01'::date)
       order by days, o.posted_date desc`,
     [ctx.companyId],
   );

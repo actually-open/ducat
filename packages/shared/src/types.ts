@@ -184,7 +184,7 @@ export type ProposalKind =
   | 'account_change'
   | 'reverse';
 
-export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded';
+export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded' | 'withdrawn';
 
 export interface PreviewLine {
   accountId: string;
@@ -210,6 +210,8 @@ export interface Proposal {
   channel: string;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  /** Why it was withdrawn, such as its month being closed. */
+  reviewNote: string | null;
   createdAt: string;
   /** The lines this would post, where that applies. */
   preview: PreviewLine[];
@@ -327,16 +329,21 @@ export interface CashSummary {
 
 // ---- from core/periods.ts
 
-export type PeriodStatus = 'open' | 'soft_closed' | 'locked';
+export type PeriodStatus = 'open' | 'locked';
 
 export interface Period {
   /** YYYY-MM */
   month: string;
   start: string;
   end: string;
+  /** locked is shown as Closed: nothing dated in it changes. */
   status: PeriodStatus;
   lockedAt: string | null;
   entryCount: number;
+  /** Why it was closed with steps left undone, when someone said. */
+  closeNote: string | null;
+  reopenedAt: string | null;
+  reopenReason: string | null;
 }
 
 export interface CloseStep {
@@ -550,7 +557,8 @@ export type EventType =
   | 'connection.synced'
   | 'balance.low'
   | 'period.locked'
-  | 'fix.finished';
+  | 'fix.finished'
+  | 'period.reopened';
 
 export interface FlorinEvent {
   id: number;
@@ -649,7 +657,14 @@ export interface ViewSummary {
  * only a person can do (connect a card, upload a statement) is reported, not papered over.
  */
 
-export type ProblemCode = 'bank_mismatch' | 'card_debit_balance' | 'negative_cash' | 'uncategorized' | 'unmatched_transfers' | 'old_review';
+export type ProblemCode =
+  | 'bank_mismatch'
+  | 'card_debit_balance'
+  | 'negative_cash'
+  | 'uncategorized'
+  | 'unmatched_transfers'
+  | 'old_review'
+  | 'after_close';
 
 export interface Problem {
   code: ProblemCode;
@@ -671,6 +686,8 @@ export interface FixRun {
   summary: string | null;
   /** The change set the run's proposals are in. */
   changeSet: string;
+  /** YYYY-MM when the run was the fix pass before closing that month; null for the whole books. */
+  month: string | null;
   proposed: number;
   applied: number;
   error: string | null;

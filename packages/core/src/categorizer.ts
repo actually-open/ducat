@@ -1,6 +1,7 @@
 import { audit, emit } from './audit';
 import { type Actor, type Ctx, requirePost } from './ctx';
 import { knownMerchant } from './merchants';
+import { closedThrough } from './periods';
 import { listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
 import {
   categorizeIn,
@@ -148,6 +149,7 @@ export async function categorizeTransactions(
     [ctx.companyId],
   );
   const policy = company?.posting_policy ?? 'review_all';
+  const closedTo = await closedThrough(ctx);
   const wanted = new Set(txnIds);
 
   // 1. Transfers between the company's own accounts are one entry, not two.
@@ -298,6 +300,8 @@ export async function categorizeTransactions(
     }
     const autoPost =
       !!s?.accountId &&
+      // a transaction in a closed month waits for a person, who posts it in an open month
+      !(closedTo && txn.date <= closedTo) &&
       ((policy === 'auto_confident' && s.confidence >= AUTO_POST_CONFIDENCE) || policy === 'auto_all');
     if (s && autoPost) {
       const explanation =

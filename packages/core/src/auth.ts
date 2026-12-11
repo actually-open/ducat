@@ -507,8 +507,14 @@ export async function getCompany(ctx: Ctx): Promise<{
   /** What the company does, for the categorizer and the assistant; null until it is known. */
   about: CompanyAbout | null;
   settings: CompanySettings;
+  /** The books are final through this date (the end of the last closed month); null when nothing is closed. */
+  closedThrough: string | null;
 }> {
-  const [r] = await ctx.db.query<Record<string, any>>(`select * from companies where id = $1`, [ctx.companyId]);
+  const [r] = await ctx.db.query<Record<string, any>>(
+    `select c.*, (select max(p.end_date)::text from periods p where p.company_id = c.id and p.status = 'locked') as closed_through
+       from companies c where c.id = $1`,
+    [ctx.companyId],
+  );
   if (!r) fail('not_found', 'Company not found.');
   // the website, its icon and what was learned from it are kept with the settings, and handed out beside them
   // invitations live there too, and are never handed out with the settings
@@ -529,6 +535,7 @@ export async function getCompany(ctx: Ctx): Promise<{
     icon,
     about: about && typeof about.text === 'string' && about.text.trim() ? about : null,
     settings,
+    closedThrough: r!.closed_through ?? null,
   };
 }
 

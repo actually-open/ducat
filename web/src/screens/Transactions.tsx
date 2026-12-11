@@ -72,9 +72,12 @@ function avatarOf(name: string): { letters: string; hue: number } {
  * Whoever the transaction was with: their logo when the bank sent one or their website is known, their
  * initials otherwise, and the initials again if the logo will not load.
  */
+/** Raised when the logos kept in the repository change, so a browser asks again for one it was told was missing. */
+const LOGO_VERSION = 2;
+
 export function TxnAvatar({ name, logo, companyId }: { name: string; logo: SourceTransaction['logo']; companyId: string }) {
   const { letters, hue } = avatarOf(name);
-  const src = logo?.url ?? (logo?.domain ? `/api/c/${companyId}/logos/${encodeURIComponent(logo.domain)}` : null);
+  const src = logo?.url ?? (logo?.domain ? `/api/c/${companyId}/logos/${encodeURIComponent(logo.domain)}?v=${LOGO_VERSION}` : null);
   const [failed, setFailed] = useState<string | null>(null);
   if (src && failed !== src) {
     return (
@@ -159,7 +162,9 @@ export function Transactions() {
         limit: PAGE,
         offset: (page - 1) * PAGE,
       }),
-    [api, tab, q, from, to, account, min, page, versions.transactions],
+    [api, tab, q, from, to, account, min, page],
+    true,
+    [versions.transactions],
   );
   const sources = useQuery(() => api.connections(), [api, versions.connections]);
   const transfers = useQuery(() => api.transferCandidates(), [api, versions.transactions], tab === 'review' && canPost);
@@ -229,7 +234,9 @@ export function Transactions() {
 
   const categorize = (t: SourceTransaction, accountId: string, accountName: string) =>
     act([t.id], async () => {
-      const posted = await api.categorize(t.id, { accountId });
+      // a transaction in a closed month is posted on the first open day
+      const postOn = company.closedThrough && t.date <= company.closedThrough ? dayAfter(company.closedThrough) : null;
+      const posted = await api.categorize(t.id, { accountId, ...(postOn ? { postOn } : {}) });
       const more = posted.similar;
       toast({
         tone: 'success',
@@ -568,7 +575,14 @@ export function Transactions() {
                     <td className="col-logo">
                       <TxnAvatar name={title(t)} logo={t.logo} companyId={company.id} />
                     </td>
-                    <td className="col-date muted nowrap">{day(t.date)}</td>
+                    <td className="col-date muted nowrap">
+                      {company.closedThrough && t.date <= company.closedThrough && (
+                        <span className="closed-mark" title="In a closed month">
+                          <Icon name="close" size={11} />
+                        </span>
+                      )}
+                      {day(t.date)}
+                    </td>
                     <td className="txn-desc">
                       <span className="txn-who">
                         <span className="txn-who-text">
@@ -912,8 +926,18 @@ interface SplitLine {
   amount: string;
 }
 
+/** The day after the books close, which a correction to a closed transaction is dated on; null when nothing is closed. */
+const dayAfter = (date: string | null) => {
+  if (!date) return null;
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthOf = (date: string) => MONTH_NAMES[Number(date.slice(5, 7)) - 1]!;
+
 function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void }) {
-  const { api, accounts, versions, invalidate, canPost, currency, money, path } = useCompany();
+  const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
   const toast = useToast();
   const query = useQuery(() => api.transaction(id), [api, id, versions.transactions]);
   const txn = query.data;
@@ -967,7 +991,7 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
   };
 
   const body = (): CategorizeBody => {
-    const extras = { contactName: contact.trim() || null, memo: memo.trim() || null };
+    const extras = { contactName: contact.trim() || null, memo: memo.trim() || null, ...(postOn ? { postOn } : {}) };
     if (mode === 'split') {
       return {
         ...extras,
@@ -981,6 +1005,9 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
 
   const canSubmit = mode === 'single' ? !!accountId : splitValid;
   const posted = txn?.status === 'posted';
+  // a transaction in a closed month stays as it was there: what is done now is dated in the first open month
+  const closed = !!txn && !!company.closedThrough && txn.date <= company.closedThrough;
+  const postOn = closed ? dayAfter(company.closedThrough) : null;
   const unchanged = posted && mode === 'single' && txn?.category.length === 1 && txn.category[0]!.accountId === accountId;
   const s = txn?.suggestion ?? null;
   const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted');
@@ -1044,7 +1071,7 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                   })
                 }
               >
-                {posted ? 'Recategorize' : 'Post'}
+                {postOn ? `${posted ? 'Correct' : 'Post'} in ${monthOf(postOn)}` : posted ? 'Recategorize' : 'Post'}
               </Button>
             </div>
             )}
@@ -1115,6 +1142,13 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
             </Notice>
           )}
           {txn.status === 'pending' && <Notice>This transaction has not settled at the bank yet. It can be categorized once it does.</Notice>}
+          {closed && postOn && txn.status !== 'excluded' && (
+            <Notice tone="warn" icon="close" title={`${monthOf(txn.date)} is closed`}>
+              {posted
+                ? `Its books are final. A correction reverses it and posts the new category on ${postOn}, so ${monthOf(txn.date)} stays as it was.`
+                : `It arrived after the books were closed, or was left when they closed. Posting it dates it ${postOn}, the first open day.`}
+            </Notice>
+          )}
 
           {txn.status === 'excluded' && (
             <Notice

@@ -407,6 +407,15 @@ export function createPhoton(deps: PhotonDeps) {
           proposalId: p.proposalId,
           text: `${p.actor ?? 'An agent'} proposed: ${p.summary}. Reply "approve" or review it at ${base}/proposals/${p.proposalId}`,
         };
+      case 'period.locked': {
+        const span = p.from && p.from !== p.month ? `${core.monthName(`${p.from}-01`)} to ${core.monthName(`${p.month}-01`)} are` : `${core.monthName(`${p.month}-01`)} is`;
+        const withdrawn = p.withdrawn ? ` ${p.withdrawn} open proposal${p.withdrawn === 1 ? ' in it was' : 's in it were'} withdrawn.` : '';
+        return { text: `${span} closed by ${p.by ?? 'an admin'}: the books are final through ${core.longDate(p.through)}.${withdrawn}` };
+      }
+      case 'period.reopened': {
+        const months = (p.months as string[] | undefined)?.map((m) => core.monthName(`${m}-01`)).join(', ') || core.monthName(`${p.month}-01`);
+        return { text: `${p.by ?? 'An admin'} reopened ${months}: ${String(p.reason ?? '').replace(/[.\s]+$/, '')}. See ${base}/close` };
+      }
       case 'fix.finished': {
         const page = `${base}/fix`;
         if (p.status === 'failed') return { text: `Fixing the books did not finish. See ${page}` };

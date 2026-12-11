@@ -39,9 +39,9 @@ export interface FixerDeps {
  * Start fixing the books for the person in ctx. Returns at once with the run; the work goes on in this
  * process and the run says when it is done.
  */
-export async function startFix(deps: FixerDeps, ctx: core.Ctx): Promise<core.FixRun> {
+export async function startFix(deps: FixerDeps, ctx: core.Ctx, opts: { month?: string } = {}): Promise<core.FixRun> {
   if (!deps.ask) core.fail('conflict', 'The assistant is not set up on this server, so it cannot fix the books.');
-  const run = await core.startFixRun(ctx);
+  const run = await core.startFixRun(ctx, opts);
   if (run.status !== 'running') return run;
   void fix(deps.ask!, ctx, run);
   return run;
@@ -49,9 +49,18 @@ export async function startFix(deps: FixerDeps, ctx: core.Ctx): Promise<core.Fix
 
 async function fix(ask: Ask, ctx: core.Ctx, run: core.FixRun): Promise<void> {
   try {
+    const through = await core.closedThrough(ctx);
+    const scope = [
+      through
+        ? `The books are closed through ${through}. Those months are final: do not look into or propose anything dated on or before it, even to fix a problem.`
+        : '',
+      run.month ? `This is the pass before closing ${run.month}: only work on what is dated in ${run.month} or earlier.` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
     const report = await ask(
       ctx,
-      `${BRIEF}\n\nchange_set: ${run.changeSet}\n\nProblems found:\n${JSON.stringify(run.problems, null, 1)}`,
+      `${BRIEF}${scope ? `\n\n${scope}` : ''}\n\nchange_set: ${run.changeSet}\n\nProblems found:\n${JSON.stringify(run.problems, null, 1)}`,
       { style: 'markdown', maxIterations: 40, effort: 'high' },
     );
     let outcome: { proposed: number; applied: number; failed: { id: string; error: string }[] };

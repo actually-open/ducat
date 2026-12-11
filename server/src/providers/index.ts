@@ -28,7 +28,17 @@ export interface ProviderInfo {
   note?: string;
   /** For wallets: the chains, each shown as a choice of its own. */
   networks?: { id: string; name: string; available: boolean; note?: string }[];
+  /** For an API key: the addresses Ducat calls from, for a provider that lets a key be limited to some. */
+  allowIps?: string[];
 }
+
+/** Where Ducat's servers call out from; OUTBOUND_IPS (comma-separated) overrides it. */
+const OUTBOUND_IPS = (process.env.OUTBOUND_IPS ?? '74.220.48.0/24,74.220.56.0/24')
+  .split(',')
+  .map((ip) => ip.trim())
+  .filter(Boolean);
+/** Providers connected with an API key, which may be limited to the addresses that use it. */
+const KEYED = new Set<string>(['mercury', 'meow', 'stripe_treasury', 'brex', 'ramp', 'stripe']);
 
 const INFO: Omit<ProviderInfo, 'available'>[] = [
   {
@@ -164,6 +174,7 @@ export function providerInfo(): ProviderInfo[] {
       ...info,
       available: registered.has(info.id),
       ...(registered.has(info.id) ? {} : { note: 'Not set up on this server.' }),
+      ...(KEYED.has(info.id) && OUTBOUND_IPS.length ? { allowIps: OUTBOUND_IPS } : {}),
     };
   });
 }

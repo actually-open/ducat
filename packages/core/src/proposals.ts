@@ -5,6 +5,7 @@ import type { Db } from './db';
 import { ensureContact, getEntry, postEntryIn, reverseEntryIn, validateLines, type LineInput } from './entries';
 import { recategorizeWaiting } from './categorizer';
 import { assertDate } from './money';
+import { assertOpenDates } from './periods';
 import { createRuleIn, type RuleActions, type RuleConditions } from './rules';
 import {
   categorizeIn,
@@ -24,7 +25,7 @@ export type ProposalKind =
   | 'account_change'
   | 'reverse';
 
-export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded';
+export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded' | 'withdrawn';
 
 export interface ProposalPayloads {
   categorize: { transactionId: string } & CategorizeInput;
@@ -67,6 +68,8 @@ export interface Proposal {
   channel: string;
   reviewedBy: string | null;
   reviewedAt: string | null;
+  /** Why it was withdrawn, such as its month being closed. */
+  reviewNote: string | null;
   createdAt: string;
   /** The lines this would post, where that applies. */
   preview: PreviewLine[];
@@ -89,6 +92,7 @@ const toProposal = (r: Record<string, any>): Proposal => ({
   channel: r.channel,
   reviewedBy: r.reviewed_by,
   reviewedAt: r.reviewed_at ? new Date(r.reviewed_at).toISOString() : null,
+  reviewNote: r.review_note ?? null,
   createdAt: new Date(r.created_at).toISOString(),
   preview: [],
   comments: [],
@@ -119,6 +123,33 @@ async function namedLines(ctx: Ctx, db: Db, lines: LineInput[]): Promise<Preview
  * a proposal is created (so an agent hears about mistakes at once) and again
  * when it is displayed.
  */
+/** The dates a proposal would post on if approved. */
+async function datesTouched(ctx: Ctx, db: Db, kind: ProposalKind, payload: any): Promise<(string | null | undefined)[]> {
+  switch (kind) {
+    case 'categorize':
+    case 'recategorize': {
+      const p = payload as ProposalPayloads['categorize'];
+      const txn = await getTransaction(ctx, p.transactionId, db);
+      if (p.postOn) return [p.postOn];
+      // a recategorize reverses the old entry on its own date
+      const old = kind === 'recategorize' && txn.entryId ? await getEntry({ ...ctx, db }, txn.entryId) : null;
+      return [txn.date, old?.date];
+    }
+    case 'journal_entry':
+      return [(payload as ProposalPayloads['journal_entry']).date];
+    case 'transfer': {
+      const p = payload as ProposalPayloads['transfer'];
+      return [(await getTransaction(ctx, p.transactionIdA, db)).date, (await getTransaction(ctx, p.transactionIdB, db)).date];
+    }
+    case 'reverse': {
+      const p = payload as ProposalPayloads['reverse'];
+      return [p.date ?? (await getEntry({ ...ctx, db }, p.entryId)).date];
+    }
+    default:
+      return [];
+  }
+}
+
 async function previewFor(ctx: Ctx, db: Db, kind: ProposalKind, payload: any, strict: boolean): Promise<PreviewLine[]> {
   switch (kind) {
     case 'categorize':
@@ -209,6 +240,8 @@ export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: Ne
       if (existing) return existing.id;
     }
     await previewFor(ctx, tx, input.kind, input.payload, true);
+    // nothing dated in a closed month can change, so a proposal to change it is refused now, not on approval
+    await assertOpenDates(ctx, await datesTouched(ctx, tx, input.kind, input.payload), tx);
     const transactionId =
       input.kind === 'categorize' || input.kind === 'recategorize'
         ? (input.payload as ProposalPayloads['categorize']).transactionId

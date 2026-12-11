@@ -2,6 +2,7 @@ import { audit, emit, listAudit, type AuditEvent } from './audit';
 import { type Ctx, fail, FlorinError, requirePost, requireRead } from './ctx';
 import { pgError, type Db } from './db';
 import { assertDate } from './money';
+import { assertOpenDates } from './periods';
 
 export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system';
 
@@ -119,6 +120,8 @@ export async function postEntry(ctx: Ctx, input: EntryInput): Promise<Entry> {
 
 export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<string> {
   assertDate(input.date);
+  // the database refuses it too; this says which month is closed and what to do instead
+  await assertOpenDates(ctx, [input.date], tx);
   const totals = validateLines(input.lines);
 
   if (input.idempotencyKey) {

@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Router, type Request, type Response } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
@@ -17,10 +20,29 @@ const LOGO_TTL_MS = 24 * 3600_000;
 const LOGO_CACHE_MAX = 2000;
 const logos = new Map<string, { at: number; icon: Promise<{ type: string; body: Buffer } | null> }>();
 
+/**
+ * Logos kept in the repository (assets/logos/<host>.png), for businesses whose own site will not hand
+ * an icon to a server or hands only a blurry one: payroll and benefits providers most of all.
+ */
+const BUNDLED = (() => {
+  const dir = join(dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'logos');
+  const found = new Map<string, Buffer>();
+  try {
+    for (const file of readdirSync(dir)) {
+      if (file.endsWith('.png')) found.set(file.slice(0, -4), readFileSync(join(dir, file)));
+    }
+  } catch {
+    // no folder: every logo comes from the site
+  }
+  return found;
+})();
+
 function logoOf(
   fetchIcon: ((website: string) => Promise<string | null>) | undefined,
   domain: string,
 ): Promise<{ type: string; body: Buffer } | null> {
+  const bundled = BUNDLED.get(domain);
+  if (bundled) return Promise.resolve({ type: 'image/png', body: bundled });
   if (!fetchIcon) return Promise.resolve(null);
   const hit = logos.get(domain);
   if (hit && Date.now() - hit.at < LOGO_TTL_MS) return hit.icon;
@@ -42,6 +64,8 @@ const categorize = z.object({
   contactName: z.string().nullish(),
   memo: z.string().nullish(),
   tags: z.array(z.string()).optional(),
+  /** For a transaction in a closed month: post the correction on this date in an open month. */
+  postOn: day.nullish(),
 });
 
 const entryInput = z.object({
@@ -518,11 +542,13 @@ export function companyRoutes(deps: Deps): Router {
   // ------------------------------------------------------------ fixing the books
   /** What is wrong with the books now. Reads only. */
   r.get('/checks', async (req, res) => {
-    res.json({ problems: await core.checkBooks(ctxOf(req)) });
+    const month = typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : undefined;
+    res.json({ problems: await core.checkBooks(ctxOf(req), { month }) });
   });
   /** Fix the books: the assistant corrects what it can, and it is applied for whoever asked. */
   r.post('/fix-runs', async (req, res) => {
-    res.status(202).json(await startFix({ ask: deps.ask }, ctxOf(req)));
+    const { month } = body(req, z.object({ month: z.string().regex(/^\d{4}-\d{2}$/).optional() }));
+    res.status(202).json(await startFix({ ask: deps.ask }, ctxOf(req), { month }));
   });
   r.get('/fix-runs', async (req, res) => {
     res.json({ runs: await core.listFixRuns(ctxOf(req)) });
@@ -573,6 +599,16 @@ export function companyRoutes(deps: Deps): Router {
     const { status } = body(req, z.object({ status: z.enum(['open', 'soft_closed', 'locked']) }));
     res.json(await core.setPeriodStatus(ctxOf(req), id(req, 'month'), status));
   });
+  /** Close the books through a month: it and every open month before it become final. */
+  r.post('/periods/:month/close', requireSession, async (req, res) => {
+    const { note } = body(req, z.object({ note: z.string().max(500).optional() }));
+    res.json(await core.closeThrough(ctxOf(req), id(req, 'month'), { note }));
+  });
+  /** Reopen a closed month and every closed month after it, with a reason. */
+  r.post('/periods/:month/reopen', requireSession, async (req, res) => {
+    const { reason } = body(req, z.object({ reason: z.string().min(1).max(500) }));
+    res.json(await core.reopenPeriod(ctxOf(req), id(req, 'month'), reason));
+  });
   r.get('/close/:month', async (req, res) => {
     res.json(await core.closeStatus(ctxOf(req), id(req, 'month')));
   });
@@ -612,6 +648,15 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.post('/connections/:id/sync', async (req, res) => {
     res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model }));
+  });
+  r.patch('/connections/:id', requireSession, async (req, res) => {
+    const { displayName } = body(req, z.object({ displayName: z.string().min(1).max(80) }));
+    res.json(await core.renameConnection(ctxOf(req), id(req), displayName));
+  });
+  /** Rename an account a connection brings in, and the ledger account it posts to. */
+  r.patch('/source-accounts/:id', requireSession, async (req, res) => {
+    const { name } = body(req, z.object({ name: z.string().min(1).max(80) }));
+    res.json(await core.renameSourceAccount(ctxOf(req), id(req), name));
   });
   r.delete('/connections/:id', requireSession, async (req, res) => {
     await core.disconnect(ctxOf(req), id(req));

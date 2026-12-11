@@ -35,7 +35,7 @@ export function Rules() {
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
-  const query = useQuery(() => api.rules(), [api, versions.rules, versions.transactions]);
+  const query = useQuery(() => api.rules(), [api], true, [versions.rules, versions.transactions]);
   const sources = useQuery(() => api.connections(), [api, versions.connections]);
   const sourceAccounts = useMemo(() => sources.data?.connections.flatMap((c) => c.accounts) ?? [], [sources.data]);
   const sourceName = (id?: string) => sourceAccounts.find((a) => a.id === id)?.name;

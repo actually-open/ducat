@@ -302,7 +302,11 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
         ...history.map((m) => ({ role: m.role, content: m.content })),
         {
           role: 'user' as const,
-          content: `Company: ${company.name} (${company.baseCurrency}). Today is ${core.isoDate()}. ${style}${
+          content: `Company: ${company.name} (${company.baseCurrency}). Today is ${core.isoDate()}. ${
+            company.closedThrough
+              ? `The books are closed through ${company.closedThrough}: read and report on any month, but propose changes only for later dates. If a person asks to correct something closed, propose it with post_on in the first open month for them to approve. `
+              : ''
+          }${style}${
             company.about ? `\n\nAbout the company: ${company.about.text}` : ''
           }${
             opts.context ? `\n\n${opts.context}` : ''

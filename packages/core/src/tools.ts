@@ -10,7 +10,7 @@ import { createView } from './views';
 import { checkBooks } from './fixes';
 import { ensureContact, getEntry, getEntryHistory, listContacts, postEntry, searchEntries, type Entry } from './entries';
 import { addMonths, isoDate, parseMoney, startOfMonth, toDecimal } from './money';
-import { closeStatus, listPeriods } from './periods';
+import { closedThrough, closeStatus, firstOpenDay, listPeriods } from './periods';
 import {
   approveChangeSet,
   approveProposal,
@@ -164,14 +164,18 @@ const categorization = {
   splits: z.array(splitInput).optional().describe('Use instead of account_id to split across accounts. Must add up to the transaction amount.'),
   contact_name: z.string().optional().describe('Customer or vendor. Defaults to the merchant.'),
   memo: z.string().optional(),
+  post_on: date(
+    'Only for a transaction in a closed month, and only when a person asked for the correction: post it on this date in the first open month instead. A person approves it.',
+  ).optional(),
 };
 
-function toCategorize(i: { account_id?: string; splits?: z.infer<typeof splitInput>[]; contact_name?: string; memo?: string }) {
+function toCategorize(i: { account_id?: string; splits?: z.infer<typeof splitInput>[]; contact_name?: string; memo?: string; post_on?: string }) {
   return {
     accountId: i.account_id,
     splits: i.splits?.map((s) => ({ accountId: s.account_id, amount: parseMoney(s.amount), memo: s.memo ?? null })),
     contactName: i.contact_name ?? null,
     memo: i.memo ?? null,
+    ...(i.post_on ? { postOn: i.post_on } : {}),
   };
 }
 
@@ -276,15 +280,17 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'list_review_queue',
     title: 'Review queue',
     description:
-      'Transactions waiting on a person: uncategorized ones with the current suggestion and its reason, and ones covered by an open proposal.',
+      'Transactions waiting on a person: uncategorized ones with the current suggestion and its reason, and ones covered by an open proposal. Only open months: anything dated in a closed month is left for a person.',
     scope: 'read',
     input: { limit: z.number().int().min(1).max(200).optional() },
     run: async (ctx, i, env) => {
+      const from = await firstOpenDay(ctx);
       const { transactions, total } = await listTransactions(ctx, {
         status: ['needs_review', 'proposed'],
         limit: i.limit ?? 100,
+        ...(from ? { from } : {}),
       });
-      return { total, transactions: transactions.map(txnView), url: link(env, ctx, '/transactions') };
+      return { total, closed_through: await closedThrough(ctx), transactions: transactions.map(txnView), url: link(env, ctx, '/transactions') };
     },
   }),
   tool({

@@ -124,7 +124,9 @@ export function Home() {
   // what the checks find beyond the review queue and the bank balances, which are listed above already
   for (const p of checks.data?.problems ?? []) {
     if (p.code === 'bank_mismatch' || p.code === 'old_review') continue;
-    attention.push({ key: `chk-${p.code}-${p.title}`, icon: 'alert', tone: p.severity === 'high' ? 'neg' : 'warn', title: p.title, detail: p.detail, to: path('fix') });
+    // what is dated in a closed month is for a person, on the transactions it is about
+    const to = p.code === 'after_close' ? path('transactions?tab=all') : path('fix');
+    attention.push({ key: `chk-${p.code}-${p.title}`, icon: 'alert', tone: p.severity === 'high' ? 'neg' : 'warn', title: p.title, detail: p.detail, to });
   }
 
   return (
