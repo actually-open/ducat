@@ -251,7 +251,10 @@ export async function tidyLinks(ctx: core.Ctx, reply: string, webUrl: string): P
   return out.replace(/\(\s*\)/g, '').replace(/[ \t]+$/gm, '').replace(/\n{3,}/g, '\n\n').trim();
 }
 
-/** The same agent for the web, mobile and iMessage: read and propose, never post. */
+/**
+ * The same agent for the web, mobile and iMessage: read and propose, never post, and never more than the
+ * caller may do. A read-only key asking a question gets an agent that can only read.
+ */
 export function agentCtx(ctx: core.Ctx): core.Ctx {
   return {
     ...ctx,
@@ -262,7 +265,11 @@ export function agentCtx(ctx: core.Ctx): core.Ctx {
       label: `Ducat assistant (for ${/\(for (.+)\)$/.exec(ctx.actor.label)?.[1] ?? ctx.actor.label})`,
       channel: ctx.actor.channel,
     },
-    scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']),
+    scopes: new Set<core.Scope>(
+      (['ledger:read', 'ledger:propose'] as const).filter(
+        (s) => ctx.scopes.has(s) || (s === 'ledger:propose' && ctx.scopes.has('ledger:post')),
+      ),
+    ),
   };
 }
 
@@ -320,7 +327,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
         // extra tools carry their own authority; registry tools run as the agent
         const result = extra.includes(def)
           ? await def
-              .run(ctx, input.data, toolEnv)
+              .run({ ...ctx, actor: { ...ctx.actor, label: `${ctx.actor.label} (through the Ducat assistant)` } }, input.data, toolEnv)
               .then((r) => ({ ok: true as const, result: r }))
               .catch((err) => {
                 if (err instanceof core.FlorinError) return { ok: false as const, code: err.code, error: err.message };
@@ -437,7 +444,7 @@ export function worthRetrying(err: unknown): boolean {
  * granted to viewers or read/propose-only agents.
  */
 const SAYS_OWNER_ACTION =
-  /\b(review\s+(them|all|these|those|every)|categoriz|recategoriz|book\s+(them|all|these|those|it)|mark\s+.+\s+as\b|treat\s+.+\s+as\b|is\s+always\b|are\s+also\b|create\s+(a\s+)?rule|add\s+(a\s+)?rule|set\s+(a\s+)?rule|post\s+(them|all|these|those))\b/i;
+  /\b(review\s+(them|all|these|those|every)|(re)?categori[sz]e\s+(them|all|these|those|it|every|the)|book\s+(them|all|these|those|it)|mark\s+.+\s+as\b|treat\s+.+\s+as\b|is\s+always\b|are\s+also\b|create\s+(a\s+)?rule|add\s+(a\s+)?rule|set\s+(a\s+)?rule|post\s+(them|all|these|those))\b/i;
 
 const OWNER_ACTION_TOOL_NAMES = new Set([
   'review_matching_transactions',

@@ -38,10 +38,16 @@ for (const [prefix, bits] of [
   notPublic.addSubnet(prefix, bits, 'ipv4');
 }
 for (const [prefix, bits] of [
-  ['::', 127], // unspecified and loopback
+  ['::', 96], // unspecified, loopback, and the old IPv4-compatible form (::10.0.0.1)
   ['64:ff9b::', 96], // IPv4 reached through NAT64
+  ['64:ff9b:1::', 48], // local-use NAT64
+  ['100::', 64], // discard
+  ['2001::', 32], // Teredo, which carries an IPv4 address inside
+  ['2001:db8::', 32], // documentation
+  ['2002::', 16], // 6to4, which carries an IPv4 address inside
   ['fc00::', 7],
   ['fe80::', 10],
+  ['fec0::', 10], // the old site-local range
   ['ff00::', 8],
 ] as const) {
   notPublic.addSubnet(prefix, bits, 'ipv6');
@@ -172,7 +178,9 @@ export function sniffImage(body: Buffer): string | null {
   const text = body.toString('utf8').replace(/^﻿/, '').trimStart();
   if (/^(<\?xml[^>]*>\s*)?(<!--[\s\S]*?-->\s*)*(<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i.test(text)) {
     // a drawing only: nothing that runs, loads or embeds something else
-    if (/<script|<foreignObject|<iframe|<embed|<object|\son\w+\s*=|javascript:|<use[^>]+href\s*=\s*["']?https?:/i.test(text)) return null;
+    // also a prefixed element (<x:script>), an encoded character (&#106;avascript:) or an entity, which a
+    // browser reads as one of the above
+    if (/<script|<[\w.-]+:(script|foreignObject|iframe|embed|object|handler|use)\b|<foreignObject|<iframe|<embed|<object|<handler|\son\w+\s*=|javascript:|&#|<!ENTITY|<use[^>]+href\s*=\s*["']?https?:/i.test(text)) return null;
     return 'image/svg+xml';
   }
   return null;

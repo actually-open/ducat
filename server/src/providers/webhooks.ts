@@ -183,6 +183,8 @@ export function providerWebhooks(deps: Deps): Router {
   const router = Router();
   const sync = syncQueue(deps);
   const plaidKeys = new Map<string, Record<string, unknown>>();
+  const plaidMisses = new Map<string, number>();
+  const plaidLookups = { n: 0, reset: 0 };
   const rawBody = (req: Request): Buffer => req.rawBody ?? Buffer.alloc(0);
 
   /** After the acknowledgement nothing may throw into Express; log instead. */
@@ -220,7 +222,17 @@ export function providerWebhooks(deps: Deps): Router {
     const keyFor = async (keyId: string) => {
       const cached = plaidKeys.get(keyId);
       if (cached) return cached;
+      // Asking Plaid for a key costs a call on Ducat's own account, and anyone can send a key id. One Plaid
+      // did not know is not asked about again for an hour, and only so many unknown ids are looked up a minute.
+      const now = Date.now();
+      if ((plaidMisses.get(keyId) ?? 0) > now) return null;
+      if (plaidLookups.reset < now) Object.assign(plaidLookups, { n: 0, reset: now + 60_000 });
+      if (++plaidLookups.n > 30) return null;
       const key = await webhookVerificationKey(keyId);
+      if (!key) {
+        if (plaidMisses.size > 1000) plaidMisses.clear();
+        plaidMisses.set(keyId, now + 3_600_000);
+      }
       // an expired key is refused by the verifier and never cached, so rotation is picked up
       if (key && key.expired_at == null) {
         if (plaidKeys.size > 50) plaidKeys.clear();

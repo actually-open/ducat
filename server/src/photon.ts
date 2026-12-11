@@ -25,15 +25,25 @@ export const WORKING = '👀';
 /** A link the assistant made with link_to_page: /l/ and its 22-character token. */
 const PAGE_LINK = /https?:\/\/[^\s/]+\/l\/[A-Za-z0-9_-]{22}\b/g;
 
+/** Only links on Ducat's own site are sent as previews; any other address stays in the words, as written. */
+const ours = (link: string, webUrl?: string): boolean => {
+  if (!webUrl) return true;
+  try {
+    return new URL(link).origin === new URL(webUrl).origin;
+  } catch {
+    return false;
+  }
+};
+
 /**
  * A reply as it goes out by text: the words, then each Ducat link on its own, so the phone shows it as
  * a preview (the chart, or a card) rather than a bare address in the middle of a sentence.
  */
-export function splitLinks(reply: string): { text: string; links: string[] } {
-  const links = [...new Set(reply.match(PAGE_LINK) ?? [])];
+export function splitLinks(reply: string, webUrl?: string): { text: string; links: string[] } {
+  const links = [...new Set(reply.match(PAGE_LINK) ?? [])].filter((l) => ours(l, webUrl));
   if (!links.length) return { text: reply, links };
   const text = reply
-    .replace(PAGE_LINK, '')
+    .replace(PAGE_LINK, (l) => (links.includes(l) ? '' : l))
     // what pointed at the link has nothing to point at now
     .replace(/\s*(?:\(\s*\)|[:\-–—]\s*$)/gm, '')
     .replace(/[ \t]+$/gm, '')
@@ -176,10 +186,15 @@ export function createPhoton(deps: PhotonDeps) {
     };
   }
 
-  const SAYS_APPROVE = /^\s*(yes|yep|yeah|y|ok|okay|sure|confirm|do it|go ahead|looks good|lgtm)\b|\bapprov(e|ed|ing)\b/i;
-  const SAYS_DONT_APPROVE = /\b(don'?t|do not|not|never|no need to|stop)\s+(\w+\s+)?approv/i;
-  /** Their text says yes to something: a yes, or approve, and not "don't approve". */
-  const saysApprove = (text: string): boolean => SAYS_APPROVE.test(text) && !SAYS_DONT_APPROVE.test(text);
+  /**
+   * A yes: one that leads ("yes, the Stripe ones"), a bare ok or sure on its own (not "ok thanks"), or the
+   * word approve itself (not "approving", which is how a question about the queue reads).
+   */
+  const SAYS_APPROVE =
+    /^\s*(yes|yep|yeah|confirm|do it|go ahead|looks good|lgtm)\b|^\s*(y|k|ok|okay|sure|sounds good)[\s!.]*$|\bapprove(d)?\b/i;
+  const SAYS_DONT_APPROVE = /\b(don'?t|do not|not|never|no need to|stop|wait|hold)\s+(\w+\s+)?(on\s+)?approv/i;
+  /** Their text says yes to something: a yes, or approve, not "don't approve", and not a question. */
+  const saysApprove = (text: string): boolean => !text.includes('?') && SAYS_APPROVE.test(text) && !SAYS_DONT_APPROVE.test(text);
   /** Their text turns something down: a no, a reject, or a correction such as "those are transfers". */
   const SAYS_REJECT = /\b(no|nope|not|reject|decline|deny|discard|drop|remove|wrong|incorrect|transfers?)\b/i;
 
@@ -190,7 +205,9 @@ export function createPhoton(deps: PhotonDeps) {
    */
   const CATEGORIZING = new Set<core.ProposalKind>(['categorize', 'recategorize', 'transfer', 'rule']);
 
-  const SAYS_FIX = /\bfix(es|ed|ing)?\b/i;
+  /** "fix it", "fix the books": the word fix as an instruction, not "what did the fix change?" */
+  const SAYS_FIX = /\bfix\b/i;
+  const saysFix = (text: string): boolean => !text.includes('?') && SAYS_FIX.test(text);
 
   /**
    * Fixing the books by text, like pressing Fix on the web: the person's own decision, so it runs with their
@@ -205,7 +222,7 @@ export function createPhoton(deps: PhotonDeps) {
       scope: 'post',
       input: {},
       run: async (ctx) => {
-        if (!SAYS_FIX.test(inboundText)) core.fail('forbidden', 'The person has not asked for a fix. Ask them to reply "fix it".');
+        if (!saysFix(inboundText)) core.fail('forbidden', 'The person has not asked for a fix. Ask them to reply "fix it".');
         const run = await startFix({ ask: deps.ask }, ctx);
         return {
           started: run.status === 'running',
@@ -243,7 +260,7 @@ export function createPhoton(deps: PhotonDeps) {
       `select id, summary, kind from proposals
         where company_id = $1 and status = 'open'
           and (change_set = $2 or id = any($3::uuid[]))
-          and created_at <= $4
+          and updated_at <= $4
         order by created_at asc`,
       [ctx.companyId, input.change_set ?? null, input.proposal_ids ?? [], saidAt],
     );
@@ -258,7 +275,7 @@ export function createPhoton(deps: PhotonDeps) {
    * checks do not depend on the model: the text they just sent must itself say yes, and what would post as
    * journal entries must be under the company's limit for approving by text.
    */
-  function approveByText(inboundText: string): core.ToolDef<any> {
+  function approveByText(inboundText: string, saidAt: Date): core.ToolDef<any> {
     return {
       name: 'approve_proposal_by_text',
       title: 'Approve a proposal by text',
@@ -271,6 +288,15 @@ export function createPhoton(deps: PhotonDeps) {
           core.fail('forbidden', 'The person has not approved this. Ask them to reply "approve".');
         }
         const proposal = await core.getProposal(ctx, input.proposal_id);
+        // a yes only covers what the person could have seen when they said it, never what was proposed or changed since
+        const [seen] = await db.query(`select 1 from proposals where company_id = $1 and id = $2 and updated_at <= $3`, [
+          ctx.companyId,
+          proposal.id,
+          saidAt,
+        ]);
+        if (!seen) {
+          core.fail('forbidden', 'This was proposed after their message, so they have not seen it. Show it to them and ask again.');
+        }
         const limit = await limitFor(ctx);
         if (limited([proposal]) > limit) {
           core.fail(
@@ -344,6 +370,18 @@ export function createPhoton(deps: PhotonDeps) {
   }
 
   const unlinkedReplies = new Map<string, number>();
+  /** Codes tried per sender in the last hour: a handful is a typo, more is someone guessing. */
+  const codeTries = new Map<string, { n: number; reset: number }>();
+  const mayTryCode = (senderId: string): boolean => {
+    const now = Date.now();
+    const tries = codeTries.get(senderId);
+    if (!tries || tries.reset < now) {
+      codeTries.set(senderId, { n: 1, reset: now + 3_600_000 });
+      if (codeTries.size > 10_000) for (const [k, v] of codeTries) if (v.reset < now) codeTries.delete(k);
+      return true;
+    }
+    return ++tries.n <= 5;
+  };
 
   async function handleMessage(message: Inbound): Promise<void> {
     const text = message.text.trim();
@@ -352,7 +390,7 @@ export function createPhoton(deps: PhotonDeps) {
     if (!line || !text || !sender.senderId || !sender.spaceId || message.group) return;
     const route: Route = message.line ? { line: message.line } : {};
 
-    const claimed = await core.claimLink(db, text, sender);
+    const claimed = /DUCAT-[A-Z0-9]{6}/i.test(text) && mayTryCode(sender.senderId) ? await core.claimLink(db, text, sender) : null;
     let link = claimed ?? (await core.findLinkBySender(db, sender.senderId));
     if (link && (link.spaceId !== sender.spaceId || routeOf(link).line !== route.line)) {
       // remember where to reach them, so alerts can be sent later
@@ -491,7 +529,7 @@ export function createPhoton(deps: PhotonDeps) {
           style: 'text',
           context,
           step,
-          extraTools: [approveByText(text), approveManyByText(text, saidAt), rejectByText(text, saidAt), fixByText(text), ...ownerActionTools(ctx, text)],
+          extraTools: [approveByText(text, saidAt), approveManyByText(text, saidAt), rejectByText(text, saidAt), fixByText(text), ...ownerActionTools(ctx, text)],
           onStatus: async (tool) => quietly('reaction', (await status())?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
@@ -513,7 +551,7 @@ export function createPhoton(deps: PhotonDeps) {
     await step('send the reply', async () => {
       // the last reaction stays on their text, saying what the assistant did for this answer
       if (deps.ask) quietly('typing', (await status())?.typing(false));
-      const { text: words, links } = splitLinks(reply);
+      const { text: words, links } = splitLinks(reply, deps.webUrl);
       if (words) await send(link, words.slice(0, 3000));
       for (const url of links.slice(0, 3)) {
         try {

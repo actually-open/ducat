@@ -16,6 +16,15 @@ import { socialRouter } from './social';
 import { createJobs } from './jobs';
 import { createExaLookup } from './exa';
 
+// What only a developer's machine may do (unsigned Inngest calls, the demo bank, a fixed key for credentials)
+// is keyed off NODE_ENV. A host that forgot to set it would quietly do all of it, so refuse to start instead.
+if (process.env.RENDER && !env.production) {
+  throw new Error('NODE_ENV must be production on Render.');
+}
+if (env.production && env.inngest.dev) {
+  throw new Error('INNGEST_DEV turns off the signature check on /api/inngest. Unset it in production.');
+}
+
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 const applied = await migrate(db);
 if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);

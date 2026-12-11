@@ -9,7 +9,7 @@ import {
 import * as core from '@florin/core';
 import { type Request, type RequestHandler, type Response, Router } from 'express';
 import { z } from 'zod';
-import { appRedirect, body, type Deps, openSession, requireSession, withParams } from './http';
+import { appRedirect, body, type Deps, openSession, requireRecentSignIn, requireSession, withParams } from './http';
 
 /**
  * Passkeys, and security keys as a second step.
@@ -213,7 +213,7 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     res.json(await security(req.auth!.user.id));
   });
 
-  router.post('/account/keys/options', requireSession, async (req, res) => {
+  router.post('/account/keys/options', requireRecentSignIn, async (req, res) => {
     const input = body(req, z.object({ kind: z.enum(['passkey', 'security_key']) }));
     const user = req.auth!.user;
     const passkey = input.kind === 'passkey';
@@ -238,7 +238,7 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     res.json({ ticket: made, options });
   });
 
-  router.post('/account/keys', requireSession, async (req, res) => {
+  router.post('/account/keys', requireRecentSignIn, async (req, res) => {
     const input = body(req, z.object({ ticket, name: z.string().min(1).max(60), response }));
     const user = req.auth!.user;
     // Not a 401: the person is signed in, and the apps take a 401 to mean that the session itself has ended.
@@ -289,13 +289,13 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     res.status(204).end();
   });
 
-  router.delete('/account/keys/:id', requireSession, async (req, res) => {
+  router.delete('/account/keys/:id', requireRecentSignIn, async (req, res) => {
     if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) throw new core.FlorinError('not_found', 'That key is not on your account.');
     res.json(await core.removeCredential(deps.db, req.auth!.user.id, String(req.params.id)));
   });
 
   /** A new set of recovery codes; the old ones stop working. */
-  router.post('/account/recovery-codes', requireSession, async (req, res) => {
+  router.post('/account/recovery-codes', requireRecentSignIn, async (req, res) => {
     const user = req.auth!.user;
     if (!(await core.needsSecondStep(deps.db, user.id))) {
       throw new core.FlorinError('conflict', 'Recovery codes stand in for a security key. Add a security key first.');

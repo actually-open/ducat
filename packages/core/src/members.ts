@@ -149,6 +149,13 @@ async function findInvite(db: Db, token: string): Promise<{ companyId: string; c
 }
 
 /** What an invitation link offers; null when the link is wrong, used or expired. */
+/** j•••@example.com: enough to recognise your own address, not enough to sign up as it. */
+export function maskEmail(email: string): string {
+  const at = email.lastIndexOf('@');
+  if (at < 1) return '•••';
+  return `${email[0]}•••${email.slice(at)}`;
+}
+
 export async function previewInvite(db: Db, token: string): Promise<InvitePreview | null> {
   const found = await findInvite(db, token);
   if (!found) return null;
@@ -170,7 +177,7 @@ export async function acceptInvite(
     if (!found) fail('not_found', 'This invitation has expired, been used or been revoked. Ask for a new one.');
     const { companyId, invite } = found!;
     if (normalizeEmail(user.email) !== invite.email) {
-      fail('forbidden', `This invitation is for ${invite.email}. Sign in with that address to accept it.`);
+      fail('forbidden', `This invitation is for ${maskEmail(invite.email)}. Sign in with that address to accept it.`);
     }
     const [existing] = await tx.query<{ role: Role }>(`select role from memberships where user_id = $1 and company_id = $2`, [user.id, companyId]);
     if (!existing) {

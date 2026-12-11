@@ -1,26 +1,49 @@
-import { createHash, randomBytes, scrypt as scryptCb, timingSafeEqual } from 'node:crypto';
+import { createHash, randomBytes, scrypt as scryptCb, type ScryptOptions, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { seedChart } from './accounts';
 import { ALL_SCOPES, type Actor, type Channel, type Ctx, fail, type Role, type Scope } from './ctx';
 import type { Db } from './db';
 
-const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number) => Promise<Buffer>;
+const scrypt = promisify(scryptCb) as (password: string, salt: Buffer, keylen: number, options?: ScryptOptions) => Promise<Buffer>;
 
 export const sha256 = (value: string): string => createHash('sha256').update(value).digest('hex');
 
+/**
+ * scrypt's cost. One of OWASP's equivalent settings: the same 16 MiB of memory as Node's default, so a burst
+ * of sign-ins does not exhaust a small instance, with five times the work (p = 5). Older hashes, written as
+ * plain `scrypt$salt$key` with Node's defaults, still verify and are rewritten at the next sign-in.
+ */
+const COST = { N: 2 ** 14, r: 8, p: 5 } as const;
+
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
-  const key = await scrypt(password, salt, 64);
-  return `scrypt$${salt.toString('base64')}$${key.toString('base64')}`;
+  const key = await scrypt(password, salt, 64, { ...COST, maxmem: 64 * 1024 * 1024 });
+  return ['scrypt2', COST.N, COST.r, COST.p, salt.toString('base64'), key.toString('base64')].join('$');
 }
 
 async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [scheme, salt, key] = stored.split('$');
-  if (scheme !== 'scrypt' || !salt || !key) return false;
+  const parts = stored.split('$');
+  let options: ScryptOptions = {};
+  let salt: string | undefined;
+  let key: string | undefined;
+  if (parts[0] === 'scrypt' && parts.length === 3) {
+    [, salt, key] = parts;
+  } else if (parts[0] === 'scrypt2' && parts.length === 6) {
+    const [N, r, p] = parts.slice(1, 4).map(Number);
+    if (!N || !r || !p || N > 2 ** 20 || r > 32 || p > 16) return false;
+    options = { N, r, p, maxmem: 256 * 1024 * 1024 };
+    [salt, key] = parts.slice(4);
+  }
+  if (!salt || !key) return false;
   const expected = Buffer.from(key, 'base64');
-  const actual = await scrypt(password, Buffer.from(salt, 'base64'), expected.length);
+  const actual = await scrypt(password, Buffer.from(salt, 'base64'), expected.length, options);
   return timingSafeEqual(actual, expected);
 }
+
+const needsRehash = (stored: string): boolean => !stored.startsWith(['scrypt2', COST.N, COST.r, COST.p, ''].join('$'));
+
+/** Hashed once, so that a sign-in for an address with no password takes as long as one with a wrong password. */
+let decoy: Promise<string> | null = null;
 
 export interface User {
   id: string;
@@ -67,9 +90,19 @@ export async function logIn(db: Db, email: string, password: string): Promise<Us
     `select id, email, name, password_hash from users where lower(email) = $1`,
     [email.trim().toLowerCase()],
   );
-  // same message either way, so the form does not reveal which emails exist or how they sign in
-  if (!row || !row.password_hash || !(await verifyPassword(password, row.password_hash))) {
+  // same message and about the same time either way, so the form does not reveal which emails exist or how they sign in
+  if (!row || !row.password_hash) {
+    decoy ??= hashPassword(randomBytes(16).toString('hex'));
+    await verifyPassword(password, await decoy);
     fail('unauthorized', 'Wrong email or password.');
+  }
+  if (!(await verifyPassword(password, row!.password_hash!))) fail('unauthorized', 'Wrong email or password.');
+  if (needsRehash(row!.password_hash!)) {
+    await db.query(`update users set password_hash = $2 where id = $1 and password_hash = $3`, [
+      row!.id,
+      await hashPassword(password),
+      row!.password_hash,
+    ]);
   }
   return { id: row!.id, email: row!.email, name: row!.name };
 }
@@ -133,11 +166,20 @@ export async function signInWithIdentity(db: Db, profile: IdentityProfile): Prom
       if (!profile.emailVerified) {
         fail('conflict', 'An account with this email already exists. Sign in with your email and password instead.');
       }
-      await attach(existing.id);
-      await tx.query(`update users set password_hash = null where id = $1`, [existing.id]);
-      await tx.query(`update access_tokens set revoked_at = now() where user_id = $1 and kind = 'session' and revoked_at is null`, [
+      // An account behind a security key is not handed over on the provider's word: whoever holds the key
+      // has proved more than an email address. They sign in with the key as before.
+      const [keyed] = await tx.query(`select 1 from webauthn_credentials where user_id = $1 and kind = 'security_key' limit 1`, [
         existing.id,
       ]);
+      if (keyed) fail('conflict', 'An account with this email already exists. Sign in with your email, password and security key instead.');
+      await attach(existing.id);
+      // Everything whoever set the password could have left behind goes with it: a passkey, recovery codes,
+      // API keys and agent grants would otherwise still open the account once its real owner is in it.
+      await tx.query(`update users set password_hash = null where id = $1`, [existing.id]);
+      await tx.query(`delete from webauthn_credentials where user_id = $1`, [existing.id]);
+      await tx.query(`delete from recovery_codes where user_id = $1`, [existing.id]);
+      await tx.query(`update access_tokens set revoked_at = now() where user_id = $1 and revoked_at is null`, [existing.id]);
+      await tx.query(`update messaging_links set status = 'revoked' where user_id = $1 and status <> 'revoked'`, [existing.id]);
       return { user: existing, created: false, linked: true };
     }
 
@@ -247,6 +289,8 @@ export interface ResolvedToken {
   name: string | null;
   clientId: string | null;
   clientName: string | null;
+  /** When the token was issued: for a session, when the person signed in. */
+  issuedAt: Date;
   /**
    * The user's role in the company asked about with resolveToken's companyId, read in the same query so a
    * company request costs one round trip, not two. Null when they are not a member.
@@ -285,6 +329,7 @@ export async function resolveToken(db: Db, token: string, opts: { companyId?: st
     name: row.name,
     clientId: row.client_id,
     clientName: row.client_name,
+    issuedAt: new Date(row.created_at),
   };
 }
 
@@ -497,8 +542,16 @@ export async function ctxFromToken(
     actor,
     userId: resolved.user.id,
     role: role!,
-    scopes: new Set(isSession ? ALL_SCOPES : resolved.scopes),
+    scopes: new Set(isSession ? ALL_SCOPES : tokenScopes(resolved.scopes, role!)),
   };
+}
+
+/**
+ * A key's scopes as far as its holder's role still reaches: one granted ledger:post by an owner who has since
+ * become an accountant posts no more, and a viewer's key only reads.
+ */
+export function tokenScopes(granted: readonly Scope[], role: Role): Scope[] {
+  return granted.filter((s) => (s !== 'ledger:post' || role === 'owner') && (s === 'ledger:read' || role !== 'viewer'));
 }
 
 export interface CompanySettings {

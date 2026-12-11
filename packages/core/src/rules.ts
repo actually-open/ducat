@@ -130,6 +130,11 @@ export async function updateRule(
   const conditions = patch.conditions ?? existing!.conditions;
   const actions = patch.actions ?? existing!.actions;
   validate(conditions, actions);
+  if (patch.actions) {
+    // the same check as a new rule: an account in this company's chart, never another's
+    const [account] = await ctx.db.query(`select 1 from accounts where company_id = $1 and id = $2`, [ctx.companyId, actions.accountId]);
+    if (!account) fail('validation', `Unknown account id ${actions.accountId}.`);
+  }
   const [row] = await ctx.db.query<Record<string, any>>(
     `update rules set name = $3, priority = $4, conditions = $5::jsonb, actions = $6::jsonb, is_active = $7
       where company_id = $1 and id = $2 returning *`,

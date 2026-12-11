@@ -90,10 +90,25 @@ async function ensureDigitalAssets(db: Db, companyId: string): Promise<void> {
 
 // ---------------------------------------------------------------- credentials at rest
 
+/**
+ * Whether this looks like a developer's own machine: not production, not on a host, and a database that is
+ * embedded or local. Only there may credentials be sealed with the fixed development key.
+ */
+function developing(): boolean {
+  if (process.env.NODE_ENV === 'production' || process.env.RENDER) return false;
+  const url = process.env.DATABASE_URL;
+  if (!url) return true;
+  try {
+    return ['localhost', '127.0.0.1', '[::1]', 'db'].includes(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
 function key(): Buffer {
   const secret = process.env.FLORIN_SECRET_KEY;
   if (!secret) {
-    if (process.env.NODE_ENV === 'production') {
+    if (!developing()) {
       throw new Error('FLORIN_SECRET_KEY must be set to store provider credentials.');
     }
     // development only: a fixed key so the embedded database stays readable across restarts
@@ -857,8 +872,10 @@ export async function importCsv(
   input: { accountName: string; kind?: SourceKind; csv: string },
   opts: { model?: ModelSuggester | null } = {},
 ): Promise<{ sourceAccountId: string; imported: number; duplicates: number } & CategorizeResult> {
-  // importing only fills the review queue, so an agent that may propose may import
+  // An agent that may only propose may import, but what it imports only fills the review queue: the lines
+  // come from a file, not a bank, so nothing posts on their word until someone who may post approves it.
   requirePropose(ctx);
+  const mayPostNow = ctx.role !== 'viewer' && ctx.scopes.has('ledger:post') && ctx.actor.kind !== 'agent';
   const txns = csvToTransactions(input.csv);
   if (txns.length === 0) fail('validation', 'No transactions found in the file.');
   const name = input.accountName.trim() || 'Imported account';
@@ -880,6 +897,6 @@ export async function importCsv(
   const { created } = await ingestTransactions(ctx, sourceAccountId, txns);
   await ctx.db.query(`update connections set last_synced_at = now() where id = $1`, [conn!.id]);
   await audit(ctx, 'import.csv', 'source_account', sourceAccountId, { rows: txns.length, imported: created.length });
-  const categorized = await categorizeTransactions(ctx, created, opts);
+  const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow });
   return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, ...categorized };
 }
