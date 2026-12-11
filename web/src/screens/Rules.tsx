@@ -4,6 +4,7 @@ import type { Rule, RuleConditions, SourceAccount } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { day, describeConditions, plural } from '../lib/format';
 import { useAction, useDebounced, useDocumentTitle, useQuery } from '../lib/hooks';
+import { q } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
 import { Icon } from '../ui/Icon';
@@ -35,8 +36,8 @@ export function Rules() {
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
-  const query = useQuery(() => api.rules(), [api], true, [versions.rules, versions.transactions]);
-  const sources = useQuery(() => api.connections(), [api, versions.connections]);
+  const query = useQuery(...q.rules(api, versions));
+  const sources = useQuery(...q.connections(api, versions));
   const sourceAccounts = useMemo(() => sources.data?.connections.flatMap((c) => c.accounts) ?? [], [sources.data]);
   const sourceName = (id?: string) => sourceAccounts.find((a) => a.id === id)?.name;
 
@@ -56,11 +57,20 @@ export function Rules() {
     }
   };
 
-  const toggle = (rule: Rule, isActive: boolean) =>
-    withBusy(rule.id, async () => {
-      const updated = await api.updateRule(rule.id, { isActive });
-      query.setData((query.data ?? []).map((r) => (r.id === rule.id ? updated : r)));
+  // the switch flips at once; the server's answer replaces it, and a refusal flips it back
+  const toggle = (rule: Rule, isActive: boolean) => {
+    const before = query.data ?? [];
+    query.setData(before.map((r) => (r.id === rule.id ? { ...r, isActive } : r)));
+    return withBusy(rule.id, async () => {
+      try {
+        const updated = await api.updateRule(rule.id, { isActive });
+        query.setData((query.data ?? before).map((r) => (r.id === rule.id ? updated : r)));
+      } catch (err) {
+        query.setData((query.data ?? before).map((r) => (r.id === rule.id ? rule : r)));
+        throw err;
+      }
     });
+  };
 
   const remove = async (rule: Rule) => {
     const ok = await confirm({
@@ -148,7 +158,7 @@ export function Rules() {
                       <td className="col-switch">
                         <Switch
                           checked={rule.isActive}
-                          disabled={!canPost || busy.has(rule.id)}
+                          disabled={!canPost}
                           onChange={(on) => void toggle(rule, on)}
                           label={rule.isActive ? `Disable ${rule.name}` : `Enable ${rule.name}`}
                         />

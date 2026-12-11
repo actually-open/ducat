@@ -1,4 +1,5 @@
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { preloadPage } from '../lib/queries';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { client, errorMessage } from '../lib/api';
 import { initials } from '../lib/format';
@@ -54,7 +55,30 @@ const readCollapsed = (): boolean => {
 };
 
 export function Shell() {
-  const { company, path } = useCompany();
+  const { company, path, api: companyApi, versions, canPost } = useCompany();
+  // the page under the pointer starts loading before the click, so it is usually there when the click lands
+  const latestCtx = useRef({ api: companyApi, versions, company, canPost });
+  latestCtx.current = { api: companyApi, versions, company, canPost };
+  const warm = useCallback(
+    (to: string) => {
+      const { api: a, versions: v, company: c, canPost: post } = latestCtx.current;
+      const page = to.slice(path().length).replace(/^\//, '').split('/')[0] ?? '';
+      preloadPage(page, c.id, a, v, { fiscalYearStartMonth: c.fiscalYearStartMonth, canPost: post });
+    },
+    [path],
+  );
+  // and once the first page is up, what people open most is fetched while nothing else is going on
+  useEffect(() => {
+    const run = () => {
+      for (const page of ['', 'transactions', 'proposals', 'accounts']) warm(page ? path(page) : path());
+    };
+    if (typeof requestIdleCallback === 'function') {
+      const handle = requestIdleCallback(run, { timeout: 3000 });
+      return () => cancelIdleCallback(handle);
+    }
+    const timer = globalThis.setTimeout(run, 1500);
+    return () => globalThis.clearTimeout(timer);
+  }, [warm, path]);
   const { session, signOut } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
@@ -264,6 +288,9 @@ export function Shell() {
                 key={item.to}
                 to={item.to}
                 end={item.end}
+                onMouseEnter={() => warm(item.to)}
+                onFocus={() => warm(item.to)}
+                onTouchStart={() => warm(item.to)}
                 title={collapsed ? item.label : undefined}
                 className={({ isActive }) => cx('nav-item', isActive && 'is-active')}
               >
@@ -285,7 +312,14 @@ export function Shell() {
             {(moreOpen || collapsed) && (
               <div className="nav-sub">
                 {more.map((item) => (
-                  <NavLink key={item.to} to={item.to} title={collapsed ? item.label : undefined} className={({ isActive }) => cx('nav-item', isActive && 'is-active')}>
+                  <NavLink
+                    key={item.to}
+                    to={item.to}
+                    title={collapsed ? item.label : undefined}
+                    onMouseEnter={() => warm(item.to)}
+                    onFocus={() => warm(item.to)}
+                    className={({ isActive }) => cx('nav-item', isActive && 'is-active')}
+                  >
                     <Icon name={item.icon} size={20} />
                     <span className="nav-label">{item.label}</span>
                   </NavLink>

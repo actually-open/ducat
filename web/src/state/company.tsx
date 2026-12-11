@@ -4,6 +4,7 @@ import { ApiError, formatMoney } from '@florin/shared';
 import { client } from '../lib/api';
 import { plural } from '../lib/format';
 import { useQuery } from '../lib/hooks';
+import { invalidateTopics, QueryScope, type Version } from '../lib/query';
 import { useToast } from '../ui/overlay';
 import { EmptyState, ErrorState, LinkButton, Spinner } from '../ui/primitives';
 
@@ -38,11 +39,14 @@ interface CompanyValue {
   /** Every account, inactive ones included, for pickers and name lookups. */
   accounts: Account[];
   accountById: Map<string, Account>;
-  versions: Record<Topic, number>;
+  /** Put the ones a query reads in its deps: they are its topics, and a change to one refreshes it in place. */
+  versions: Record<Topic, Version>;
   /** Mark topics stale after a change made here; counts refresh too. */
   invalidate: (...topics: Topic[]) => void;
   refreshCompany: () => Promise<void>;
   setCompany: (company: Company) => void;
+  /** Change the counts shown at once, ahead of the server: an optimistic update; the next refresh corrects it. */
+  adjustCounts: (change: Partial<Record<keyof Company['counts'], number>>) => void;
   money: (minor: number, opts?: { sign?: boolean; compact?: boolean }) => string;
   /** Path under this company: path('transactions') -> '/c/<id>/transactions'. */
   path: (sub?: string) => string;
@@ -63,8 +67,8 @@ export function useCompany(): CompanyValue {
   return value;
 }
 
-const zeroVersions = (): Record<Topic, number> =>
-  Object.fromEntries(TOPICS.map((t) => [t, 0])) as Record<Topic, number>;
+const zeroVersions = (): Record<Topic, Version> =>
+  Object.fromEntries(TOPICS.map((t) => [t, { topic: t, n: 0 }])) as Record<Topic, Version>;
 
 export function CompanyProvider({ companyId, children }: { companyId: string; children: ReactNode }) {
   const api = useMemo(() => client.company(companyId), [companyId]);
@@ -92,9 +96,10 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
       if (topics.length === 0) return;
       setVersions((v) => {
         const next = { ...v };
-        for (const t of topics) next[t] = v[t] + 1;
+        for (const t of topics) next[t] = { topic: t, n: v[t].n + 1 };
         return next;
       });
+      void invalidateTopics(topics);
       refreshCountsSoon();
     },
     [refreshCountsSoon],
@@ -221,6 +226,11 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
       refreshCompany: reloadCompany,
       // PATCH /company answers without role and counts, so keep the ones we have
       setCompany: (next) => setCompanyData({ ...company, ...next, role: company.role, counts: company.counts }),
+      adjustCounts: (change) => {
+        const counts = { ...company.counts } as Record<string, number>;
+        for (const [k, d] of Object.entries(change)) counts[k] = Math.max(0, (counts[k] ?? 0) + (d ?? 0));
+        setCompanyData({ ...company, counts: counts as Company['counts'] });
+      },
       money: (minor, opts) => formatMoney(minor, company.baseCurrency, opts),
       path,
       live,
@@ -261,5 +271,9 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
     );
   }
 
-  return <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>;
+  return (
+    <QueryScope.Provider value={companyId}>
+      <CompanyContext.Provider value={value}>{children}</CompanyContext.Provider>
+    </QueryScope.Provider>
+  );
 }

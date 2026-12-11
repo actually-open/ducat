@@ -4,6 +4,7 @@ import type { Proposal, ProposalStatus } from '@florin/shared';
 import { errorMessage, isNotFound } from '../lib/api';
 import { ACCOUNT_TYPE_SINGULAR, actorKindLabel, channelLabel, dateTime, day, describeConditions, fullDay, humanize, plural, proposalKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
+import { q, warmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
@@ -51,7 +52,7 @@ function Proposer({ proposal }: { proposal: Proposal }) {
 
 export function Proposals() {
   useDocumentTitle('Proposals');
-  const { api, company, versions, invalidate, canPost, currency, path, accountById, money } = useCompany();
+  const { api, company, versions, invalidate, canPost, currency, path, accountById, money, adjustCounts } = useCompany();
 
   /** What a batch of categorizations adds up to, by category, so it can be judged without reading every row. */
   const byCategory = (items: Proposal[]): { name: string; count: number; total: number }[] => {
@@ -78,7 +79,7 @@ export function Proposals() {
   // a page at a time: each proposal is built with its preview, and two hundred at once kept the page waiting
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => setLimit(PAGE), [tab]);
-  const query = useQuery(() => api.proposals({ status: tab, limit }), [api, tab, limit], true, [versions.proposals]);
+  const query = useQuery(...q.proposals(api, versions, tab, limit));
 
   /** Proposals in the same change set are shown together, where the first of them appears. */
   const groups = useMemo(() => {
@@ -98,12 +99,28 @@ export function Proposals() {
     return out;
   }, [query.data]);
 
+  /** Take proposals off the open list at once, ahead of the server; returns how to put them back. */
+  const takeOff = (ids: string[]) => {
+    const before = query.data;
+    if (!before || tab !== 'open') return () => undefined;
+    const gone = before.filter((p) => ids.includes(p.id)).length;
+    query.setData(before.filter((p) => !ids.includes(p.id)));
+    adjustCounts({ openProposals: -gone });
+    return () => {
+      query.setData(before);
+      adjustCounts({ openProposals: gone });
+    };
+  };
+
+  /** Run a decision: its rows leave the open list straight away, and come back if the server refuses it. */
   const withBusy = async (ids: string[], fn: () => Promise<void>) => {
     setBusy((b) => new Set([...b, ...ids]));
+    const putBack = takeOff(ids);
     try {
       await fn();
       invalidate('proposals', 'transactions', 'entries', 'rules', 'accounts');
     } catch (err) {
+      putBack();
       toast({ tone: 'error', title: 'That did not go through', body: errorMessage(err) });
     } finally {
       setBusy((b) => {
@@ -149,6 +166,7 @@ export function Proposals() {
         <div
           className={cx('proposal-row', busy.has(p.id) && 'is-busy')}
           role="link"
+          onMouseEnter={() => warmQuery(company.id, q.proposal(api, versions, p.id))}
           tabIndex={0}
           onClick={() => navigate(path(`proposals/${p.id}`))}
           onKeyDown={(e) => {
@@ -324,6 +342,8 @@ export function Proposals() {
           proposal={rejecting}
           onClose={() => setRejecting(null)}
           onDone={() => {
+            // the server has said yes by now: it leaves the list without waiting for the refresh
+            takeOff([rejecting.id]);
             setRejecting(null);
             invalidate('proposals', 'transactions');
           }}
@@ -381,7 +401,7 @@ export function ProposalDetail() {
 function ProposalDetailInner({ proposalId }: { proposalId: string }) {
   const { api, versions, invalidate, canPost, currency, path, accountById } = useCompany();
   const toast = useToast();
-  const query = useQuery(() => api.proposal(proposalId), [api, proposalId, versions.proposals]);
+  const query = useQuery(...q.proposal(api, versions, proposalId));
   const p = query.data;
   useDocumentTitle(p ? p.summary : 'Proposal');
 
