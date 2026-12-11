@@ -1132,20 +1132,32 @@ export const TOOLS: ToolDef<any>[] = [
           explanation: i.reasoning ? `${ctx.actor.label}: ${i.reasoning}` : null,
         },
       );
-      let ruleCreated: { id: string; name: string } | null = null;
-      if (i.create_rule && (i.text?.trim() || i.source_account_id || i.direction || i.min_amount || i.max_amount)) {
-        const rule = await createRule(ctx, {
-          name: i.rule_name?.trim() || `${i.text?.trim() || 'Auto'} rule`,
-          conditions: {
-            textContains: i.text?.trim() || undefined,
-            direction: i.direction,
-            sourceAccountId: i.source_account_id,
-            amountMin: i.min_amount ? Math.abs(parseMoney(i.min_amount)) : undefined,
-            amountMax: i.max_amount ? Math.abs(parseMoney(i.max_amount)) : undefined,
-          },
-          actions: { accountId: i.account_id, contactName: i.contact_name },
-        });
-        ruleCreated = { id: rule.id, name: rule.name };
+      const rulesCreated: { id: string; name: string }[] = [];
+      if (i.create_rule) {
+        const keywords = [...new Set((i.text_any ?? []).map((s) => s.trim()).filter(Boolean))];
+        const baseConditions = {
+          direction: i.direction,
+          sourceAccountId: i.source_account_id,
+          amountMin: i.min_amount ? Math.abs(parseMoney(i.min_amount)) : undefined,
+          amountMax: i.max_amount ? Math.abs(parseMoney(i.max_amount)) : undefined,
+        };
+        if (keywords.length > 0 && !i.text?.trim()) {
+          for (const kw of keywords) {
+            const rule = await createRule(ctx, {
+              name: i.rule_name?.trim() ? `${i.rule_name.trim()} (${kw})` : `${kw} rule`,
+              conditions: { ...baseConditions, textContains: kw },
+              actions: { accountId: i.account_id, contactName: i.contact_name },
+            });
+            rulesCreated.push({ id: rule.id, name: rule.name });
+          }
+        } else if (keywords.length === 0 && (i.text?.trim() || i.source_account_id || i.direction || i.min_amount || i.max_amount)) {
+          const rule = await createRule(ctx, {
+            name: i.rule_name?.trim() || `${i.text?.trim() || 'Auto'} rule`,
+            conditions: { ...baseConditions, textContains: i.text?.trim() || undefined },
+            actions: { accountId: i.account_id, contactName: i.contact_name },
+          });
+          rulesCreated.push({ id: rule.id, name: rule.name });
+        }
       }
       return {
         matched: result.matched,
@@ -1153,7 +1165,8 @@ export const TOOLS: ToolDef<any>[] = [
         total_amount: money(result.totalAmount),
         skipped_closed: result.skippedClosed,
         failed: result.failed.slice(0, 10),
-        rule_created: ruleCreated,
+        rule_created: rulesCreated[0] ?? null,
+        rules_created: rulesCreated,
         sample: result.sample.map((s) => ({ ...s, amount: money(s.amount) })),
         url: link(env, ctx, '/transactions'),
       };
