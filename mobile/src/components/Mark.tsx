@@ -8,13 +8,14 @@ const SYMBOL =
 
 /**
  * The Ducat symbol on its tile, as in brand/ducat-icon.svg: dark on a light screen, inverted on a dark one.
+ * `tile` and `symbol` fix its colours where the ground is not the theme's, as on a painting.
  */
-export function Mark({ size = 44 }: { size?: number }) {
+export function Mark({ size = 44, tile, symbol }: { size?: number; tile?: string; symbol?: string }) {
   const t = useTheme();
   return (
     <Svg width={size} height={size} viewBox="0 0 240 240" accessibilityLabel="Ducat">
-      <Rect width="240" height="240" rx="36" fill={t.text} />
-      <Path d={SYMBOL} fill={t.bg} fillRule="evenodd" />
+      <Rect width="240" height="240" rx="36" fill={tile ?? t.text} />
+      <Path d={SYMBOL} fill={symbol ?? t.bg} fillRule="evenodd" />
     </Svg>
   );
 }

@@ -12,7 +12,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { Field } from '@/components/Field';
-import { Wordmark } from '@/components/Wordmark';
+import { Mark } from '@/components/Mark';
 import { Button, Note } from '@/components/ui';
 import { describeError, useSession } from '@/lib/session';
 import { font, readable, space, themed } from '@/lib/theme';
@@ -29,16 +29,17 @@ const useStyles = themed((t) => ({
   painting: { position: 'absolute', top: 0, left: 0, width: '100%', height: '100%' },
   top: { position: 'absolute', top: 0, left: 0, right: 0, height: 240 },
   bottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: '62%' },
-  brand: { alignItems: 'center', paddingHorizontal: space.xxl },
+  brand: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12, paddingHorizontal: space.xxl },
+  // the landing page's lockup: the tile, then the name in the serif, as written rather than in capitals
+  name: { ...font('headline', 30, 36), textTransform: 'none', color: LIGHT },
   foot: { flex: 1, justifyContent: 'flex-end', paddingHorizontal: space.xxl },
   inner: { ...readable, maxWidth: 420, alignSelf: 'center', gap: space.lg },
-  lede: { ...font('headline', 18, 26), color: LIGHT, textAlign: 'center' },
   // the web preview's form, on a card like the web app's sign-in
   card: { backgroundColor: t.surface, borderRadius: 28, padding: space.xl, gap: space.md },
 }));
 
 /**
- * The first screen: one of the brand's paintings of Italy across the whole screen, the name at the top, and
+ * The first screen: one of the brand's paintings of Italy across the whole screen, the logo and name at the top, and
  * one button. Continue opens Ducat's own sign-in page in a browser sheet, which offers every way in (email,
  * Google, Apple, a passkey, a security key) and hands the session back to the app when it is done.
  */
@@ -80,8 +81,9 @@ export default function SignIn() {
           keyboardShouldPersistTaps="handled"
           bounces={false}
         >
-          <View style={s.brand}>
-            <Wordmark height={30} color={LIGHT} />
+          <View style={s.brand} accessible accessibilityRole="header" accessibilityLabel="Ducat">
+            <Mark size={44} tile={LIGHT} symbol={INK} />
+            <Text style={s.name}>Ducat</Text>
           </View>
 
           <View style={s.foot}>
@@ -90,7 +92,6 @@ export default function SignIn() {
                 <EmailForm />
               ) : (
                 <>
-                  <Text style={s.lede}>Your agent proposes. You decide what goes in the books.</Text>
                   {session.notice && !error ? <Note>{session.notice}</Note> : null}
                   {error ? <Note tone="error">{error}</Note> : null}
                   <Button
