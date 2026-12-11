@@ -19,11 +19,10 @@ import type { Researcher } from './research';
  * that fails every try still sends the person a text saying so rather than nothing.
  */
 
-/** A text to answer: the phone it came from, Photon's id for it, and what it says. */
+/** A text to answer: the phone it came from and Photon's id for it. What it says is read from the messages kept. */
 export interface ReplyRequest {
   linkId: string;
   messageId: string;
-  text: string;
 }
 
 /** What answers texts; Photon, wired in after both are made. */

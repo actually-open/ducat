@@ -299,7 +299,9 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
       const answer = (content: string, isError = false) => ({ type: 'tool_result' as const, tool_use_id: use.id, content, ...(isError ? { is_error: true } : {}) });
       const def = byName.get(use.name);
       if (!def) return answer(`Error: there is no tool named ${use.name}.`, true);
-      const input = z.object(def.input).safeParse(use.input);
+      // a proposal made again by a retried step is the same proposal: the call's id is stable across retries
+      const given = 'idempotency_key' in def.input && !(use.input as Record<string, unknown>)?.idempotency_key ? { ...(use.input as object), idempotency_key: use.id } : use.input;
+      const input = z.object(def.input).safeParse(given);
       if (!input.success) return answer(`Error: the input does not fit the tool: ${input.error.message}`, true);
       await Promise.resolve(opts.onStatus?.(def.name)).catch((err) => console.error('assistant status failed', err));
       try {
@@ -375,10 +377,16 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
       if (turn.stop_reason !== 'tool_use' || !uses.length) break;
       messages.push({ role: 'assistant', content: turn.content });
       const results: Anthropic.Beta.BetaToolResultBlockParam[] = [];
+      let at = turn.at;
       // one at a time, in the model's order: a later call may depend on an earlier one's change
-      for (const [i, use] of uses.entries()) results.push(await step(`tool ${round}.${i + 1} ${use.name}`, () => runTool(use)));
+      for (const [i, use] of uses.entries()) {
+        // the time is kept with the result, so a resumed run decides the same way it did the first time
+        const done = await step(`tool ${round}.${i + 1} ${use.name}`, async () => ({ result: await runTool(use), at: Date.now() }));
+        results.push(done.result);
+        at = done.at;
+      }
       messages.push({ role: 'user', content: results });
-      if (opts.onSlow && !toldSlow && turn.at - began > SLOW_AFTER_MS) {
+      if (opts.onSlow && !toldSlow && at - began > SLOW_AFTER_MS) {
         toldSlow = true;
         await step('say it is still working', () => Promise.resolve(opts.onSlow!()).catch((err) => console.error('assistant progress failed', err)));
       }
