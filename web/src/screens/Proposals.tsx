@@ -30,8 +30,8 @@ import {
 type Tab = 'open' | 'approved' | 'rejected';
 const isTab = (value: string | null): value is Tab => value === 'open' || value === 'approved' || value === 'rejected';
 
-const STATUS_TONE: Record<ProposalStatus, Tone> = { open: 'accent', approved: 'pos', rejected: 'neg', superseded: 'neutral' };
-const STATUS_LABEL: Record<ProposalStatus, string> = { open: 'Open', approved: 'Approved', rejected: 'Rejected', superseded: 'Superseded' };
+const STATUS_TONE: Record<ProposalStatus, Tone> = { open: 'accent', approved: 'pos', rejected: 'neg', superseded: 'neutral', withdrawn: 'neutral' };
+const STATUS_LABEL: Record<ProposalStatus, string> = { open: 'Open', approved: 'Approved', rejected: 'Rejected', superseded: 'Superseded', withdrawn: 'Withdrawn' };
 
 const previewTotal = (p: Proposal): number => p.preview.reduce((sum, l) => sum + l.debit, 0);
 
@@ -73,7 +73,7 @@ export function Proposals() {
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [rejecting, setRejecting] = useState<Proposal | null>(null);
 
-  const query = useQuery(() => api.proposals({ status: tab, limit: 200 }), [api, tab, versions.proposals]);
+  const query = useQuery(() => api.proposals({ status: tab, limit: 200 }), [api, tab], true, [versions.proposals]);
   // A categorization proposal only names the account; the bank transaction says what it is for.
   const proposed = useQuery(
     () => api.transactions({ status: 'proposed', limit: 200 }),

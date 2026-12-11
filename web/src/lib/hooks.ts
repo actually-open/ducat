@@ -18,15 +18,20 @@ export interface Query<T> {
  * screen while the next one loads, and a slow response never overwrites a
  * newer one.
  */
-export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enabled = true): Query<T> {
-  const [state, setState] = useState<{ data?: T; error?: unknown; busy: boolean }>({ busy: enabled });
+/**
+ * quiet: deps that fetch again without showing it, such as the version a live event bumps; a list that
+ * dimmed on every event flashes while a sync or a fix run is sending them.
+ */
+export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enabled = true, quiet: readonly unknown[] = []): Query<T> {
+  const [state, setState] = useState<{ data?: T; error?: unknown; busy: boolean; shown?: boolean }>({ busy: enabled });
   const seq = useRef(0);
   const latest = useRef(fn);
   latest.current = fn;
+  const lastDeps = useRef<readonly unknown[] | null>(null);
 
-  const run = useCallback(async () => {
+  const run = useCallback(async (shown = true) => {
     const id = ++seq.current;
-    setState((s) => ({ ...s, busy: true }));
+    setState((s) => ({ ...s, busy: true, shown }));
     try {
       const data = await latest.current();
       if (id === seq.current) setState({ data, busy: false });
@@ -36,12 +41,16 @@ export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enab
   }, []);
 
   useEffect(() => {
-    if (enabled) void run();
+    // only a change to what is asked for shows; a change to a quiet dep alone refreshes in place
+    const was = lastDeps.current;
+    const changed = !was || was.length !== deps.length || deps.some((d, i) => !Object.is(d, was[i]));
+    lastDeps.current = deps;
+    if (enabled) void run(changed);
     return () => {
       seq.current++;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, enabled, run]);
+  }, [...deps, ...quiet, enabled, run]);
 
   const setData = useCallback((data: T) => setState({ data, busy: false }), []);
 
@@ -49,8 +58,8 @@ export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enab
     data: state.data,
     error: state.data === undefined ? state.error : undefined,
     loading: state.busy && state.data === undefined && state.error === undefined,
-    refreshing: state.busy && state.data !== undefined,
-    reload: run,
+    refreshing: state.busy && state.data !== undefined && state.shown !== false,
+    reload: () => run(true),
     setData,
   };
 }

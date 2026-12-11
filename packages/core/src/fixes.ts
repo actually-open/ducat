@@ -2,6 +2,8 @@ import { SYSTEM } from './accounts';
 import { balanceCheck } from './connections';
 import { type Ctx, fail, requirePost, requirePropose, requireRead } from './ctx';
 import { emit } from './audit';
+import { addMonths, endOfMonth, startOfMonth } from './money';
+import { closedThrough, longDate, monthName } from './periods';
 import { approveProposal } from './proposals';
 import { findTransferCandidates } from './transactions';
 
@@ -17,7 +19,17 @@ import { findTransferCandidates } from './transactions';
  * only a person can do (connect a card, upload a statement) is reported, not papered over.
  */
 
-export type ProblemCode = 'bank_mismatch' | 'card_debit_balance' | 'negative_cash' | 'uncategorized' | 'unmatched_transfers' | 'old_review';
+export type ProblemCode =
+  | 'bank_mismatch'
+  | 'card_debit_balance'
+  | 'negative_cash'
+  | 'uncategorized'
+  | 'unmatched_transfers'
+  | 'old_review'
+  | 'after_close';
+
+/** Problems only a person can resolve: a fix run leaves them alone. */
+export const FOR_A_PERSON: ProblemCode[] = ['after_close'];
 
 export interface Problem {
   code: ProblemCode;
@@ -32,13 +44,22 @@ export interface Problem {
 const dollars = (minor: number) =>
   (minor < 0 ? '-$' : '$') + (Math.abs(minor) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-/** What is wrong with the books now, worst first. Reads only. */
-export async function checkBooks(ctx: Ctx): Promise<Problem[]> {
+/**
+ * What is wrong with the books now, worst first. Reads only. Closed months are final, so what is in them is
+ * not a problem to fix: everything is measured from the day after the close. With a month, only what is
+ * dated in it (and in any open month before it), for the fix pass before closing it.
+ */
+export async function checkBooks(ctx: Ctx, opts: { month?: string } = {}): Promise<Problem[]> {
   requireRead(ctx);
   const problems: Problem[] = [];
+  const through = await closedThrough(ctx);
+  const after = through ?? '0001-01-01';
+  const monthEnd = opts.month ? endOfMonth(`${opts.month}-01`) : null;
+  const until = monthEnd ?? '9999-12-31';
+  if (monthEnd && through && monthEnd <= through) fail('conflict', `${monthName(monthEnd)} is closed.`);
 
-  // a connected account whose ledger does not agree with what the bank says
-  for (const b of await balanceCheck(ctx)) {
+  // a connected account whose ledger does not agree with what the bank says (today's balances: not for a month)
+  for (const b of monthEnd ? [] : await balanceCheck(ctx)) {
     if (b.difference == null || Math.abs(b.difference) < 100) continue;
     problems.push({
       code: 'bank_mismatch',
@@ -70,7 +91,7 @@ export async function checkBooks(ctx: Ctx): Promise<Problem[]> {
   );
 
   // a card the company is owed money on: payments are booked and the charges they paid for are not
-  for (const a of balances.filter((r) => r.type === 'liability' && r.subtype === 'credit_card')) {
+  for (const a of balances.filter((r) => !monthEnd && r.type === 'liability' && r.subtype === 'credit_card')) {
     const owedToUs = Number(a.net_debit);
     if (owedToUs < 100) continue;
     const [payments] = await ctx.db.query<{ n: string; total: string; first: string | null; last: string | null }>(
@@ -100,7 +121,7 @@ export async function checkBooks(ctx: Ctx): Promise<Problem[]> {
   }
 
   // a bank account below zero in the ledger
-  for (const a of balances.filter((r) => r.type === 'asset' && r.subtype === 'bank')) {
+  for (const a of balances.filter((r) => !monthEnd && r.type === 'asset' && r.subtype === 'bank')) {
     const balance = Number(a.net_debit);
     if (balance > -100) continue;
     problems.push({
@@ -112,20 +133,28 @@ export async function checkBooks(ctx: Ctx): Promise<Problem[]> {
     });
   }
 
-  // what was posted without a real category
-  for (const code of [SYSTEM.uncategorizedExpense, SYSTEM.uncategorizedIncome]) {
-    const a = balances.find((r) => r.code === code);
-    if (!a || Number(a.lines) === 0 || Math.abs(Number(a.net_debit)) < 100) continue;
+  // what was posted without a real category, since the close
+  const parked = await ctx.db.query<{ id: string; code: string; name: string; net_debit: string; lines: string }>(
+    `select a.id, a.code, a.name, coalesce(sum(l.debit) - sum(l.credit), 0) as net_debit, count(l.*) as lines
+       from accounts a
+       join entry_lines l on l.company_id = a.company_id and l.account_id = a.id
+       join journal_entries e on e.company_id = l.company_id and e.id = l.entry_id
+      where a.company_id = $1 and a.code = any($2::text[]) and e.entry_date > $3::date and e.entry_date <= $4::date
+      group by a.id`,
+    [ctx.companyId, [SYSTEM.uncategorizedExpense, SYSTEM.uncategorizedIncome], after, until],
+  );
+  for (const a of parked) {
+    if (Number(a.lines) === 0 || Math.abs(Number(a.net_debit)) < 100) continue;
     problems.push({
       code: 'uncategorized',
       severity: 'medium',
-      title: `${dollars(Math.abs(Number(a.net_debit)))} is in ${a.name}`,
+      title: `${dollars(Math.abs(Number(a.net_debit)))} is in ${a.name}${through ? ` since ${through}` : ''}`,
       detail: `${a.lines} lines were posted there without a real category, so the profit and loss cannot say what they were.`,
-      facts: { accountId: a.id, code: a.code, balance: Math.abs(Number(a.net_debit)), lines: Number(a.lines) },
+      facts: { accountId: a.id, code: a.code, balance: Math.abs(Number(a.net_debit)), lines: Number(a.lines), after: through, until: monthEnd },
     });
   }
 
-  const transfers = await findTransferCandidates(ctx);
+  const transfers = (await findTransferCandidates(ctx)).filter((t) => !monthEnd || t.out.date <= monthEnd || t.in.date <= monthEnd);
   if (transfers.length) {
     problems.push({
       code: 'unmatched_transfers',
@@ -138,17 +167,39 @@ export async function checkBooks(ctx: Ctx): Promise<Problem[]> {
 
   const [old] = await ctx.db.query<{ n: string; total: string; oldest: string | null }>(
     `select count(*) as n, coalesce(sum(abs(amount)), 0) as total, min(posted_date)::text as oldest
-       from source_transactions where company_id = $1 and status = 'needs_review' and posted_date < current_date - 30`,
-    [ctx.companyId],
+       from source_transactions
+      where company_id = $1 and status = 'needs_review' and posted_date > $2::date
+        and posted_date <= least($3::date, current_date - 30)`,
+    [ctx.companyId, after, until],
   );
   if (Number(old!.n) > 0) {
     problems.push({
       code: 'old_review',
       severity: Number(old!.n) > 50 ? 'medium' : 'low',
-      title: `${Number(old!.n).toLocaleString('en-US')} transactions over a month old are still waiting for review`,
+      title: monthEnd
+        ? `${Number(old!.n).toLocaleString('en-US')} transactions through ${monthName(monthEnd)} are still waiting for review`
+        : `${Number(old!.n).toLocaleString('en-US')} transactions over a month old are still waiting for review`,
       detail: `Going back to ${old!.oldest}. Until they are categorized the reports leave out ${dollars(Number(old!.total))} of activity.`,
       facts: { count: Number(old!.n), total: Number(old!.total), oldest: old!.oldest },
     });
+  }
+
+  // dated in a closed month and never posted: it arrived after the close, or was left when it closed
+  if (through && !monthEnd) {
+    const [late] = await ctx.db.query<{ n: string; total: string }>(
+      `select count(*) as n, coalesce(sum(abs(amount)), 0) as total from source_transactions
+        where company_id = $1 and status in ('needs_review', 'proposed') and posted_date <= $2::date`,
+      [ctx.companyId, through],
+    );
+    if (Number(late!.n) > 0) {
+      problems.push({
+        code: 'after_close',
+        severity: 'medium',
+        title: `${Number(late!.n).toLocaleString('en-US')} transaction${Number(late!.n) === 1 ? ' is' : 's are'} dated in a closed month`,
+        detail: `They arrived after the books were closed through ${longDate(through)}, or were left when it closed. Post them in ${monthName(addMonths(startOfMonth(through), 1))}, or reopen the month.`,
+        facts: { count: Number(late!.n), total: Number(late!.total), closedThrough: through },
+      });
+    }
   }
 
   const rank = { high: 0, medium: 1, low: 2 };
@@ -167,6 +218,8 @@ export interface FixRun {
   summary: string | null;
   /** The change set the run's proposals are in. */
   changeSet: string;
+  /** YYYY-MM when the run was the fix pass before closing that month; null for the whole books. */
+  month: string | null;
   proposed: number;
   applied: number;
   error: string | null;
@@ -184,6 +237,7 @@ const runOf = (r: Record<string, any>): FixRun => ({
   problems: r.problems ?? [],
   summary: r.summary,
   changeSet: r.change_set,
+  month: r.month ?? null,
   proposed: r.proposed,
   applied: r.applied,
   error: r.status === 'running' && r.stale ? 'The run stopped part way, most likely because the server restarted. Start it again.' : r.error,
@@ -195,7 +249,7 @@ const runOf = (r: Record<string, any>): FixRun => ({
 const RUN_COLUMNS = `*, status = 'running' and started_at < now() - ($2::int * interval '1 minute') as stale`;
 
 /** Start a fix run: the problems as they are now, and a change set for what is done about them. */
-export async function startFixRun(ctx: Ctx): Promise<FixRun> {
+export async function startFixRun(ctx: Ctx, opts: { month?: string } = {}): Promise<FixRun> {
   // the fixes are applied for whoever starts the run when they may post; otherwise they wait as proposals
   requirePropose(ctx);
   const [running] = await ctx.db.query<Record<string, any>>(
@@ -203,12 +257,14 @@ export async function startFixRun(ctx: Ctx): Promise<FixRun> {
     [ctx.companyId, STALE_MINUTES],
   );
   if (running && !running.stale) fail('conflict', 'The books are already being fixed. This one will finish first.');
-  const problems = await checkBooks(ctx);
+  if (opts.month !== undefined && !/^\d{4}-\d{2}$/.test(opts.month)) fail('validation', 'month must be in YYYY-MM form.');
+  // what only a person can do is shown to them, never handed to the fixer
+  const problems = (await checkBooks(ctx, { month: opts.month })).filter((p) => !FOR_A_PERSON.includes(p.code));
   const changeSet = `fix-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`;
   const [row] = await ctx.db.query<Record<string, any>>(
-    `insert into fix_runs (company_id, status, problems, change_set, started_by)
-     values ($1, $2, $3::jsonb, $4, $5) returning *, false as stale`,
-    [ctx.companyId, problems.length ? 'running' : 'done', JSON.stringify(problems), changeSet, ctx.actor.label],
+    `insert into fix_runs (company_id, status, problems, change_set, started_by, month)
+     values ($1, $2, $3::jsonb, $4, $5, $6) returning *, false as stale`,
+    [ctx.companyId, problems.length ? 'running' : 'done', JSON.stringify(problems), changeSet, ctx.actor.label, opts.month ?? null],
   );
   if (!problems.length) {
     await ctx.db.query(`update fix_runs set summary = $2, finished_at = now() where id = $1`, [row!.id, 'Nothing needed fixing.']);

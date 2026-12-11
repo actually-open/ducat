@@ -21,6 +21,7 @@ import type {
   CompanySettings,
   CompanySummary,
   Connection,
+  SourceAccount,
   Entry,
   FlorinEvent,
   LedgerAccount,
@@ -137,6 +138,8 @@ export interface Company {
   /** What the company does, read off its website or written by its owner; it steers the categorizer. */
   about: CompanyAbout | null;
   settings: CompanySettings;
+  /** The books are final through this date; null when nothing is closed. */
+  closedThrough: string | null;
   role: 'owner' | 'accountant' | 'viewer';
   counts: Record<TxnStatus, number> & { openProposals: number };
   /** What this server is set up to do: Claude for categorizing, Ask Ducat, and iMessage. */
@@ -150,6 +153,8 @@ export interface CategorizeBody {
   contactName?: string | null;
   memo?: string | null;
   tags?: string[];
+  /** For a transaction in a closed month: post the correction on this date in an open month. */
+  postOn?: string | null;
 }
 
 export interface EntryBody {
@@ -197,6 +202,8 @@ export interface ProviderInfo {
   note?: string;
   /** For wallets: the chains, each shown as a choice of its own. */
   networks?: { id: string; name: string; available: boolean; note?: string }[];
+  /** For an API key: the addresses Ducat calls from, for a provider that lets a key be limited to some. */
+  allowIps?: string[];
 }
 
 export interface ApiToken {
@@ -380,7 +387,8 @@ export function createClient(options: ClientOptions = {}) {
         /** What is wrong with the books now. */
         checks: () => get<{ problems: Problem[] }>(`${c}/checks`),
         /** Fix the books: returns at once with the run, which says when it is done. */
-        startFix: () => post<FixRun>(`${c}/fix-runs`),
+        /** With a month, only what is dated through it: the pass before closing it. */
+        startFix: (month?: string) => post<FixRun>(`${c}/fix-runs`, month ? { month } : {}),
         fixRuns: () => get<{ runs: FixRun[] }>(`${c}/fix-runs`),
         fixRun: (id: string) => get<FixRun>(`${c}/fix-runs/${id}`),
         /** Every view the assistant made for the company, newest first. */
@@ -482,8 +490,12 @@ export function createClient(options: ClientOptions = {}) {
         periods: () => get<Period[]>(`${c}/periods`),
         /** month is 'YYYY-MM'. Owners and accountants, signed in. */
         setPeriod: (month: string, status: PeriodStatus) => post<Period>(`${c}/periods/${month}`, { status }),
+        /** Close the books through a month: it and every open month before it. Signed-in admins. */
+        closeThrough: (month: string, note?: string) => post<Period[]>(`${c}/periods/${month}/close`, note ? { note } : {}),
+        /** Reopen a closed month and every closed month after it. */
+        reopenPeriod: (month: string, reason: string) => post<Period[]>(`${c}/periods/${month}/reopen`, { reason }),
         closeStatus: (month: string) =>
-          get<{ month: string; status: PeriodStatus; steps: CloseStep[] }>(`${c}/close/${month}`),
+          get<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[] }>(`${c}/close/${month}`),
 
         connections: () =>
           get<{
@@ -498,6 +510,11 @@ export function createClient(options: ClientOptions = {}) {
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
+        renameConnection: (connectionId: string, displayName: string) =>
+          patch<Connection>(`${c}/connections/${connectionId}`, { displayName }),
+        /** Renames the ledger account it posts to as well. */
+        renameSourceAccount: (sourceAccountId: string, name: string) =>
+          patch<SourceAccount>(`${c}/source-accounts/${sourceAccountId}`, { name }),
         importCsv: (body: { accountName: string; kind?: 'checking' | 'savings' | 'credit_card'; csv: string }) =>
           post<CsvImportOutcome>(`${c}/import/csv`, body),
 

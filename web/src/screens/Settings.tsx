@@ -17,6 +17,7 @@ import {
   cx,
   EmptyState,
   Field,
+  IconButton,
   FormError,
   Input,
   Loadable,
@@ -1003,6 +1004,56 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   );
 }
 
+/** A name to change, saved by the caller. */
+function RenameDialog({
+  title,
+  hint,
+  name,
+  onClose,
+  onSave,
+}: {
+  title: string;
+  hint?: string;
+  name: string;
+  onClose: () => void;
+  onSave: (name: string) => Promise<void>;
+}) {
+  const [value, setValue] = useState(name);
+  const action = useAction();
+  const ok = value.trim().length > 0 && value.trim() !== name;
+  return (
+    <Modal
+      title={title}
+      width={440}
+      busy={action.busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={action.busy}>
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" form="rename-form" busy={action.busy} disabled={!ok}>
+            Save
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="rename-form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ok) void action.run(() => onSave(value.trim()));
+        }}
+      >
+        <Field label="Name" hint={hint}>
+          <Input value={value} onChange={(e) => setValue(e.target.value)} onFocus={(e) => e.currentTarget.select()} maxLength={80} autoFocus />
+        </Field>
+        <FormError message={action.error} />
+      </form>
+    </Modal>
+  );
+}
+
 function ConnectionCard({
   connection,
   balances,
@@ -1021,19 +1072,52 @@ function ConnectionCard({
   onSync: () => void;
   onDisconnect: () => void;
 }) {
-  const { currency, money, path } = useCompany();
+  const { api, currency, money, path, invalidate } = useCompany();
   const navigate = useNavigate();
   // an account opens its own transactions, every status, so nothing it holds is hidden behind a tab
   const openAccount = (accountId: string) => navigate(path(`transactions?tab=all&account=${encodeURIComponent(accountId)}`));
   const failed = connection.status === 'error';
   const syncing = firstSyncRunning(connection);
+  // folded away by whoever is looking, and remembered on this device
+  const foldKey = `ducat.connection.${connection.id}.folded`;
+  const [folded, setFolded] = useState(() => localStorage.getItem(foldKey) === '1');
+  const fold = () => {
+    setFolded((was) => {
+      localStorage.setItem(foldKey, was ? '0' : '1');
+      return !was;
+    });
+  };
+  const [renaming, setRenaming] = useState<{ kind: 'connection' | 'account'; id: string; name: string } | null>(null);
   return (
-    <Card flush className="connection-card">
+    <Card flush className={cx('connection-card', folded && 'is-folded')}>
+      {renaming && (
+        <RenameDialog
+          title={renaming.kind === 'connection' ? 'Rename connection' : 'Rename account'}
+          hint={renaming.kind === 'account' ? 'The ledger account it posts to takes the same name.' : undefined}
+          name={renaming.name}
+          onClose={() => setRenaming(null)}
+          onSave={async (name) => {
+            if (renaming.kind === 'connection') await api.renameConnection(renaming.id, name);
+            else await api.renameSourceAccount(renaming.id, name);
+            invalidate('connections', 'accounts');
+            setRenaming(null);
+          }}
+        />
+      )}
       <div className="connection-head">
         <ProviderMark provider={markFor(connection.provider, connection.displayName)} failed={failed} />
         <div className="connection-head-text">
           <p className="connection-name">
             {connection.displayName}
+            {canEdit && (
+              <IconButton
+                icon="pencil"
+                size={14}
+                label="Rename"
+                className="connection-rename"
+                onClick={() => setRenaming({ kind: 'connection', id: connection.id, name: connection.displayName })}
+              />
+            )}
             <Badge tone={failed ? 'neg' : syncing ? 'neutral' : 'pos'}>{failed ? 'Needs attention' : syncing ? 'Syncing' : 'Active'}</Badge>
           </p>
           <p className="muted small">
@@ -1068,6 +1152,15 @@ function ConnectionCard({
             </Button>
           </div>
         )}
+        {!compact && connection.accounts.length > 0 && (
+          <IconButton
+            icon={folded ? 'chevronDown' : 'chevronUp'}
+            label={folded ? `Show ${plural(connection.accounts.length, 'account')}` : 'Hide the accounts'}
+            className="connection-fold"
+            aria-expanded={!folded}
+            onClick={fold}
+          />
+        )}
       </div>
       {failed && connection.lastError && (
         <div className="connection-error">
@@ -1076,7 +1169,7 @@ function ConnectionCard({
           </Notice>
         </div>
       )}
-      {!compact && connection.accounts.length > 0 && (
+      {!compact && !folded && connection.accounts.length > 0 && (
         <div className="table-scroll">
           <table className="table table-compact">
             <thead>
@@ -1106,7 +1199,20 @@ function ConnectionCard({
                     <td className="txn-desc">
                       <span className="txn-title">
                         {a.name}
-                        {a.mask && <span className="faint"> ••{a.mask}</span>}
+                        {a.mask && !a.name.includes(a.mask) && <span className="faint"> ••{a.mask}</span>}
+                        {canEdit && (
+                          <IconButton
+                            icon="pencil"
+                            size={13}
+                            label={`Rename ${a.name}`}
+                            className="connection-rename"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setRenaming({ kind: 'account', id: a.id, name: a.name });
+                            }}
+                            onKeyDown={(e) => e.stopPropagation()}
+                          />
+                        )}
                       </span>
                       <span className="txn-sub">
                         {sourceKindLabel(a.kind)} · posts to {a.ledgerAccountName}
@@ -1332,6 +1438,22 @@ function ProviderCard({
                         />
                       </Field>
                     ))}
+                    {provider.allowIps && provider.allowIps.length > 0 && (
+                      <details className="connect-ips">
+                        <summary>Limit the key to Ducat's IP addresses (optional)</summary>
+                        <p className="muted small">
+                          If {provider.name} lets you whitelist IPs for the key, add these. Ducat only calls {provider.name} from them.
+                        </p>
+                        <ul>
+                          {provider.allowIps.map((ip) => (
+                            <li key={ip}>
+                              <code>{ip}</code>
+                              <CopyButton text={ip} />
+                            </li>
+                          ))}
+                        </ul>
+                      </details>
+                    )}
                   </div>
                 </li>
               )}

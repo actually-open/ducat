@@ -38,7 +38,7 @@ export function Accounts() {
   const [adding, setAdding] = useState(false);
   const [editing, setEditing] = useState<Account | null>(null);
 
-  const query = useQuery(() => api.accounts({ includeInactive: true }), [api, versions.accounts, versions.entries]);
+  const query = useQuery(() => api.accounts({ includeInactive: true }), [api], true, [versions.accounts, versions.entries]);
 
   const groups = useMemo(() => {
     const words = text.trim().toLowerCase().split(/\s+/).filter(Boolean);
@@ -329,7 +329,7 @@ function AccountLedgerInner({ accountId }: { accountId: string }) {
   );
   const preset = presets.find((p) => p.from === from && p.to === to)?.key ?? 'custom';
 
-  const query = useQuery(() => api.reports.generalLedger({ from, to, accountId }), [api, from, to, accountId, versions.entries], !!account);
+  const query = useQuery(() => api.reports.generalLedger({ from, to, accountId }), [api, from, to, accountId], !!account, [versions.entries]);
   const ledger = query.data?.accounts.find((a) => a.accountId === accountId) ?? query.data?.accounts[0];
   // The API's running balance is cumulative since the first entry. That is what a balance-sheet account wants; an
   // income or expense account is read per period, so its running total starts from zero at the start of the range

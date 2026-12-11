@@ -69,7 +69,9 @@ export function Ledger() {
         limit: PAGE,
         offset: (page - 1) * PAGE,
       }),
-    [api, q, from, to, accountId, page, versions.entries],
+    [api, q, from, to, accountId, page],
+    true,
+    [versions.entries],
   );
   const commitSearch = useCallback((value: string) => setParams({ q: value.trim(), page: null }), [setParams]);
   const entries = list.data?.entries ?? [];

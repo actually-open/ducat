@@ -184,7 +184,8 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'messaging.link_revoked': 'Unlinked a phone',
   'period.open': 'Reopened a month',
   'period.soft_closed': 'Soft-closed a month',
-  'period.locked': 'Locked a month',
+  'period.locked': 'Closed the books',
+  'period.reopened': 'Reopened a month',
   'categorizer.model_failed': 'The categorizer could not reach the model',
   'company.updated': 'Changed company settings',
 };

@@ -9,6 +9,8 @@ import { AddHistorySynced1797200000000 } from './1797200000000-AddHistorySynced'
 import { AddPageLinks1797300000000 } from './1797300000000-AddPageLinks';
 import { AddViews1797400000000 } from './1797400000000-AddViews';
 import { AddFixRuns1797600000000 } from './1797600000000-AddFixRuns';
+import { ClosingTheBooks1797700000000 } from './1797700000000-ClosingTheBooks';
+import { OneMaskInNames1797800000000 } from './1797800000000-OneMaskInNames';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -25,4 +27,6 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddPageLinks1797300000000,
   AddViews1797400000000,
   AddFixRuns1797600000000,
+  ClosingTheBooks1797700000000,
+  OneMaskInNames1797800000000,
 ];

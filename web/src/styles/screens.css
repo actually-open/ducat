@@ -1531,6 +1531,15 @@ a.chain-link:hover {
   font-weight: 620;
   letter-spacing: -0.012em;
 }
+.close-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+}
+.close-hint {
+  margin-top: 12px;
+}
 .close-actions {
   display: flex;
   align-items: center;
@@ -4277,4 +4286,66 @@ a.setup-step-link:hover .setup-step-dot {
   .fix-severity {
     display: none;
   }
+}
+
+/* ------------------------------------------------------------------ allowed IPs in the connect dialog */
+.connect-ips {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.connect-ips summary {
+  color: var(--text-2);
+  cursor: pointer;
+}
+.connect-ips p {
+  margin: 8px 0;
+}
+.connect-ips ul {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.connect-ips li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.connect-ips code {
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ renaming and folding a connection */
+.connection-rename {
+  margin-left: 2px;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.connection-name:hover .connection-rename,
+.connection-rename:focus-visible,
+tr:hover .connection-rename {
+  opacity: 1;
+}
+@media (hover: none) {
+  .connection-rename {
+    opacity: 1;
+  }
+}
+.connection-fold {
+  flex: none;
+}
+.connection-card.is-folded .connection-head {
+  border-bottom: 0;
+}
+
+.closed-mark {
+  display: inline-flex;
+  margin-right: 5px;
+  color: var(--text-3);
+  vertical-align: -1px;
+}
+.close-form .close-actions {
+  margin-top: 4px;
 }

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, Navigate, useParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { isoToday } from '@florin/shared';
 import type { Period, PeriodStatus } from '@florin/shared';
 import { errorMessage } from '../lib/api';
@@ -8,10 +8,10 @@ import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
 import { useConfirm, useToast } from '../ui/overlay';
-import { Badge, Button, Card, cx, EmptyState, ErrorState, Notice, PageHeader, SkeletonRows, type Tone } from '../ui/primitives';
+import { Badge, Button, Card, cx, EmptyState, ErrorState, Field, Notice, PageHeader, SkeletonRows, Textarea, type Tone } from '../ui/primitives';
 
-const STATUS_LABEL: Record<PeriodStatus, string> = { open: 'Open', soft_closed: 'Soft-closed', locked: 'Locked' };
-const STATUS_TONE: Record<PeriodStatus, Tone> = { open: 'neutral', soft_closed: 'warn', locked: 'pos' };
+const STATUS_LABEL: Record<PeriodStatus, string> = { open: 'Open', locked: 'Closed' };
+const STATUS_TONE: Record<PeriodStatus, Tone> = { open: 'neutral', locked: 'pos' };
 
 /** Where each checklist step is worked on. */
 const STEP_LINK: Record<string, { to: (p: Period) => string; label: string }> = {
@@ -23,16 +23,20 @@ const STEP_LINK: Record<string, { to: (p: Period) => string; label: string }> = 
 
 export function Close() {
   const { month: monthParam } = useParams();
-  const { api, versions, invalidate, canPost, path } = useCompany();
+  const { api, company, versions, invalidate, canPost, path, refreshCompany } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
-  const [changing, setChanging] = useState<PeriodStatus | null>(null);
+  const navigate = useNavigate();
+  const [changing, setChanging] = useState<'close' | 'reopen' | 'fix' | null>(null);
+  const [note, setNote] = useState('');
+  const [reason, setReason] = useState('');
 
   const periods = useQuery(() => api.periods(), [api, versions.periods, versions.entries]);
   const today = isoToday();
-  // by default, the most recent month that has ended and is not locked yet
-  const fallback = periods.data?.find((p) => p.end < today && p.status !== 'locked') ?? periods.data?.[0];
-  const month = monthParam ?? fallback?.month;
+  // closed months run without gaps, so the next one to close is the oldest open month that has ended
+  const ended = (p: Period) => p.end < today;
+  const nextToClose = [...(periods.data ?? [])].reverse().find((p) => p.status === 'open' && ended(p));
+  const month = monthParam ?? nextToClose?.month ?? periods.data?.[0]?.month;
   const period = periods.data?.find((p) => p.month === month);
   useDocumentTitle(period ? `Close ${monthLabel(period.month)}` : 'Close');
 
@@ -46,54 +50,90 @@ export function Close() {
 
   const steps = status.data?.steps ?? [];
   const remaining = steps.filter((s) => !s.done).length;
-  // locking is itself the last step, so it does not count against locking
+  // closing is itself the last step, so it does not count against closing
   const blocking = steps.filter((s) => !s.done && s.key !== 'lock').length;
-  const ended = period ? period.end < today : false;
+  const isEnded = period ? ended(period) : false;
+  const closesFrom = period && nextToClose && nextToClose.month < period.month ? nextToClose : null;
+  const label = period ? monthLabel(period.month) : '';
+  const closeLabel = closesFrom ? `Close ${monthLabel(closesFrom.month)} to ${label}` : `Close ${label}`;
+  const laterClosed = period ? (periods.data ?? []).filter((p) => p.status === 'locked' && p.month > period.month).length : 0;
 
-  const change = async (next: PeriodStatus) => {
+  const after = async () => {
+    invalidate('periods', 'proposals', 'transactions');
+    await refreshCompany();
+  };
+
+  const close = async () => {
     if (!period) return;
-    const label = monthLabel(period.month);
-    const ok = await confirm(
-      next === 'locked'
-        ? {
-            title: `Lock ${label}?`,
-            body: (
-              <>
-                <p>Nothing can be posted, reversed or recategorized with a date in {label} while it is locked. An owner or accountant can reopen it.</p>
-                {blocking > 0 && (
-                  <p className="warn-text">
-                    {plural(blocking, 'checklist item')} {blocking === 1 ? 'is' : 'are'} not done yet.
-                  </p>
-                )}
-              </>
-            ),
-            confirmLabel: blocking > 0 ? 'Lock anyway' : 'Lock month',
-            danger: blocking > 0,
-          }
-        : next === 'soft_closed'
-          ? {
-              title: `Soft-close ${label}?`,
-              body: 'This marks the month as reviewed so everyone can see it is done. It does not stop entries being posted to it; lock the month for that.',
-              confirmLabel: 'Soft-close',
-            }
-          : {
-              title: `Reopen ${label}?`,
-              body:
-                period.status === 'locked'
-                  ? 'Entries dated in this month can be posted and reversed again. Reports you have already shared for it may change.'
-                  : 'The month goes back to open.',
-              confirmLabel: 'Reopen',
-              danger: period.status === 'locked',
-            },
-    );
+    const ok = await confirm({
+      title: `${closeLabel}?`,
+      body: (
+        <>
+          <p>
+            {closesFrom ? `${monthLabel(closesFrom.month)} through ${label} become` : `${label} becomes`} final: nothing dated in{' '}
+            {closesFrom ? 'them' : 'it'} can be posted, reversed or recategorized, and the assistant and the fixer stop working on {closesFrom ? 'them' : 'it'}.
+            Open proposals dated in {closesFrom ? 'them' : 'it'} are withdrawn. An admin can reopen with a reason.
+          </p>
+          {blocking > 0 && (
+            <p className="warn-text">
+              {plural(blocking, 'checklist item')} {blocking === 1 ? 'is' : 'are'} not done. Your note is kept with the close.
+            </p>
+          )}
+        </>
+      ),
+      confirmLabel: blocking > 0 ? 'Close anyway' : 'Close',
+      danger: blocking > 0,
+    });
     if (!ok) return;
-    setChanging(next);
+    setChanging('close');
     try {
-      await api.setPeriod(period.month, next);
-      invalidate('periods');
-      toast({ tone: 'success', title: `${label} is now ${STATUS_LABEL[next].toLowerCase()}` });
+      await api.closeThrough(period.month, note.trim() || undefined);
+      setNote('');
+      await after();
+      toast({ tone: 'success', title: `The books are closed through ${fullDay(period.end)}` });
     } catch (err) {
-      toast({ tone: 'error', title: `${label} could not be changed`, body: errorMessage(err) });
+      toast({ tone: 'error', title: `${label} could not be closed`, body: errorMessage(err) });
+    } finally {
+      setChanging(null);
+    }
+  };
+
+  const reopen = async () => {
+    if (!period || !reason.trim()) return;
+    const ok = await confirm({
+      title: `Reopen ${label}?`,
+      body: (
+        <p>
+          Entries dated in {label} can be posted and reversed again
+          {laterClosed > 0 ? `, and the ${plural(laterClosed, 'closed month')} after it reopen too, since closed months cannot have gaps` : ''}. Reports you have
+          already shared may change. Everyone linked by text is told why.
+        </p>
+      ),
+      confirmLabel: 'Reopen',
+      danger: true,
+    });
+    if (!ok) return;
+    setChanging('reopen');
+    try {
+      await api.reopenPeriod(period.month, reason.trim());
+      setReason('');
+      await after();
+      toast({ tone: 'success', title: `${label} is open again` });
+    } catch (err) {
+      toast({ tone: 'error', title: `${label} could not be reopened`, body: errorMessage(err) });
+    } finally {
+      setChanging(null);
+    }
+  };
+
+  const fix = async () => {
+    if (!period) return;
+    setChanging('fix');
+    try {
+      await api.startFix(period.month);
+      navigate(path('fix'));
+    } catch (err) {
+      toast({ tone: 'error', title: `${label} could not be fixed`, body: errorMessage(err) });
     } finally {
       setChanging(null);
     }
@@ -101,7 +141,14 @@ export function Close() {
 
   return (
     <>
-      <PageHeader title="Close" />
+      <PageHeader
+        title="Close"
+        subtitle={
+          company.closedThrough
+            ? `The books are final through ${fullDay(company.closedThrough)}. The assistant reads closed months but never changes them.`
+            : 'Nothing is closed yet. Closing a month makes it final: nothing in it changes, and the assistant stops working on it.'
+        }
+      />
 
       {periods.loading ? (
         <Card flush>
@@ -156,43 +203,52 @@ export function Close() {
                       <h2 className="close-title">{monthLabel(period.month)}</h2>
                       <p className="muted">
                         {fullDay(period.start)} to {fullDay(period.end)} · {plural(period.entryCount, 'entry', 'entries')}
-                        {period.lockedAt ? ` · locked ${dateTime(period.lockedAt)}` : ''}
+                        {period.lockedAt ? ` · closed ${dateTime(period.lockedAt)}` : ''}
                       </p>
                     </div>
                     <Badge tone={STATUS_TONE[period.status]}>{STATUS_LABEL[period.status]}</Badge>
                   </div>
-                  {canPost && (
-                    <div className="close-actions">
-                      {period.status === 'open' && (
-                        <Button onClick={() => void change('soft_closed')} busy={changing === 'soft_closed'} disabled={!!changing}>
-                          Soft-close
-                        </Button>
+                  {canPost && period.status === 'open' && isEnded && (
+                    <div className="close-form">
+                      {blocking > 0 && (
+                        <Field label="Note" hint="Why it is fine to close with steps left. Kept with the close." optional>
+                          <Textarea rows={2} value={note} onChange={(e) => setNote(e.target.value)} maxLength={500} placeholder="$1,200 left in Uncategorized, waiting on receipts" />
+                        </Field>
                       )}
-                      {period.status !== 'open' && (
-                        <Button onClick={() => void change('open')} busy={changing === 'open'} disabled={!!changing}>
-                          Reopen
+                      <div className="close-actions">
+                        <Button icon="sparkle" onClick={() => void fix()} busy={changing === 'fix'} disabled={!!changing}>
+                          Fix {closesFrom ? `through ${label}` : label}
                         </Button>
-                      )}
-                      {period.status !== 'locked' && (
-                        <Button
-                          variant="primary"
-                          icon="close"
-                          onClick={() => void change('locked')}
-                          busy={changing === 'locked'}
-                          disabled={!!changing || !ended}
-                          title={ended ? undefined : 'A month can only be locked after it has ended'}
-                        >
-                          Lock month
+                        <Button variant="primary" icon="close" onClick={() => void close()} busy={changing === 'close'} disabled={!!changing}>
+                          {closeLabel}
                         </Button>
-                      )}
-                      {!ended && period.status !== 'locked' && <span className="muted small">This month has not ended, so it cannot be locked yet.</span>}
+                      </div>
+                    </div>
+                  )}
+                  {period.status === 'open' && !isEnded && <p className="muted small close-hint">This month has not ended, so it cannot be closed yet.</p>}
+                  {canPost && period.status === 'locked' && (
+                    <div className="close-form">
+                      <Field label="Reopen" hint={laterClosed > 0 ? `The ${plural(laterClosed, 'closed month')} after it reopen too.` : 'Say why, for everyone who relies on these books.'}>
+                        <Textarea rows={2} value={reason} onChange={(e) => setReason(e.target.value)} maxLength={500} placeholder="A Brex statement for this month arrived late" />
+                      </Field>
+                      <div className="close-actions">
+                        <Button onClick={() => void reopen()} busy={changing === 'reopen'} disabled={!!changing || !reason.trim()}>
+                          Reopen {label}
+                        </Button>
+                      </div>
                     </div>
                   )}
                 </Card>
 
                 {period.status === 'locked' && (
-                  <Notice tone="pos" icon="close" title="This month is locked">
-                    Nothing can be posted with a date in {monthLabel(period.month)} until it is reopened.
+                  <Notice tone="pos" icon="close" title={`${label} is closed`}>
+                    Nothing dated in it can change, and the assistant and the fixer leave it alone. A correction goes in the first open month.
+                    {period.closeNote ? ` Closed with a note: ${period.closeNote}` : ''}
+                  </Notice>
+                )}
+                {period.status === 'open' && period.reopenReason && (
+                  <Notice tone="warn" icon="alert" title={`Reopened${period.reopenedAt ? ` ${dateTime(period.reopenedAt)}` : ''}`}>
+                    {period.reopenReason}
                   </Notice>
                 )}
 

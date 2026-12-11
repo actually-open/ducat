@@ -219,6 +219,49 @@ export async function createConnection(
   return { id: row!.id };
 }
 
+/** "Mercury Checking ••5575", without saying the last digits twice when the bank's own name has them. */
+export function withMask(name: string, mask: string | null | undefined): string {
+  if (!mask || name.includes(mask)) return name;
+  return `${name} ••${mask}`;
+}
+
+/** Rename a connection, as it is shown on the Accounts page. */
+export async function renameConnection(ctx: Ctx, connectionId: string, displayName: string): Promise<Connection> {
+  requireHumanAdmin(ctx);
+  const name = displayName.trim().slice(0, 80);
+  if (!name) fail('validation', 'A connection needs a name.');
+  const rows = await ctx.db.query(
+    `update connections set display_name = $3 where company_id = $1 and id = $2 returning id`,
+    [ctx.companyId, connectionId, name],
+  );
+  if (!rows.length) fail('not_found', 'No such connection.');
+  await audit(ctx, 'connection.renamed', 'connection', connectionId, { name });
+  return (await listConnections(ctx)).find((c) => c.id === connectionId)!;
+}
+
+/**
+ * Rename an account a connection brings in. The ledger account it posts to takes the same name, so the
+ * books and the Accounts page say the same thing; a later sync keeps the new name.
+ */
+export async function renameSourceAccount(ctx: Ctx, sourceAccountId: string, name: string): Promise<SourceAccount> {
+  requireHumanAdmin(ctx);
+  const next = name.trim().slice(0, 80);
+  if (!next) fail('validation', 'An account needs a name.');
+  const [row] = await ctx.db.query<{ ledger_account_id: string; mask: string | null; connection_id: string }>(
+    `update source_accounts set name = $3 where company_id = $1 and id = $2 returning ledger_account_id, mask, connection_id`,
+    [ctx.companyId, sourceAccountId, next],
+  );
+  if (!row) fail('not_found', 'No such account.');
+  await ctx.db.query(`update accounts set name = $3 where company_id = $1 and id = $2`, [
+    ctx.companyId,
+    row!.ledger_account_id,
+    withMask(next, row!.mask),
+  ]);
+  await audit(ctx, 'source_account.renamed', 'source_account', sourceAccountId, { name: next });
+  const connection = (await listConnections(ctx)).find((c) => c.id === row!.connection_id);
+  return connection!.accounts.find((a) => a.id === sourceAccountId)!;
+}
+
 export async function disconnect(ctx: Ctx, connectionId: string): Promise<void> {
   requireHumanAdmin(ctx);
   await ctx.db.query(
@@ -280,7 +323,7 @@ export async function ensureSourceAccount(
   if (account.kind === 'wallet') await ensureDigitalAssets(db, companyId);
   const parent = await accountByCode(db, companyId, parentCode);
   const code = await nextChildCode(db, companyId, parentCode);
-  const label = account.mask ? `${account.name} ••${account.mask}` : account.name;
+  const label = withMask(account.name, account.mask);
   const [ledger] = await db.query<{ id: string }>(
     `insert into accounts (company_id, code, name, type, subtype, parent_id)
      values ($1, $2, $3, $4, $5, $6) returning id`,

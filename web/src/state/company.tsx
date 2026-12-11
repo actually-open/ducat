@@ -23,7 +23,8 @@ const EVENT_TOPICS: Record<EventType, Topic[]> = {
   'connection.error': ['connections'],
   'connection.synced': ['connections', 'transactions'],
   'balance.low': ['connections'],
-  'period.locked': ['periods'],
+  'period.locked': ['periods', 'proposals', 'transactions'],
+  'period.reopened': ['periods', 'transactions'],
   'fix.finished': ['proposals', 'transactions', 'entries', 'connections'],
 };
 
@@ -118,9 +119,12 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
     let proposals: FlorinEvent[] = [];
     let timer: ReturnType<typeof setTimeout> | null = null;
 
-    // events arrive in bursts (a sync can emit dozens), so act once per burst
+    // events arrive in bursts (a sync can emit dozens), so act once per burst, and while a run keeps
+    // sending them, at most every few seconds
+    let lastFlush = 0;
     const flush = () => {
       timer = null;
+      lastFlush = Date.now();
       const { invalidate: bump, toast: show, path: to, currency: cur } = latest.current;
       if (stale.size) bump(...stale);
       stale.clear();
@@ -181,7 +185,7 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
               : undefined,
         });
       }
-      if (!timer) timer = setTimeout(flush, 500);
+      if (!timer) timer = setTimeout(flush, Math.max(500, lastFlush + 3000 - Date.now()));
     };
 
     const types = Object.keys(EVENT_TOPICS) as EventType[];
