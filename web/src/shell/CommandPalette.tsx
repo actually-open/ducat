@@ -83,6 +83,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       { id: 'bs', group: 'Go to', icon: 'reports', label: 'Balance sheet', keywords: 'report assets liabilities equity', run: go(path('reports/balance-sheet')) },
       { id: 'tb', group: 'Go to', icon: 'reports', label: 'Trial balance', keywords: 'report debits credits', run: go(path('reports/trial-balance')) },
       { id: 'cash', group: 'Go to', icon: 'reports', label: 'Cash report', keywords: 'report runway burn', run: go(path('reports/cash')) },
+      { id: 'fix', group: 'Go to', icon: 'sparkle', label: 'Fix the books', keywords: 'check problems wrong repair clean up health', run: go(path('fix')) },
       { id: 'views', group: 'Go to', icon: 'sparkle', label: 'Views', keywords: 'assistant answers pages charts made', run: go(path('views')) },
       { id: 'rules', group: 'Go to', icon: 'rules', label: 'Rules', keywords: 'auto categorize automation', run: go(path('rules')) },
       { id: 'close', group: 'Go to', icon: 'close', label: 'Close the books', keywords: 'period lock month end', run: go(path('close')) },

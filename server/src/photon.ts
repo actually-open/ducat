@@ -3,6 +3,7 @@ import { z } from 'zod';
 import type { Env } from './env';
 import { type Ask, type ChartImage, describeError } from './model';
 import { type Inbound, type Line, spectrumLine } from './spectrum';
+import { startFix } from './fixer';
 
 /**
  * iMessage through Photon. Inbound texts arrive on the connection held in
@@ -44,6 +45,7 @@ export function emojiFor(tool: string): string {
   if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
   if (tool === 'link_to_page') return '🔗';
   if (tool === 'make_view') return '🧩';
+  if (tool === 'check_books' || tool === 'fix_books_by_text') return '🔧';
   if (tool.startsWith('propose_')) return '✍️';
   if (tool.startsWith('approve_')) return '✅';
   if (tool === 'run_report') return '🧾';
@@ -165,6 +167,32 @@ export function createPhoton(deps: PhotonDeps) {
   }
 
   const SAYS_APPROVE = /^\s*(yes|yep|yeah|y|ok|okay|approve|approved|confirm|do it|go ahead|looks good|lgtm)\b/i;
+
+  const SAYS_FIX = /\bfix(es|ed|ing)?\b/i;
+
+  /**
+   * Fixing the books by text, like pressing Fix on the web: the person's own decision, so it runs with their
+   * authority, and only when the text they just sent asks for a fix.
+   */
+  function fixByText(inboundText: string): core.ToolDef<any> {
+    return {
+      name: 'fix_books_by_text',
+      title: 'Fix the books',
+      description:
+        'Start fixing the books because the person just asked you to fix them in this message: the checks find what is wrong, and you correct what can be corrected, applied for them. It runs for a few minutes; tell them it has started, what it found, and give the link.',
+      scope: 'post',
+      input: {},
+      run: async (ctx) => {
+        if (!SAYS_FIX.test(inboundText)) core.fail('forbidden', 'The person has not asked for a fix. Ask them to reply "fix it".');
+        const run = await startFix({ ask: deps.ask }, ctx);
+        return {
+          started: run.status === 'running',
+          found: run.problems.map((p) => p.title),
+          page: `${deps.webUrl.replace(/\/$/, '')}/c/${ctx.companyId}/fix`,
+        };
+      },
+    };
+  }
 
   /**
    * Approving by text is the person's own decision, so it runs with their
@@ -295,7 +323,7 @@ export function createPhoton(deps: PhotonDeps) {
         reply = await deps.ask(ctx, text, {
           style: 'text',
           context,
-          extraTools: [approveByText(text)],
+          extraTools: [approveByText(text), fixByText(text)],
           onStatus: (tool) => quietly('reaction', status?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
@@ -373,10 +401,19 @@ export function createPhoton(deps: PhotonDeps) {
       case 'proposal.created':
         // proposals made in this thread are already known to the person
         if (p.channel === 'imessage') return null;
+        // a fix run's proposals are reported once, when the run ends
+        if (typeof p.changeSet === 'string' && p.changeSet.startsWith('fix-')) return null;
         return {
           proposalId: p.proposalId,
           text: `${p.actor ?? 'An agent'} proposed: ${p.summary}. Reply "approve" or review it at ${base}/proposals/${p.proposalId}`,
         };
+      case 'fix.finished': {
+        const page = `${base}/fix`;
+        if (p.status === 'failed') return { text: `Fixing the books did not finish. See ${page}` };
+        if (p.applied > 0) return { text: `Fixed the books: ${p.applied} change${p.applied === 1 ? '' : 's'} applied. What changed and what still needs you: ${page}` };
+        if (p.proposed > 0) return { text: `Fixing the books: ${p.proposed} change${p.proposed === 1 ? ' is' : 's are'} ready for you to approve in one go. See ${page}` };
+        return { text: `Checked the books: nothing to change. See ${page}` };
+      }
       case 'balance.low':
         return {
           text: `Low balance: ${p.accountName} is at ${core.formatMoney(p.balance ?? 0)}, under your ${core.formatMoney(p.floor ?? 0)} floor.`,

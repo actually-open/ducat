@@ -549,7 +549,8 @@ export type EventType =
   | 'connection.error'
   | 'connection.synced'
   | 'balance.low'
-  | 'period.locked';
+  | 'period.locked'
+  | 'fix.finished';
 
 export interface FlorinEvent {
   id: number;
@@ -632,4 +633,48 @@ export interface ViewSummary {
   chartId: string | null;
   charts: number;
   transactionLists: number;
+}
+
+// ---- from core/fixes.ts
+
+/**
+ * Finding and fixing what is wrong in the books.
+ *
+ * The checks here are plain queries: a bank account that does not agree with the bank, a credit card the
+ * company is owed money on, money parked in Uncategorized, transfers never matched, a review queue left to
+ * age. They say what is wrong and give the figures; they change nothing.
+ *
+ * A fix run hands them to the assistant, which looks into each one and proposes corrections as one change
+ * set, each with its reason. The person who started the run can post, so the set is applied for them; what
+ * only a person can do (connect a card, upload a statement) is reported, not papered over.
+ */
+
+export type ProblemCode = 'bank_mismatch' | 'card_debit_balance' | 'negative_cash' | 'uncategorized' | 'unmatched_transfers' | 'old_review';
+
+export interface Problem {
+  code: ProblemCode;
+  /** high: the reports are wrong because of it. medium: something is out of place. low: housekeeping. */
+  severity: 'high' | 'medium' | 'low';
+  title: string;
+  detail: string;
+  /** The figures behind it, in minor units, and the ids a fix needs. */
+  facts: Record<string, unknown>;
+}
+
+export type FixRunStatus = 'running' | 'done' | 'failed';
+
+export interface FixRun {
+  id: string;
+  status: FixRunStatus;
+  problems: Problem[];
+  /** The assistant's report, in light markdown: what it fixed and what needs a person. */
+  summary: string | null;
+  /** The change set the run's proposals are in. */
+  changeSet: string;
+  proposed: number;
+  applied: number;
+  error: string | null;
+  startedBy: string;
+  startedAt: string;
+  finishedAt: string | null;
 }

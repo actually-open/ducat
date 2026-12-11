@@ -49,7 +49,7 @@ function activityLine(event: AuditEvent, money: (n: number) => string): { title:
 }
 
 export function Home() {
-  const { api, company, currency, money, path, versions } = useCompany();
+  const { api, company, currency, money, path, versions, canPost } = useCompany();
   const { session } = useSession();
   useDocumentTitle(company.name);
   const [range, setRange] = useState<RangeKey>('3M');
@@ -58,6 +58,7 @@ export function Home() {
 
   const cash = useQuery(() => api.reports.cash(), [api, versions.entries, versions.transactions]);
   const connections = useQuery(() => api.connections(), [api, versions.connections, versions.transactions, versions.entries]);
+  const checks = useQuery(() => api.checks(), [api, versions.connections, versions.transactions, versions.entries]);
   const activity = useQuery(() => api.audit({ limit: 6 }), [api, versions.entries, versions.proposals, versions.rules, versions.periods, versions.accounts]);
 
   const counts = company.counts;
@@ -118,6 +119,12 @@ export function Home() {
         to: path('accounts'),
       });
     }
+  }
+
+  // what the checks find beyond the review queue and the bank balances, which are listed above already
+  for (const p of checks.data?.problems ?? []) {
+    if (p.code === 'bank_mismatch' || p.code === 'old_review') continue;
+    attention.push({ key: `chk-${p.code}-${p.title}`, icon: 'alert', tone: p.severity === 'high' ? 'neg' : 'warn', title: p.title, detail: p.detail, to: path('fix') });
   }
 
   return (
@@ -314,7 +321,17 @@ export function Home() {
       </Loadable>
 
       <div className="grid grid-2">
-        <Card title="Needs your attention" flush>
+        <Card
+          title="Needs your attention"
+          flush
+          actions={
+            canPost && (checks.data?.problems.length ?? 0) > 0 ? (
+              <LinkButton to={path('fix')} size="sm" variant="primary" icon="sparkle">
+                Fix it
+              </LinkButton>
+            ) : undefined
+          }
+        >
           {connections.loading ? (
             <SkeletonRows rows={3} />
           ) : attention.length === 0 ? (

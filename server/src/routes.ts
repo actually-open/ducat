@@ -6,6 +6,7 @@ import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, requireSession, str } from './http';
 import { describeError } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
+import { startFix } from './fixer';
 
 const uuid = z.string().uuid();
 const cents = z.number().int();
@@ -514,6 +515,22 @@ export function companyRoutes(deps: Deps): Router {
     res.status(201).json({ chart, imageUrl: chartUrl(req, chart.id) });
   });
   /** A view the assistant wrote: its blocks, with each chart's figures. Its transaction lists are searches the app runs. */
+  // ------------------------------------------------------------ fixing the books
+  /** What is wrong with the books now. Reads only. */
+  r.get('/checks', async (req, res) => {
+    res.json({ problems: await core.checkBooks(ctxOf(req)) });
+  });
+  /** Fix the books: the assistant corrects what it can, and it is applied for whoever asked. */
+  r.post('/fix-runs', async (req, res) => {
+    res.status(202).json(await startFix({ ask: deps.ask }, ctxOf(req)));
+  });
+  r.get('/fix-runs', async (req, res) => {
+    res.json({ runs: await core.listFixRuns(ctxOf(req)) });
+  });
+  r.get('/fix-runs/:id', async (req, res) => {
+    res.json(await core.getFixRun(ctxOf(req), String(req.params.id)));
+  });
+
   r.get('/views', async (req, res) => {
     res.json({ views: await core.listViews(ctxOf(req)) });
   });

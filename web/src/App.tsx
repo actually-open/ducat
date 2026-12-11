@@ -17,6 +17,7 @@ import { Privacy, Terms } from './screens/Legal';
 import { BuildOwn } from './screens/BuildOwn';
 import { Changelog } from './screens/Changelog';
 import { ViewScreen, ViewsScreen } from './screens/View';
+import { FixScreen } from './screens/Fix';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
 import { Setup } from './screens/Setup';
@@ -176,6 +177,7 @@ export function App() {
           <Route path="build" element={<BuildOwn />} />
           <Route path="changelog" element={<Changelog />} />
           <Route path="views" element={<ViewsScreen />} />
+          <Route path="fix" element={<FixScreen />} />
           <Route path="v/:viewId" element={<ViewScreen />} />
           <Route path="settings" element={<Settings />} />
           <Route path="settings/:section" element={<Settings />} />

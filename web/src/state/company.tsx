@@ -24,6 +24,7 @@ const EVENT_TOPICS: Record<EventType, Topic[]> = {
   'connection.synced': ['connections', 'transactions'],
   'balance.low': ['connections'],
   'period.locked': ['periods'],
+  'fix.finished': ['proposals', 'transactions', 'entries', 'connections'],
 };
 
 interface CompanyValue {
