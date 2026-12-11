@@ -2,6 +2,7 @@ import * as core from '@florin/core';
 import type { RequestHandler } from 'express';
 import { Inngest, type InngestFunction, NonRetriableError } from 'inngest';
 import { serve } from 'inngest/express';
+import { describeError, runNow, type Step, worthRetrying } from './model';
 import type { Researcher } from './research';
 
 /**
@@ -12,7 +13,25 @@ import type { Researcher } from './research';
  * finished step, a failure is retried, and a bank connection never syncs twice at once however many webhooks
  * arrive. Without Inngest (tests, a laptop, a self-hosted copy) the same work runs inside this process, which
  * is what Ducat did before: nothing survives a restart, and one process is assumed.
+ *
+ * Answering a text is a job too. Under Inngest every model call and tool call is its own step, so a deploy in
+ * the middle of an answer picks up where it was, a model that is down or slow is asked again, and an answer
+ * that fails every try still sends the person a text saying so rather than nothing.
  */
+
+/** A text to answer: the phone it came from and Photon's id for it. What it says is read from the messages kept. */
+export interface ReplyRequest {
+  linkId: string;
+  messageId: string;
+}
+
+/** What answers texts; Photon, wired in after both are made. */
+export interface Replier {
+  /** Answer one text, checkpointing each piece with `step`. Throws when it is worth trying again. */
+  answer(request: ReplyRequest, step: Step): Promise<void>;
+  /** Every try failed: tell the person. */
+  failed(request: ReplyRequest): Promise<void>;
+}
 export interface Jobs {
   readonly kind: 'inline' | 'inngest';
   /**
@@ -22,6 +41,8 @@ export interface Jobs {
   sync(input: { companyId: string; connectionId: string; reason: string; from?: string }): Promise<void>;
   /** Read a company's website and keep what it says the business does. */
   research(input: { companyId: string; name: string; website: string }): Promise<void>;
+  /** Answer a text: one at a time for each phone, in the order they arrive. */
+  reply(request: ReplyRequest): Promise<void>;
   /** Start any schedules this process runs itself; returns a stop. */
   start(): () => void;
   /** Mounted at /api/inngest when Inngest runs the jobs. */
@@ -36,8 +57,13 @@ export interface JobDeps {
   research?: Researcher;
   /** Scheduled syncs: a connection synced less than this long ago is left alone. Default five minutes. */
   syncEveryMs?: number;
+  /** Set once Photon exists. */
+  replier?: Replier;
   log?: (message: string) => void;
 }
+
+/** How many times an answer is tried before the person is told it failed. */
+export const REPLY_RETRIES = 3;
 
 /** How many days a daily pass reads again. */
 export const DAILY_DAYS = 30;
@@ -107,11 +133,32 @@ export function inlineJobs(deps: JobDeps): Jobs {
     }
   };
 
+  const threads = new Map<string, Promise<void>>();
+  const answer = async (request: ReplyRequest): Promise<void> => {
+    const replier = deps.replier;
+    if (!replier) return;
+    try {
+      await replier.answer(request, runNow);
+    } catch (err) {
+      log(`reply to ${request.messageId} failed: ${(err as Error).message}`);
+      await replier.failed(request).catch((e) => log(`failure reply to ${request.messageId} failed: ${(e as Error).message}`));
+    }
+  };
+
   return {
     kind: 'inline',
     sync,
     research: async (input) => {
       void saveResearch(deps, input).catch(() => undefined);
+    },
+    reply: (request) => {
+      // after the text before it from the same phone, so answers go out in order
+      const next = (threads.get(request.linkId) ?? Promise.resolve()).then(() => answer(request));
+      threads.set(request.linkId, next);
+      void next.finally(() => {
+        if (threads.get(request.linkId) === next) threads.delete(request.linkId);
+      });
+      return next;
     },
     start() {
       const everyMs = deps.syncEveryMs ?? 5 * 60_000;
@@ -141,6 +188,7 @@ export function inngestJobs(
   config: { eventKey?: string; signingKey?: string; dev?: string },
 ): Jobs {
   const isDev = Boolean(config.dev);
+  const log = deps.log ?? ((m: string) => console.log(`[jobs] ${m}`));
   const inngest = new Inngest({
     id: 'ducat',
     eventKey: config.eventKey,
@@ -243,17 +291,53 @@ export function inngestJobs(
     },
   );
 
-  const send = async (name: string, data: Record<string, string>): Promise<void> => {
-    await inngest.send({ name, data });
+  const reply = inngest.createFunction(
+    {
+      id: 'imessage-reply',
+      name: 'Answer a text',
+      triggers: [{ event: 'ducat/imessage.reply' }],
+      // one answer at a time per phone, so a second text waits for the first and sees its answer
+      concurrency: { key: 'event.data.linkId', limit: 1 },
+      idempotency: 'event.data.messageId',
+      retries: REPLY_RETRIES,
+      timeouts: { finish: '30m' },
+      onFailure: async ({ event, error }) => {
+        const request = event.data.event.data as ReplyRequest;
+        log(`reply to ${request.messageId} failed for good: ${error.message}`);
+        await deps.replier?.failed(request);
+      },
+    },
+    async ({ event, step }) => {
+      const replier = deps.replier;
+      if (!replier) throw new NonRetriableError('Nothing here answers texts.');
+      const request = event.data as ReplyRequest;
+      await replier.answer(request, (id, run) =>
+        step.run(id, async () => {
+          try {
+            return await run();
+          } catch (err) {
+            // a request the model refused goes the same way every time: no use trying it again
+            if (!worthRetrying(err)) throw new NonRetriableError(describeError(err), { cause: err });
+            throw err;
+          }
+        }) as Promise<Awaited<ReturnType<typeof run>>>,
+      );
+    },
+  );
+
+  const send = async (name: string, data: Record<string, string>, id?: string): Promise<void> => {
+    await inngest.send({ name, data, ...(id ? { id } : {}) });
   };
 
   return {
     kind: 'inngest',
     sync: ({ companyId, connectionId, reason, from }) => send('ducat/connection.sync', { companyId, connectionId, reason, from: from ?? '' }),
     research: (input) => send('ducat/company.research', input),
+    // the event id makes a text Photon hands over twice one answer
+    reply: (request) => send('ducat/imessage.reply', { ...request }, `reply-${request.messageId}`),
     start: () => () => undefined,
-    handler: serve({ client: inngest, functions: [syncFn, scheduled, daily, research] }),
-    functions: { 'sync-connection': syncFn, 'scheduled-sync': scheduled, 'daily-sync': daily, 'research-company': research },
+    handler: serve({ client: inngest, functions: [syncFn, scheduled, daily, research, reply] }),
+    functions: { 'sync-connection': syncFn, 'scheduled-sync': scheduled, 'daily-sync': daily, 'research-company': research, 'imessage-reply': reply },
   };
 }
 

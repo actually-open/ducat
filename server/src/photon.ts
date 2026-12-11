@@ -1,8 +1,9 @@
 import * as core from '@florin/core';
 import { z } from 'zod';
 import type { Env } from './env';
-import { type Ask, type ChartImage, describeError, ownerActionTools } from './model';
-import { type Inbound, type Line, spectrumLine } from './spectrum';
+import type { ReplyRequest } from './jobs';
+import { type Ask, type ChartImage, describeError, ownerActionTools, runNow, type Step, worthRetrying } from './model';
+import { type Inbound, type Line, type Status, spectrumLine } from './spectrum';
 import { startFix } from './fixer';
 
 /**
@@ -41,12 +42,18 @@ export function splitLinks(reply: string): { text: string; links: string[] } {
   return { text, links };
 }
 
+/** What the person is told when every try at an answer failed. */
+export const GAVE_UP = 'Sorry, I could not finish answering that. Please send it again in a minute.';
+/** What the person is told when an answer is taking a while. */
+export const STILL_WORKING = 'Still working on this, it is taking a little longer.';
+
 export function emojiFor(tool: string): string {
   if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
   if (tool === 'link_to_page') return '🔗';
   if (tool === 'make_view') return '🧩';
   if (tool === 'check_books' || tool === 'fix_books_by_text') return '🔧';
   if (tool.startsWith('propose_')) return '✍️';
+  if (tool.startsWith('reject_')) return '🗑️';
   if (tool.startsWith('approve_') || tool === 'review_matching_transactions' || tool === 'categorize_transaction' || tool === 'create_rule') return '✅';
   if (tool === 'run_report') return '🧾';
   if (/cash|balance/.test(tool)) return '💵';
@@ -74,6 +81,8 @@ export interface PhotonDeps {
   ask: Ask | null;
   /** The connection to Photon. Replaced in tests; otherwise made from the config. */
   line?: Line;
+  /** Hands a text to the jobs to answer. Without it, each text is answered here as it arrives. */
+  queue?: (request: ReplyRequest) => Promise<void>;
   log?: (message: string) => void;
 }
 
@@ -166,7 +175,19 @@ export function createPhoton(deps: PhotonDeps) {
     };
   }
 
-  const SAYS_APPROVE = /^\s*(yes|yep|yeah|y|ok|okay|approve|approved|confirm|do it|go ahead|looks good|lgtm)\b/i;
+  const SAYS_APPROVE = /^\s*(yes|yep|yeah|y|ok|okay|sure|confirm|do it|go ahead|looks good|lgtm)\b|\bapprov(e|ed|ing)\b/i;
+  const SAYS_DONT_APPROVE = /\b(don'?t|do not|not|never|no need to|stop)\s+(\w+\s+)?approv/i;
+  /** Their text says yes to something: a yes, or approve, and not "don't approve". */
+  const saysApprove = (text: string): boolean => SAYS_APPROVE.test(text) && !SAYS_DONT_APPROVE.test(text);
+  /** Their text turns something down: a no, a reject, or a correction such as "those are transfers". */
+  const SAYS_REJECT = /\b(no|nope|not|reject|decline|deny|discard|drop|remove|wrong|incorrect|transfers?)\b/i;
+
+  /**
+   * Kinds that only say how a bank transaction is booked: the owner can already do the same by text with
+   * review_matching_transactions, so approving them by text is not held to the amount limit. A journal entry,
+   * a reversal or an account change still is.
+   */
+  const CATEGORIZING = new Set<core.ProposalKind>(['categorize', 'recategorize', 'transfer', 'rule']);
 
   const SAYS_FIX = /\bfix(es|ed|ing)?\b/i;
 
@@ -194,29 +215,59 @@ export function createPhoton(deps: PhotonDeps) {
     };
   }
 
+  /** The total a text approval is held to: what posts journal entries, not how bank transactions are booked. */
+  const limited = (proposals: core.Proposal[]): number =>
+    proposals.filter((p) => !CATEGORIZING.has(p.kind)).reduce((sum, p) => sum + p.preview.reduce((s, line) => s + line.debit, 0), 0);
+
+  async function limitFor(ctx: core.Ctx): Promise<number> {
+    return (await core.getCompany(ctx)).settings.messageApprovalLimit ?? DEFAULT_APPROVAL_LIMIT;
+  }
+
+  const selector = {
+    change_set: z.string().max(80).optional().describe('Every open proposal in this change set.'),
+    proposal_ids: z.array(z.string().uuid()).max(500).optional().describe('These open proposals.'),
+    matching: z.array(z.string().min(1)).max(20).optional().describe('Only proposals whose summary contains any of these, e.g. ["STRIPE"].'),
+    except_matching: z.array(z.string().min(1)).max(20).optional().describe('Leave out proposals whose summary contains any of these, e.g. ["MEOW", "USDC"].'),
+  };
+  type Selector = { change_set?: string; proposal_ids?: string[]; matching?: string[]; except_matching?: string[] };
+
+  /** The open proposals the person named: a change set or ids, narrowed by words in their summaries. */
+  async function selected(ctx: core.Ctx, input: Selector, saidAt: Date): Promise<{ id: string; summary: string }[]> {
+    if (!input.change_set && !input.proposal_ids?.length) core.fail('validation', 'Name a change_set or proposal_ids.');
+    const rows = await db.query<{ id: string; summary: string }>(
+      `select id, summary from proposals
+        where company_id = $1 and status = 'open'
+          and (change_set = $2 or id = any($3::uuid[]))
+          and created_at <= $4
+        order by created_at asc`,
+      [ctx.companyId, input.change_set ?? null, input.proposal_ids ?? [], saidAt],
+    );
+    const has = (summary: string, words?: string[]) => Boolean(words?.some((w) => summary.toLowerCase().includes(w.toLowerCase())));
+    const chosen = rows.filter((r) => (!input.matching?.length || has(r.summary, input.matching)) && !has(r.summary, input.except_matching));
+    if (!chosen.length) core.fail('not_found', 'No open proposals match that.');
+    return chosen;
+  }
+
   /**
-   * Approving by text is the person's own decision, so it runs with their
-   * authority, not the agent's. Two checks do not depend on the model: the
-   * text they just sent must itself say yes, and the amount must be under the
-   * company's limit for approving by text.
+   * Approving by text is the person's own decision, so it runs with their authority, not the agent's. Two
+   * checks do not depend on the model: the text they just sent must itself say yes, and what would post as
+   * journal entries must be under the company's limit for approving by text.
    */
   function approveByText(inboundText: string): core.ToolDef<any> {
     return {
       name: 'approve_proposal_by_text',
       title: 'Approve a proposal by text',
       description:
-        'Approve one open proposal because the person just replied yes or approve to it in this conversation. Fails when the proposal is over the text approval limit; tell them to open the link instead.',
+        'Approve one open proposal because the person just replied yes or approve to it in this conversation. For many at once, use approve_proposals_by_text. Fails when a journal entry is over the text approval limit; tell them to open the link instead.',
       scope: 'post',
       input: { proposal_id: z.string().uuid().describe('The proposal they are approving.') },
       run: async (ctx, input: any) => {
-        if (!SAYS_APPROVE.test(inboundText)) {
+        if (!saysApprove(inboundText)) {
           core.fail('forbidden', 'The person has not approved this. Ask them to reply "approve".');
         }
         const proposal = await core.getProposal(ctx, input.proposal_id);
-        const company = await core.getCompany(ctx);
-        const limit = company.settings.messageApprovalLimit ?? DEFAULT_APPROVAL_LIMIT;
-        const amount = proposal.preview.reduce((sum, line) => sum + line.debit, 0);
-        if (amount > limit) {
+        const limit = await limitFor(ctx);
+        if (limited([proposal]) > limit) {
           core.fail(
             'forbidden',
             `This is over the ${core.formatMoney(limit)} limit for approving by text. Approve it at ${deps.webUrl}/c/${ctx.companyId}/proposals/${proposal.id}`,
@@ -224,6 +275,54 @@ export function createPhoton(deps: PhotonDeps) {
         }
         const done = await core.approveProposal(ctx, proposal.id, { comment: 'Approved by text message.' });
         return { approved: true, summary: done.summary, entry_id: done.resultingEntryId };
+      },
+    };
+  }
+
+  /** Many proposals at once, all or nothing, on the same two checks as one. */
+  function approveManyByText(inboundText: string, saidAt: Date): core.ToolDef<any> {
+    return {
+      name: 'approve_proposals_by_text',
+      title: 'Approve proposals by text',
+      description:
+        'Approve many open proposals at once, all or nothing, because the person just told you to approve them in this message: a whole change set, or some of it. Use matching or except_matching to leave out what they excluded (reject those with reject_proposals_by_text). Categorizations have no amount limit; journal entries over the text approval limit fail, and then they approve at the link.',
+      scope: 'post',
+      input: selector,
+      run: async (ctx, input: any) => {
+        if (!saysApprove(inboundText)) core.fail('forbidden', 'The person has not approved these. Ask them to reply "approve".');
+        const chosen = await selected(ctx, input, saidAt);
+        const proposals = await Promise.all(chosen.map((p) => core.getProposal(ctx, p.id)));
+        const limit = await limitFor(ctx);
+        if (limited(proposals) > limit) {
+          core.fail('forbidden', `The journal entries in these are over the ${core.formatMoney(limit)} limit for approving by text. Approve them at ${deps.webUrl}/c/${ctx.companyId}/proposals`);
+        }
+        const done = await db.tx(async (tx) => {
+          const inTx = { ...ctx, db: tx };
+          for (const p of chosen) await core.approveProposal(inTx, p.id, { comment: 'Approved by text message.' });
+          return chosen.length;
+        });
+        return { approved: done };
+      },
+    };
+  }
+
+  /** Turning proposals down by text: nothing posts, so the only check is that their text says no to something. */
+  function rejectByText(inboundText: string, saidAt: Date): core.ToolDef<any> {
+    return {
+      name: 'reject_proposals_by_text',
+      title: 'Reject proposals by text',
+      description:
+        'Reject open proposals because the person just said in this message they are wrong or not wanted (for example "no, the Meow ones are transfers"): a change set, or some of it with matching. Nothing posts. Then make the right change if they said what it should be.',
+      scope: 'post',
+      input: { ...selector, reason: z.string().max(300).describe('Why, in their words.') },
+      run: async (ctx, input: any) => {
+        if (!SAYS_REJECT.test(inboundText)) core.fail('forbidden', 'The person has not turned these down.');
+        const chosen = await selected(ctx, input, saidAt);
+        await db.tx(async (tx) => {
+          const inTx = { ...ctx, db: tx };
+          for (const p of chosen) await core.rejectProposal(inTx, p.id, { comment: `Rejected by text message: ${input.reason}` });
+        });
+        return { rejected: chosen.length };
       },
     };
   }
@@ -298,56 +397,135 @@ export function createPhoton(deps: PhotonDeps) {
     }
 
     // a reaction on their text says what the assistant is doing while it works
-    const status = message.status;
-    const quietly = (what: string, step: Promise<void> | undefined) =>
-      void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
     if (deps.ask) {
-      quietly('reaction', status?.react(WORKING));
-      quietly('typing', status?.typing(true));
+      quietly('reaction', message.status?.react(WORKING));
+      quietly('typing', message.status?.typing(true));
     }
+    const request: ReplyRequest = { linkId: link.id, messageId: message.id };
+    if (queue) {
+      try {
+        await queue(request);
+        return;
+      } catch (err) {
+        log(`queueing the answer failed, answering here: ${(err as Error).message}`);
+      }
+    }
+    try {
+      await answer(request, runNow, message.status);
+    } catch (err) {
+      log(`agent failed: ${(err as Error).message}`);
+      await failed(request, message.status);
+    }
+  }
+
+  const quietly = (what: string, step: Promise<void> | undefined) => void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
+
+  /** The reaction and typing bubble on a text, found again by its id when the answer runs somewhere else. */
+  function statusOf(link: core.MessagingLink, messageId: string, held?: Status): () => Promise<Status | undefined> {
+    let found: Promise<Status | undefined> | undefined;
+    return () =>
+      (found ??= held
+        ? Promise.resolve(held)
+        : line?.statusFor && link.spaceId
+          ? line
+              .statusFor({ spaceId: link.spaceId, line: routeOf(link).line }, messageId)
+              .then((s) => s ?? undefined)
+              .catch((err) => {
+                log(`finding the text failed: ${(err as Error).message}`);
+                return undefined;
+              })
+          : Promise.resolve(undefined));
+  }
+
+  /** The thread before the text being answered, as the model reads it. */
+  async function threadBefore(linkId: string, messageId: string): Promise<string | undefined> {
+    const thread = await core.recentMessages(db, linkId, 24);
+    const at = thread.findLastIndex((m) => m.direction === 'in' && m.externalId === messageId);
+    // Ducat's answers since count (to the text before this one); later texts and alerts do not, so a yes stays tied to what it answered
+    const earlier = thread.filter((m, i) => at < 0 || i < at || (i > at && m.direction === 'out' && !m.proposalId && !m.transactionId)).slice(-11);
+    return earlier.length
+      ? `Earlier in this text thread (oldest first):\n${earlier
+          .map(
+            (m) =>
+              `${m.direction === 'in' ? 'Them' : 'You'}: ${m.body}${m.transactionId ? ` [transaction ${m.transactionId}]` : ''}${m.proposalId ? ` [proposal ${m.proposalId}]` : ''}`,
+          )
+          .join('\n')}`
+      : undefined;
+  }
+
+  /**
+   * Answer one text. Each piece runs through `step`, so under Inngest a restart resumes after the last finished
+   * piece and nothing (a chart, a proposal, the reply) is done twice. Throws when trying again could help.
+   */
+  async function answer(request: ReplyRequest, step: Step, held?: Status): Promise<void> {
+    const link = await core.findLink(db, request.linkId);
+    if (!link) return;
+    const ctx = await userCtx(link);
+    if (!ctx) return;
+    // only a text Photon delivered from this phone is answered, whatever the event says
+    const [received] = await db.query<{ body: string; created_at: Date }>(
+      `select body, created_at from messages where link_id = $1 and direction = 'in' and external_id = $2`,
+      [link.id, request.messageId],
+    );
+    if (!received) return;
+    const text = received.body;
+    // a yes covers what they could have seen when they said it, not what was proposed after
+    const saidAt = new Date(received.created_at);
+    const status = statusOf(link, request.messageId, held);
 
     let reply: string;
-    try {
-      if (deps.ask) {
-        const thread = await core.recentMessages(db, link.id, 12);
-        // the last row is the message being answered
-        const earlier = thread.slice(0, -1);
-        const context = earlier.length
-          ? `Earlier in this text thread (oldest first):\n${earlier
-              .map(
-                (m) =>
-                  `${m.direction === 'in' ? 'Them' : 'You'}: ${m.body}${m.transactionId ? ` [transaction ${m.transactionId}]` : ''}${m.proposalId ? ` [proposal ${m.proposalId}]` : ''}`,
-              )
-              .join('\n')}`
-          : undefined;
+    if (deps.ask) {
+      const context = await step('read the thread', () => threadBefore(link.id, request.messageId));
+      try {
         reply = await deps.ask(ctx, text, {
           style: 'text',
           context,
-          extraTools: [approveByText(text), fixByText(text), ...ownerActionTools(ctx, text)],
-          onStatus: (tool) => quietly('reaction', status?.react(emojiFor(tool))),
+          step,
+          extraTools: [approveByText(text), approveManyByText(text, saidAt), rejectByText(text, saidAt), fixByText(text), ...ownerActionTools(ctx, text)],
+          onStatus: async (tool) => quietly('reaction', (await status())?.react(emojiFor(tool))),
           onImage: async (image) => {
             if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
           },
+          onSlow: async () => {
+            await send(link, STILL_WORKING);
+            quietly('typing', (await status())?.typing(true));
+          },
         });
-      } else {
-        reply = await plainAnswer(ctx);
-      }
-    } catch (err) {
-      log(`agent failed: ${(err as Error).message}`);
-      reply = `${describeError(err)} Try again in a minute.`;
-    }
-    // the last reaction stays on their text, saying what the assistant did for this answer
-    if (deps.ask) quietly('typing', status?.typing(false));
-    const { text: words, links } = splitLinks(reply);
-    if (words) await send(link, words.slice(0, 3000));
-    for (const url of links.slice(0, 3)) {
-      try {
-        await sendLink(link, url);
       } catch (err) {
-        log(`link failed: ${(err as Error).message}`);
+        if (worthRetrying(err)) throw err;
+        // asking again would go the same way: say what happened now
+        log(`agent failed: ${(err as Error).message}`);
+        reply = `${describeError(err)} Try again in a minute.`;
       }
+    } else {
+      reply = await step('summarize', () => plainAnswer(ctx));
     }
+    await step('send the reply', async () => {
+      // the last reaction stays on their text, saying what the assistant did for this answer
+      if (deps.ask) quietly('typing', (await status())?.typing(false));
+      const { text: words, links } = splitLinks(reply);
+      if (words) await send(link, words.slice(0, 3000));
+      for (const url of links.slice(0, 3)) {
+        try {
+          await sendLink(link, url);
+        } catch (err) {
+          log(`link failed: ${(err as Error).message}`);
+        }
+      }
+    });
   }
+
+  /** Every try at an answer failed: say so, rather than leave the text unanswered. */
+  async function failed(request: ReplyRequest, held?: Status): Promise<void> {
+    const link = await core.findLink(db, request.linkId);
+    if (!link) return;
+    const status = await statusOf(link, request.messageId, held)();
+    quietly('typing', status?.typing(false));
+    quietly('reaction', status?.react('⚠️'));
+    await send(link, GAVE_UP);
+  }
+
+  let queue = deps.queue;
 
   /** One inbound text. Photon may deliver the same one twice; the second is dropped. */
   async function receive(message: Inbound): Promise<void> {
@@ -500,6 +678,12 @@ export function createPhoton(deps: PhotonDeps) {
     assign,
     dispatch,
     receive,
+    /** For the jobs: answers texts handed to them. */
+    replier: { answer: (request: ReplyRequest, step: Step) => answer(request, step), failed: (request: ReplyRequest) => failed(request) },
+    /** Hand texts to the jobs from now on, rather than answering each as it arrives. */
+    useQueue(next: ((request: ReplyRequest) => Promise<void>) | undefined): void {
+      queue = next;
+    },
     /** Open the connection for inbound texts and start turning events into alerts. */
     start(intervalMs = 2000): void {
       if (line && !listening) {

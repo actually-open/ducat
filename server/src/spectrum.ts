@@ -61,6 +61,11 @@ export interface Line {
    * or the plan's limit on people is reached).
    */
   assign(phoneNumber: string): Promise<string | null>;
+  /**
+   * The reaction and typing bubble for a text received earlier, found again by its id: an answer resumed on
+   * another process has no hold of the original. Null when Photon cannot find it.
+   */
+  statusFor?(to: Conversation, messageId: string): Promise<Status | null>;
   /** Start receiving. Reconnects by itself; safe to call once. */
   listen(onMessage: (message: Inbound) => Promise<void>): void;
   stop(): Promise<void>;
@@ -120,6 +125,12 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
 
     async sendLink(to, url) {
       await (await spaceOf(to)).send(richlink(url));
+    },
+
+    async statusFor(to, messageId) {
+      const space = await spaceOf(to);
+      const message = await space.getMessage(messageId);
+      return message ? statusOf(message as unknown as Reactable, space as unknown as Typable) : null;
     },
 
     async assign(phoneNumber) {
