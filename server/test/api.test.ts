@@ -8,7 +8,8 @@ import type { Deps } from '../src/http';
 import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
-import { createPhoton } from '../src/photon';
+import type { ReplyRequest } from '../src/jobs';
+import { createPhoton, GAVE_UP } from '../src/photon';
 import { walletProvider } from '../src/providers/wallet';
 import type { Inbound } from '../src/spectrum';
 
@@ -1216,6 +1217,136 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.at(-1)!.text).toContain('Paused');
     const links = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
     expect(links.json.links[0].settings.paused).toBe(true);
+  });
+
+  it('approves and rejects a batch of proposals by text when the owner says so', async () => {
+    const a = await newOwner();
+    await reviewEverything(a);
+    await withDemoData(a);
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550006' } });
+    let before = sentTexts.length;
+    await deliver(text('0006', link.json.linkCode));
+    await settle(() => sentTexts.length >= before + 4);
+
+    // an agent proposes three categorizations as one change set
+    const token = (
+      await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes: ['ledger:read', 'ledger:propose'] } })
+    ).json.token as string;
+    const revenue = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json.find((x: any) => x.type === 'income');
+    const queue = await mcp(token, 'tools/call', { name: 'list_review_queue', arguments: { limit: 50 } });
+    const [t1, t2, t3, t4] = JSON.parse(queue.json.result.content[0].text).transactions;
+    const proposed = await mcp(token, 'tools/call', {
+      name: 'propose_categorization',
+      arguments: { change_set: 'revenue-review', items: [t1, t2, t3].map((t: any) => ({ transaction_id: t.id, account_id: revenue.id, reasoning: 'Revenue.' })) },
+    });
+    expect(proposed.json.result.content[0].text).not.toContain('error');
+    const [p1, p2, p3] = JSON.parse(proposed.json.result.content[0].text).proposals.map((p: any) => p.proposal_id as string);
+    // a limit far below the batch: it holds journal entries, not categorizations
+    await db.query(`update companies set settings = settings || '{"messageApprovalLimit": 1}'::jsonb where id = $1`, [a.companyId]);
+
+    const results: unknown[] = [];
+    const use = (name: string, input: Record<string, unknown>, first?: () => Promise<unknown>) => {
+      nextAsk = async (ctx, _q, opts) => {
+        await first?.();
+        const tool = opts!.extraTools!.find((t) => t.name === name)!;
+        results.push(await tool.run(ctx, input, { webUrl: 'http://web.test' }).catch((err) => `refused: ${(err as Error).message}`));
+        return 'Done.';
+      };
+    };
+    const say = async (body: string) => {
+      before = sentTexts.length;
+      await deliver(text('0006', body));
+      await settle(() => sentTexts.length > before);
+    };
+    const status = async (id: string) => (await call('GET', `${a.c}/proposals/${id}`, { cookie: a.cookie })).json.status;
+
+    // "don't approve" is not a yes
+    use('approve_proposals_by_text', { change_set: 'revenue-review' });
+    await say("don't approve those yet");
+    expect(results.at(-1)).toMatch(/^refused/);
+    expect(await status(p1)).toBe('open');
+
+    // "no, that one is a transfer": that one is rejected, nothing posts
+    use('reject_proposals_by_text', { proposal_ids: [p1], reason: 'It is a transfer.' });
+    await say('No, the first one is a transfer');
+    expect(results.at(-1)).toEqual({ rejected: 1 });
+    expect(await status(p1)).toBe('rejected');
+
+    // "just approve them": the rest of the change set at once, however large, but not what was added after
+    let late = '';
+    use('approve_proposals_by_text', { change_set: 'revenue-review' }, async () => {
+      await new Promise((r) => setTimeout(r, 5));
+      const res = await mcp(token, 'tools/call', {
+        name: 'propose_categorization',
+        arguments: { change_set: 'revenue-review', items: [{ transaction_id: t4.id, account_id: revenue.id, reasoning: 'Late.' }] },
+      });
+      late = JSON.parse(res.json.result.content[0].text).proposals[0].proposal_id;
+    });
+    await say('Just approve them');
+    expect(results.at(-1)).toEqual({ approved: 2 });
+    expect([await status(p2), await status(p3)]).toEqual(['approved', 'approved']);
+    expect(await status(late)).toBe('open');
+  });
+
+  it('hands a text to the jobs to answer, and texts the person when every try failed', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550005' } });
+    let before = sentTexts.length;
+    await deliver(text('0005', link.json.linkCode));
+    await settle(() => sentTexts.length >= before + 4);
+
+    const queued: ReplyRequest[] = [];
+    photon().useQueue(async (request) => void queued.push(request));
+    try {
+      before = sentTexts.length;
+      const first = text('0005', 'how much cash?');
+      const second = text('0005', 'and receivables?');
+      await deliver(first);
+      // a second text while the first waits: it is not part of the first one's thread
+      await deliver(second);
+      expect(queued.map((q) => q.messageId)).toEqual([first.id, second.id]);
+      expect(sentTexts.length).toBe(before);
+
+      nextAsk = async (_ctx, _q, opts) => {
+        expect(opts!.step).toBeDefined();
+        return 'Cash is fine.';
+      };
+      const ids: string[] = [];
+      await photon().replier.answer(queued[0]!, (id, run) => (ids.push(id), run()));
+      expect(ids).toEqual(['read the thread', 'send the reply']);
+      expect(sentTexts.at(-1)!.text).toBe('Cash is fine.');
+      expect(asked.at(-1)!.context).not.toContain('and receivables?');
+
+      // a text Photon never delivered from this phone is not answered, whatever the event says
+      before = sentTexts.length;
+      await photon().replier.answer({ linkId: queued[0]!.linkId, messageId: 'spc-forged' }, (_id, run) => run());
+      expect(sentTexts.length).toBe(before);
+
+      // the model is down: the job is left to try again, and after the last try the person hears so
+      nextAsk = async () => {
+        throw new Error('socket hang up');
+      };
+      before = sentTexts.length;
+      await expect(photon().replier.answer(queued[1]!, (_id, run) => run())).rejects.toThrow('socket hang up');
+      // the second text's thread has the first one's answer, sent after the second arrived
+      expect(asked.at(-1)!.question).toBe('and receivables?');
+      expect(asked.at(-1)!.context).toContain('You: Cash is fine.');
+      expect(sentTexts.length).toBe(before);
+      await photon().replier.failed(queued[1]!);
+      expect(sentTexts.at(-1)!.text).toBe(GAVE_UP);
+    } finally {
+      photon().useQueue(undefined);
+    }
+
+    // answered here, with no jobs: a failure still gets a text
+    nextAsk = async () => {
+      throw new Error('socket hang up');
+    };
+    before = sentTexts.length;
+    await deliver(text('0005', 'cash again?'));
+    await settle(() => sentTexts.length > before);
+    expect(sentTexts.at(-1)!.text).toBe(GAVE_UP);
   });
 
   it('sends a chart as a picture and shows what it is doing as a reaction', async () => {
