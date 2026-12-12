@@ -17,9 +17,9 @@ const KINDS: Record<MethodKind, { label: string; icon: IconName; detail: string;
   passkey: {
     label: 'Passkey',
     icon: 'fingerprint',
-    detail: 'Sign in with your fingerprint, face or device PIN, with no password to type.',
+    detail: 'Your fingerprint, face or device PIN, or your password manager, asked for after your password.',
     defaultName: 'Passkey',
-    secondStep: false,
+    secondStep: true,
   },
   authenticator: {
     label: 'Authenticator app',
@@ -56,8 +56,8 @@ function methodsOf(data: AccountSecurity): Method[] {
 }
 
 /**
- * Settings · Sign-in. Every way into the account in one list, with one button to add another: a passkey on its own,
- * or an authenticator app or security key as a second step. These belong to the person, not to the company whose
+ * Settings · Sign-in. Every second step in one list, with one button to add another: a passkey, an authenticator
+ * app or a security key, each asked for after the password, Google or Apple. These belong to the person, not to the company whose
  * settings these are.
  */
 export function SecuritySection() {
@@ -68,6 +68,7 @@ export function SecuritySection() {
   const [codes, setCodes] = useState<{ codes: string[]; first: MethodKind | null } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
+  const [confirming, setConfirming] = useState<(() => void) | null>(null);
   const toast = useToast();
   const confirm = useConfirm();
 
@@ -78,6 +79,11 @@ export function SecuritySection() {
   const methods = methodsOf(data);
   const secondSteps = methods.filter((m) => KINDS[m.kind].secondStep);
   const secondStep = secondSteps.length > 0;
+  /** Changing how the account signs in needs a recent sign-in; past that, the password again first. */
+  const confirmed = (then: () => void) => {
+    if (Date.now() < Date.parse(data.confirmedUntil) - 60_000) then();
+    else setConfirming(() => then);
+  };
 
   const remove = async (method: Method) => {
     const lastSecondStep = KINDS[method.kind].secondStep && secondSteps.length === 1;
@@ -86,7 +92,7 @@ export function SecuritySection() {
       body: lastSecondStep
         ? 'This is your only second step. Without it, signing in will only ask for your password, and your recovery codes will stop working.'
         : method.kind === 'passkey'
-          ? 'You will no longer be able to sign in with it. Remove it from your password manager or device as well, so it is not offered again.'
+          ? 'It will no longer be accepted when you sign in. Remove it from your password manager or device as well, so it is not offered again.'
           : method.kind === 'authenticator'
             ? 'Its codes will no longer be accepted. Delete the Ducat entry in the app as well.'
             : 'It will no longer be accepted when you sign in.',
@@ -135,7 +141,7 @@ export function SecuritySection() {
     <div className="settings">
       <SettingsBlock
         title="Ways to sign in"
-        description="A passkey signs you in on its own. An authenticator app or a security key adds a second step after your password, Google or Apple."
+        description="After your password, Google or Apple, Ducat asks for one of these as a second step: a passkey, a code from an authenticator app, or a security key."
       >
         <Card
           flush
@@ -148,14 +154,14 @@ export function SecuritySection() {
             </span>
           }
           actions={
-            <Button size="sm" icon="plus" onClick={() => setChoosing(true)}>
+            <Button size="sm" icon="plus" onClick={() => confirmed(() => setChoosing(true))}>
               Add
             </Button>
           }
         >
           {methods.length === 0 ? (
             <EmptyState icon="key" title="Only your password so far">
-              Add a passkey to sign in without a password, or an authenticator app or security key to protect it.
+              Add a passkey, an authenticator app or a security key, so a password alone is not enough to get in.
             </EmptyState>
           ) : (
             <ul className="key-list">
@@ -181,7 +187,7 @@ export function SecuritySection() {
                     <Button size="sm" variant="ghost" onClick={() => setRenaming(method)} disabled={busyId === method.id}>
                       Rename
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => void remove(method)} disabled={busyId === method.id}>
+                    <Button size="sm" variant="ghost" onClick={() => confirmed(() => void remove(method))} disabled={busyId === method.id}>
                       Remove
                     </Button>
                   </div>
@@ -204,7 +210,7 @@ export function SecuritySection() {
                   ? 'You have no recovery codes left. If you lose your phone and keys, you will not be able to sign in.'
                   : `${data.recoveryCodesLeft} of 10 codes left. Each one signs you in once in place of the second step.`}
               </p>
-              <Button size="sm" onClick={() => void newCodes()} busy={making}>
+              <Button size="sm" onClick={() => confirmed(() => void newCodes())} busy={making}>
                 Make new codes
               </Button>
             </div>
@@ -228,7 +234,7 @@ export function SecuritySection() {
       {(adding === 'passkey' || adding === 'security_key') && (
         <AddKey
           kind={adding}
-          first={adding === 'security_key' && !secondStep}
+          first={!secondStep}
           onClose={() => setAdding(null)}
           onAdded={(name, recoveryCodes) => added(adding, name, recoveryCodes)}
         />
@@ -240,6 +246,18 @@ export function SecuritySection() {
           onRenamed={async () => {
             setRenaming(null);
             await query.reload();
+          }}
+        />
+      )}
+      {confirming && (
+        <ConfirmPassword
+          hasPassword={data.hasPassword}
+          onClose={() => setConfirming(null)}
+          onConfirmed={async () => {
+            const then = confirming;
+            setConfirming(null);
+            await query.reload();
+            then();
           }}
         />
       )}
@@ -471,7 +489,7 @@ function AddKey({
           void submit();
         }}
       >
-        {first && <TurnsOnSecondStep what="a security key" />}
+        {first && <TurnsOnSecondStep what={kind === 'passkey' ? 'a passkey' : 'a security key'} />}
         <Field label="Name" hint={kind === 'passkey' ? 'So you can tell your passkeys apart, like "MacBook" or "1Password".' : 'So you can tell your keys apart, like "YubiKey on my keyring".'}>
           <Input autoFocus required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
         </Field>
@@ -518,6 +536,70 @@ function RenameMethod({ target, onClose, onRenamed }: { target: Method; onClose:
         </Field>
         <FormError message={action.error} />
       </form>
+    </Modal>
+  );
+}
+
+/**
+ * The password again, before changing how the account signs in, when it is more than half an hour since this
+ * session signed in. An account that signs in only with Google or Apple has no password to type, so it signs in again.
+ */
+function ConfirmPassword({ hasPassword, onClose, onConfirmed }: { hasPassword: boolean; onClose: () => void; onConfirmed: () => void | Promise<void> }) {
+  const [password, setPassword] = useState('');
+  const action = useAction();
+  const again = () =>
+    void action.run(async () => {
+      await client.logOut().catch(() => undefined);
+      window.location.assign(`/login?next=${encodeURIComponent(window.location.pathname)}`);
+    });
+  return (
+    <Modal
+      title="Confirm it's you"
+      description={
+        hasPassword
+          ? 'Type your password to change how you sign in. This keeps someone using your session from doing it.'
+          : 'You sign in with Google or Apple, so sign in again to change how you sign in. You will come back here.'
+      }
+      onClose={onClose}
+      width={420}
+      busy={action.busy}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={action.busy}>
+            Cancel
+          </Button>
+          {hasPassword ? (
+            <Button variant="primary" type="submit" form="confirm-password" busy={action.busy} disabled={!password}>
+              Continue
+            </Button>
+          ) : (
+            <Button variant="primary" busy={action.busy} onClick={again}>
+              Sign in again
+            </Button>
+          )}
+        </>
+      }
+    >
+      {hasPassword ? (
+        <form
+          id="confirm-password"
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void action.run(async () => {
+              await client.confirmPassword(password);
+              await onConfirmed();
+            });
+          }}
+        >
+          <Field label="Password">
+            <Input type="password" autoComplete="current-password" autoFocus required value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          <FormError message={action.error} />
+        </form>
+      ) : (
+        <FormError message={action.error} />
+      )}
     </Modal>
   );
 }

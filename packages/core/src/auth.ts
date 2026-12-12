@@ -302,6 +302,8 @@ export interface ResolvedToken {
   clientName: string | null;
   /** When the token was issued: for a session, when the person signed in. */
   issuedAt: Date;
+  /** When the person last proved it was them: signing in, or their password again since (confirmSession). */
+  confirmedAt: Date;
   /**
    * The user's role in the company asked about with resolveToken's companyId, read in the same query so a
    * company request costs one round trip, not two. Null when they are not a member.
@@ -341,7 +343,19 @@ export async function resolveToken(db: Db, token: string, opts: { companyId?: st
     clientId: row.client_id,
     clientName: row.client_name,
     issuedAt: new Date(row.created_at),
+    confirmedAt: new Date(row.confirmed_at ?? row.created_at),
   };
+}
+
+/**
+ * The person behind a session types their password again, so it counts as just signed in for changing how they
+ * sign in. A wrong password is a validation error, not a 401: the session itself is still good.
+ */
+export async function confirmSession(db: Db, userId: string, tokenId: string, password: string): Promise<void> {
+  const [row] = await db.query<{ password_hash: string | null }>(`select password_hash from users where id = $1`, [userId]);
+  const right = row?.password_hash ? await verifyPassword(password, row.password_hash).catch(() => false) : false;
+  if (!right) fail('validation', 'That password is not right.');
+  await db.query(`update access_tokens set confirmed_at = now() where id = $1 and user_id = $2 and kind = 'session'`, [tokenId, userId]);
 }
 
 export async function revokeToken(db: Db, userId: string, tokenId: string): Promise<void> {

@@ -2804,7 +2804,8 @@ fieldset:disabled .choice {
   flex: 1;
   min-width: 0;
 }
-.choice-method-icon {
+/* outranks .choice > span, which would stack it as a column and leave the icon at the top */
+.choice-method > .choice-method-icon {
   display: grid;
   flex: none;
   place-items: center;

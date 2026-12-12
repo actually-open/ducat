@@ -4,7 +4,6 @@ import type { AuthProviderId, CompanySummary, Scope } from '@florin/shared';
 import florence from '../assets/florence.jpg';
 import { client, errorMessage } from '../lib/api';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
-import { answerWithKey, KeyCancelled, keysSupported } from '../lib/keys';
 import { safeNext, useSession } from '../state/session';
 import { Icon, Mark, Wordmark } from '../ui/Icon';
 import { Button, ErrorState, Field, FormError, Input, Notice, Select, Spinner } from '../ui/primitives';
@@ -169,23 +168,6 @@ export function Login() {
   const action = useAction();
   /** The password was right and the account has a security key: this sign-in now waits for the key. */
   const [ticket, setTicket] = useState<string | null>(null);
-  const [passkeyBusy, setPasskeyBusy] = useState(false);
-
-  const withPasskey = async () => {
-    setPasskeyBusy(true);
-    action.setError(null);
-    try {
-      const begun = await client.passkeyOptions();
-      const result = await client.passkeyVerify(begun.ticket, await answerWithKey(begun.options));
-      if ('user' in result) setSession(result);
-    } catch (err) {
-      // closing the browser's sheet is not an error worth a red line
-      if (!(err instanceof KeyCancelled)) action.setError(errorMessage(err));
-    } finally {
-      setPasskeyBusy(false);
-    }
-  };
-
   // a sign-in with Google or Apple that did not finish comes back here saying why; read it once, then tidy the address
   const [problem] = useState(() => {
     const code = params.get('error');
@@ -243,15 +225,10 @@ export function Login() {
           <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
         <FormError message={action.error} />
-        <Button variant="primary" type="submit" busy={action.busy} disabled={passkeyBusy} className="btn-block">
+        <Button variant="primary" type="submit" busy={action.busy} className="btn-block">
           Sign in with email
         </Button>
       </form>
-      {keysSupported() && (
-        <Button className="btn-block btn-passkey" icon="key" busy={passkeyBusy} disabled={action.busy} onClick={() => void withPasskey()}>
-          Sign in with a passkey
-        </Button>
-      )}
       <p className="auth-switch">
         New to Ducat? <Link to={`/signup${query}`}>Create an account</Link>
       </p>
