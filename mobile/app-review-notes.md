@@ -7,90 +7,44 @@ Fill in everything in [BRACKETS] first. The checklist at the end lists what must
 
 ## Reply
 
-Hello, and thank you for the review. Here is the information you asked for.
+Plain text, under App Store Connect's 4,000-character limit for Notes. Paste everything between the lines.
 
-**1. Screen recording**
+---
 
-Attached: a recording on an [iPhone model] running iOS [latest version]. It starts at app launch and shows:
-creating an account, signing in, the main screens (Home, Review, Transactions, a transaction's detail, Accounts),
-categorizing a transaction, approving a proposed change, signing out, signing back in, and deleting the account
-from Settings.
+1. SCREEN RECORDING
+Attached: recorded on [iPhone model], iOS [version]. It starts at launch and shows sign-up, sign-in, the main screens, categorizing a transaction, approving a proposed change, sign-out, and deleting the account in Settings. There is no content shared between unrelated users, so no report or block controls, and nothing to buy (see 7).
 
-Ducat has no content shared between unrelated users (see item 2), so there are no report or block controls to
-show. Ducat has no paid content in the app (see item 7).
+2. PURPOSE AND AUDIENCE
+Ducat is bookkeeping software for small businesses and their accountants. It keeps a company's books (a double-entry ledger) up to date from its bank, card and payment accounts. Small companies spend hours a month sorting transactions or pay a bookkeeper, and their books fall behind. Ducat categorizes most transactions automatically (the company's rules, its history, and an AI model) and leaves the rest for a person. Nothing an AI suggests reaches the books until a person approves it.
+The iPhone app is the owner's view on the go: cash and this month's money in and out, transactions waiting for a category, changes waiting for approval, account balances, and all transactions. Banks are connected on the web. A company's data is private to it and the people it invites.
 
-**2. Purpose and audience**
+3. SETUP AND ACCESS
+Email: [REVIEW ACCOUNT EMAIL]
+Password: [REVIEW ACCOUNT PASSWORD]
+The account has a sample company with several months of transactions; no bank connection is needed.
+- Tap Continue. Ducat's sign-in page opens in a browser sheet. Sign in with the details above. (Create an account, Sign in with Apple and Google are also offered there.)
+- Home: cash, this month, and what needs review.
+- Review: tap a transaction, then Accept suggestion or pick a category. The second list holds AI-proposed changes to approve or reject.
+- Transactions: search and filter everything. Accounts: balances.
+- Settings: switch company, sign out, or Delete account (then confirm). Deleting removes the account and every company only it owns. Please expect to recreate the review account after testing this.
 
-Ducat is bookkeeping software for small businesses and their accountants. It keeps a company's books (a
-double-entry general ledger) up to date from its bank, card and payment accounts.
+4. EXTERNAL SERVICES
+- Bank and payment data, read only: Plaid, Mercury, Brex, Ramp, Stripe, Meow. Ducat never moves money.
+- Crypto wallet balances from public addresses: Etherscan, Solscan, CoinGecko.
+- AI for categorizing and answering questions: Anthropic Claude via OpenRouter; a company may use its own Anthropic, OpenAI or OpenRouter key.
+- Merchant lookup: Exa. Email: Resend.
+- Sign-in: Sign in with Apple, Google, email and password, passkeys.
+- Optional texting with Ducat: iMessage via Photon, Telegram.
+- Hosting: Render, PlanetScale, Cloudflare R2 (encrypted files), Inngest.
 
-The problem: small companies spend hours every month sorting bank transactions into categories, or pay a
-bookkeeper to do it, and their books are often months behind. Ducat reads the company's transactions, categorizes
-most of them automatically (from the company's rules, its history, and an AI model), and leaves the rest for a
-person to check. Nothing an AI suggests is written to the books until a person approves it.
+5. REGIONS
+The app works the same in every region. Plaid bank connections cover U.S. institutions; any company can import transactions by CSV on the web.
 
-The iPhone app is the owner's view of the books on the go: cash on hand and this month's money in and out, the
-transactions waiting for a category, changes waiting for approval, every account's balance, and the full list of
-transactions. Accounts are set up and banks are connected in Ducat on the web.
+6. REGULATION
+Ducat is bookkeeping software. It is not a bank, lender, payment processor, money transmitter, broker or tax preparer. It does not hold or move money, file taxes, or give financial or tax advice. Bank connections are read only, through official APIs, with the user's authorization. No license is required, and the app contains no protected third-party material.
 
-Everything a user enters (transactions, categories, receipts, notes) is private to their own company and the
-people that company invites. Nothing is published or shown to other users.
-
-**3. How to set up and use the app**
-
-Sign-in for review:
-
-- Email: [REVIEW ACCOUNT EMAIL]
-- Password: [REVIEW ACCOUNT PASSWORD]
-
-This account has a sample company with several months of bank and card transactions already in it, so no bank
-connection is needed.
-
-1. Open the app and tap **Continue**. Ducat's sign-in page opens in a browser sheet.
-2. Enter the email and password above and tap **Sign in**. The sheet closes and the app opens on **Home**.
-   (To create a new account instead, tap **Create an account** on that page. Sign in with Apple and Google are
-   also offered.)
-3. **Home** shows cash, this month's money in and out, a cash chart, and what is waiting for review.
-4. **Review** lists transactions that need a category. Tap one, then **Accept suggestion**, or pick another
-   category. The second list in Review shows changes proposed by an AI assistant; open one to approve or reject it.
-5. **Transactions** lists every transaction, with search and filters for status, account and date.
-6. **Accounts** shows each connected bank and card account and its balance.
-7. **Settings** shows the signed-in user, lets you switch company and sign out. To delete the account, tap
-   **Settings → Delete account**, then **Delete account** in the confirmation. This deletes the account and every
-   company only that account owns, and returns to the welcome screen. The same option is on the web under
-   Settings → Profile.
-
-**4. External services**
-
-- Bank, card and payment data, read only: Plaid, Mercury, Brex, Ramp, Stripe, Meow. Ducat only reads
-  transactions and balances; it never moves money.
-- Crypto wallet balances, read only, from public addresses the user enters: Etherscan, Solscan, CoinGecko.
-- AI (suggesting categories, answering questions about the books): Anthropic's Claude, through OpenRouter.
-  A company may instead connect its own Anthropic, OpenAI or OpenRouter account.
-- Looking up unknown merchants on the web before categorizing: Exa.
-- Sign-in: Sign in with Apple, Google sign-in, and email and password (passkeys are also supported).
-- Email (address confirmation): Resend.
-- Optional messaging with Ducat by text: iMessage through Photon, and Telegram.
-- Hosting and storage: Render (servers), PlanetScale (database), Cloudflare R2 (encrypted receipts and profile
-  pictures), Inngest (background jobs).
-
-**5. Regional differences**
-
-The app works the same in every region. Two things depend on the user's banks rather than on the app: bank
-connections through Plaid support U.S. institutions only, and the books are kept in a single currency per company.
-Any company can still import transactions by CSV on the web.
-
-**6. Regulated industry**
-
-Ducat is bookkeeping software. It is not a bank, lender, payment processor, money transmitter, broker or tax
-preparer. It does not hold, move or invest money, and it does not file taxes or give financial or tax advice.
-Its connections to banks are read only, through the banks' and Plaid's official APIs, with the user's
-authorization. No license is required to offer it. The app includes no protected third-party material.
-
-**7. In-App Purchase**
-
-The app has no In-App Purchases. [CONFIRM: Ducat is free / Ducat is billed outside the app and the iPhone app
-offers nothing to buy, no prices, and no links to buy.]
+7. IN-APP PURCHASE
+None. [CONFIRM: Ducat is free / Ducat is billed outside the app, and the app shows no prices or links to buy.]
 
 ---
 
