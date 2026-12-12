@@ -63,6 +63,8 @@ interface SessionValue {
    */
   signInWithBrowser: () => Promise<boolean>;
   signOut: () => Promise<void>;
+  /** Delete the account for good, then show the welcome screen. Throws, keeping the session, if the server refuses. */
+  deleteAccount: () => Promise<void>;
   selectCompany: (id: string) => Promise<void>;
   /** Re-read the user and their companies. */
   refresh: () => Promise<void>;
@@ -241,6 +243,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await ending;
   }, [client, clear]);
 
+  const deleteAccount = useCallback(async () => {
+    await client.deleteAccount();
+    clear('Your account was deleted.');
+  }, [client, clear]);
+
   const selectCompany = useCallback(async (id: string) => {
     setCompanyId(id);
     await setItem(keys.companyId, id);
@@ -276,11 +283,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signIn,
       signInWithBrowser,
       signOut,
+      deleteAccount,
       selectCompany,
       refresh,
       retry,
     }),
-    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, selectCompany, refresh, retry],
+    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, deleteAccount, selectCompany, refresh, retry],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

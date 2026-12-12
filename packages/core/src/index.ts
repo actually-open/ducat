@@ -28,3 +28,4 @@ export * from './email-verification';
 export * from './model-settings';
 export * from './files';
 export * from './filecrypt';
+export * from './account';

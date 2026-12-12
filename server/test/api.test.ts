@@ -1165,6 +1165,29 @@ describe('files', () => {
     expect(keys().length).toBe(before - 1);
   });
 
+  it('deletes a person’s account, their books and their stored files, and ends the session', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const txn = (await call('GET', `${a.c}/transactions?limit=1`, { cookie: a.cookie })).json.transactions[0];
+    expect((await upload('POST', `${a.c}/transactions/${txn.id}/files`, a.cookie, PDF, 'receipt.pdf', 'application/pdf')).status).toBe(201);
+    expect((await upload('PUT', '/api/account/avatar', a.cookie, PNG, 'me.png', 'image/png')).status).toBe(200);
+    const keys = () => [...stored.files.keys()].filter((k) => k.includes(a.companyId) || k.startsWith('users/'));
+    const before = keys().length;
+    expect(before).toBeGreaterThanOrEqual(2);
+
+    const preview = await call('GET', '/api/account/deletion', { cookie: a.cookie });
+    expect(preview.json).toEqual([expect.objectContaining({ id: a.companyId, erased: true })]);
+
+    // not without saying so
+    expect((await call('DELETE', '/api/account', { cookie: a.cookie })).status).toBe(400);
+    const gone = await call('DELETE', '/api/account', { cookie: a.cookie, body: { confirm: 'delete' } });
+    expect(gone.status).toBe(204);
+    expect(gone.headers.get('set-cookie')).toMatch(/florin_session=;/);
+    expect(keys().length).toBe(before - 2);
+    expect((await call('GET', '/api/me', { cookie: a.cookie })).status).toBe(401);
+    expect((await call('POST', '/api/auth/login', { body: { email: a.email, password: 'correct-horse-battery' } })).status).toBe(401);
+  });
+
   it('attaches files to a transaction, for that company only', async () => {
     const a = await newOwner();
     const other = await newOwner();
