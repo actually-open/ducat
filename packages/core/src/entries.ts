@@ -3,6 +3,7 @@ import { type Ctx, fail, FlorinError, requirePost, requireRead } from './ctx';
 import { pgError, type Db } from './db';
 import { assertDate } from './money';
 import { assertOpenDates } from './periods';
+import { assertTracking } from './tracking';
 
 export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
 
@@ -14,6 +15,9 @@ export interface LineInput {
   contactId?: string | null;
   memo?: string | null;
   tags?: string[];
+  /** A class and a department, for a company that keeps them. */
+  classId?: string | null;
+  departmentId?: string | null;
 }
 
 export interface EntryInput {
@@ -39,6 +43,10 @@ export interface EntryLine {
   contactName: string | null;
   memo: string | null;
   tags: string[];
+  classId: string | null;
+  className: string | null;
+  departmentId: string | null;
+  departmentName: string | null;
 }
 
 export interface Entry {
@@ -144,6 +152,8 @@ export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<
   }
   const inactive = accounts.find((a) => !a.is_active);
   if (inactive) fail('validation', `Account "${inactive.name}" is inactive.`);
+  // a reversal carries the original's classes as they were, retired or not
+  await assertTracking(ctx, tx, input.lines, { allowRetired: !!input.reversesEntryId });
 
   const [numbered] = await tx.query<{ n: number }>(
     `update companies set next_entry_number = next_entry_number + 1
@@ -180,11 +190,21 @@ export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<
     const params: unknown[] = [ctx.companyId, entryId];
     const rows = input.lines.map((line, i) => {
       const at = params.length;
-      params.push(i + 1, line.accountId, line.debit ?? 0, line.credit ?? 0, line.contactId ?? null, line.memo ?? null, line.tags ?? []);
-      return `($1, $2, $${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6}, $${at + 7}::text[])`;
+      params.push(
+        i + 1,
+        line.accountId,
+        line.debit ?? 0,
+        line.credit ?? 0,
+        line.contactId ?? null,
+        line.memo ?? null,
+        line.tags ?? [],
+        line.classId ?? null,
+        line.departmentId ?? null,
+      );
+      return `($1, $2, $${at + 1}, $${at + 2}, $${at + 3}, $${at + 4}, $${at + 5}, $${at + 6}, $${at + 7}::text[], $${at + 8}::uuid, $${at + 9}::uuid)`;
     });
     await tx.query(
-      `insert into entry_lines (company_id, entry_id, line_no, account_id, debit, credit, contact_id, memo, tags)
+      `insert into entry_lines (company_id, entry_id, line_no, account_id, debit, credit, contact_id, memo, tags, class_id, department_id)
        values ${rows.join(', ')}`,
       params,
     );
@@ -268,6 +288,8 @@ export async function reverseEntryIn(
       contactId: l.contactId,
       memo: l.memo,
       tags: l.tags,
+      classId: l.classId,
+      departmentId: l.departmentId,
     })),
   });
 }
@@ -294,10 +316,13 @@ async function loadLines(db: Db, companyId: string, entryIds: string[]): Promise
   const byEntry = new Map<string, EntryLine[]>();
   if (entryIds.length === 0) return byEntry;
   const rows = await db.query<Record<string, any>>(
-    `select l.*, a.code as account_code, a.name as account_name, c.name as contact_name
+    `select l.*, a.code as account_code, a.name as account_name, c.name as contact_name,
+            tc.name as class_name, td.name as department_name
        from entry_lines l
        join accounts a on a.id = l.account_id
        left join contacts c on c.id = l.contact_id
+       left join tracking_categories tc on tc.id = l.class_id
+       left join tracking_categories td on td.id = l.department_id
       where l.company_id = $1 and l.entry_id = any($2::uuid[])
       order by l.entry_id, l.line_no`,
     [companyId, entryIds],
@@ -316,6 +341,10 @@ async function loadLines(db: Db, companyId: string, entryIds: string[]): Promise
       contactName: r.contact_name,
       memo: r.memo,
       tags: r.tags ?? [],
+      classId: r.class_id ?? null,
+      className: r.class_name ?? null,
+      departmentId: r.department_id ?? null,
+      departmentName: r.department_name ?? null,
     });
     byEntry.set(r.entry_id, list);
   }

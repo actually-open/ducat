@@ -2,6 +2,7 @@ import { audit, emit } from './audit';
 import { type Ctx, fail, requireHumanAdmin, requireRead } from './ctx';
 import type { Db } from './db';
 import { addMonths, assertDate, endOfMonth, isoDate, startOfMonth } from './money';
+import { reconcileGaps } from './reconciliations';
 
 export type PeriodStatus = 'open' | 'locked';
 
@@ -263,8 +264,8 @@ export async function closeStatus(
   const end = endOfMonth(start);
   const through = await closedThrough(ctx);
   const after = through ?? '0001-01-01';
-  // five independent counts at once: in turn they cost five round trips
-  const [[queue], [broken], [stale], [proposals], [suspense]] = await Promise.all([
+  // six independent reads at once: in turn they cost six round trips
+  const [[queue], [broken], [stale], [proposals], [suspense], recon] = await Promise.all([
     ctx.db.query<{ n: string }>(
       `select count(*) as n from source_transactions
         where company_id = $1 and posted_date > $2::date and posted_date <= $3::date
@@ -293,7 +294,7 @@ export async function closeStatus(
         where l.company_id = $1 and e.entry_date > $2::date and e.entry_date <= $3::date
           and a.code in ('1290', '4990', '6990')`,
       [ctx.companyId, after, end],
-    ),
+    ),    reconcileGaps(ctx, month),
   ]);
   const n = (r: { n: string } | undefined) => Number(r?.n ?? 0);
   const status: PeriodStatus = through && end <= through ? 'locked' : 'open';
@@ -338,6 +339,22 @@ export async function closeStatus(
       owner: 'agent',
     },
     {
+      key: 'reconcile',
+      title: 'Bank and card accounts reconciled to their statements',
+      done: recon.missing.length === 0 && recon.drifted.length === 0,
+      detail:
+        recon.accounts === 0
+          ? 'No bank or card account has activity yet.'
+          : recon.missing.length > 0
+            ? `No statement signed off for ${listNames(recon.missing)}.`
+            : recon.drifted.length > 0
+              ? `${listNames(recon.drifted)} changed after ${recon.drifted.length === 1 ? 'its' : 'their'} sign-off. Reconcile again.`
+              : recon.apart.length > 0
+                ? `Signed off, with a difference noted for ${listNames(recon.apart)}.`
+                : 'Every account agrees with its statement.',
+      owner: 'person',
+    },
+    {
       key: 'lock',
       title: 'Close the month',
       done: status === 'locked',
@@ -346,4 +363,11 @@ export async function closeStatus(
     },
   ];
   return { month, status, closedThrough: through, steps };
+}
+
+/** "Checking", "Checking and Amex", "Checking, Savings and Amex"; past four, a count. */
+function listNames(names: string[]): string {
+  if (names.length > 4) return `${names.length} accounts`;
+  if (names.length <= 1) return names[0] ?? '';
+  return `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }

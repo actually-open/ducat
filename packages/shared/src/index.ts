@@ -34,6 +34,11 @@ import type {
   PeriodStatus,
   ProfitAndLoss,
   Proposal,
+  Reconciliation,
+  ReconcileAccount,
+  ReconcilePreview,
+  TrackingCategory,
+  TrackingKind,
   ProposalStatus,
   ProviderId,
   Rule,
@@ -174,10 +179,13 @@ export interface CompanyModelSettings extends ModelSettings {
 export interface CategorizeBody {
   accountId?: string;
   /** Amounts in minor units; must add up to the transaction. */
-  splits?: { accountId: string; amount: number; memo?: string | null }[];
+  splits?: { accountId: string; amount: number; memo?: string | null; classId?: string | null; departmentId?: string | null }[];
   contactName?: string | null;
   memo?: string | null;
   tags?: string[];
+  /** A class and a department for the category side, for a company that keeps them. */
+  classId?: string | null;
+  departmentId?: string | null;
   /** For a transaction in a closed month: post the correction on this date in an open month. */
   postOn?: string | null;
 }
@@ -198,7 +206,15 @@ export interface EntryBody {
   date: string;
   memo: string;
   idempotencyKey?: string;
-  lines: { accountId: string; debit?: number; credit?: number; contactName?: string | null; memo?: string | null }[];
+  lines: {
+    accountId: string;
+    debit?: number;
+    credit?: number;
+    contactName?: string | null;
+    memo?: string | null;
+    classId?: string | null;
+    departmentId?: string | null;
+  }[];
 }
 
 export interface RuleBody {
@@ -553,8 +569,17 @@ export function createClient(options: ClientOptions = {}) {
         deleteRule: (id: string) => del(`${c}/rules/${id}`),
 
         reports: {
+          /** classId and departmentId take an id, or 'none' for lines without one; `by` splits the columns. */
           profitAndLoss: (
-            query: { from?: string; to?: string; byMonth?: boolean; compare?: 'previous_period' | 'previous_year' } = {},
+            query: {
+              from?: string;
+              to?: string;
+              byMonth?: boolean;
+              by?: 'class' | 'department';
+              classId?: string;
+              departmentId?: string;
+              compare?: 'previous_period' | 'previous_year';
+            } = {},
           ) => get<ProfitAndLoss>(`${c}/reports/profit-and-loss`, query),
           balanceSheet: (query: { asOf?: string } = {}) => get<BalanceSheet>(`${c}/reports/balance-sheet`, query),
           trialBalance: (query: { asOf?: string } = {}) => get<TrialBalance>(`${c}/reports/trial-balance`, query),
@@ -577,6 +602,23 @@ export function createClient(options: ClientOptions = {}) {
         reopenPeriod: (month: string, reason: string) => post<Period[]>(`${c}/periods/${month}/reopen`, { reason }),
         closeStatus: (month: string) =>
           get<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[] }>(`${c}/close/${month}`),
+
+        /** Each bank and card account with its latest statement sign-off. */
+        reconcileAccounts: () => get<ReconcileAccount[]>(`${c}/reconciliations/accounts`),
+        reconciliations: (accountId?: string) => get<Reconciliation[]>(`${c}/reconciliations`, { accountId }),
+        /** What the ledger says through a statement date, before the statement's balance is entered. */
+        reconcilePreview: (accountId: string, statementDate: string) =>
+          get<ReconcilePreview>(`${c}/reconciliations/preview`, { accountId, statementDate }),
+        /** Sign an account off against its statement; balance in minor units. A gap needs a note. Signed-in people. */
+        saveReconciliation: (body: { accountId: string; statementDate: string; statementBalance: number; note?: string | null }) =>
+          post<Reconciliation>(`${c}/reconciliations`, body),
+        deleteReconciliation: (id: string) => del(`${c}/reconciliations/${id}`),
+
+        /** Classes and departments. None until someone adds one. */
+        tracking: (includeInactive = false) => get<TrackingCategory[]>(`${c}/tracking`, includeInactive ? { includeInactive: true } : {}),
+        createTracking: (kind: TrackingKind, name: string) => post<TrackingCategory>(`${c}/tracking`, { kind, name }),
+        updateTracking: (id: string, changes: { name?: string; isActive?: boolean }) => patch<TrackingCategory>(`${c}/tracking/${id}`, changes),
+        deleteTracking: (id: string) => del(`${c}/tracking/${id}`),
 
         connections: () =>
           get<{

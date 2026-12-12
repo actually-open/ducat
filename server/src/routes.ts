@@ -62,10 +62,15 @@ function logoOf(
 
 const categorize = z.object({
   accountId: uuid.optional(),
-  splits: z.array(z.object({ accountId: uuid, amount: cents.positive(), memo: z.string().nullish() })).optional(),
+  splits: z
+    .array(z.object({ accountId: uuid, amount: cents.positive(), memo: z.string().nullish(), classId: uuid.nullish(), departmentId: uuid.nullish() }))
+    .optional(),
   contactName: z.string().nullish(),
   memo: z.string().nullish(),
   tags: z.array(z.string()).optional(),
+  /** A class and a department for the category side, for a company that keeps them. */
+  classId: uuid.nullish(),
+  departmentId: uuid.nullish(),
   /** For a transaction in a closed month: post the correction on this date in an open month. */
   postOn: day.nullish(),
 });
@@ -83,6 +88,8 @@ const entryInput = z.object({
         contactName: z.string().nullish(),
         memo: z.string().nullish(),
         tags: z.array(z.string()).optional(),
+        classId: uuid.nullish(),
+        departmentId: uuid.nullish(),
       }),
     )
     .min(2),
@@ -555,11 +562,15 @@ export function companyRoutes(deps: Deps): Router {
   const today = () => core.isoDate();
   r.get('/reports/profit-and-loss', async (req, res) => {
     const compare = str(req.query.compare);
+    const by = str(req.query.by);
     res.json(
       await core.profitAndLoss(ctxOf(req), {
         from: str(req.query.from) ?? `${today().slice(0, 4)}-01-01`,
         to: str(req.query.to) ?? today(),
         byMonth: bool(req.query.byMonth),
+        by: by === 'class' || by === 'department' ? by : null,
+        classId: str(req.query.classId) ?? null,
+        departmentId: str(req.query.departmentId) ?? null,
         compare: compare === 'previous_period' || compare === 'previous_year' ? compare : null,
       }),
     );
@@ -701,6 +712,48 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.get('/close/:month', async (req, res) => {
     res.json(await core.closeStatus(ctxOf(req), id(req, 'month')));
+  });
+
+  // ------------------------------------------------------------ reconciliations
+  /** Each bank and card account with its latest statement sign-off. */
+  r.get('/reconciliations/accounts', async (req, res) => {
+    res.json(await core.reconcileAccounts(ctxOf(req)));
+  });
+  r.get('/reconciliations', async (req, res) => {
+    res.json(await core.listReconciliations(ctxOf(req), { accountId: str(req.query.accountId) }));
+  });
+  /** What the ledger says through a statement date, before the statement's balance is entered. */
+  r.get('/reconciliations/preview', async (req, res) => {
+    const { accountId, statementDate } = z.object({ accountId: uuid, statementDate: day }).parse(req.query);
+    res.json(await core.previewReconciliation(ctxOf(req), accountId, statementDate));
+  });
+  r.post('/reconciliations', requireSession, async (req, res) => {
+    const input = body(
+      req,
+      z.object({ accountId: uuid, statementDate: day, statementBalance: cents, note: z.string().max(500).nullish() }),
+    );
+    res.status(201).json(await core.saveReconciliation(ctxOf(req), input));
+  });
+  r.delete('/reconciliations/:id', requireSession, async (req, res) => {
+    await core.deleteReconciliation(ctxOf(req), id(req));
+    res.status(204).end();
+  });
+
+  // ------------------------------------------------------------ classes and departments
+  r.get('/tracking', async (req, res) => {
+    res.json(await core.listTrackingCategories(ctxOf(req), { includeInactive: bool(req.query.includeInactive) }));
+  });
+  r.post('/tracking', requireSession, async (req, res) => {
+    const input = body(req, z.object({ kind: z.enum(['class', 'department']), name: z.string().min(1).max(80) }));
+    res.status(201).json(await core.createTrackingCategory(ctxOf(req), input));
+  });
+  r.patch('/tracking/:id', requireSession, async (req, res) => {
+    const patch = body(req, z.object({ name: z.string().min(1).max(80).optional(), isActive: z.boolean().optional() }));
+    res.json(await core.updateTrackingCategory(ctxOf(req), id(req), patch));
+  });
+  r.delete('/tracking/:id', requireSession, async (req, res) => {
+    await core.deleteTrackingCategory(ctxOf(req), id(req));
+    res.status(204).end();
   });
 
   // ------------------------------------------------------------ connections

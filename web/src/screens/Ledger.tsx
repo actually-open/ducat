@@ -310,6 +310,8 @@ function EntryDetailInner({ entryId }: { entryId: string }) {
                         {line.tags.map((tag) => (
                           <Badge key={tag}>{tag}</Badge>
                         ))}
+                        {line.className && <Badge title="Class">{line.className}</Badge>}
+                        {line.departmentName && <Badge title="Department">{line.departmentName}</Badge>}
                       </td>
                       <td className="num">
                         <Money value={line.debit} currency={currency} blankZero />

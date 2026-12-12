@@ -7,6 +7,7 @@ import { addDays, isIsoDay, monthWithin, rangePresets, startOfFiscalYear, startO
 import { ACCOUNT_TYPE_SINGULAR, decimal, fullDay, monthLabel } from '../lib/format';
 import { useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
 import { q } from '../lib/queries';
+import { useTracking } from '../lib/tracking';
 import { useCompany } from '../state/company';
 import { CashTrendChart, InOutBars, MonthColumns } from '../ui/charts';
 import { Icon } from '../ui/Icon';
@@ -123,49 +124,69 @@ function ProfitAndLossReport() {
 
   const from = isIsoDay(params.get('from')) ? params.get('from')! : startOfFiscalYear(today, company.fiscalYearStartMonth);
   const to = isIsoDay(params.get('to')) ? params.get('to')! : today;
-  const byMonth = ['1', 'true'].includes(params.get('byMonth') ?? '');
+  const tracking = useTracking();
+  // classes and departments are offered only to a company that keeps them
+  const byParam = params.get('by');
+  const by = (byParam === 'class' && tracking.classes.length) || (byParam === 'department' && tracking.departments.length) ? (byParam as 'class' | 'department') : undefined;
+  const byMonth = !by && ['1', 'true'].includes(params.get('byMonth') ?? '');
+  const classId = (tracking.classes.length && params.get('class')) || undefined;
+  const departmentId = (tracking.departments.length && params.get('department')) || undefined;
   const compareParam = params.get('compare');
   const compare = compareParam === 'previous_period' || compareParam === 'previous_year' ? compareParam : undefined;
   const preset = presets.find((p) => p.from === from && p.to === to)?.key ?? 'custom';
 
-  const query = useQuery(...q.profitAndLoss(api, versions, { from, to, byMonth, compare }));
+  const query = useQuery(...q.profitAndLoss(api, versions, { from, to, byMonth, by, classId, departmentId, compare }));
   const data = query.data;
   const allMonths = byMonth ? (data?.months ?? []) : [];
   // Months before the books begin are all dashes; leaving them out keeps the months with figures on screen.
   const firstActive = allMonths.findIndex((_, i) => data?.sections.some((s) => s.rows.some((r) => (r.columns?.[i] ?? 0) !== 0)));
   const offset = firstActive > 0 ? firstActive : 0;
   const months = allMonths.slice(offset);
+  /** The figure columns: months with their ranges, or one per class or department. */
+  const columns: { key: string; label: string; range?: { from: string; to: string } }[] = by
+    ? (data?.segments ?? []).map((seg) => ({ key: seg.id ?? 'none', label: seg.name }))
+    : months.map((m) => ({ key: m, label: monthLabel(m, true), range: monthWithin(m, from, to) }));
+  const shift = by ? 0 : offset;
   const section = (key: string): ReportSection | undefined => data?.sections.find((s) => s.key === key);
-  const col = (s: ReportSection | undefined, i: number): number => s?.columns?.[i + offset] ?? 0;
-  const grossByMonth = months.map((_, i) => col(section('income'), i) - col(section('cogs'), i));
-  const operatingByMonth = months.map((_, i) => (grossByMonth[i] ?? 0) - col(section('expense'), i));
+  const col = (s: ReportSection | undefined, i: number): number => s?.columns?.[i + shift] ?? 0;
+  const grossByMonth = columns.map((_, i) => col(section('income'), i) - col(section('cogs'), i));
+  const operatingByMonth = columns.map((_, i) => (grossByMonth[i] ?? 0) - col(section('expense'), i));
+  const netByColumn = (by ? data?.netIncomeBySegment : data?.netIncomeByMonth)?.slice(shift) ?? [];
+  // a ledger drilled into is not filtered by class, so a filtered figure is not a link
+  const narrowed = !!(by || classId || departmentId);
+  const filterLabel = [
+    classId ? `Class: ${classId === 'none' ? 'none' : (tracking.name(classId) ?? '…')}` : null,
+    departmentId ? `Department: ${departmentId === 'none' ? 'none' : (tracking.name(departmentId) ?? '…')}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 
   const empty = !!data && data.sections.every((s) => s.rows.length === 0);
 
   const exportCsv = () => {
     if (!data) return;
-    const head = ['Account', 'Code', ...months.map((m) => monthLabel(m, true)), 'Total'];
-    const rows: (string | number)[][] = [[`${company.name} - Profit and loss`, `${data.from} to ${data.to}`], [], head];
-    const subtotal = (label: string, columns: number[], total: number) => rows.push([label, '', ...months.map((_, i) => decimal(columns[i] ?? 0)), decimal(total)]);
+    const head = ['Account', 'Code', ...columns.map((c) => c.label), 'Total'];
+    const rows: (string | number)[][] = [[`${company.name} - Profit and loss`, `${data.from} to ${data.to}`, filterLabel], [], head];
+    const subtotal = (label: string, values: number[], total: number) => rows.push([label, '', ...columns.map((_, i) => decimal(values[i] ?? 0)), decimal(total)]);
     for (const s of data.sections) {
       if (s.rows.length > 0) {
         rows.push([s.title]);
-        for (const r of s.rows) rows.push([r.name, r.code, ...months.map((_, i) => decimal(r.columns?.[i] ?? 0)), decimal(r.amount)]);
-        subtotal(`Total ${s.title.toLowerCase()}`, s.columns ?? [], s.total);
+        for (const r of s.rows) rows.push([r.name, r.code, ...columns.map((_, i) => decimal(r.columns?.[i + shift] ?? 0)), decimal(r.amount)]);
+        subtotal(`Total ${s.title.toLowerCase()}`, (s.columns ?? []).slice(shift), s.total);
       }
       if (s.key === 'cogs') subtotal('Gross profit', grossByMonth, data.grossProfit);
       if (s.key === 'expense') subtotal('Operating income', operatingByMonth, data.operatingIncome);
     }
-    subtotal('Net income', data.netIncomeByMonth ?? [], data.netIncome);
+    subtotal('Net income', netByColumn, data.netIncome);
     downloadCsv(`profit-and-loss-${data.from}-to-${data.to}.csv`, rows);
   };
 
-  const subtotalRow = (label: string, columns: number[], total: number, strong = false) => (
+  const subtotalRow = (label: string, values: number[], total: number, strong = false) => (
     <tr className={cx('report-subtotal', strong && 'report-grand')}>
       <td>{label}</td>
-      {months.map((m, i) => (
-        <td key={m} className="num">
-          <Money value={columns[i] ?? 0} currency={currency} />
+      {columns.map((c, i) => (
+        <td key={c.key} className="num">
+          <Money value={values[i] ?? 0} currency={currency} />
         </td>
       ))}
       <td className="num">
@@ -202,10 +223,41 @@ function ProfitAndLossReport() {
           <span className="muted">to</span>
           <Input type="date" value={to} min={from} onChange={(e) => e.target.value && setParams({ to: e.target.value })} aria-label="To date" />
         </label>
-        <Select value={byMonth ? 'month' : 'total'} aria-label="Columns" onChange={(e) => setParams({ byMonth: e.target.value === 'month' ? '1' : null })}>
+        <Select
+          value={by ?? (byMonth ? 'month' : 'total')}
+          aria-label="Columns"
+          onChange={(e) => {
+            const v = e.target.value;
+            setParams({ byMonth: v === 'month' ? '1' : null, by: v === 'class' || v === 'department' ? v : null });
+          }}
+        >
           <option value="total">Total only</option>
           <option value="month">By month</option>
+          {tracking.classes.length > 0 && <option value="class">By class</option>}
+          {tracking.departments.length > 0 && <option value="department">By department</option>}
         </Select>
+        {tracking.classes.length > 0 && (
+          <Select value={classId ?? ''} aria-label="Class" onChange={(e) => setParams({ class: e.target.value || null })}>
+            <option value="">All classes</option>
+            <option value="none">No class</option>
+            {tracking.classes.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </Select>
+        )}
+        {tracking.departments.length > 0 && (
+          <Select value={departmentId ?? ''} aria-label="Department" onChange={(e) => setParams({ department: e.target.value || null })}>
+            <option value="">All departments</option>
+            <option value="none">No department</option>
+            {tracking.departments.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </Select>
+        )}
         <Select value={compare ?? ''} aria-label="Compare to" onChange={(e) => setParams({ compare: e.target.value || null })}>
           <option value="">No comparison</option>
           <option value="previous_period">vs previous period</option>
@@ -236,7 +288,7 @@ function ProfitAndLossReport() {
 
       <ReportFrame
         title="Profit and loss"
-        period={`${fullDay(from)} to ${fullDay(to)} · Accrual basis${offset > 0 ? ` · Nothing posted before ${monthLabel(months[0] ?? '')}` : ''}`}
+        period={`${fullDay(from)} to ${fullDay(to)} · Accrual basis${filterLabel ? ` · ${filterLabel}` : ''}${offset > 0 ? ` · Nothing posted before ${monthLabel(months[0] ?? '')}` : ''}`}
         loading={query.loading}
         error={query.error}
         onRetry={() => void query.reload()}
@@ -251,12 +303,12 @@ function ProfitAndLossReport() {
             <thead>
               <tr>
                 <th>Account</th>
-                {months.map((m) => (
-                  <th key={m} className="num">
-                    {monthLabel(m, true)}
+                {columns.map((c) => (
+                  <th key={c.key} className="num">
+                    {c.label}
                   </th>
                 ))}
-                <th className="num">{months.length ? 'Total' : 'Amount'}</th>
+                <th className="num">{columns.length ? 'Total' : 'Amount'}</th>
               </tr>
             </thead>
             {data.sections.map((s) => (
@@ -264,7 +316,7 @@ function ProfitAndLossReport() {
                 {s.rows.length > 0 && (
                   <>
                     <tr className="report-section">
-                      <td colSpan={months.length + 2}>{s.title}</td>
+                      <td colSpan={columns.length + 2}>{s.title}</td>
                     </tr>
                     {s.rows.map((r) => (
                       <tr key={r.accountId || r.name}>
@@ -272,27 +324,28 @@ function ProfitAndLossReport() {
                           <span className="picker-code">{r.code}</span>
                           {r.name}
                         </td>
-                        {months.map((m, i) => {
-                          const range = monthWithin(m, from, to);
-                          return (
-                            <td key={m} className="num">
-                              <Drill accountId={r.accountId} from={range.from} to={range.to} value={r.columns?.[i + offset] ?? 0} blankZero />
-                            </td>
-                          );
-                        })}
+                        {columns.map((c, i) => (
+                          <td key={c.key} className="num">
+                            {c.range && !narrowed ? (
+                              <Drill accountId={r.accountId} from={c.range.from} to={c.range.to} value={r.columns?.[i + shift] ?? 0} blankZero />
+                            ) : (
+                              <Money value={r.columns?.[i + shift] ?? 0} currency={currency} blankZero />
+                            )}
+                          </td>
+                        ))}
                         <td className="num">
-                          <Drill accountId={r.accountId} from={from} to={to} value={r.amount} />
+                          {narrowed ? <Money value={r.amount} currency={currency} /> : <Drill accountId={r.accountId} from={from} to={to} value={r.amount} />}
                         </td>
                       </tr>
                     ))}
-                    {subtotalRow(`Total ${s.title.toLowerCase()}`, (s.columns ?? []).slice(offset), s.total)}
+                    {subtotalRow(`Total ${s.title.toLowerCase()}`, (s.columns ?? []).slice(shift), s.total)}
                   </>
                 )}
                 {s.key === 'cogs' && subtotalRow('Gross profit', grossByMonth, data.grossProfit, true)}
                 {s.key === 'expense' && subtotalRow('Operating income', operatingByMonth, data.operatingIncome, true)}
               </tbody>
             ))}
-            <tfoot>{subtotalRow('Net income', (data.netIncomeByMonth ?? []).slice(offset), data.netIncome, true)}</tfoot>
+            <tfoot>{subtotalRow('Net income', netByColumn, data.netIncome, true)}</tfoot>
           </table>
         ) : null}
       </ReportFrame>

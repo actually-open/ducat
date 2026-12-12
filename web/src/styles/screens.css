@@ -1628,6 +1628,124 @@ a.chain-link:hover {
   flex: none;
 }
 
+/* ---- reconciling statements ---- */
+
+.reconcile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.reconcile-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.reconcile-sums {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+  background: var(--surface-2, transparent);
+}
+.reconcile-sums dt {
+  color: var(--text-2);
+}
+.reconcile-sums dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.reconcile-sums dt:nth-last-of-type(1),
+.reconcile-sums dd:nth-last-of-type(1) {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-weight: 550;
+}
+.reconcile-history-title {
+  margin: 22px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.reconcile-history {
+  display: flex;
+  flex-direction: column;
+}
+.reconcile-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.reconcile-history li:last-child {
+  border-bottom: 0;
+}
+@media (max-width: 640px) {
+  .reconcile-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---- classes and departments ---- */
+
+.tracking-lists {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.tracking-list ul {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+}
+.tracking-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--line);
+}
+.tracking-list li.is-retired .tracking-name {
+  color: var(--text-2);
+}
+.tracking-list-title {
+  margin-bottom: 6px;
+  font-weight: 550;
+}
+.tracking-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.tracking-actions {
+  flex: none;
+}
+.tracking-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tracking-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.tracking-fields:has(> :only-child) {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 640px) {
+  .tracking-lists {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---- settings ---- */
 
 .settings {
