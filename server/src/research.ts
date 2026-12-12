@@ -65,6 +65,8 @@ export function readablePage(html: string, url: string): SiteText {
 }
 
 export interface ResearchInput {
+  /** Whose website this is: a company may run on its own model key. */
+  companyId?: string;
   name: string;
   website: string;
   pages: SiteText[];
@@ -74,13 +76,13 @@ export interface ResearchInput {
 export type Describer = (input: ResearchInput) => Promise<string | null>;
 
 /** What is known about a company from its website, in a few sentences, or null when the site gave nothing. */
-export type Researcher = (company: { name: string; website: string }) => Promise<string | null>;
+export type Researcher = (company: { companyId?: string; name: string; website: string }) => Promise<string | null>;
 
 export function createResearcher(
   fetchPage: (address: string, budgetMs?: number) => Promise<{ url: string; html: string } | null>,
   describe: Describer | null,
 ): Researcher {
-  return async ({ name, website }) => {
+  return async ({ companyId, name, website }) => {
     const home = await fetchPage(website);
     if (!home) return null;
     const pages = [readablePage(home.html, home.url)];
@@ -93,7 +95,7 @@ export function createResearcher(
     if (!pages.some((p) => p.description || p.text.length > 80)) return null;
 
     if (describe) {
-      const written = await describe({ name, website, pages }).catch(() => null);
+      const written = await describe({ companyId, name, website, pages }).catch(() => null);
       if (written?.trim()) return written.trim().slice(0, ABOUT_LIMIT);
     }
     // no model, or it had nothing: the site's own line about itself is still worth keeping

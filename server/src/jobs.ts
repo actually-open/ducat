@@ -80,7 +80,7 @@ export function nextDailyRun(now = new Date()): Date {
 }
 
 async function saveResearch(deps: JobDeps, input: { companyId: string; name: string; website: string }): Promise<void> {
-  const about = await deps.research?.({ name: input.name, website: input.website });
+  const about = await deps.research?.({ companyId: input.companyId, name: input.name, website: input.website });
   if (about) await core.setCompanyAboutFromWebsite(deps.db, input.companyId, input.website, about);
 }
 

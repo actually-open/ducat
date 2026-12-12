@@ -7,7 +7,7 @@ import { env } from './env';
 import type { Deps } from './http';
 import { mcpRouter } from './mcp';
 import { createIconFetcher, createPageFetcher } from './favicon';
-import { createAsk, createClient, createDescriber, createSuggester, DEFAULT_MODEL } from './model';
+import { checkOpenRouter, createModels, DEFAULT_MODEL } from './model';
 import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton } from './photon';
@@ -33,11 +33,13 @@ if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);
 if (!env.production) registerProvider(demoProvider);
 registerProviders();
 
-const client = createClient();
+const serverKey = process.env.OPENROUTER_API_KEY || null;
 const config = { model: process.env.FLORIN_MODEL || DEFAULT_MODEL, webUrl: env.webUrl };
 const merchantLookup = process.env.EXA_API_KEY ? createExaLookup(process.env.EXA_API_KEY, (m) => console.warn(m)) : null;
-const model = client ? createSuggester(client, config, merchantLookup) : null;
-const ask = client ? createAsk(client, config, model) : null;
+// each company runs on its own OpenRouter key when it brought one, otherwise on the server's
+const models = createModels(db, { key: serverKey, model: config.model, webUrl: env.webUrl, lookup: merchantLookup });
+const model = models.suggester;
+const ask = models.ask;
 const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask });
 
 const deps: Deps = {
@@ -48,9 +50,12 @@ const deps: Deps = {
   production: env.production,
   passkeyRpId: env.passkeyRpId,
   fetchIcon: createIconFetcher(),
-  research: createResearcher(createPageFetcher(), client ? createDescriber(client, config) : null),
+  research: createResearcher(createPageFetcher(), models.describe),
   model,
   ask,
+  checkModelKey: (key, model) => checkOpenRouter(key, model),
+  defaultModel: DEFAULT_MODEL,
+  serverModelKey: !!serverKey,
   messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
   sendMail: env.email.resendApiKey ? resendMailer(env.email.resendApiKey, env.email.from) : env.production ? undefined : consoleMailer(),
 };
@@ -83,7 +88,7 @@ const stopJobs = deps.jobs.start();
 const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
-  console.log(`  model:    ${client ? config.model : 'not configured (rules and history only)'}`);
+  console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own OpenRouter key)'}`);
   console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);

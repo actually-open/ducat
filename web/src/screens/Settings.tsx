@@ -41,6 +41,7 @@ import bankOfAmericaLogo from '../assets/providers/bankofamerica.svg';
 import brexLogo from '../assets/providers/brex.svg';
 import chaseLogo from '../assets/providers/chase.svg';
 import { PeopleSection } from './People';
+import { ModelKeysSection } from './ModelKeys';
 import citiLogo from '../assets/providers/citi.svg';
 import meowLogo from '../assets/providers/meow.svg';
 import mercuryLogo from '../assets/providers/mercury.svg';
@@ -57,6 +58,7 @@ const SECTIONS = [
   { key: 'company', label: 'Company' },
   { key: 'people', label: 'People' },
   { key: 'imessage', label: 'iMessage' },
+  { key: 'byok', label: 'Bring your own keys' },
   { key: 'profile', label: 'Profile' },
   { key: 'signin', label: 'Sign-in' },
 ] as const;
@@ -77,6 +79,10 @@ const ALIASES: Record<string, SectionKey> = {
   invite: 'people',
   invites: 'people',
   me: 'profile',
+  openrouter: 'byok',
+  model: 'byok',
+  models: 'byok',
+  ai: 'byok',
 };
 /** The keys and the agent setup steps have a page of their own now; old links still land on it. */
 const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-keys']);
@@ -102,6 +108,7 @@ export function Settings() {
           {current === 'company' && <CompanySection />}
           {current === 'people' && <PeopleSection />}
           {current === 'imessage' && <MessagingSection />}
+          {current === 'byok' && <ModelKeysSection />}
           {current === 'profile' && <ProfileSection />}
           {current === 'signin' && <SecuritySection />}
         </div>

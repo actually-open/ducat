@@ -26,7 +26,9 @@ export const DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
  * endpoint goes first because structured output and effort are only guaranteed
  * there; the other hosts of the same model stay as backups if it is down.
  */
-const ROUTING: object = { provider: { order: ['anthropic'] } };
+const ANTHROPIC_FIRST: object = { provider: { order: ['anthropic'] } };
+/** Another maker's model is left to OpenRouter to place. */
+const routing = (model: string): object => (model.startsWith('anthropic/') ? ANTHROPIC_FIRST : {});
 
 export interface ModelConfig {
   /** Model id for both the categorizer and the assistant, as OpenRouter names it. */
@@ -80,7 +82,7 @@ export function createSuggester(client: Anthropic, config: ModelConfig, lookup?:
         const response = await client.beta.messages.parse({
           model: config.model,
           max_tokens: 16000,
-          ...ROUTING,
+          ...routing(config.model),
           output_config: { effort: 'low', format: betaZodOutputFormat(Suggestions) },
           system: CATEGORIZER_SYSTEM,
           messages: [
@@ -133,7 +135,7 @@ export function createDescriber(client: Anthropic, config: ModelConfig): Describ
     const response = await client.beta.messages.create({
       model: config.model,
       max_tokens: 2000,
-      ...ROUTING,
+      ...routing(config.model),
       output_config: { effort: 'low' },
       system: RESEARCH_SYSTEM,
       messages: [
@@ -273,7 +275,16 @@ export function agentCtx(ctx: core.Ctx): core.Ctx {
   };
 }
 
-export type Ask = (ctx: core.Ctx, question: string, opts?: AskOptions) => Promise<string>;
+export type Ask = ((ctx: core.Ctx, question: string, opts?: AskOptions) => Promise<string>) & {
+  /** Whether this company has a model to answer with, its own key or the server's. Missing means always. */
+  available?: (companyId: string) => Promise<boolean>;
+};
+
+/** Whether `ask` can answer for this company. */
+export async function canAsk(ask: Ask | null | undefined, companyId: string): Promise<boolean> {
+  if (!ask) return false;
+  return ask.available ? ask.available(companyId) : true;
+}
 
 /**
  * Runs one piece of an answer once. Inngest's step.run where the answer is durable: a restart part-way resumes
@@ -367,7 +378,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
         {
           model: config.model,
           max_tokens: 16000,
-          ...ROUTING,
+          ...routing(config.model),
           output_config: { effort: opts.effort ?? 'medium' },
           cache_control: { type: 'ephemeral' },
           system: ASSISTANT_SYSTEM,
@@ -475,4 +486,102 @@ export function describeError(err: unknown): string {
   if (err instanceof Anthropic.APIError && err.status === 402) return 'The OpenRouter account is out of credits.';
   if (err instanceof Anthropic.APIError) return `The model returned an error (${err.status}).`;
   return 'Something went wrong while answering.';
+}
+
+// ------------------------------------------------------------------ whose key
+
+export interface ModelSource {
+  client: Anthropic;
+  config: ModelConfig;
+  /** True when this is the company's own key, false for the server's. */
+  own: boolean;
+}
+
+export interface Models {
+  /** What a company's requests run on: its own key and model when it set one, else the server's; null when neither. */
+  resolve(db: core.Db, companyId: string): Promise<ModelSource | null>;
+  suggester: core.ModelSuggester;
+  ask: Ask;
+  describe: Describer;
+}
+
+/**
+ * Picks the model for each company. A company that brought its own OpenRouter key runs on it, with the model
+ * it chose; the rest run on the server's key and model, and have none when the server has none.
+ */
+export function createModels(
+  db: core.Db,
+  server: { key?: string | null; model: string; webUrl: string; lookup?: MerchantLookup | null; fetch?: typeof fetch },
+): Models {
+  const serverClient = createClient(server.key ?? undefined, server.fetch);
+  // one client per key, kept while the key is in use
+  const clients = new Map<string, Anthropic>();
+  const clientFor = (key: string): Anthropic => {
+    let c = clients.get(key);
+    if (!c) {
+      if (clients.size > 200) clients.clear();
+      c = createClient(key, server.fetch)!;
+      clients.set(key, c);
+    }
+    return c;
+  };
+
+  const resolve = async (from: core.Db, companyId: string): Promise<ModelSource | null> => {
+    const own = await core.companyModelKey(from, companyId);
+    if (own.key) return { client: clientFor(own.key), config: { model: own.model || DEFAULT_MODEL, webUrl: server.webUrl }, own: true };
+    if (serverClient) return { client: serverClient, config: { model: server.model, webUrl: server.webUrl }, own: false };
+    return null;
+  };
+
+  const suggester: core.ModelSuggester = {
+    available: async (companyId) => !!(await resolve(db, companyId)),
+    async suggest(request) {
+      const source = request.companyId ? await resolve(db, request.companyId) : serverClient ? { client: serverClient, config: { model: server.model, webUrl: server.webUrl } } : null;
+      if (!source) return [];
+      return createSuggester(source.client, source.config, server.lookup).suggest(request);
+    },
+  };
+
+  const ask: Ask = Object.assign(
+    async (ctx: core.Ctx, question: string, opts?: AskOptions) => {
+      const source = await resolve(ctx.db, ctx.companyId);
+      if (!source) core.fail('conflict', 'Ducat has no model to answer with. An owner can add an OpenRouter key in Settings, under Bring your own keys.');
+      return createAsk(source!.client, source!.config, suggester)(ctx, question, opts);
+    },
+    { available: async (companyId: string) => !!(await resolve(db, companyId)) },
+  );
+
+  const describe: Describer = async (input) => {
+    const source = input.companyId ? await resolve(db, input.companyId) : serverClient ? { client: serverClient, config: { model: server.model, webUrl: server.webUrl } } : null;
+    return source ? createDescriber(source.client, source.config)(input) : null;
+  };
+
+  return { resolve, suggester, ask, describe };
+}
+
+/**
+ * Checks a key, and the model when one is named, with OpenRouter before they are kept. Returns what is wrong,
+ * in words for the person, or null when both are fine.
+ */
+export async function checkOpenRouter(key: string | null, model: string | null, fetcher: typeof fetch = fetch): Promise<string | null> {
+  const get = (path: string, auth?: string) =>
+    fetcher(`${OPENROUTER_URL}/v1/${path}`, { headers: auth ? { authorization: `Bearer ${auth}` } : {}, signal: AbortSignal.timeout(10_000) });
+  try {
+    if (key) {
+      const res = await get('key', key);
+      if (res.status === 401 || res.status === 403) return 'OpenRouter did not accept that key.';
+      if (!res.ok) return `OpenRouter could not check the key right now (${res.status}). Try again in a minute.`;
+    }
+    if (model) {
+      const res = await get('models');
+      if (res.ok) {
+        const body = (await res.json()) as { data?: { id: string }[] };
+        if (Array.isArray(body.data) && !body.data.some((m) => m.id === model)) return `OpenRouter has no model named ${model}.`;
+      }
+      // a list that cannot be read is no reason to refuse a model OpenRouter may well have
+    }
+    return null;
+  } catch {
+    return 'OpenRouter could not be reached to check the key. Try again in a minute.';
+  }
 }

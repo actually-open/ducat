@@ -8,7 +8,7 @@ import { renderChartPng } from './chart-image';
 import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
-import { describeError, ownerActionTools } from './model';
+import { canAsk, describeError, ownerActionTools } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
 
@@ -121,17 +121,19 @@ export function companyRoutes(deps: Deps): Router {
 
   // ------------------------------------------------------------ company
   const companyView = async (ctx: core.Ctx) => {
-    const [company, counts, openProposals] = await Promise.all([
+    const [company, counts, openProposals, claude, ask] = await Promise.all([
       core.getCompany(ctx),
       core.reviewCounts(ctx),
       core.countProposals(ctx, { status: 'open' }),
+      core.modelAvailable(deps.model, ctx.companyId),
+      canAsk(deps.ask, ctx.companyId),
     ]);
     return {
       ...company,
       role: ctx.role,
       counts: { ...counts, openProposals },
       // what this server is set up to do, so the apps can say so before someone tries
-      features: { claude: !!deps.model, ask: !!deps.ask, messaging: deps.messaging.configured },
+      features: { claude, ask, messaging: deps.messaging.configured },
     };
   };
   r.get('/company', async (req, res) => {
@@ -171,6 +173,37 @@ export function companyRoutes(deps: Deps): Router {
     if (about !== undefined) await core.setCompanyAbout(ctx, about);
     res.json(await companyView(ctx));
   });
+  // ------------------------------------------------------------ bring your own keys
+  /** The company's own OpenRouter key (whether there is one, never the key) and the model it chose. */
+  r.get('/company/model', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    res.json({ ...(await core.getModelSettings(ctx)), defaultModel: deps.defaultModel ?? null, serverHasKey: !!deps.serverModelKey });
+  });
+  r.put('/company/model', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    if (ctx.role !== 'owner') throw new core.FlorinError('forbidden', 'Only an owner can change the company’s model key.');
+    const input = body(
+      req,
+      z.object({
+        /** A new key; null removes the one there is; left out, the key stays. */
+        key: z.string().max(300).nullable().optional(),
+        /** The model to use with the company's key; null or empty for the default. */
+        model: z.string().max(300).nullable().optional(),
+      }),
+    );
+    const key = input.key === undefined ? undefined : input.key?.trim() || null;
+    const model = input.model === undefined ? undefined : input.model?.trim() || null;
+    if (model && !core.MODEL_ID.test(model)) throw new core.FlorinError('validation', 'Name the model as OpenRouter does, such as anthropic/claude-opus-5.5.');
+    // a model is only checked against the key it will run on: a new one, or the one kept
+    const runsOn = key ?? (key === undefined ? (await core.companyModelKey(ctx.db, ctx.companyId)).key : null);
+    if (deps.checkModelKey && (key || (model && runsOn))) {
+      const problem = await deps.checkModelKey(key ?? null, model ?? null);
+      if (problem) throw new core.FlorinError('validation', problem);
+    }
+    const settings = await core.setModelSettings(ctx, { key, model });
+    res.json({ ...settings, defaultModel: deps.defaultModel ?? null, serverHasKey: !!deps.serverModelKey });
+  });
+
   // ------------------------------------------------------------ people
   r.get('/members', requireSession, async (req, res) => {
     res.json(await core.listMembers(ctxOf(req)));
@@ -203,7 +236,7 @@ export function companyRoutes(deps: Deps): Router {
     const company = await core.getCompany(ctx);
     if (!company.website) throw new core.FlorinError('validation', 'Add the company’s website first.');
     if (!deps.research) throw new core.FlorinError('validation', 'This server cannot read websites.');
-    const text = await deps.research({ name: company.name, website: company.website });
+    const text = await deps.research({ companyId: ctx.companyId, name: company.name, website: company.website });
     if (!text) throw new core.FlorinError('validation', 'Ducat could not learn anything from that website. Describe the business in your own words instead.');
     await core.setCompanyAboutFromWebsite(ctx.db, ctx.companyId, company.website, text, true);
     res.json(await companyView(ctx));
@@ -721,7 +754,7 @@ export function companyRoutes(deps: Deps): Router {
         where company_id = $1 and status = 'needs_review' and suggestion is not null`,
       [ctx.companyId],
     );
-    res.json({ ...result, suggested: Number(withSuggestion?.n ?? 0), modelConfigured: !!deps.model });
+    res.json({ ...result, suggested: Number(withSuggestion?.n ?? 0), modelConfigured: await core.modelAvailable(deps.model, ctx.companyId) });
   });
 
   // ------------------------------------------------------------ live events
@@ -877,12 +910,12 @@ export function companyRoutes(deps: Deps): Router {
         style: z.enum(['text', 'markdown']).optional(),
       }),
     );
-    if (!deps.ask) {
+    const ctx = ctxOf(req);
+    if (!deps.ask || !(await canAsk(deps.ask, ctx.companyId))) {
       res.json({ answer: null, configured: false });
       return;
     }
     try {
-      const ctx = ctxOf(req);
       const answer = await deps.ask(ctx, input.question, {
         history: input.history,
         style: input.style ?? 'markdown',
