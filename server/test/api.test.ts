@@ -1215,6 +1215,38 @@ describe('files', () => {
     expect((await call('GET', `${a.c}/transactions/${txn.id}/files`, { cookie: a.cookie })).json).toEqual([]);
     expect([...stored.files.keys()].some((k) => k.includes(added.json.id))).toBe(false);
   });
+
+  it('lets an agent attach a file over MCP, and only with a token that can propose', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const txn = (await call('GET', `${a.c}/transactions?limit=1`, { cookie: a.cookie })).json.transactions[0];
+    const tokenFor = async (scopes: string[]) =>
+      (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes } })).json.token as string;
+    const proposer = await tokenFor(['ledger:read', 'ledger:propose']);
+    const reader = await tokenFor(['ledger:read']);
+    const attach = (token: string, args: Record<string, unknown>) => mcp(token, 'tools/call', { name: 'attach_file', arguments: args });
+    const body = Buffer.from(PDF).toString('base64');
+
+    const res = await attach(proposer, { transaction_id: txn.id, file_name: 'invoice.pdf', content_base64: body });
+    expect(res.json.result.isError).toBeFalsy();
+    const out = JSON.parse(res.json.result.content[0].text);
+    expect(out.file).toMatchObject({ name: 'invoice.pdf', content_type: 'application/pdf', size_bytes: PDF.byteLength });
+    expect(out.link).toBe(`http://web.test/c/${a.companyId}/transactions?tab=all&txn=${txn.id}`);
+
+    // the same file people see, opening to the same bytes
+    const opened = await fetch(`${base}${a.c}/files/${out.file.id}`, { headers: { cookie: a.cookie } });
+    expect(new Uint8Array(await opened.arrayBuffer())).toEqual(PDF);
+    const listed = await mcp(reader, 'tools/call', { name: 'list_transaction_files', arguments: { transaction_id: txn.id } });
+    expect(JSON.parse(listed.json.result.content[0].text).files.map((f: any) => f.name)).toEqual(['invoice.pdf']);
+
+    // a picture sent as a data URL is fine; an unknown kind and a read-only token are not
+    const png = await attach(proposer, { transaction_id: txn.id, file_name: 'photo', content_base64: `data:image/png;base64,${Buffer.from(PNG).toString('base64')}` });
+    expect(JSON.parse(png.json.result.content[0].text).file.content_type).toBe('image/png');
+    const exe = await attach(proposer, { transaction_id: txn.id, file_name: 'x.exe', content_base64: Buffer.from([1, 2, 3]).toString('base64') });
+    expect(exe.json.result.isError).toBe(true);
+    const listedTools = await mcp(reader, 'tools/list', {});
+    expect(listedTools.json.result.tools.map((t: any) => t.name)).not.toContain('attach_file');
+  });
 });
 
 describe('iMessage through Photon', () => {

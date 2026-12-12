@@ -62,6 +62,8 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     next();
   });
 
+  // a file attached over MCP arrives as base64 inside the JSON, so that route takes more
+  app.use('/mcp', express.json({ limit: '28mb' }));
   app.use(
     express.json({
       limit: '6mb',
