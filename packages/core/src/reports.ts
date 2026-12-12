@@ -34,7 +34,35 @@ interface Sums {
   credit: number;
 }
 
-async function sums(ctx: Ctx, from: string | null, to: string): Promise<Sums[]> {
+/**
+ * Which lines a report counts, by class and department: an id for that one, 'none' for lines without one, and
+ * nothing for every line.
+ */
+export interface TrackingFilter {
+  classId?: string | null;
+  departmentId?: string | null;
+}
+
+/** The SQL condition on entry_lines alias l for a filter, with its parameters numbered from `next`. */
+function trackingWhere(filter: TrackingFilter | undefined, next: number): { sql: string; params: unknown[] } {
+  const parts: string[] = [];
+  const params: unknown[] = [];
+  for (const [column, value] of [
+    ['class_id', filter?.classId],
+    ['department_id', filter?.departmentId],
+  ] as const) {
+    if (!value) continue;
+    if (value === 'none') parts.push(`l.${column} is null`);
+    else {
+      params.push(value);
+      parts.push(`l.${column} = $${next + params.length - 1}::uuid`);
+    }
+  }
+  return { sql: parts.map((p) => ` and ${p}`).join(''), params };
+}
+
+async function sums(ctx: Ctx, from: string | null, to: string, filter?: TrackingFilter): Promise<Sums[]> {
+  const where = trackingWhere(filter, 4);
   return ctx.db.query<Sums>(
     `select a.id as account_id, a.code, a.name, a.type, a.subtype,
             coalesce(sum(l.debit), 0) as debit, coalesce(sum(l.credit), 0) as credit
@@ -43,10 +71,10 @@ async function sums(ctx: Ctx, from: string | null, to: string): Promise<Sums[]> 
        join journal_entries e on e.id = l.entry_id
       where a.company_id = $1
         and ($2::date is null or e.entry_date >= $2::date)
-        and e.entry_date <= $3::date
+        and e.entry_date <= $3::date${where.sql}
       group by a.id
       order by a.code`,
-    [ctx.companyId, from, to],
+    [ctx.companyId, from, to, ...where.params],
   );
 }
 
@@ -102,6 +130,14 @@ export interface ProfitAndLoss {
   basis: 'accrual';
   /** Column labels (YYYY-MM) when grouped by month. */
   months?: string[];
+  /**
+   * The columns when split by class or department instead: one per class with activity, then one for lines with
+   * none (id null). Each row's and section's `columns` follow this order.
+   */
+  segments?: { id: string | null; name: string }[];
+  netIncomeBySegment?: number[];
+  /** The class or department filter the figures were read with, as given. */
+  filter?: TrackingFilter;
   sections: ReportSection[];
   grossProfit: number;
   operatingIncome: number;
@@ -128,14 +164,29 @@ function plTotals(sections: ReportSection[], pick: (s: ReportSection) => number)
 
 export async function profitAndLoss(
   ctx: Ctx,
-  opts: { from: string; to: string; byMonth?: boolean; compare?: 'previous_period' | 'previous_year' | null },
+  opts: {
+    from: string;
+    to: string;
+    byMonth?: boolean;
+    /** Split the columns by class or by department. Not with byMonth. */
+    by?: 'class' | 'department' | null;
+    compare?: 'previous_period' | 'previous_year' | null;
+  } & TrackingFilter,
 ): Promise<ProfitAndLoss> {
   requireRead(ctx);
   const from = assertDate(opts.from, 'from');
   const to = assertDate(opts.to, 'to');
   if (from > to) fail('validation', 'from must be on or before to.');
+  if (opts.byMonth && opts.by) fail('validation', 'Split by month or by class, not both.');
+  const filter: TrackingFilter = { classId: opts.classId || null, departmentId: opts.departmentId || null };
+  for (const v of [filter.classId, filter.departmentId]) {
+    if (v && v !== 'none' && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v)) {
+      fail('validation', 'classId and departmentId are an id or none.');
+    }
+  }
+  const filtered = !!(filter.classId || filter.departmentId);
 
-  const all = (await sums(ctx, from, to)).filter((s) => !isBalanceSheet(s.type));
+  const all = (await sums(ctx, from, to, filter)).filter((s) => !isBalanceSheet(s.type));
   const sections: ReportSection[] = PL_SECTIONS.map((def) => {
     const rows = all
       .filter((s) => def.types.includes(s.type))
@@ -144,18 +195,20 @@ export async function profitAndLoss(
     return { key: def.key, title: def.title, rows, total: total(rows) };
   });
   const report: ProfitAndLoss = { from, to, basis: 'accrual', sections, ...plTotals(sections, (s) => s.total) };
+  if (filtered) report.filter = filter;
 
   if (opts.byMonth) {
     const months: string[] = [];
     for (let m = startOfMonth(from); m <= to; m = addMonths(m, 1)) months.push(m.slice(0, 7));
     if (months.length > 36) fail('validation', 'A monthly report can span at most 36 months.');
+    const where = trackingWhere(filter, 4);
     const monthly = await ctx.db.query<Record<string, any>>(
       `select l.account_id, to_char(e.entry_date, 'YYYY-MM') as month,
               sum(l.debit) as debit, sum(l.credit) as credit
          from entry_lines l join journal_entries e on e.id = l.entry_id
-        where l.company_id = $1 and e.entry_date between $2::date and $3::date
+        where l.company_id = $1 and e.entry_date between $2::date and $3::date${where.sql}
         group by l.account_id, month`,
-      [ctx.companyId, from, to],
+      [ctx.companyId, from, to, ...where.params],
     );
     const lookup = new Map<string, { debit: number; credit: number }>();
     for (const m of monthly) lookup.set(`${m.account_id}|${m.month}`, { debit: m.debit, credit: m.credit });
@@ -173,6 +226,46 @@ export async function profitAndLoss(
     report.netIncomeByMonth = months.map((_, i) => plTotals(sections, (s) => s.columns?.[i] ?? 0).netIncome);
   }
 
+  if (opts.by) {
+    const column = opts.by === 'class' ? 'class_id' : 'department_id';
+    const where = trackingWhere(filter, 4);
+    const split = await ctx.db.query<Record<string, any>>(
+      `select l.account_id, l.${column} as segment, t.name as segment_name, sum(l.debit) as debit, sum(l.credit) as credit
+         from entry_lines l
+         join journal_entries e on e.id = l.entry_id
+         left join tracking_categories t on t.id = l.${column}
+        where l.company_id = $1 and e.entry_date between $2::date and $3::date${where.sql}
+        group by l.account_id, l.${column}, t.name`,
+      [ctx.companyId, from, to, ...where.params],
+    );
+    const rowIds = new Set(sections.flatMap((s) => s.rows.map((r) => r.accountId)));
+    const named = new Map<string, string>();
+    let untagged = false;
+    for (const r of split) {
+      if (!rowIds.has(r.account_id)) continue;
+      if (r.segment) named.set(r.segment, r.segment_name);
+      else untagged = true;
+    }
+    const segments: { id: string | null; name: string }[] = [...named]
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+    if (untagged || segments.length === 0) segments.push({ id: null, name: opts.by === 'class' ? 'No class' : 'No department' });
+    const lookup = new Map<string, { debit: number; credit: number }>();
+    for (const r of split) lookup.set(`${r.account_id}|${r.segment ?? ''}`, { debit: Number(r.debit), credit: Number(r.credit) });
+    for (const section of sections) {
+      for (const r of section.rows) {
+        r.columns = segments.map((seg) => {
+          const v = lookup.get(`${r.accountId}|${seg.id ?? ''}`);
+          if (!v) return 0;
+          return isDebitNormal(r.type) ? v.debit - v.credit : v.credit - v.debit;
+        });
+      }
+      section.columns = segments.map((_, i) => section.rows.reduce((s, r) => s + (r.columns?.[i] ?? 0), 0));
+    }
+    report.segments = segments;
+    report.netIncomeBySegment = segments.map((_, i) => plTotals(sections, (s) => s.columns?.[i] ?? 0).netIncome);
+  }
+
   if (opts.compare) {
     let cFrom: string;
     let cTo: string;
@@ -185,7 +278,7 @@ export async function profitAndLoss(
       cTo = isoDate(end);
       cFrom = isoDate(new Date(end.getTime() - (days - 1) * 86400000));
     }
-    const prior = await profitAndLoss(ctx, { from: cFrom, to: cTo });
+    const prior = await profitAndLoss(ctx, { from: cFrom, to: cTo, ...filter });
     const sec = (key: string) => prior.sections.find((s) => s.key === key)!.total;
     report.comparison = {
       from: cFrom,

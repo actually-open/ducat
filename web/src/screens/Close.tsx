@@ -8,6 +8,7 @@ import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
 import { useConfirm, useToast } from '../ui/overlay';
+import { ReconcileCard } from './Reconcile';
 import { Badge, Button, Card, cx, EmptyState, ErrorState, Field, Notice, PageHeader, SkeletonRows, Textarea, type Tone } from '../ui/primitives';
 
 const STATUS_LABEL: Record<PeriodStatus, string> = { open: 'Open', locked: 'Closed' };
@@ -19,6 +20,10 @@ const STEP_LINK: Record<string, { to: (p: Period) => string; label: string }> = 
   review_queue: { to: (p) => `transactions?from=${p.start}&to=${p.end}`, label: 'Review inbox' },
   proposals: { to: () => 'proposals', label: 'Proposals' },
   suspense: { to: (p) => `reports/trial-balance?asOf=${p.end}`, label: 'Trial balance' },
+};
+/** Steps worked on further down this page. */
+const STEP_HERE: Record<string, { anchor: string; label: string }> = {
+  reconcile: { anchor: 'statements', label: 'Statements' },
 };
 
 export function Close() {
@@ -283,6 +288,18 @@ export function Close() {
                                   {link.label}
                                 </Link>
                               )}
+                              {!step.done && STEP_HERE[step.key] && (
+                                <a
+                                  href={`#${STEP_HERE[step.key]!.anchor}`}
+                                  className="link small"
+                                  onClick={(e) => {
+                                    e.preventDefault();
+                                    document.getElementById(STEP_HERE[step.key]!.anchor)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                                  }}
+                                >
+                                  {STEP_HERE[step.key]!.label}
+                                </a>
+                              )}
                             </div>
                           </li>
                         );
@@ -290,6 +307,10 @@ export function Close() {
                     </ol>
                   )}
                 </Card>
+
+                <div id="statements">
+                  <ReconcileCard period={period} />
+                </div>
               </>
             )}
           </div>

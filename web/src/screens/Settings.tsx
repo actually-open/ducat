@@ -1,5 +1,6 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '../ui/AccountPicker';
+import { TrackingBlock } from './Tracking';
 import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
@@ -97,7 +98,12 @@ const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-key
 const MOVED_TO_ACCOUNTS = new Set(['connections', 'banks', 'bank']);
 
 const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
-  company: () => <CompanySection />,
+  company: () => (
+    <>
+      <CompanySection />
+      <TrackingBlock />
+    </>
+  ),
   people: () => <PeopleSection />,
   channels: () => <MessagingSection />,
   ai: () => <AiIntegrationsSection />,

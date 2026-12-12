@@ -10,6 +10,7 @@ import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } fro
 import { q as queries, warmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
+import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
 import { Drawer, useConfirm, useToast } from '../ui/overlay';
 import {
@@ -1297,6 +1298,9 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
   const nextKey = useRef(3);
   const [contact, setContact] = useState('');
   const [memo, setMemo] = useState('');
+  const tracking = useTracking();
+  const [classId, setClassId] = useState<string | null>(null);
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [excluding, setExcluding] = useState(false);
   const action = useAction();
@@ -1310,6 +1314,10 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     if (txn.status === 'posted' && txn.category.length > 1) setMode('split');
     if (txn.status === 'posted' && txn.category.length === 1) setAccountId(txn.category[0]!.accountId);
     else if (txn.status === 'needs_review' && txn.suggestion?.accountId) setAccountId(txn.suggestion.accountId);
+    if (txn.status === 'posted' && txn.category[0]) {
+      setClassId(txn.category[0].classId ?? null);
+      setDepartmentId(txn.category[0].departmentId ?? null);
+    }
     if (txn.suggestion?.contactName) setContact(txn.suggestion.contactName);
     else if (txn.merchantName) setContact(txn.merchantName);
     setStartMonth(txn.date.slice(0, 7));
@@ -1347,7 +1355,13 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
   };
 
   const body = (): CategorizeBody => {
-    const extras = { contactName: contact.trim() || null, memo: memo.trim() || null, ...(postOn ? { postOn } : {}) };
+    const extras = {
+      contactName: contact.trim() || null,
+      memo: memo.trim() || null,
+      ...(postOn ? { postOn } : {}),
+      ...(classId ? { classId } : {}),
+      ...(departmentId ? { departmentId } : {}),
+    };
     if (mode === 'split') {
       return {
         ...extras,
@@ -1367,7 +1381,13 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
   // a transaction in a closed month stays as it was there: what is done now is dated in the first open month
   const closed = !!txn && !!company.closedThrough && txn.date <= company.closedThrough;
   const postOn = closed ? dayAfter(company.closedThrough) : null;
-  const unchanged = posted && mode === 'single' && txn?.category.length === 1 && txn.category[0]!.accountId === accountId;
+  const unchanged =
+    posted &&
+    mode === 'single' &&
+    txn?.category.length === 1 &&
+    txn.category[0]!.accountId === accountId &&
+    (txn.category[0]!.classId ?? null) === classId &&
+    (txn.category[0]!.departmentId ?? null) === departmentId;
   const s = txn?.suggestion ?? null;
   // a spread payment changes through its schedule, so the categorize form steps aside while one stands
   const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
@@ -1698,6 +1718,12 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                 </div>
               )}
 
+              {tracking.used && (
+                <div className="tracking-fields">
+                  <TrackingSelect kind="class" options={tracking.classes} value={classId} onChange={setClassId} />
+                  <TrackingSelect kind="department" options={tracking.departments} value={departmentId} onChange={setDepartmentId} />
+                </div>
+              )}
               <Field label={txn.amount < 0 ? 'Vendor' : 'Customer or payer'} optional>
                 <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Who this was with" />
               </Field>

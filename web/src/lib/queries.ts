@@ -44,8 +44,23 @@ export const q = {
     [() => api.transferCandidates(), [api, v.transactions]] as Def<Awaited<ReturnType<CompanyClient['transferCandidates']>>>,
   proposals: (api: CompanyClient, v: Versions, status: 'open' | 'approved' | 'rejected', limit: number) =>
     [() => api.proposals({ status, limit }), [api, status, limit, v.proposals]] as Def<Awaited<ReturnType<CompanyClient['proposals']>>>,
-  profitAndLoss: (api: CompanyClient, v: Versions, f: { from: string; to: string; byMonth: boolean; compare?: 'previous_period' | 'previous_year' }) =>
-    [() => api.reports.profitAndLoss(f), [api, f.from, f.to, f.byMonth, f.compare, v.entries]] as Def<Awaited<ReturnType<CompanyClient['reports']['profitAndLoss']>>>,
+  profitAndLoss: (
+    api: CompanyClient,
+    v: Versions,
+    f: {
+      from: string;
+      to: string;
+      byMonth: boolean;
+      by?: 'class' | 'department';
+      classId?: string;
+      departmentId?: string;
+      compare?: 'previous_period' | 'previous_year';
+    },
+  ) =>
+    [
+      () => api.reports.profitAndLoss(f),
+      [api, f.from, f.to, f.byMonth, f.by, f.classId, f.departmentId, f.compare, v.entries],
+    ] as Def<Awaited<ReturnType<CompanyClient['reports']['profitAndLoss']>>>,
   transaction: (api: CompanyClient, v: Versions, id: string) =>
     [() => api.transaction(id), [api, id, v.transactions]] as Def<Awaited<ReturnType<CompanyClient['transaction']>>>,
   proposal: (api: CompanyClient, v: Versions, id: string) =>

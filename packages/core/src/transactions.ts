@@ -39,7 +39,8 @@ export interface SourceTransaction {
   entryId: string | null;
   suggestion: Suggestion | null;
   /** The account(s) this was categorized to, once posted. */
-  category: { accountId: string; accountName: string; accountCode: string }[];
+  /** The category side of its entry; a class and department are null for a company that keeps none. */
+  category: { accountId: string; accountName: string; accountCode: string; classId?: string | null; departmentId?: string | null }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
   /** Whose logo to show: one the bank sent, or the website of a business Ducat recognizes. */
@@ -106,7 +107,7 @@ function onchainOf(r: Record<string, any>): OnchainRef | null {
 const TXN_SELECT = `
   select t.*, sa.name as source_account_name, sa.kind as source_account_kind,
          sa.ledger_account_id,
-         (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code)), '[]'::json)
+         (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code, 'classId', l.class_id, 'departmentId', l.department_id)), '[]'::json)
             from entry_lines l join accounts a on a.id = l.account_id
            where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category
     from source_transactions t
@@ -334,10 +335,13 @@ export async function ingestTransactions(
 export interface CategorizeInput {
   accountId?: string;
   /** Split across several accounts; amounts are positive and must add up to the transaction. */
-  splits?: { accountId: string; amount: number; memo?: string | null }[];
+  splits?: { accountId: string; amount: number; memo?: string | null; classId?: string | null; departmentId?: string | null }[];
   contactName?: string | null;
   memo?: string | null;
   tags?: string[];
+  /** A class and a department for the category side, for a company that keeps them. A split's own wins. */
+  classId?: string | null;
+  departmentId?: string | null;
   explanation?: string | null;
   /**
    * Post on this date instead of the transaction's own: how a transaction in a closed month is corrected,
@@ -357,7 +361,7 @@ export function linesForCategorization(
     input.splits && input.splits.length > 0
       ? input.splits
       : input.accountId
-        ? [{ accountId: input.accountId, amount: total, memo: null }]
+        ? [{ accountId: input.accountId, amount: total, memo: null, classId: null, departmentId: null }]
         : fail('validation', 'Provide accountId, or splits that add up to the transaction amount.');
   const sum = splits.reduce((s, p) => s + p.amount, 0);
   if (splits.some((p) => !Number.isInteger(p.amount) || p.amount <= 0)) {
@@ -381,6 +385,8 @@ export function linesForCategorization(
     contactId,
     memo: p.memo ?? null,
     tags: input.tags ?? [],
+    classId: p.classId ?? input.classId ?? null,
+    departmentId: p.departmentId ?? input.departmentId ?? null,
   }));
   return [bankLine, ...categoryLines];
 }
