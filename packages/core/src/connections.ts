@@ -104,7 +104,7 @@ async function ensureDigitalAssets(db: Db, companyId: string): Promise<void> {
  * Whether this looks like a developer's own machine: not production, not on a host, and a database that is
  * embedded or local. Only there may credentials be sealed with the fixed development key.
  */
-function developing(): boolean {
+export function developing(): boolean {
   if (process.env.NODE_ENV === 'production' || process.env.RENDER) return false;
   const url = process.env.DATABASE_URL;
   if (!url) return true;

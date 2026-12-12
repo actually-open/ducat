@@ -20,7 +20,7 @@ import { pageLinkRouter } from './page-links';
 import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
-import { AVATAR_KINDS, incoming, MAX_AVATAR, noStore, rawBody, sendStored } from './files';
+import { AVATAR_KINDS, incoming, MAX_AVATAR, noStore, rawBody, sendStored, storeSealed } from './files';
 import { securityHeaders, serveWeb } from './webhost';
 
 /** Extra routers (MCP, OAuth, webhooks) mounted at the root before the error handler. */
@@ -169,8 +169,8 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const userId = req.auth!.user.id;
     const file = incoming(req, (kind) => AVATAR_KINDS.has(kind), 'a profile picture');
     const storageKey = core.avatarKey(userId, file.id);
-    await store.put(storageKey, file.bytes, file.contentType);
-    const { avatarUrl, replaced } = await core.setAvatar(deps.db, userId, { ...file, size: file.bytes.byteLength, storageKey });
+    const wrappedKey = await storeSealed(store, storageKey, file);
+    const { avatarUrl, replaced } = await core.setAvatar(deps.db, userId, { ...file, size: file.bytes.byteLength, storageKey, wrappedKey });
     if (replaced) await store.delete(replaced).catch(() => undefined);
     res.json({ avatarUrl });
   });
