@@ -1709,6 +1709,8 @@ a.chain-link:hover {
 }
 /* each section of Settings, one after another on the page; a jump to one stops just above its title */
 .settings-section {
+  /* holds its hidden title; placed against the window instead, it made the whole window scroll */
+  position: relative;
   scroll-margin-top: 24px;
 }
 .settings-section-title {

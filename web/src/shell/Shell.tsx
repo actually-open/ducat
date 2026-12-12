@@ -491,7 +491,7 @@ function TextDucat() {
       </span>
       <span className="side-text-text">
         <span className="side-text-title">Text Ducat</span>
-        <span className="side-text-number">{number ? formatPhone(number) : 'Link your phone'}</span>
+        <span className="side-text-number">{number ? formatPhone(number) : 'via iMessage or Telegram'}</span>
       </span>
     </>
   );
@@ -502,7 +502,7 @@ function TextDucat() {
           {body}
         </a>
       ) : (
-        <NavLink className="side-text-main" to={path('settings/channels')} title="Link your phone to text Ducat">
+        <NavLink className="side-text-main" to={path('settings/channels')} title="Text Ducat via iMessage or Telegram">
           {body}
         </NavLink>
       )}
