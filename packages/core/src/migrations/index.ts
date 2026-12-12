@@ -24,7 +24,6 @@ import { AddAuthenticatorApps1798700000000 } from './1798700000000-AddAuthentica
 import { AddAmortization1798800000000 } from './1798800000000-AddAmortization';
 import { AddUnamortizeProposals1798900000000 } from './1798900000000-AddUnamortizeProposals';
 import { ReconciliationsAndClasses1799000000000 } from './1799000000000-ReconciliationsAndClasses';
-import { AddWaitlist1799000600000 } from './1799000600000-AddWaitlist';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -56,5 +55,4 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddAmortization1798800000000,
   AddUnamortizeProposals1798900000000,
   ReconciliationsAndClasses1799000000000,
-  AddWaitlist1799000600000,
 ];

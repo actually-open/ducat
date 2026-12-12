@@ -13,26 +13,33 @@
   letter-spacing: -0.015em;
   line-height: 1.5;
 }
-.lp .mark {
-  display: block;
-  border-radius: 50%;
+.lp .wordmark {
+  color: #1e1e1b;
+  gap: .36em;
+}
+.lp .wordmark .mark {
+  width: 1em;
+  height: 1em;
+}
+.lp .wordmark-text {
+  width: auto;
+  height: .68em;
 }
 .lp .mark-tile {
-  fill: var(--ink);
+  fill: #1e1e1b;
+  rx: 0;
 }
 .lp .mark-symbol {
-  fill: #fff;
+  fill: #fdfdfd;
 }
 .lp h1,
-.lp h2,
-.lp h3,
-.lp-brand {
+.lp h2 {
   font-family: var(--font-display);
   font-weight: 400;
   letter-spacing: -0.045em;
   line-height: 1.1;
 }
-.lp :focus-visible:not(input) {
+.lp :focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
 }
@@ -44,8 +51,7 @@
 .lp-foot,
 .lp-brand,
 .lp nav,
-.lp nav a,
-.lp-by {
+.lp nav a {
   display: flex;
   align-items: center;
 }
@@ -55,8 +61,7 @@
   justify-content: space-between;
 }
 .lp-brand {
-  gap: 10px;
-  font-size: 27px;
+  font-size: 38px;
 }
 .lp nav {
   gap: 34px;
@@ -67,8 +72,7 @@
   gap: 6px;
   transition: color 0.18s, background 0.18s, border-color 0.18s;
 }
-.lp nav a:hover,
-.lp-by:hover {
+.lp nav a:hover {
   color: #895529;
 }
 .lp nav .lp-sign-in {
@@ -100,7 +104,7 @@
   z-index: 1;
 }
 
-/* Leave enough open sky between the signup form and the dome. */
+/* Keep the dome below the call to action and the boat in view. */
 .lp-hero {
   position: relative;
   isolation: isolate;
@@ -121,7 +125,8 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: 50% 40%;
+  /* Limit how much of the river can be cropped on wide screens. */
+  object-position: 50% min(40%, 100% + 2.6vw);
 }
 @media (prefers-reduced-motion: reduce) {
   .lp-motion {
@@ -135,16 +140,14 @@
   align-items: start;
 }
 .lp-intro {
-  padding-top: clamp(60px, 18svh - 64px, 132px);
+  padding-top: clamp(36px, 18svh - 102px, 94px);
+  padding-bottom: calc(20.5vw + 28px);
 }
 .lp h1 {
   font-size: clamp(49px, 5.25vw, 76px);
   letter-spacing: -0.053em;
   word-spacing: 0.025em;
   margin-left: -0.035em;
-}
-.lp h1 span {
-  color: #925c32;
 }
 .lp-lede {
   max-width: min(94%, 26em);
@@ -155,82 +158,55 @@
   letter-spacing: -0.023em;
   text-wrap: pretty;
 }
-.lp-waitlist {
-  width: min(90%, 454px);
-  margin-top: 32px;
-}
-.lp #waitlist {
-  scroll-margin-top: 60vh;
-}
-.lp-waitlist form,
-.lp-confirm {
-  display: flex;
-  align-items: center;
-  min-height: 60px;
-  border: 1px solid #cec7b7;
-  border-radius: 999px;
-  background: #fffefa;
-  padding: 5px;
-  box-shadow: 0 2px 4px #56371008, 0 5px 15px #56371006;
-}
-.lp-waitlist form:focus-within {
-  border-color: var(--gold);
-  box-shadow: 0 0 0 3px #b3976233;
-}
-.lp-waitlist input {
-  flex: 1;
-  min-width: 0;
-  padding: 0 16px;
-  height: 46px;
-  border: 0;
-  background: none;
-  letter-spacing: -0.015em;
-  outline: none;
-}
-.lp-waitlist input::placeholder {
-  color: #78746b;
-}
-.lp-waitlist button {
+.lp-trust {
   display: inline-flex;
-  justify-content: center;
   align-items: center;
-  gap: 12px;
-  height: 48px;
+  gap: 7px;
+  margin-bottom: 23px;
+  padding: 6px 12px 6px 7px;
+  color: var(--body);
+  border: 1px solid var(--rule);
   border-radius: 999px;
-  padding-inline: 23px 19px;
+  font-size: 12px;
+  line-height: 1.4;
+  background: #fffdf880;
+}
+.lp-trust:hover {
+  border-color: var(--gold);
+}
+.lp-trust img {
+  border-radius: 5px;
+}
+.lp-trust strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.lp-trust span {
+  border-left: 1px solid var(--rule);
+  padding-left: 8px;
+}
+.lp-start {
+  display: inline-flex;
+  align-items: center;
+  gap: 18px;
+  margin-top: 28px;
+  min-height: 52px;
+  padding: 0 23px 0 27px;
+  border-radius: 999px;
   background: var(--ink);
   color: #fff;
-  font-size: 15px;
   font-weight: 500;
-  white-space: nowrap;
-  transition: background 0.2s;
+  letter-spacing: -.02em;
+  transition: background .2s;
 }
-.lp-waitlist button:hover {
+.lp-start:hover {
   background: #3e3a31;
 }
-.lp-waitlist button:disabled {
-  cursor: wait;
+.lp-start svg {
+  transition: transform .2s var(--ease);
 }
-.lp-waitlist button svg {
-  transition: transform 0.2s var(--ease);
-}
-.lp-waitlist button:hover svg {
+.lp-start:hover svg {
   transform: translateX(3px);
-}
-.lp-confirm {
-  gap: 10px;
-  font-weight: 500;
-  justify-content: center;
-}
-.lp-error {
-  width: fit-content;
-  max-width: 100%;
-  padding: 4px 12px;
-  background: var(--paper);
-  border-radius: 12px;
-  color: #842d1e;
-  font-size: 14px;
-  margin: 6px auto 0;
 }
 
 /* Chat preview */
@@ -545,36 +521,91 @@
   font-size: clamp(36px, 3.35vw, 48px);
 }
 .lp-how {
-  padding-block: 96px 104px;
+  padding-block: 84px 90px;
   text-align: center;
 }
-.lp-how ol {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 56px;
-  margin-top: 54px;
+.lp-steps {
+  display: flex;
+  justify-content: center;
+  gap: clamp(20px, 5vw, 82px);
+  width: fit-content;
+  margin: 38px auto 0;
+  border-bottom: 1px solid var(--rule);
 }
-.lp-how img {
-  display: block;
+.lp-steps button {
+  display: flex;
+  gap: 14px;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: -1px;
+  padding: 0 4px 18px;
+  font-weight: 500;
+  border-bottom: 2px solid transparent;
+  letter-spacing: -.02em;
+  color: var(--body);
+}
+.lp-steps button[aria-pressed='true'] {
+  border-color: var(--ink);
+  color: var(--ink);
+}
+.lp-steps img {
   border-radius: 50%;
-  margin: 0 auto 26px;
   outline: 1px solid var(--gold);
-  outline-offset: 4px;
+  outline-offset: 2px;
+  transition: transform .2s;
 }
-.lp-how h3 {
-  font-size: clamp(21px, 1.75vw, 26px);
-  line-height: 1.25;
+.lp-steps button:hover img {
+  transform: translateY(-2px);
 }
 .lp-how p,
 .lp-faq p {
-  margin-top: 12px;
   line-height: 1.65;
   color: var(--body);
   text-wrap: pretty;
 }
 .lp-how p {
-  max-width: 330px;
+  margin: 20px auto 40px;
+  text-wrap: balance;
+}
+.lp-devices {
+  display: grid;
+  grid-template-columns: minmax(0, 3.1fr) minmax(0, 1fr);
+  align-items: end;
+  gap: clamp(22px, 3.5vw, 54px);
+  max-width: 1090px;
   margin-inline: auto;
+}
+.lp-devices a {
+  display: block;
+  cursor: zoom-in;
+}
+.lp-devices img {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #f5f4f1;
+  box-shadow: 0 1px 3px #34200021, 0 16px 44px -15px #40270740;
+}
+.lp-portal {
+  border: 1px solid #c8beab;
+  border-radius: 16px;
+}
+.lp-phone {
+  border: 6px solid #272621;
+  border-radius: 14% / 7%;
+  outline: 1px solid #948b7e;
+}
+.lp-devices span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 22px;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--body);
+}
+.lp-devices a:hover span {
+  color: #895529;
 }
 .lp-faq {
   display: grid;
@@ -625,20 +656,7 @@
   flex-wrap: wrap;
 }
 .lp-foot .lp-brand {
-  font-size: 23px;
-  gap: 8px;
-}
-.lp-foot .mark {
-  width: 31px;
-  height: 31px;
-}
-.lp-by {
-  gap: 5px;
-  color: var(--body);
-  font-size: 13px;
-}
-.lp-by img {
-  border-radius: 4px;
+  font-size: 31px;
 }
 .lp-foot nav {
   margin-left: auto;
@@ -660,30 +678,19 @@
   .lp-chat {
     font-size: 15px;
   }
-  .lp-how ol {
-    gap: 34px;
-  }
   .lp-faq {
     grid-template-columns: 42% 1fr;
   }
 }
 @media (max-width: 920px) {
   .lp-intro {
-    padding-top: 92px;
+    padding-top: 60px;
   }
   .lp h1 {
     font-size: 5.65vw;
   }
   .lp-lede {
     font-size: 16px;
-  }
-  .lp-waitlist input {
-    padding-inline: 12px;
-  }
-  .lp-waitlist button {
-    padding-inline: 16px 13px;
-    gap: 6px;
-    font-size: 14px;
   }
   .lp-chat {
     --chat-pad: 14px;
@@ -721,7 +728,7 @@
     min-height: auto;
   }
   .lp-intro {
-    padding-top: 62px;
+    padding-block: 50px 0;
     text-align: center;
   }
   .lp h1 {
@@ -734,12 +741,9 @@
     text-wrap: balance;
     font-size: clamp(16px, 3.2vw, 18px);
   }
-  .lp-waitlist {
-    width: min(100%, 430px);
-    margin: 24px auto 0;
-  }
-  .lp #waitlist {
-    scroll-margin-top: 45vh;
+  .lp-start {
+    margin-top: 23px;
+    min-height: 48px;
   }
   .lp-demo {
     width: min(100%, 376px);
@@ -749,32 +753,42 @@
     position: relative;
     inset: auto;
     width: 100vw;
-    height: max(276px, 44vw);
+    height: max(clamp(240px, 74vw, 276px), 44vw);
     justify-self: center;
-    margin-top: -78px;
+    margin-top: max(-78px, -21vw);
     mask-image: linear-gradient(transparent, #000 38%);
   }
   .lp-panorama img {
-    object-position: 8% 40%;
+    object-position: 20% 40%;
   }
   .lp-how {
     padding-block: 68px;
   }
-  .lp-how ol {
-    grid-template-columns: 1fr;
-    gap: 46px;
-    margin-top: 42px;
+  .lp-steps {
+    width: 100%;
+    gap: 0;
+    margin-top: 32px;
   }
-  .lp-how img {
-    width: 96px;
-    height: 96px;
-    margin-bottom: 20px;
-  }
-  .lp-how h3 {
-    font-size: 24px;
+  .lp-steps button {
+    flex: 1;
+    flex-direction: column;
+    font-size: 14px;
+    padding: 0 2px 13px;
   }
   .lp-how p {
-    margin-top: 8px;
+    margin: 16px auto 28px;
+    max-width: 29em;
+  }
+  .lp-devices {
+    grid-template-columns: 1fr;
+    justify-items: center;
+    gap: 34px;
+  }
+  .lp-devices a:last-child {
+    max-width: min(74%, 264px);
+  }
+  .lp-devices span {
+    margin-top: 16px;
   }
   .lp-faq {
     grid-template-columns: 100%;
@@ -797,12 +811,7 @@
 
 @media (max-width: 540px) {
   .lp-brand {
-    gap: 7px;
-    font-size: 22px;
-  }
-  .lp-brand .mark {
-    width: 32px;
-    height: 32px;
+    font-size: 30px;
   }
   .lp-nav nav {
     gap: 18px;
@@ -819,19 +828,18 @@
     width: 35px;
   }
   .lp-intro {
-    padding-top: 50px;
+    padding-top: 38px;
   }
   .lp-lede {
     max-width: 21em;
   }
-  .lp-waitlist form,
-  .lp-confirm {
-    min-height: 54px;
-    padding: 4px;
+  .lp-trust {
+    font-size: clamp(10px, 3.1vw, 12px);
+    letter-spacing: -.02em;
+    margin-bottom: 20px;
   }
-  .lp-waitlist input,
-  .lp-waitlist button {
-    height: 44px;
+  .lp-portal {
+    border-radius: 9px;
   }
   .lp-channels {
     margin-bottom: 14px;
@@ -848,8 +856,8 @@
   .lp-nav nav a[href='#how'] {
     display: none;
   }
-  .lp-waitlist button svg {
-    display: none;
+  .lp-steps button {
+    font-size: 13px;
   }
   .lp-chat {
     --chat-pad: 12px;

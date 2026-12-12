@@ -1,4 +1,4 @@
-import { type FormEvent, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import awaken from '../assets/landing/awaken.png';
 import motion from '../assets/landing/florence-motion.svg';
@@ -6,29 +6,43 @@ import florence from '../assets/landing/florence-panorama.webp';
 import income from '../assets/landing/income.jpg';
 import payments from '../assets/landing/payments.jpg';
 import summary from '../assets/landing/summary.jpg';
-import { client } from '../lib/api';
-import { useAction, useDocumentTitle } from '../lib/hooks';
-import { Icon, Mark } from '../ui/Icon';
+import portalHome from '../assets/landing/portal-home.webp';
+import portalTransactions from '../assets/landing/portal-transactions.webp';
+import portalReview from '../assets/landing/portal-review.webp';
+import phoneHome from '../assets/landing/phone-home.webp';
+import phoneTransactions from '../assets/landing/phone-transactions.webp';
+import phoneReview from '../assets/landing/phone-approvals.webp';
+import { useDocumentTitle } from '../lib/hooks';
+import { Icon, Wordmark } from '../ui/Icon';
 import { LandingChat } from './LandingChat';
 import '../styles/landing.css';
 
 const STEPS = [
   {
     art: payments,
-    title: 'Link your accounts',
-    text: 'Connect your bank, cards, or Stripe account. You can also import a CSV.',
+    title: 'Accounts',
+    text: 'Connect your bank, cards, or Stripe account to see your cash in one place.',
+    portal: portalHome,
+    phone: phoneHome,
+    description: 'Cash balance and three months of activity',
   },
   {
     art: income,
-    title: 'Use your AI agent',
-    text: 'Your agent categorizes expenses and drafts journal entries.',
+    title: 'Transactions',
+    text: 'Your AI agent categorizes expenses and flags anything that needs a second look.',
+    portal: portalTransactions,
+    phone: phoneTransactions,
+    description: 'Recent transactions with suggested categories',
   },
   {
     art: summary,
-    title: 'Review by text',
-    text: 'Check your balance or approve an entry in iMessage or Telegram.',
+    title: 'Approvals',
+    text: 'Review the entries your agent drafts, then approve or reject each one.',
+    portal: portalReview,
+    phone: phoneReview,
+    description: 'Journal entries and rules awaiting approval',
   },
-];
+] as const;
 
 const QUESTIONS = [
   {
@@ -52,8 +66,7 @@ const QUESTIONS = [
 function Brand() {
   return (
     <a className="lp-brand" href="#top" aria-label="Ducat home">
-      <Mark size={38} />
-      Ducat
+      <Wordmark size={38} />
     </a>
   );
 }
@@ -74,49 +87,32 @@ function FlorentineLily() {
   );
 }
 
-function Waitlist() {
-  const { busy, error, run, setError } = useAction();
-  const [joined, setJoined] = useState(false);
-
-  function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy) return;
-    const email = String(new FormData(event.currentTarget).get('email')).trim();
-    void run(async () => {
-      const result = await client.joinWaitlist(email);
-      if (!result?.joined) throw new Error('We couldn’t confirm your spot. Please try again.');
-      setJoined(true);
-    });
-  }
+function ProductTour() {
+  const [step, setStep] = useState<(typeof STEPS)[number]>(STEPS[0]);
 
   return (
-    <div className="lp-waitlist">
-      {joined ? (
-        <p className="lp-confirm" role="status" id="waitlist" tabIndex={-1}>
-          <Icon name="check" size={22} /> You’re on the waitlist.
-        </p>
-      ) : (
-        <form onSubmit={submit} aria-label="Join the waitlist" aria-busy={busy}>
-          <input
-            id="waitlist"
-            type="email"
-            name="email"
-            aria-label="Email address"
-            placeholder="Enter your email"
-            autoComplete="email"
-            maxLength={254}
-            required
-            readOnly={busy}
-            onChange={() => setError(null)}
-            aria-describedby={error ? 'waitlist-error' : undefined}
-          />
-          <button type="submit" disabled={busy}>
-            {busy ? 'Joining…' : 'Join waitlist'} <Icon name="arrowRight" size={19} strokeWidth={1.9} />
+    <section className="lp-how lp-wrap" id="how" aria-labelledby="how-title">
+      <h2 id="how-title">How it works</h2>
+      <div className="lp-steps" role="group" aria-label="Explore Ducat">
+        {STEPS.map((item) => (
+          <button type="button" key={item.title} aria-pressed={step === item} onClick={() => setStep(item)}>
+            <img src={item.art} alt="" width="48" height="48" loading="lazy" />
+            {item.title}
           </button>
-        </form>
-      )}
-      {error && <p className="lp-error" id="waitlist-error" role="alert">{error}</p>}
-    </div>
+        ))}
+      </div>
+      <p aria-live="polite">{step.text}</p>
+      <div className="lp-devices">
+        <a href={step.portal} target="_blank" rel="noopener" aria-label="Enlarge web portal preview">
+          <img className="lp-portal" src={step.portal} width="2448" height="1560" loading="lazy" alt={step.description + ' in the Ducat web portal'} />
+          <span>Web portal <Icon name="arrowUpRight" size={15} /></span>
+        </a>
+        <a href={step.phone} target="_blank" rel="noopener" aria-label="Enlarge mobile app preview">
+          <img className="lp-phone" src={step.phone} width="780" height="1580" loading="lazy" alt={step.description + ' in the Ducat mobile app'} />
+          <span>Mobile app <Icon name="arrowUpRight" size={15} /></span>
+        </a>
+      </div>
+    </section>
   );
 }
 
@@ -141,14 +137,21 @@ export function LandingPage() {
         <section className="lp-hero" aria-labelledby="lp-title">
           <div className="lp-hero-inner lp-wrap">
             <div className="lp-intro">
+              <a className="lp-trust" href="https://awaken.tax" target="_blank" rel="noopener">
+                <img src={awaken} width="17" height="17" alt="" />
+                <strong>By Awaken Tax</strong>
+                <span>Trusted by 40,000+ taxpayers</span>
+              </a>
               <h1 id="lp-title">
                 Get your books<br />
-                done <span>for free.</span>
+                done for free.
               </h1>
               <p className="lp-lede">
                 Chat with your AI accountant on iMessage or Telegram. Use Ducat with Claude, Codex, or your own AI agent.
               </p>
-              <Waitlist />
+              <Link className="lp-start" to="/signup">
+                Get started <Icon name="arrowRight" size={19} strokeWidth={1.9} />
+              </Link>
             </div>
             <div className="lp-panorama" aria-hidden="true">
               <img src={florence} fetchPriority="high" alt="" />
@@ -158,18 +161,7 @@ export function LandingPage() {
           </div>
         </section>
 
-        <section className="lp-how lp-wrap" id="how" aria-labelledby="how-title">
-          <h2 id="how-title">How it works</h2>
-          <ol>
-            {STEPS.map(({ art, title, text }) => (
-              <li key={title}>
-                <img src={art} width="112" height="112" alt="" loading="lazy" />
-                <h3>{title}</h3>
-                <p>{text}</p>
-              </li>
-            ))}
-          </ol>
-        </section>
+        <ProductTour />
 
         <section className="lp-faq lp-wrap" id="faq" aria-labelledby="faq-title">
           <FlorentineLily />
@@ -187,18 +179,13 @@ export function LandingPage() {
 
       <footer className="lp-foot lp-wrap">
         <Brand />
-        <a className="lp-by" href="https://awaken.tax" target="_blank" rel="noopener">
-          by <img src={awaken} alt="" width="14" height="14" /> Awaken
-        </a>
         <nav aria-label="Footer">
-          <a href="#waitlist">
-            Join waitlist <Icon name="arrowUpRight" size={15} />
-          </a>
+          <Link to="/signup">Get started</Link>
           <Link to="/login">Sign in</Link>
           <Link to="/privacy">Privacy</Link>
           <Link to="/terms">Terms</Link>
         </nav>
-        <small>© {new Date().getFullYear()} Ducat. Ducat does not provide tax or accounting advice.</small>
+        <small>© {new Date().getFullYear()} Accrue Finance Inc. Ducat does not provide tax or accounting advice.</small>
       </footer>
     </div>
   );
