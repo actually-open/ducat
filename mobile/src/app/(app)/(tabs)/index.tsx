@@ -9,7 +9,7 @@ import { TextDucat } from '@/components/TextDucat';
 import { useTabBarSpace } from '@/components/TabBar';
 import { Card, CountPill, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
-import { useApi, useSession } from '@/lib/session';
+import { useApi } from '@/lib/session';
 import { font, hairlineWidth, space, tabular, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
@@ -57,21 +57,6 @@ const useStyles = themed((t) => ({
 /** From this width the page has room for two columns. */
 const WIDE = 640;
 
-/** 'Good morning' before noon, 'Good afternoon' until six, 'Good evening' after, as on the web. */
-function greeting(): string {
-  const h = new Date().getHours();
-  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
-}
-
-/** 'Friday, December 11'. */
-function today(): string {
-  return new Date().toLocaleDateString('en-US', {
-    weekday: 'long',
-    month: 'long',
-    day: 'numeric',
-  });
-}
-
 function monthName(iso: string): string {
   const [y, m] = iso.split('-').map(Number);
   return new Date(Date.UTC(y!, (m ?? 1) - 1, 1)).toLocaleDateString('en-US', {
@@ -95,11 +80,10 @@ export default function Home() {
   const bottom = useTabBarSpace();
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
-  const firstName = useSession().user?.name?.trim().split(/\s+/)[0] ?? '';
 
   return (
     <Screen>
-      <ScreenHeader eyebrow={today()} title={`${greeting()}${firstName ? `, ${firstName}` : ''}`} right={<TextDucat />} />
+      <ScreenHeader title="Home" right={<TextDucat />} />
       {cash.loading && !data ? (
         <Loading />
       ) : (
