@@ -10,7 +10,7 @@ import { createIconFetcher, createPageFetcher } from './favicon';
 import { checkModelKey, createModels, DEFAULT_MODEL, DEFAULT_MODELS } from './model';
 import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
-import { createPhoton } from './photon';
+import { createPhoton, DRAIN_MS } from './photon';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
@@ -105,9 +105,14 @@ const server = app.listen(env.port, () => {
   if (env.production) console.log(`  web app:  ${webDir ? `served from ${webDir}` : 'not built, so not served here'}`);
 });
 
+let stopping = false;
 const shutdown = async (): Promise<void> => {
+  if (stopping) return;
+  stopping = true;
   stopJobs();
   server.close();
+  // a text being answered gets its answer before the process goes: exiting now would leave it unanswered
+  await photon.drain(env.production ? DRAIN_MS : 5_000);
   // closing Photon's connection is a network call; do not let it hold up the exit
   await Promise.race([photon.stop().catch(() => {}), new Promise((r) => setTimeout(r, 3000).unref())]);
   await db.close();

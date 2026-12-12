@@ -1368,6 +1368,52 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.at(-1)!.text).toBe(GAVE_UP);
   });
 
+  it('answers a text left unanswered by a process that stopped, once, and takes no texts while stopping', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550008' } });
+    let before = sentTexts.length;
+    await deliver(text('0008', link.json.linkCode));
+    await settle(() => sentTexts.length >= before + 4);
+    const mine = () => sentTexts.filter((t) => t.spaceId === 'any;-;+15550000008');
+
+    // a deploy stopped the process answering these: they were kept, and nothing was sent after them
+    const phone = (await core.findLinkBySender(db, '+15550000008'))!;
+    await core.recordMessage(db, phone, 'in', 'Why were payroll taxes so high?', { externalId: 'spc-lost-1' });
+    await core.recordMessage(db, phone, 'in', 'Hello?', { externalId: 'spc-lost-2' });
+
+    // not yet: an answer may still be on its way
+    nextAsk = async () => 'Recovered answer.';
+    before = mine().length;
+    await photon().recover();
+    expect(mine().length).toBe(before);
+
+    // once it has waited, the latest text is answered, with the one before it in its thread
+    await photon().recover({ olderThanMs: 0 });
+    expect(mine().length).toBe(before + 1);
+    expect(mine().at(-1)!.text).toBe('Recovered answer.');
+    const recovered = asked.filter((q) => q.question === 'Hello?').at(-1)!;
+    expect(recovered.context).toContain('Them: Why were payroll taxes so high?');
+
+    // only once
+    await photon().recover({ olderThanMs: 0 });
+    expect(mine().length).toBe(before + 1);
+
+    // while stopping, a new text is left for the instance taking over: not taken, so it can still be answered
+    const stopping = createPhoton({
+      db,
+      config: { projectId: undefined, projectSecret: undefined, lineNumber: undefined },
+      webUrl: 'http://web.test',
+      ask: async () => 'From the old instance.',
+      log: () => {},
+      line: { send: async () => {}, sendImage: async () => {}, assign: async () => null, listen: () => {}, stop: async () => {} },
+    });
+    await stopping.drain(1000);
+    const late = text('0008', 'what is my cash balance?');
+    await stopping.receive(late);
+    expect(await core.firstDelivery(db, 'photon', late.id)).toBe(true);
+  });
+
   it('sends a chart as a picture and shows what it is doing as a reaction', async () => {
     const a = await newOwner();
     await withDemoData(a);
