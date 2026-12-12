@@ -7,7 +7,7 @@ import { BankAccounts } from './screens/BankAccounts';
 import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
 import { Close } from './screens/Close';
 import { Home } from './screens/Home';
-import { AppPasskeyPage, VerifyPage } from './screens/KeyStep';
+import { VerifyPage } from './screens/KeyStep';
 import { AcceptInvite } from './screens/People';
 import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
 import { ProposalDetail, Proposals } from './screens/Proposals';
@@ -141,7 +141,6 @@ export function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/login/verify" element={<VerifyPage />} />
-        <Route path="/login/passkey" element={<AppPasskeyPage />} />
         <Route path="/app/sign-in" element={<AppSignIn />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/verify-email" element={<VerifyEmail />} />

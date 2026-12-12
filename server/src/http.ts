@@ -225,8 +225,8 @@ export const RECENT_SIGN_IN_MS = 30 * 60 * 1000;
  */
 export const requireRecentSignIn: RequestHandler = (req, res, next) => {
   requireSession(req, res, () => {
-    if (Date.now() - req.auth!.issuedAt.getTime() > RECENT_SIGN_IN_MS) {
-      throw new FlorinError('forbidden', 'To change how you sign in, sign out and sign in again first. This keeps a borrowed session from changing it.');
+    if (Date.now() - req.auth!.confirmedAt.getTime() > RECENT_SIGN_IN_MS) {
+      throw new FlorinError('forbidden', 'Confirm your password first. This keeps a borrowed session from changing how you sign in.');
     }
     next();
   });

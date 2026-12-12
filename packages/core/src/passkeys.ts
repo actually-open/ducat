@@ -80,38 +80,27 @@ export async function touchCredential(db: Db, id: string, signCount: number): Pr
 }
 
 /**
- * Remove a key. The last passkey of an account that has no password and no
- * linked Google or Apple identity stays, because nothing else opens that
- * account. Removing the last security key, when there is no authenticator app
- * either, ends the second step, and with it the recovery codes.
+ * Remove a passkey or security key. Both are a second step after the password, Google or Apple, so removing the
+ * last of them, when there is no authenticator app either, ends the second step, and with it the recovery codes.
  */
 export async function removeCredential(db: Db, userId: string, id: string): Promise<{ secondStepEnded: boolean }> {
   return db.tx(async (tx) => {
     const all = await listCredentials(tx, userId);
     const target = all.find((c) => c.id === id);
     if (!target) fail('not_found', 'That key is not on your account.');
-    const passkeysLeft = all.filter((c) => c.kind === 'passkey' && c.id !== id).length;
-    if (target!.kind === 'passkey' && passkeysLeft === 0) {
-      const [other] = await tx.query(
-        `select 1 from users u where u.id = $1 and (u.password_hash is not null or exists (select 1 from user_identities i where i.user_id = u.id))`,
-        [userId],
-      );
-      if (!other) fail('conflict', 'This passkey is the only way into your account. Add another passkey before removing it.');
-    }
     await tx.query(`delete from webauthn_credentials where id = $1 and user_id = $2`, [id, userId]);
     const secondStepEnded =
-      target!.kind === 'security_key' &&
-      !all.some((c) => c.kind === 'security_key' && c.id !== id) &&
+      !all.some((c) => c.id !== id) &&
       !(await tx.query(`select 1 from totp_authenticators where user_id = $1 limit 1`, [userId])).length;
     if (secondStepEnded) await tx.query(`delete from recovery_codes where user_id = $1`, [userId]);
     return { secondStepEnded };
   });
 }
 
-/** An account with a security key or an authenticator app is asked for one after its password, or after Google or Apple. */
+/** An account with a passkey, a security key or an authenticator app is asked for one after its password, or after Google or Apple. */
 export async function needsSecondStep(db: Db, userId: string): Promise<boolean> {
   const [row] = await db.query(
-    `select 1 from webauthn_credentials where user_id = $1 and kind = 'security_key'
+    `select 1 from webauthn_credentials where user_id = $1
      union all select 1 from totp_authenticators where user_id = $1 limit 1`,
     [userId],
   );

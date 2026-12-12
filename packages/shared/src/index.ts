@@ -125,6 +125,8 @@ export interface AccountSecurity {
   /** Authenticator apps (six-digit codes). Like a security key, one turns on the second step. */
   authenticators: Authenticator[];
   recoveryCodesLeft: number;
+  /** Until when this session may change how its person signs in without confirming their password again. */
+  confirmedUntil: string;
 }
 
 /** An authenticator app on the signed-in person's account. Its secret is never sent back. */
@@ -326,8 +328,6 @@ export function createClient(options: ClientOptions = {}) {
     /** A session, or `secondStep` when the account has a security key or an authenticator app. */
     logIn: (email: string, password: string) => post<Session | SecondStep>('/auth/login', { email, password }),
     /** Begin signing in with a passkey. The phone app's sign-in comes with a ticket; the web app's is given one. */
-    passkeyOptions: (ticket?: string) => post<{ ticket: string; options: KeyOptions }>('/auth/passkey/options', ticket ? { ticket } : {}),
-    passkeyVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/passkey/verify', { ticket, response }),
     secondStepOptions: (ticket: string) =>
       post<{ options: KeyOptions; securityKey: boolean; authenticator: boolean; recoveryCodes: boolean; toApp: boolean }>(
         '/auth/second-step/options',
@@ -337,7 +337,7 @@ export function createClient(options: ClientOptions = {}) {
     secondStepTotp: (ticket: string, code: string) => post<StepResult>('/auth/second-step/totp', { ticket, code }),
     secondStepRecovery: (ticket: string, code: string) => post<StepResult>('/auth/second-step/recovery', { ticket, code }),
     /** The phone app asks which web page to open in the system browser for a step it cannot do itself. */
-    browserStep: (input: { purpose: 'sign_in' | 'passkey' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
+    browserStep: (input: { purpose: 'sign_in' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
       post<{ url: string }>('/auth/browser-step', input),
     /** From the web app, signed in: the link back into the phone app that started a sign-in, with its code. */
     appHandoff: (redirect: string, challenge: string, linked?: AuthProviderId) =>
@@ -359,6 +359,7 @@ export function createClient(options: ClientOptions = {}) {
     /** A new set; the old codes stop working. */
     newRecoveryCodes: () => post<{ codes: string[] }>('/account/recovery-codes').then((r) => r.codes),
     logOut: () => post<void>('/auth/logout'),
+    confirmPassword: (password: string) => post<{ confirmedUntil: string }>('/account/confirm', { password }),
     /** Google and Apple; `enabled` is false until the server has that provider's keys. */
     authProviders: () => get<{ providers: AuthProvider[] }>('/auth/providers').then((r) => r.providers),
     /** Where a browser goes to begin signing in with a provider. */
