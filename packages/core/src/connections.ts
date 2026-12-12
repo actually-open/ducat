@@ -6,6 +6,7 @@ import { type Ctx, fail, requireHumanAdmin, requirePropose, requireRead } from '
 import type { Db } from './db';
 import { postEntryIn, reverseEntryIn } from './entries';
 import { assertDate } from './money';
+import { addressExplorer } from './onchain';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -165,6 +166,15 @@ export interface SourceAccount {
   ledgerAccountName: string;
   reportedBalance: number | null;
   reportedBalanceAt: string | null;
+  /** For a wallet: its address on the chain's block explorer. Null for anything else. */
+  explorer: { url: string; name: string } | null;
+}
+
+/** A wallet account is kept as "chain:address": its page on that chain's explorer. */
+function walletExplorer(kind: string, externalId: string | null): { url: string; name: string } | null {
+  if (kind !== 'wallet' || !externalId) return null;
+  const at = externalId.indexOf(':');
+  return at > 0 ? addressExplorer(externalId.slice(0, at), externalId.slice(at + 1)) : null;
 }
 
 export async function listConnections(ctx: Ctx): Promise<Connection[]> {
@@ -200,6 +210,7 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
         ledgerAccountName: a.ledger_account_name,
         reportedBalance: a.reported_balance,
         reportedBalanceAt: a.reported_balance_at ? new Date(a.reported_balance_at).toISOString() : null,
+        explorer: walletExplorer(a.kind, a.external_id),
       })),
   }));
 }

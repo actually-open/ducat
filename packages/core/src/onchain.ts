@@ -45,35 +45,37 @@ interface NetworkDef {
   explorer: string;
   /** The explorer's page for one transaction; the hash arrives URL-encoded. */
   tx: (hash: string) => string;
+  /** The explorer's page for one address or account; the address arrives URL-encoded. */
+  address: (address: string) => string;
 }
 
 const at = (base: string) => (hash: string) => `${base}${hash}`;
 
 const NETWORKS: NetworkDef[] = [
-  { id: 'ethereum', name: 'Ethereum', aliases: ['eth', 'mainnet', 'ethereum mainnet', 'eth mainnet', 'erc20', '1'], family: 'evm', explorer: 'Etherscan', tx: at('https://etherscan.io/tx/') },
-  { id: 'base', name: 'Base', aliases: ['base mainnet', '8453'], family: 'evm', explorer: 'BaseScan', tx: at('https://basescan.org/tx/') },
-  { id: 'hyperevm', name: 'Hyperliquid', aliases: ['hyperliquid', 'hyper evm', 'hyperevm', 'hype', '999'], family: 'evm', explorer: 'HyperEVMScan', tx: at('https://hyperevmscan.io/tx/') },
-  { id: 'arbitrum', name: 'Arbitrum', aliases: ['arb', 'arbitrum one', 'arb1', '42161'], family: 'evm', explorer: 'Arbiscan', tx: at('https://arbiscan.io/tx/') },
-  { id: 'optimism', name: 'Optimism', aliases: ['op', 'op mainnet', 'optimism mainnet', '10'], family: 'evm', explorer: 'Optimism Etherscan', tx: at('https://optimistic.etherscan.io/tx/') },
-  { id: 'polygon', name: 'Polygon', aliases: ['matic', 'pol', 'polygon pos', 'polygon mainnet', '137'], family: 'evm', explorer: 'PolygonScan', tx: at('https://polygonscan.com/tx/') },
-  { id: 'bsc', name: 'BNB Chain', aliases: ['bnb', 'bnb smart chain', 'binance smart chain', 'bep20', '56'], family: 'evm', explorer: 'BscScan', tx: at('https://bscscan.com/tx/') },
-  { id: 'avalanche', name: 'Avalanche', aliases: ['avax', 'avalanche c-chain', 'avalanche c chain', 'c-chain', '43114'], family: 'evm', explorer: 'Snowtrace', tx: at('https://snowtrace.io/tx/') },
-  { id: 'linea', name: 'Linea', aliases: ['linea mainnet', '59144'], family: 'evm', explorer: 'LineaScan', tx: at('https://lineascan.build/tx/') },
-  { id: 'scroll', name: 'Scroll', aliases: ['scroll mainnet', '534352'], family: 'evm', explorer: 'ScrollScan', tx: at('https://scrollscan.com/tx/') },
-  { id: 'blast', name: 'Blast', aliases: ['blast mainnet', '81457'], family: 'evm', explorer: 'BlastScan', tx: at('https://blastscan.io/tx/') },
-  { id: 'gnosis', name: 'Gnosis', aliases: ['gnosis chain', 'xdai', '100'], family: 'evm', explorer: 'GnosisScan', tx: at('https://gnosisscan.io/tx/') },
-  { id: 'celo', name: 'Celo', aliases: ['celo mainnet', '42220'], family: 'evm', explorer: 'CeloScan', tx: at('https://celoscan.io/tx/') },
-  { id: 'zksync', name: 'zkSync Era', aliases: ['zksync era', 'zk sync', '324'], family: 'evm', explorer: 'zkSync Explorer', tx: at('https://explorer.zksync.io/tx/') },
-  { id: 'solana', name: 'Solana', aliases: ['sol', 'solana mainnet', 'spl'], family: 'solana', explorer: 'Solscan', tx: at('https://solscan.io/tx/') },
-  { id: 'bitcoin', name: 'Bitcoin', aliases: ['btc', 'bitcoin mainnet'], family: 'hex64', explorer: 'mempool.space', tx: at('https://mempool.space/tx/') },
-  { id: 'litecoin', name: 'Litecoin', aliases: ['ltc'], family: 'hex64', explorer: 'Litecoin Space', tx: at('https://litecoinspace.org/tx/') },
-  { id: 'dogecoin', name: 'Dogecoin', aliases: ['doge'], family: 'hex64', explorer: 'Blockchair', tx: at('https://blockchair.com/dogecoin/transaction/') },
-  { id: 'tron', name: 'Tron', aliases: ['trx', 'trc20', 'tron mainnet'], family: 'hex64', explorer: 'Tronscan', tx: at('https://tronscan.org/#/transaction/') },
-  { id: 'sui', name: 'Sui', aliases: ['sui mainnet'], family: 'base58', explorer: 'Suiscan', tx: at('https://suiscan.xyz/mainnet/tx/') },
-  { id: 'aptos', name: 'Aptos', aliases: ['apt', 'aptos mainnet'], family: 'evm', explorer: 'Aptos Explorer', tx: (hash) => `https://explorer.aptoslabs.com/txn/${hash}?network=mainnet` },
-  { id: 'near', name: 'NEAR', aliases: ['near protocol', 'near mainnet'], family: 'base58', explorer: 'NearBlocks', tx: at('https://nearblocks.io/txns/') },
-  { id: 'stellar', name: 'Stellar', aliases: ['xlm', 'stellar mainnet'], family: 'hex64', explorer: 'StellarExpert', tx: at('https://stellar.expert/explorer/public/tx/') },
-  { id: 'xrp', name: 'XRP Ledger', aliases: ['xrpl', 'ripple', 'xrp ledger'], family: 'hex64', explorer: 'XRPScan', tx: at('https://xrpscan.com/tx/') },
+  { id: 'ethereum', name: 'Ethereum', aliases: ['eth', 'mainnet', 'ethereum mainnet', 'eth mainnet', 'erc20', '1'], family: 'evm', explorer: 'Etherscan', tx: at('https://etherscan.io/tx/') , address: at('https://etherscan.io/address/') },
+  { id: 'base', name: 'Base', aliases: ['base mainnet', '8453'], family: 'evm', explorer: 'BaseScan', tx: at('https://basescan.org/tx/') , address: at('https://basescan.org/address/') },
+  { id: 'hyperevm', name: 'Hyperliquid', aliases: ['hyperliquid', 'hyper evm', 'hyperevm', 'hype', '999'], family: 'evm', explorer: 'HyperEVMScan', tx: at('https://hyperevmscan.io/tx/') , address: at('https://hyperevmscan.io/address/') },
+  { id: 'arbitrum', name: 'Arbitrum', aliases: ['arb', 'arbitrum one', 'arb1', '42161'], family: 'evm', explorer: 'Arbiscan', tx: at('https://arbiscan.io/tx/') , address: at('https://arbiscan.io/address/') },
+  { id: 'optimism', name: 'Optimism', aliases: ['op', 'op mainnet', 'optimism mainnet', '10'], family: 'evm', explorer: 'Optimism Etherscan', tx: at('https://optimistic.etherscan.io/tx/') , address: at('https://optimistic.etherscan.io/address/') },
+  { id: 'polygon', name: 'Polygon', aliases: ['matic', 'pol', 'polygon pos', 'polygon mainnet', '137'], family: 'evm', explorer: 'PolygonScan', tx: at('https://polygonscan.com/tx/') , address: at('https://polygonscan.com/address/') },
+  { id: 'bsc', name: 'BNB Chain', aliases: ['bnb', 'bnb smart chain', 'binance smart chain', 'bep20', '56'], family: 'evm', explorer: 'BscScan', tx: at('https://bscscan.com/tx/') , address: at('https://bscscan.com/address/') },
+  { id: 'avalanche', name: 'Avalanche', aliases: ['avax', 'avalanche c-chain', 'avalanche c chain', 'c-chain', '43114'], family: 'evm', explorer: 'Snowtrace', tx: at('https://snowtrace.io/tx/') , address: at('https://snowtrace.io/address/') },
+  { id: 'linea', name: 'Linea', aliases: ['linea mainnet', '59144'], family: 'evm', explorer: 'LineaScan', tx: at('https://lineascan.build/tx/') , address: at('https://lineascan.build/address/') },
+  { id: 'scroll', name: 'Scroll', aliases: ['scroll mainnet', '534352'], family: 'evm', explorer: 'ScrollScan', tx: at('https://scrollscan.com/tx/') , address: at('https://scrollscan.com/address/') },
+  { id: 'blast', name: 'Blast', aliases: ['blast mainnet', '81457'], family: 'evm', explorer: 'BlastScan', tx: at('https://blastscan.io/tx/') , address: at('https://blastscan.io/address/') },
+  { id: 'gnosis', name: 'Gnosis', aliases: ['gnosis chain', 'xdai', '100'], family: 'evm', explorer: 'GnosisScan', tx: at('https://gnosisscan.io/tx/') , address: at('https://gnosisscan.io/address/') },
+  { id: 'celo', name: 'Celo', aliases: ['celo mainnet', '42220'], family: 'evm', explorer: 'CeloScan', tx: at('https://celoscan.io/tx/') , address: at('https://celoscan.io/address/') },
+  { id: 'zksync', name: 'zkSync Era', aliases: ['zksync era', 'zk sync', '324'], family: 'evm', explorer: 'zkSync Explorer', tx: at('https://explorer.zksync.io/tx/') , address: at('https://explorer.zksync.io/address/') },
+  { id: 'solana', name: 'Solana', aliases: ['sol', 'solana mainnet', 'spl'], family: 'solana', explorer: 'Solscan', tx: at('https://solscan.io/tx/') , address: at('https://solscan.io/account/') },
+  { id: 'bitcoin', name: 'Bitcoin', aliases: ['btc', 'bitcoin mainnet'], family: 'hex64', explorer: 'mempool.space', tx: at('https://mempool.space/tx/') , address: at('https://mempool.space/address/') },
+  { id: 'litecoin', name: 'Litecoin', aliases: ['ltc'], family: 'hex64', explorer: 'Litecoin Space', tx: at('https://litecoinspace.org/tx/') , address: at('https://litecoinspace.org/address/') },
+  { id: 'dogecoin', name: 'Dogecoin', aliases: ['doge'], family: 'hex64', explorer: 'Blockchair', tx: at('https://blockchair.com/dogecoin/transaction/') , address: at('https://blockchair.com/dogecoin/address/') },
+  { id: 'tron', name: 'Tron', aliases: ['trx', 'trc20', 'tron mainnet'], family: 'hex64', explorer: 'Tronscan', tx: at('https://tronscan.org/#/transaction/') , address: at('https://tronscan.org/#/address/') },
+  { id: 'sui', name: 'Sui', aliases: ['sui mainnet'], family: 'base58', explorer: 'Suiscan', tx: at('https://suiscan.xyz/mainnet/tx/') , address: at('https://suiscan.xyz/mainnet/account/') },
+  { id: 'aptos', name: 'Aptos', aliases: ['apt', 'aptos mainnet'], family: 'evm', explorer: 'Aptos Explorer', tx: (hash) => `https://explorer.aptoslabs.com/txn/${hash}?network=mainnet` , address: (address) => `https://explorer.aptoslabs.com/account/${address}?network=mainnet` },
+  { id: 'near', name: 'NEAR', aliases: ['near protocol', 'near mainnet'], family: 'base58', explorer: 'NearBlocks', tx: at('https://nearblocks.io/txns/') , address: at('https://nearblocks.io/address/') },
+  { id: 'stellar', name: 'Stellar', aliases: ['xlm', 'stellar mainnet'], family: 'hex64', explorer: 'StellarExpert', tx: at('https://stellar.expert/explorer/public/tx/') , address: at('https://stellar.expert/explorer/public/account/') },
+  { id: 'xrp', name: 'XRP Ledger', aliases: ['xrpl', 'ripple', 'xrp ledger'], family: 'hex64', explorer: 'XRPScan', tx: at('https://xrpscan.com/tx/') , address: at('https://xrpscan.com/account/') },
 ];
 
 const squash = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]+/g, '');
@@ -134,6 +136,23 @@ export function onchainRef(input: { network?: string | null; hash?: string | nul
     explorerUrl: evm ? `https://blockscan.com/tx/${encodeURIComponent(hash!)}` : null,
     explorerName: evm ? 'Blockscan' : null,
   };
+}
+
+/** The shape an address takes, by the family of its chain's hashes; a link is made only from an address that fits. */
+const ADDRESS: Partial<Record<HashFamily, RegExp>> = {
+  evm: /^0x[0-9a-fA-F]{40}$/,
+  solana: new RegExp(`^[${BASE58}]{32,44}$`),
+};
+const SANE_ADDRESS = /^[A-Za-z0-9_\-.:]{2,128}$/;
+
+/** The block explorer's page for an address on a network, or null when the network is unknown or the address does not fit it. */
+export function addressExplorer(network: string | null | undefined, address: string | null | undefined): { url: string; name: string } | null {
+  const def = BY_ID.get(normalizeNetwork(network) ?? '');
+  const value = address?.trim();
+  if (!def || !value) return null;
+  const shape = ADDRESS[def.id === 'aptos' ? 'other' : def.family] ?? SANE_ADDRESS;
+  if (!shape.test(value)) return null;
+  return { url: def.address(encodeURIComponent(value)), name: def.explorer };
 }
 
 /** Words in a bank description that name an EVM chain plainly enough to trust. "Base" and "OP" alone do not. */

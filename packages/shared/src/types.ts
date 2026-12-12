@@ -387,6 +387,8 @@ export interface SourceAccount {
   ledgerAccountName: string;
   reportedBalance: number | null;
   reportedBalanceAt: string | null;
+  /** For a wallet: its address on the chain's block explorer. Null for anything else. */
+  explorer: { url: string; name: string } | null;
 }
 
 export interface Connection {

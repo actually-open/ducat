@@ -516,6 +516,13 @@ describe('feeds, categorization and reports', () => {
     const [check] = await balanceCheck(owner);
     expect(check).toMatchObject({ kind: 'wallet', reported: 150_000 });
     expect(await db.query(`select 1 from journal_entries where company_id = $1 and source_type = 'opening'`, [owner.companyId])).toHaveLength(0);
+    // a wallet links to its address on the chain's explorer, but only when the address fits the chain
+    const walletAccount = async () => (await listConnections(owner)).find((c) => c.id === single.id)!.accounts[0]!;
+    expect((await walletAccount()).explorer).toBeNull();
+    const real = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+    await db.query(`update source_accounts set external_id = $2 where connection_id = $1`, [single.id, `base:${real}`]);
+    expect((await walletAccount()).explorer).toEqual({ url: `https://basescan.org/address/${real}`, name: 'BaseScan' });
+    await db.query(`update source_accounts set external_id = 'base:aaaa' where connection_id = $1`, [single.id]);
 
     // a portfolio that holds the same address is refused while the wallet is connected on its own
     await expectError(createConnection(owner, { provider: 'wallet', credentials: { addresses: 'aaaa\nbbbb' } }), 'conflict');
