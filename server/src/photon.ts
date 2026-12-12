@@ -154,6 +154,21 @@ export function createPhoton(deps: PhotonDeps) {
   }
 
   /**
+   * Ducat's contact card, so the person can save the number as Ducat with its logo. Only on a dedicated line,
+   * which carries the project's profile; best effort, since the welcome has already gone out.
+   */
+  async function shareContact(link: core.MessagingLink): Promise<void> {
+    const route = routeOf(link).line;
+    if (!line?.shareContact || !link.spaceId || !route || route === 'shared') return;
+    try {
+      await line.shareContact({ spaceId: link.spaceId, line: route });
+      await core.recordMessage(db, link, 'out', '[contact card]', {});
+    } catch (err) {
+      log(`contact card failed: ${(err as Error).message}`);
+    }
+  }
+
+  /**
    * The number a person should text. On a shared line Photon gives each phone
    * its own; null when it cannot say, and the caller falls back to the
    * project's own number.
@@ -425,6 +440,7 @@ export function createPhoton(deps: PhotonDeps) {
       const company = await core.getCompany(ctx);
       // one after another, so they arrive in order
       for (const line of welcome(company.name)) await send(link, line);
+      await shareContact(link);
       return;
     }
     const command = text.toUpperCase();

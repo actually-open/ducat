@@ -18,6 +18,7 @@ let server: Server;
 let base: string;
 
 const sentTexts: { spaceId: string; line: string | null; text: string }[] = [];
+const sharedCards: { spaceId: string; line: string | null }[] = [];
 const sentImages: { spaceId: string; name: string; png: Buffer }[] = [];
 const assignedTo: string[] = [];
 /** Set while a test wants a server whose line has no number of its own, only the ones it gives each phone. */
@@ -108,6 +109,9 @@ beforeAll(async () => {
       },
       sendImage: async (to, png, name) => {
         sentImages.push({ spaceId: to.spaceId, name, png });
+      },
+      shareContact: async (to) => {
+        sharedCards.push({ spaceId: to.spaceId, line: to.line ?? null });
       },
       assign: async (phoneNumber) => {
         assignedTo.push(phoneNumber);
@@ -1151,6 +1155,8 @@ describe('iMessage through Photon', () => {
     expect(welcome[1]!.text).toContain('linked to');
     expect(welcome[2]!.text).toContain('Ask me anything');
     expect(welcome[3]!.text).toContain('STOP');
+    // a shared line shows Photon's identity, not Ducat's, so no contact card goes out on one
+    expect(sharedCards.some((c) => c.spaceId === 'any;-;+15550000003')).toBe(false);
 
     // a question goes to the agent with this company's context
     let seen: core.Ctx | null = null;
@@ -1220,6 +1226,16 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.at(-1)!.text).toContain('Paused');
     const links = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
     expect(links.json.links[0].settings.paused).toBe(true);
+  });
+
+  it('shares Ducat\'s contact card after the welcome on a dedicated line', async () => {
+    const a = await newOwner();
+    const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550007' } });
+    const before = sentTexts.length;
+    await deliver({ ...text('0007', link.json.linkCode), line: '+15550100' });
+    await settle(() => sharedCards.some((c) => c.spaceId === 'any;-;+15550000007'));
+    expect(sentTexts.length - before).toBe(4);
+    expect(sharedCards.filter((c) => c.spaceId === 'any;-;+15550000007')).toEqual([{ spaceId: 'any;-;+15550000007', line: '+15550100' }]);
   });
 
   it('approves and rejects a batch of proposals by text when the owner says so', async () => {
