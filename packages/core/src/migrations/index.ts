@@ -17,6 +17,7 @@ import { AddEmailVerification1798000000000 } from './1798000000000-AddEmailVerif
 import { AddCompanyModelKey1798100000000 } from './1798100000000-AddCompanyModelKey';
 import { AiIntegrations1798200000000 } from './1798200000000-AiIntegrations';
 import { AddTelegram1798300000000 } from './1798300000000-AddTelegram';
+import { AddFiles1798400000000 } from './1798400000000-AddFiles';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -41,4 +42,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddCompanyModelKey1798100000000,
   AiIntegrations1798200000000,
   AddTelegram1798300000000,
+  AddFiles1798400000000,
 ];

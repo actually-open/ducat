@@ -1,4 +1,5 @@
 import type { Researcher } from './research';
+import type { FileStore } from './storage';
 import type { Jobs } from './jobs';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import {
@@ -59,6 +60,8 @@ export interface Deps {
    * on a confirmation, since nobody could get one.
    */
   sendMail?: SendMail;
+  /** Where files are kept: R2, or this machine's disk in development. Unset, nothing can be uploaded. */
+  files?: FileStore;
   messaging: {
     configured: boolean;
     lineNumber: string | null;

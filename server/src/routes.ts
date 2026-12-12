@@ -8,6 +8,7 @@ import { renderChartPng } from './chart-image';
 import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
+import { incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored } from './files';
 import { canAsk, describeError, ownerActionTools } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
@@ -857,6 +858,40 @@ export function companyRoutes(deps: Deps): Router {
     const ctx = ctxOf(req);
     await core.revokeToken(ctx.db, ctx.userId!, id(req));
     await core.audit(ctx, 'token.revoked', 'token', id(req));
+    res.status(204).end();
+  });
+
+  // ------------------------------------------------------------ files on a transaction
+  // a receipt or invoice, sent as the request body with its name in X-File-Name
+  r.post('/transactions/:id/files', heavyLimit, rawBody(MAX_ATTACHMENT), async (req, res) => {
+    const store = deps.files ?? noStore();
+    const ctx = ctxOf(req);
+    const transactionId = id(req);
+    // checked before anything is stored
+    await core.listAttachments(ctx, transactionId);
+    core.requirePropose(ctx);
+    const file = incoming(req, () => true, 'attached');
+    const storageKey = core.attachmentKey(ctx.companyId, transactionId, file.id, file.name);
+    await store.put(storageKey, file.bytes, file.contentType);
+    try {
+      const saved = await core.addAttachment(ctx, transactionId, { ...file, size: file.bytes.byteLength, storageKey });
+      res.status(201).json(saved);
+    } catch (err) {
+      await store.delete(storageKey).catch(() => undefined);
+      throw err;
+    }
+  });
+  r.get('/transactions/:id/files', async (req, res) => {
+    res.json(await core.listAttachments(ctxOf(req), id(req)));
+  });
+  r.get('/files/:id', async (req, res) => {
+    const file = await core.getAttachment(ctxOf(req), id(req));
+    if (!deps.files) noStore();
+    await sendStored(res, deps.files!, file, { inline: opensInline(file.contentType), cacheSeconds: 60 });
+  });
+  r.delete('/files/:id', async (req, res) => {
+    const key = await core.removeAttachment(ctxOf(req), id(req));
+    await deps.files?.delete(key).catch(() => undefined);
     res.status(204).end();
   });
 

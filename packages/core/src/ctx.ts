@@ -38,7 +38,8 @@ export type ErrorCode =
   | 'conflict'
   | 'period_locked'
   | 'unbalanced'
-  | 'rate_limited';
+  | 'rate_limited'
+  | 'unavailable';
 
 const STATUS: Record<ErrorCode, number> = {
   validation: 400,
@@ -49,6 +50,7 @@ const STATUS: Record<ErrorCode, number> = {
   conflict: 409,
   period_locked: 409,
   rate_limited: 429,
+  unavailable: 503,
 };
 
 export class FlorinError extends Error {

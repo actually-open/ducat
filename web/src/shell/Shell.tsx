@@ -3,6 +3,7 @@ import { preloadPage } from '../lib/queries';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { client, errorMessage } from '../lib/api';
 import { initials } from '../lib/format';
+import { Avatar } from '../ui/Avatar';
 import { useAction, useQuery } from '../lib/hooks';
 import { formatPhone } from '../lib/phone';
 import { readTheme, setTheme, type ThemeChoice } from '../lib/theme';
@@ -372,7 +373,7 @@ export function Shell() {
               aria-label={`Account: ${userName}`}
               onClick={() => setUserOpen((o) => !o)}
             >
-              <span className="user-avatar">{initials(userName)}</span>
+              <Avatar className="user-avatar" name={userName} url={session?.user.avatarUrl} />
               <span className="user-name">{userName}</span>
               <Icon name="chevronDown" size={14} />
             </button>
@@ -380,7 +381,7 @@ export function Shell() {
               <Popover anchor={userRef.current} onClose={closeUser} width={250}>
                 <div className="menu" role="menu">
                   <div className="menu-profile">
-                    <span className="user-avatar">{initials(userName)}</span>
+                    <Avatar className="user-avatar" name={userName} url={session?.user.avatarUrl} />
                     <span className="menu-item-text">
                       <span>{userName}</span>
                       <span className="menu-item-detail">{session?.user.email}</span>

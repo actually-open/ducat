@@ -20,6 +20,7 @@ import { pageLinkRouter } from './page-links';
 import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
+import { AVATAR_KINDS, incoming, MAX_AVATAR, noStore, rawBody, sendStored } from './files';
 import { securityHeaders, serveWeb } from './webhost';
 
 /** Extra routers (MCP, OAuth, webhooks) mounted at the root before the error handler. */
@@ -153,7 +154,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     }
     const all = await core.listCompanies(deps.db, req.auth.user.id);
     res.json({
-      user: req.auth.user,
+      user: { ...req.auth.user, avatarUrl: await core.avatarOf(deps.db, req.auth.user.id) },
       companies: req.auth.companyId ? all.filter((c) => c.id === req.auth!.companyId) : all,
       ...(await emailToConfirm(deps, req.auth.user)),
     });
@@ -161,6 +162,28 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   api.patch('/account', requireSession, async (req, res) => {
     const input = body(req, z.object({ name: z.string().min(1).max(120) }));
     res.json(await core.renameUser(deps.db, req.auth!.user.id, input.name));
+  });
+  // a profile picture: a PNG, JPEG, WebP or GIF up to 5 MB, as the request body
+  api.put('/account/avatar', requireSession, rawBody(MAX_AVATAR), async (req, res) => {
+    const store = deps.files ?? noStore();
+    const userId = req.auth!.user.id;
+    const file = incoming(req, (kind) => AVATAR_KINDS.has(kind), 'a profile picture');
+    const storageKey = core.avatarKey(userId, file.id);
+    await store.put(storageKey, file.bytes, file.contentType);
+    const { avatarUrl, replaced } = await core.setAvatar(deps.db, userId, { ...file, size: file.bytes.byteLength, storageKey });
+    if (replaced) await store.delete(replaced).catch(() => undefined);
+    res.json({ avatarUrl });
+  });
+  api.delete('/account/avatar', requireSession, async (req, res) => {
+    const replaced = await core.clearAvatar(deps.db, req.auth!.user.id);
+    if (replaced) await deps.files?.delete(replaced).catch(() => undefined);
+    res.status(204).end();
+  });
+  // a person's picture, for them and for anyone in a company with them; its address changes with the picture
+  api.get('/users/:userId/avatar', requireSession, async (req, res) => {
+    const found = await core.avatarForViewer(deps.db, req.auth!.user.id, String(req.params.userId));
+    if (!found || !deps.files) core.fail('not_found', 'No picture.');
+    await sendStored(res, deps.files!, found!, { inline: true, cacheSeconds: 3600 });
   });
   api.post('/companies', requireSession, async (req, res) => {
     const input = body(req, z.object({ name: z.string().min(1).max(120), website: z.string().max(300).optional() }));

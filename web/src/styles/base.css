@@ -1156,3 +1156,29 @@ td.num {
 .input-code::placeholder {
   letter-spacing: 0.06em;
 }
+
+/* a person's own picture, in place of their initials */
+.user-avatar.has-photo,
+.person-avatar.has-photo {
+  overflow: hidden;
+  padding: 0;
+  background: var(--active);
+}
+.user-avatar.has-photo img,
+.person-avatar.has-photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.profile-photo {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.profile-photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}

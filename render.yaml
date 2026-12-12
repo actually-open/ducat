@@ -107,6 +107,8 @@ services:
       #                         own, not the one a local server uses), SPECTRUM_LINE_NUMBER
       #   Telegram:             TELEGRAM_BOT_TOKEN (@ducat_agent_bot's token from @BotFather; a local
       #                         server needs a bot of its own)
+      #   Files (Cloudflare R2): R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_ACCOUNT_ID
+      #                         (or R2_ENDPOINT); without them, uploads are turned off
       #   Passkeys:             PASSKEY_RP_ID, only to bind keys to a parent domain (see the README)
       #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
       #                         MERCURY_WEBHOOK_SECRET

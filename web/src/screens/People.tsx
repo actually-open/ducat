@@ -10,6 +10,7 @@ import { useConfirm, useToast } from '../ui/overlay';
 import { Badge, Button, CopyButton, ErrorState, Field, FormError, Input, Notice, Select, SkeletonRows, Spinner } from '../ui/primitives';
 import { AuthLayout } from './Auth';
 import { SettingsBlock } from './Settings';
+import { Avatar } from '../ui/Avatar';
 
 export const ROLE_LABEL: Record<Role, string> = { owner: 'Owner', accountant: 'Accountant', viewer: 'Viewer' };
 const ROLE_DETAIL: Record<Role, string> = {
@@ -18,14 +19,6 @@ const ROLE_DETAIL: Record<Role, string> = {
   viewer: 'Read the books and reports. Changes nothing.',
 };
 const ROLES: Role[] = ['accountant', 'viewer', 'owner'];
-
-const initials = (name: string): string =>
-  name
-    .split(/\s+/)
-    .filter(Boolean)
-    .slice(0, 2)
-    .map((w) => w[0]!.toUpperCase())
-    .join('') || '?';
 
 const daysLeft = (iso: string): string => {
   const days = Math.max(0, Math.ceil((Date.parse(iso) - Date.now()) / 86_400_000));
@@ -161,9 +154,7 @@ export function PeopleSection() {
                 const self = m.userId === me;
                 return (
                   <li key={m.userId} className="person">
-                    <span className="person-avatar" aria-hidden="true">
-                      {initials(m.name)}
-                    </span>
+                    <Avatar className="person-avatar" name={m.name} url={m.avatarUrl} />
                     <span className="person-text">
                       <span className="person-name">
                         {m.name}
