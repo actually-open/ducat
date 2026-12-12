@@ -4534,3 +4534,60 @@ tr:hover .connection-rename {
   color: var(--text);
   background: var(--hover);
 }
+
+/* Transactions · spreading a payment over months */
+.amortize-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px;
+  gap: 12px;
+  align-items: start;
+}
+.amortize-months {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.amortize-custom {
+  width: 72px;
+}
+.amortize-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.amortize-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.amortize-plan ol {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.amortize-plan li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+}
+.amortize-plan li + li {
+  border-top: 1px solid var(--line);
+}
+.amortize-plan li.amortize-gap {
+  justify-content: center;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .amortize-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

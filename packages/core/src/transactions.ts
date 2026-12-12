@@ -1,7 +1,7 @@
 import { audit, emit, emitMany } from './audit';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
-import { ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
+import { assertNotAmortized, ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
 import { merchantLogo, type MerchantLogo } from './merchants';
 import { assertDate } from './money';
 import { detectOnchain, isSaneHash, normalizeNetwork, onchainRef, type OnchainRef } from './onchain';
@@ -489,6 +489,7 @@ export async function recategorizeIn(ctx: Ctx, tx: Db, txnId: string, input: Cat
   if (txn.status !== 'posted' || !txn.entryId) {
     fail('conflict', 'Only a posted transaction can be recategorized.');
   }
+  await assertNotAmortized(ctx, tx, { transactionId: txnId });
   // corrected forward, the old entry is reversed on the same later date: the closed month stays as it was.
   // Reversing unlinks every line it booked, so the other side of a transfer goes back for review too.
   await reverseEntryIn(ctx, tx, txn.entryId!, { date: forwardDate(txn.date, input.postOn) ?? undefined });

@@ -343,6 +343,25 @@ export function companyRoutes(deps: Deps): Router {
       }),
     );
   });
+  /** Spread a payment over months: booked to a prepaid asset, then one entry a month into the expense. */
+  const amortize = z.object({
+    expenseAccountId: z.string().uuid(),
+    months: z.number().int().min(2).max(120),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    prepaidAccountId: z.string().uuid().nullish(),
+    memo: z.string().max(200).nullish(),
+    contactName: z.string().max(200).nullish(),
+  });
+  r.post('/transactions/:id/amortize', async (req, res) => {
+    res.status(201).json(await core.amortizeTransaction(ctxOf(req), id(req), body(req, amortize)));
+  });
+  /** The schedule spreading this transaction, or null. */
+  r.get('/transactions/:id/amortization', async (req, res) => {
+    res.json(await core.amortizationForTransaction(ctxOf(req), id(req)));
+  });
+  r.post('/amortizations/:id/undo', async (req, res) => {
+    res.json(await core.undoAmortization(ctxOf(req), id(req)));
+  });
   r.post('/transactions/:id/exclude', async (req, res) => {
     const { reason } = body(req, z.object({ reason: z.string().default('') }));
     res.json(await core.excludeTransaction(ctxOf(req), id(req), reason));

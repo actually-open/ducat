@@ -1,8 +1,8 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
-import type { AccountType, CategorizeBody, OnchainRef, SourceTransaction, TransferCandidate } from '@florin/shared';
+import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
 import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
@@ -1079,6 +1079,203 @@ const dayAfter = (date: string | null) => {
 };
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthOf = (date: string) => MONTH_NAMES[Number(date.slice(5, 7)) - 1]!;
+/** "Mar 2027", for a schedule's months, which can cross into another year. */
+const monthYear = (date: string) => `${monthOf(date).slice(0, 3)} ${date.slice(0, 4)}`;
+
+/** The month counts offered first; anything from 2 to 120 can be typed. */
+const MONTH_CHOICES = ['3', '6', '12'] as const;
+
+/**
+ * The months a payment is spread over, worked out the way the server does: the last day of each month from the
+ * first, an even share each, and the cents that do not divide on the last.
+ */
+function amortizationPlan(total: number, months: number, startMonth: string): AmortizationMonth[] {
+  if (!(total > 0) || !Number.isInteger(months) || months < 2 || months > 120 || !/^\d{4}-\d{2}$/.test(startMonth)) return [];
+  const year = Number(startMonth.slice(0, 4));
+  const month0 = Number(startMonth.slice(5, 7)) - 1;
+  const share = Math.floor(total / months);
+  return Array.from({ length: months }, (_, i) => ({
+    date: new Date(Date.UTC(year, month0 + i + 1, 0)).toISOString().slice(0, 10),
+    amount: i === months - 1 ? total - share * (months - 1) : share,
+  }));
+}
+
+/** The choices for spreading a payment: where it goes, over how many months from when, and where it waits. */
+function AmortizeFields({
+  txn,
+  posted,
+  accountId,
+  onAccount,
+  prepaidId,
+  onPrepaid,
+  monthChoice,
+  onMonthChoice,
+  customMonths,
+  onCustomMonths,
+  startMonth,
+  onStartMonth,
+  plan,
+}: {
+  txn: SourceTransaction;
+  posted: boolean;
+  accountId: string | null;
+  onAccount: (id: string) => void;
+  prepaidId: string | null;
+  onPrepaid: (id: string) => void;
+  monthChoice: string;
+  onMonthChoice: (choice: string) => void;
+  customMonths: string;
+  onCustomMonths: (value: string) => void;
+  startMonth: string;
+  onStartMonth: (value: string) => void;
+  plan: AmortizationMonth[];
+}) {
+  const { accounts, money } = useCompany();
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll || plan.length <= 6 ? plan : [...plan.slice(0, 3), ...plan.slice(-2)];
+  const expenseName = accounts.find((a) => a.id === accountId)?.name ?? 'the expense';
+  const prepaidName = accounts.find((a) => a.id === prepaidId)?.name ?? 'Prepaid Expenses';
+  const custom = monthChoice === 'custom';
+  const badCustom = custom && customMonths.trim() !== '' && plan.length === 0;
+  return (
+    <>
+      <p className="muted small">
+        For a payment that covers several months, like an annual plan.{' '}
+        {posted ? 'Its entry is reversed and it' : 'It'} goes to {prepaidName}, and each month an equal share moves into {expenseName}, dated
+        the last day of the month.
+      </p>
+      <Field label="Expense account">
+        <AccountPicker
+          accounts={accounts}
+          value={accountId}
+          onChange={onAccount}
+          filter={(a) => SPENDING.includes(a.type)}
+          lead={SPENDING}
+          placeholder="Where each month goes"
+        />
+      </Field>
+      <div className="amortize-row">
+        <Field label="Months">
+          <div className="amortize-months">
+            <Segmented
+              label="Number of months"
+              value={monthChoice}
+              onChange={onMonthChoice}
+              items={[...MONTH_CHOICES.map((m) => ({ key: m as string, label: m })), { key: 'custom', label: 'Other' }]}
+            />
+            {custom && (
+              <Input
+                className="num amortize-custom"
+                inputMode="numeric"
+                autoFocus
+                placeholder="24"
+                aria-label="Number of months"
+                value={customMonths}
+                onChange={(e) => onCustomMonths(e.target.value.replace(/\D/g, '').slice(0, 3))}
+              />
+            )}
+          </div>
+        </Field>
+        <Field label="First month">
+          <Input type="month" value={startMonth} onChange={(e) => onStartMonth(e.target.value)} aria-label="First month" />
+        </Field>
+      </div>
+      {badCustom && <p className="field-error">Spread it over 2 to 120 months.</p>}
+      <Field label="Held in" hint="The asset the payment waits in until each month is used.">
+        <AccountPicker
+          accounts={accounts}
+          value={prepaidId}
+          onChange={onPrepaid}
+          filter={(a) => a.type === 'asset' && a.id !== txn.ledgerAccountId}
+          placeholder="Choose an asset account"
+        />
+      </Field>
+      {plan.length > 0 && (
+        <div className="amortize-plan">
+          <div className="amortize-plan-head">
+            <span className="section-label">Schedule</span>
+            <span className="muted small">
+              {plan.length} × {money(plan[0]!.amount)}
+              {plan[plan.length - 1]!.amount !== plan[0]!.amount ? ` (last ${money(plan[plan.length - 1]!.amount)})` : ''}
+            </span>
+          </div>
+          <ol>
+            {shown.map((m, i) => (
+              <Fragment key={m.date}>
+                {!showAll && plan.length > 6 && i === 3 && (
+                  <li className="amortize-gap">
+                    <button type="button" className="link" onClick={() => setShowAll(true)}>
+                      {plan.length - 5} more months
+                    </button>
+                  </li>
+                )}
+                <li>
+                  <span>{monthYear(m.date)}</span>
+                  <span className="num">{money(m.amount)}</span>
+                </li>
+              </Fragment>
+            ))}
+          </ol>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A payment already spread over months: its schedule, each month's entry, and the way back. */
+function ScheduleCard({
+  schedule,
+  canUndo,
+  busy,
+  onUndo,
+}: {
+  schedule: AmortizationSchedule;
+  canUndo: boolean;
+  busy: boolean;
+  onUndo: () => void | Promise<void>;
+}) {
+  const { money, path } = useCompany();
+  const [showAll, setShowAll] = useState(false);
+  const entries = schedule.entries;
+  const shown = showAll || entries.length <= 6 ? entries : [...entries.slice(0, 3), ...entries.slice(-2)];
+  const last = entries[entries.length - 1];
+  return (
+    <section className="amortize-plan">
+      <div className="amortize-plan-head">
+        <span className="section-label">Spread over {schedule.months} months</span>
+        {canUndo && (
+          <Button size="sm" variant="ghost" busy={busy} onClick={() => void onUndo()}>
+            Undo
+          </Button>
+        )}
+      </div>
+      <p className="muted small">
+        Held in {schedule.prepaidAccountName} and moved into {schedule.expenseAccountName} a month at a time, from{' '}
+        {monthYear(entries[0]?.date ?? schedule.startMonth)}
+        {last ? ` to ${monthYear(last.date)}` : ''}.
+      </p>
+      <ol>
+        {shown.map((e, i) => (
+          <Fragment key={e.entryId}>
+            {!showAll && entries.length > 6 && i === 3 && (
+              <li className="amortize-gap">
+                <button type="button" className="link" onClick={() => setShowAll(true)}>
+                  {entries.length - 5} more months
+                </button>
+              </li>
+            )}
+            <li>
+              <Link to={path(`ledger/${e.entryId}`)} className="link">
+                {monthYear(e.date)}
+              </Link>
+              <span className="num">{money(e.amount)}</span>
+            </li>
+          </Fragment>
+        ))}
+      </ol>
+    </section>
+  );
+}
 
 function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void }) {
   const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
@@ -1086,7 +1283,12 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
   const query = useQuery(...queries.transaction(api, versions, id));
   const txn = query.data;
 
-  const [mode, setMode] = useState<'single' | 'split'>('single');
+  const [mode, setMode] = useState<'single' | 'split' | 'amortize'>('single');
+  // spreading a payment over months
+  const [monthChoice, setMonthChoice] = useState<string>('12');
+  const [customMonths, setCustomMonths] = useState('');
+  const [startMonth, setStartMonth] = useState('');
+  const [prepaidId, setPrepaidId] = useState<string | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [splits, setSplits] = useState<SplitLine[]>([
     { key: 1, accountId: null, amount: '' },
@@ -1110,7 +1312,17 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     else if (txn.status === 'needs_review' && txn.suggestion?.accountId) setAccountId(txn.suggestion.accountId);
     if (txn.suggestion?.contactName) setContact(txn.suggestion.contactName);
     else if (txn.merchantName) setContact(txn.merchantName);
-  }, [txn]);
+    setStartMonth(txn.date.slice(0, 7));
+    const prepaid =
+      accounts.find((a) => a.isActive && a.type === 'asset' && a.code === '1200') ??
+      accounts.find((a) => a.isActive && a.type === 'asset' && /^prepaid/i.test(a.name));
+    if (prepaid) setPrepaidId(prepaid.id);
+  }, [txn, accounts]);
+
+  // a posted payment may already be spread over months; while it is, that schedule is what can be changed
+  const scheduleQuery = useQuery(() => api.amortization(id), [api, id, versions.transactions, versions.entries], txn?.status === 'posted');
+  const schedule = txn?.status === 'posted' ? (scheduleQuery.data ?? null) : null;
+  const confirm = useConfirm();
 
   const magnitude = txn ? Math.abs(txn.amount) : 0;
   const splitCents = splits.map((s) => (s.amount.trim() ? parseMoney(s.amount) : 0));
@@ -1147,14 +1359,18 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     return { ...extras, accountId: accountId ?? undefined };
   };
 
-  const canSubmit = mode === 'single' ? !!accountId : splitValid;
+  const months = monthChoice === 'custom' ? Number(customMonths) : Number(monthChoice);
+  const plan = txn && mode === 'amortize' ? amortizationPlan(Math.abs(txn.amount), months, startMonth) : [];
+  const canAmortize = !!accountId && !!prepaidId && plan.length > 0;
+  const canSubmit = mode === 'single' ? !!accountId : mode === 'split' ? splitValid : canAmortize;
   const posted = txn?.status === 'posted';
   // a transaction in a closed month stays as it was there: what is done now is dated in the first open month
   const closed = !!txn && !!company.closedThrough && txn.date <= company.closedThrough;
   const postOn = closed ? dayAfter(company.closedThrough) : null;
   const unchanged = posted && mode === 'single' && txn?.category.length === 1 && txn.category[0]!.accountId === accountId;
   const s = txn?.suggestion ?? null;
-  const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted');
+  // a spread payment changes through its schedule, so the categorize form steps aside while one stands
+  const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
 
   return (
     <Drawer
@@ -1209,13 +1425,30 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                 busy={doing === 'post'}
                 onClick={() =>
                   void run('post', async () => {
+                    if (mode === 'amortize') {
+                      await api.amortize(txn.id, {
+                        expenseAccountId: accountId!,
+                        months,
+                        startDate: `${startMonth}-01`,
+                        prepaidAccountId: prepaidId,
+                        contactName: contact.trim() || null,
+                        memo: memo.trim() || null,
+                      });
+                      return `Spread over ${months} months`;
+                    }
                     if (posted) await api.recategorize(txn.id, body());
                     else await api.categorize(txn.id, body());
                     return posted ? 'Recategorized' : 'Posted to the ledger';
                   })
                 }
               >
-                {postOn ? `${posted ? 'Correct' : 'Post'} in ${monthOf(postOn)}` : posted ? 'Recategorize' : 'Post'}
+                {mode === 'amortize'
+                  ? `Spread over ${plan.length || months || ''} months`
+                  : postOn
+                    ? `${posted ? 'Correct' : 'Post'} in ${monthOf(postOn)}`
+                    : posted
+                      ? 'Recategorize'
+                      : 'Post'}
               </Button>
             </div>
             )}
@@ -1354,6 +1587,34 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
             </section>
           )}
 
+          {schedule && (
+            <ScheduleCard
+              schedule={schedule}
+              canUndo={canPost}
+              busy={doing === 'undo'}
+              onUndo={async () => {
+                const ok = await confirm({
+                  title: 'Undo the amortization?',
+                  body: `The ${schedule.months} monthly entries are reversed, and the payment is booked straight to ${schedule.expenseAccountName}.`,
+                  confirmLabel: 'Undo',
+                });
+                if (!ok) return;
+                await run(
+                  'undo',
+                  async () => {
+                    await api.undoAmortization(schedule.id);
+                    return `Booked straight to ${schedule.expenseAccountName}`;
+                  },
+                  false,
+                );
+                seeded.current = false;
+                setMode('single');
+                await scheduleQuery.reload();
+              }}
+            />
+          )}
+          {schedule && <FormError message={action.error} />}
+
           {editable && (
             <section className="form">
               <div className="section-head">
@@ -1365,14 +1626,31 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                   items={[
                     { key: 'single', label: 'One category' },
                     { key: 'split', label: 'Split' },
+                    ...(txn.amount < 0 ? [{ key: 'amortize' as const, label: 'Over months' }] : []),
                   ]}
                 />
               </div>
-              {posted && (
+              {posted && mode !== 'amortize' && (
                 <p className="muted small">Posted entries are never edited. Recategorizing reverses the original entry and posts a corrected one.</p>
               )}
 
-              {mode === 'single' ? (
+              {mode === 'amortize' ? (
+                <AmortizeFields
+                  txn={txn}
+                  posted={posted}
+                  accountId={accountId}
+                  onAccount={setAccountId}
+                  prepaidId={prepaidId}
+                  onPrepaid={setPrepaidId}
+                  monthChoice={monthChoice}
+                  onMonthChoice={setMonthChoice}
+                  customMonths={customMonths}
+                  onCustomMonths={setCustomMonths}
+                  startMonth={startMonth}
+                  onStartMonth={setStartMonth}
+                  plan={plan}
+                />
+              ) : mode === 'single' ? (
                 <Field label="Category">
                   <AccountPicker accounts={accounts} value={accountId} onChange={(aid) => setAccountId(aid)} filter={(a) => a.id !== txn.ledgerAccountId} lead={leadTypes(txn.amount)} placeholder="Choose a category" />
                 </Field>

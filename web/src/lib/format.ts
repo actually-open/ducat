@@ -116,6 +116,7 @@ const SOURCE_TYPES: Record<string, string> = {
   reversal: 'Reversal',
   opening: 'Opening balance',
   system: 'System',
+  amortization: 'Amortization',
 };
 export const sourceTypeLabel = (type: string): string => SOURCE_TYPES[type] ?? humanize(type);
 
@@ -139,6 +140,7 @@ const PROPOSAL_KINDS: Record<string, string> = {
   rule: 'New rule',
   account_change: 'Chart of accounts change',
   reverse: 'Reverse an entry',
+  amortize: 'Spread a payment over months',
 };
 export const proposalKindLabel = (kind: string): string => PROPOSAL_KINDS[kind] ?? humanize(kind);
 
