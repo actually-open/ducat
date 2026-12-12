@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { avatarUrl } from './files';
 import { audit } from './audit';
 import { sha256 } from './auth';
 import { type Ctx, fail, type Role } from './ctx';
@@ -18,6 +19,8 @@ export interface Member {
   email: string;
   role: Role;
   joinedAt: string;
+  /** Their profile picture's address, or null for initials. */
+  avatarUrl: string | null;
 }
 
 export interface Invite {
@@ -75,8 +78,8 @@ async function saveInvites(db: Db, companyId: string, invites: StoredInvite[]): 
 const live = (invites: StoredInvite[], now = Date.now()): StoredInvite[] => invites.filter((i) => Date.parse(i.expiresAt) > now);
 
 export async function listMembers(ctx: Ctx): Promise<{ members: Member[]; invites: Invite[] }> {
-  const rows = await ctx.db.query<{ user_id: string; name: string; email: string; role: Role; created_at: string | Date }>(
-    `select m.user_id, u.name, u.email, m.role, m.created_at
+  const rows = await ctx.db.query<{ user_id: string; name: string; email: string; role: Role; created_at: string | Date; avatar_file_id: string | null }>(
+    `select m.user_id, u.name, u.email, m.role, m.created_at, u.avatar_file_id
        from memberships m join users u on u.id = m.user_id
       where m.company_id = $1
       order by case m.role when 'owner' then 0 when 'accountant' then 1 else 2 end, m.created_at`,
@@ -88,6 +91,7 @@ export async function listMembers(ctx: Ctx): Promise<{ members: Member[]; invite
     email: r.email,
     role: r.role,
     joinedAt: new Date(r.created_at).toISOString(),
+    avatarUrl: avatarUrl(r.user_id, r.avatar_file_id),
   }));
   // only an owner sees who has been invited, and the list never carries the links' secrets
   const invites = ctx.role === 'owner' ? live(await storedInvites(ctx.db, ctx.companyId)).map(publicInvite) : [];

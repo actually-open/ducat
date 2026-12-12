@@ -1,5 +1,5 @@
 import { existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { connect, demoProvider, migrate, registerProvider } from '@florin/core';
 import { createApp } from './app';
 import { DEMO_USER, seedDemo } from './demo';
@@ -12,6 +12,7 @@ import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton, DRAIN_MS } from './photon';
 import { telegramLine } from './telegram';
+import { diskStore, r2Missing as storageMissing, r2Store } from './storage';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
@@ -44,8 +45,13 @@ const ask = models.ask;
 const telegram = env.telegram.botToken ? telegramLine({ token: env.telegram.botToken, username: env.telegram.username }, (m) => console.log(`[telegram] ${m}`)) : undefined;
 const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask, telegram });
 
+// files go to R2; a laptop without it keeps them on its own disk, and a production server without it takes none
+const r2Missing = storageMissing(env.r2);
+const files = r2Missing.length === 0 ? r2Store(env.r2) : env.production ? undefined : diskStore(join(dirname(env.dataDir), 'files'));
+
 const deps: Deps = {
   db,
+  files,
   webUrl: env.webUrl,
   apiUrl: env.apiUrl,
   mcpUrl: env.mcpUrl,
@@ -93,6 +99,7 @@ const server = app.listen(env.port, () => {
   console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own AI integration)'}`);
   console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
+  console.log(`  files:    ${r2Missing.length === 0 ? 'Cloudflare R2' : files ? `this machine's disk (R2 needs ${r2Missing.join(', ')})` : `off (R2 needs ${r2Missing.join(', ')})`}`);
   console.log(`  Telegram: ${telegram ? 'through the Bot API' : 'not configured (no TELEGRAM_BOT_TOKEN)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);

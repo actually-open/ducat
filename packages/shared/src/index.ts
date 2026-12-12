@@ -5,6 +5,7 @@
  */
 import type {
   Account,
+  StoredFile,
   AccountType,
   AuditEvent,
   BalanceCheck,
@@ -237,13 +238,18 @@ export function createClient(options: ClientOptions = {}) {
   const base = (options.baseUrl ?? '').replace(/\/$/, '');
   const doFetch = options.fetch ?? fetch;
 
-  async function request<T>(method: string, path: string, opts: { query?: Query; body?: unknown } = {}): Promise<T> {
+  async function request<T>(method: string, path: string, opts: { query?: Query; body?: unknown; file?: { blob: Blob; name: string } } = {}): Promise<T> {
     const qs = Object.entries(opts.query ?? {})
       .filter(([, v]) => v !== undefined && v !== null && v !== '')
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
       .join('&');
     const headers: Record<string, string> = {};
     if (opts.body !== undefined) headers['content-type'] = 'application/json';
+    // a file goes as the body itself, with its name beside it
+    if (opts.file) {
+      headers['content-type'] = opts.file.blob.type || 'application/octet-stream';
+      headers['x-file-name'] = encodeURIComponent(opts.file.name);
+    }
     if (options.client) headers['x-florin-client'] = options.client;
     const token = options.getToken?.();
     if (token) headers.authorization = `Bearer ${token}`;
@@ -252,7 +258,7 @@ export function createClient(options: ClientOptions = {}) {
       headers,
       // the phone app signs in with a token only; cookies are for the web app's session
       credentials: token || options.client === 'mobile' ? 'omit' : 'include',
-      body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
+      body: opts.file ? opts.file.blob : opts.body === undefined ? undefined : JSON.stringify(opts.body),
     });
     if (response.status === 204) return undefined as T;
     const data = await response.json().catch(() => null);
@@ -321,6 +327,9 @@ export function createClient(options: ClientOptions = {}) {
     sendConfirmation: () => post<{ sent: boolean; email: string }>('/account/email/send'),
     /** Change the name shown for the signed-in person. */
     renameMe: (name: string) => patch<User>('/account', { name }),
+    /** A profile picture: PNG, JPEG, WebP or GIF, up to 5 MB. */
+    uploadAvatar: (blob: Blob, name: string) => request<{ avatarUrl: string }>('PUT', '/account/avatar', { file: { blob, name } }),
+    removeAvatar: () => del('/account/avatar'),
     /** With a website, the server looks for its icon and sets it on the company. */
     createCompany: (name: string, website?: string) => post<CompanySummary>('/companies', { name, ...(website ? { website } : {}) }),
 
@@ -580,6 +589,14 @@ export function createClient(options: ClientOptions = {}) {
           post<MessagingLink & { textTo: string | null; openUrl: string | null }>(`${c}/messaging/link`, { channel: 'telegram' }),
         updateLink: (id: string, settings: LinkSettings) => patch<MessagingLink>(`${c}/messaging/${id}`, settings),
         revokeLink: (id: string) => del(`${c}/messaging/${id}`),
+
+        /** Receipts, invoices and the like on a transaction. */
+        transactionFiles: (transactionId: string) => get<StoredFile[]>(`${c}/transactions/${transactionId}/files`),
+        attachFile: (transactionId: string, blob: Blob, name: string) =>
+          request<StoredFile>('POST', `${c}/transactions/${transactionId}/files`, { file: { blob, name } }),
+        removeFile: (fileId: string) => del(`${c}/files/${fileId}`),
+        /** Where a file opens: a picture or PDF in the browser, anything else as a download. */
+        fileUrl: (fileId: string) => `${base}/api${c}/files/${fileId}`,
 
         /** answer is null and configured false when the server has no model credentials. */
         ask: (question: string, history?: { role: 'user' | 'assistant'; content: string }[]) =>

@@ -9,6 +9,7 @@ import { mcpRouter } from '../src/mcp';
 import type { Ask } from '../src/model';
 import { oauthConsentRouter, oauthRouter } from '../src/oauth';
 import type { ReplyRequest } from '../src/jobs';
+import { memoryStore } from '../src/storage';
 import { createPhoton, GAVE_UP } from '../src/photon';
 import { walletProvider } from '../src/providers/wallet';
 import type { Inbound } from '../src/spectrum';
@@ -27,6 +28,20 @@ const assignedTo: string[] = [];
 let sharedLineOnly = false;
 const asked: { question: string; context?: string }[] = [];
 let nextAsk: Ask = async () => 'ok';
+/** Stands in for R2. */
+const stored = memoryStore();
+const PNG = Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4]);
+const PDF = new TextEncoder().encode('%PDF-1.7 a receipt');
+
+/** Send a file the way the web app does: the bytes as the body, the name in X-File-Name. */
+async function upload(method: string, path: string, cookie: string, bytes: Uint8Array, name: string, type: string) {
+  const res = await fetch(`${base}${path}`, {
+    method,
+    headers: { cookie, 'content-type': type, 'x-file-name': encodeURIComponent(name) },
+    body: bytes,
+  });
+  return { status: res.status, json: (await res.json().catch(() => null)) as any };
+}
 
 interface CallOpts {
   body?: unknown;
@@ -137,6 +152,7 @@ beforeAll(async () => {
   (globalThis as any).__photon = photon;
   const deps: Deps = {
     db,
+    files: stored,
     webUrl: 'http://web.test',
     apiUrl: 'http://api.test',
     production: false,
@@ -1101,6 +1117,74 @@ describe('charts', () => {
     const empty = await call('POST', `${a.c}/charts`, { cookie: a.cookie, body: { source: 'income_and_expenses_by_month' } });
     expect(empty.status).toBe(404);
     expect(empty.json.error.message).toMatch(/^Nothing posted for income and expenses/);
+  });
+});
+
+describe('files', () => {
+  it('keeps a profile picture that the person and the people they work with can see, and no one else', async () => {
+    const a = await newOwner();
+    const b = await newOwner();
+    const stranger = await newOwner();
+
+    // only a picture, judged by its bytes and not by what the browser says it is
+    expect((await upload('PUT', '/api/account/avatar', a.cookie, PDF, 'me.png', 'image/png')).status).toBe(400);
+    const put = await upload('PUT', '/api/account/avatar', a.cookie, PNG, 'me.png', 'image/png');
+    expect(put.status).toBe(200);
+    expect(put.json.avatarUrl).toMatch(/^\/api\/users\/[0-9a-f-]+\/avatar\?v=/);
+    const me = await call('GET', '/api/me', { cookie: a.cookie });
+    expect(me.json.user.avatarUrl).toBe(put.json.avatarUrl);
+
+    const picture = await fetch(`${base}${put.json.avatarUrl}`, { headers: { cookie: a.cookie } });
+    expect(picture.status).toBe(200);
+    expect(picture.headers.get('content-type')).toBe('image/png');
+    expect(new Uint8Array(await picture.arrayBuffer())).toEqual(PNG);
+
+    // someone in a company with them sees it, in People too; someone who is not, does not
+    expect((await call('GET', put.json.avatarUrl, { cookie: stranger.cookie })).status).toBe(404);
+    const made = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: b.email, role: 'viewer' } });
+    expect((await call('POST', `/api/invites/${made.json.url.split('/invite/')[1]}/accept`, { cookie: b.cookie })).status).toBeLessThan(300);
+    expect((await call('GET', put.json.avatarUrl, { cookie: b.cookie })).status).toBe(200);
+    const members = (await call('GET', `${a.c}/members`, { cookie: b.cookie })).json.members as any[];
+    expect(members.find((m) => m.email === a.email).avatarUrl).toBe(put.json.avatarUrl);
+    expect(members.find((m) => m.email === b.email).avatarUrl).toBeNull();
+
+    // a new picture replaces the old one in storage; removing it leaves initials
+    const keys = () => [...stored.files.keys()].filter((k) => k.startsWith('users/'));
+    const before = keys().length;
+    const again = await upload('PUT', '/api/account/avatar', a.cookie, PNG, 'me2.png', 'image/png');
+    expect(again.json.avatarUrl).not.toBe(put.json.avatarUrl);
+    expect(keys().length).toBe(before);
+    expect((await call('DELETE', '/api/account/avatar', { cookie: a.cookie })).status).toBe(204);
+    expect((await call('GET', '/api/me', { cookie: a.cookie })).json.user.avatarUrl).toBeNull();
+    expect(keys().length).toBe(before - 1);
+  });
+
+  it('attaches files to a transaction, for that company only', async () => {
+    const a = await newOwner();
+    const other = await newOwner();
+    await withDemoData(a);
+    const txn = (await call('GET', `${a.c}/transactions?limit=1`, { cookie: a.cookie })).json.transactions[0];
+
+    const added = await upload('POST', `${a.c}/transactions/${txn.id}/files`, a.cookie, PDF, 'Blue Bottle receipt.pdf', 'application/pdf');
+    expect(added.status).toBe(201);
+    expect(added.json).toMatchObject({ name: 'Blue Bottle receipt.pdf', contentType: 'application/pdf', size: PDF.byteLength });
+    // a file that is neither a picture, a PDF, CSV nor text is turned away
+    expect((await upload('POST', `${a.c}/transactions/${txn.id}/files`, a.cookie, Uint8Array.from([1, 2, 3]), 'x.exe', 'application/octet-stream')).status).toBe(400);
+
+    const listed = await call('GET', `${a.c}/transactions/${txn.id}/files`, { cookie: a.cookie });
+    expect(listed.json).toHaveLength(1);
+    expect(listed.json[0].uploadedBy).toBe(a.email.replace(/^owner(\d+)@.*$/, 'Owner $1'));
+    const opened = await fetch(`${base}${a.c}/files/${added.json.id}`, { headers: { cookie: a.cookie } });
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get('content-type')).toBe('application/pdf');
+
+    // another company cannot see it or attach to it
+    expect((await call('GET', `${other.c}/files/${added.json.id}`, { cookie: other.cookie })).status).toBe(404);
+    expect((await upload('POST', `${other.c}/transactions/${txn.id}/files`, other.cookie, PDF, 'r.pdf', 'application/pdf')).status).toBe(404);
+
+    expect((await call('DELETE', `${a.c}/files/${added.json.id}`, { cookie: a.cookie })).status).toBe(204);
+    expect((await call('GET', `${a.c}/transactions/${txn.id}/files`, { cookie: a.cookie })).json).toEqual([]);
+    expect([...stored.files.keys()].some((k) => k.includes(added.json.id))).toBe(false);
   });
 });
 

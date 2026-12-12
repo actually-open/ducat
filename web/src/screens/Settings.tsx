@@ -10,6 +10,7 @@ import { q as queries } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Icon, type IconName } from '../ui/Icon';
+import { Avatar } from '../ui/Avatar';
 import { Modal, useConfirm, useToast } from '../ui/overlay';
 import {
   Badge,
@@ -1861,6 +1862,7 @@ function ProfileSection() {
   return (
     <div className="settings">
       <SettingsBlock title="Your profile" description="How you appear to the other people in your companies.">
+        <ProfilePhoto />
         <form
           className="form"
           onSubmit={(e) => {
@@ -1882,6 +1884,61 @@ function ProfileSection() {
           </div>
         </form>
       </SettingsBlock>
+    </div>
+  );
+}
+
+/** Your picture: shown at the top right and beside your name in People. Kept in the company's file storage. */
+function ProfilePhoto() {
+  const { session, refresh } = useSession();
+  const toast = useToast();
+  const action = useAction();
+  const input = useRef<HTMLInputElement>(null);
+  const name = session?.user.name ?? '';
+  const url = session?.user.avatarUrl ?? null;
+
+  const upload = (file: File) =>
+    action.run(async () => {
+      if (file.size > 5 * 1024 * 1024) throw new Error('That picture is over 5 MB. Choose a smaller one.');
+      await client.uploadAvatar(file, file.name);
+      await refresh();
+      toast({ tone: 'success', title: 'Picture saved' });
+    });
+  const remove = () =>
+    action.run(async () => {
+      await client.removeAvatar();
+      await refresh();
+      toast({ tone: 'success', title: 'Picture removed' });
+    });
+
+  return (
+    <div className="profile-photo">
+      <Avatar className="person-avatar" name={name} url={url} size={64} />
+      <div className="stack">
+        <div className="profile-photo-actions">
+          <input
+            ref={input}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            hidden
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void upload(file);
+            }}
+          />
+          <Button variant="secondary" icon="upload" busy={action.busy} onClick={() => input.current?.click()}>
+            {url ? 'Change picture' : 'Upload a picture'}
+          </Button>
+          {url && (
+            <Button variant="ghost" onClick={() => void remove()} disabled={action.busy}>
+              Remove
+            </Button>
+          )}
+        </div>
+        <p className="muted small">PNG, JPEG, WebP or GIF, up to 5 MB.</p>
+        <FormError message={action.error} />
+      </div>
     </div>
   );
 }

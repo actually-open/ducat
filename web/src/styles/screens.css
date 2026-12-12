@@ -4400,3 +4400,43 @@ tr:hover .connection-rename {
   color: var(--text-2);
   font-size: 12px;
 }
+/* files kept with a transaction: receipts, invoices */
+.txn-files {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.txn-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.txn-file {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--text-2);
+  font-size: 13px;
+}
+.txn-file-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.txn-file-remove {
+  display: grid;
+  place-items: center;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 4px;
+  color: var(--text-3);
+}
+.txn-file-remove:hover {
+  color: var(--text);
+  background: var(--hover);
+}

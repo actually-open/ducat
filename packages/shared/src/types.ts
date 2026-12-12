@@ -452,6 +452,19 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** Their profile picture's address, or null for initials. Sent with the session. */
+  avatarUrl?: string | null;
+}
+
+/** A file kept for a transaction, such as a receipt. */
+export interface StoredFile {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  /** Who attached it, by name. */
+  uploadedBy: string | null;
+  createdAt: string;
 }
 
 export interface CompanySummary {
@@ -532,6 +545,8 @@ export interface Member {
   email: string;
   role: Role;
   joinedAt: string;
+  /** Their profile picture's address, or null for initials. */
+  avatarUrl: string | null;
 }
 
 export interface Invite {

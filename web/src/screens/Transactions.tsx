@@ -911,6 +911,87 @@ function TransferRow({
 
 // ------------------------------------------------------------------ detail drawer
 
+const fileSize = (bytes: number): string =>
+  bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${Math.round(bytes / 1024)} KB` : `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+
+/** Receipts, invoices and the like kept with a transaction. Pictures and PDFs open in a new tab; anything else downloads. */
+function TransactionFiles({ txn, canEdit }: { txn: SourceTransaction; canEdit: boolean }) {
+  const { api } = useCompany();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const files = useQuery(() => api.transactionFiles(txn.id), [api, txn.id]);
+  const action = useAction();
+  const input = useRef<HTMLInputElement>(null);
+  const list = files.data ?? [];
+
+  const attach = (chosen: File[]) =>
+    action.run(async () => {
+      for (const file of chosen) {
+        if (file.size > 20 * 1024 * 1024) throw new Error(`${file.name} is over 20 MB.`);
+        await api.attachFile(txn.id, file, file.name);
+      }
+      await files.reload();
+      toast({ tone: 'success', title: chosen.length === 1 ? 'File attached' : `${chosen.length} files attached` });
+    });
+
+  const remove = async (id: string, name: string) => {
+    const ok = await confirm({ title: `Remove ${name}?`, body: 'The file is deleted from this transaction.', confirmLabel: 'Remove', danger: true });
+    if (!ok) return;
+    try {
+      await api.removeFile(id);
+      await files.reload();
+    } catch (err) {
+      toast({ tone: 'error', title: 'Could not remove that', body: errorMessage(err) });
+    }
+  };
+
+  if (!canEdit && list.length === 0) return null;
+  return (
+    <section className="txn-files">
+      <span className="section-label">Files</span>
+      {list.length > 0 && (
+        <ul className="txn-file-list">
+          {list.map((f) => (
+            <li key={f.id} className="txn-file">
+              <Icon name="paperclip" size={14} />
+              <a className="txn-file-name link" href={api.fileUrl(f.id)} target="_blank" rel="noreferrer noopener" title={`Open ${f.name}`}>
+                {f.name}
+              </a>
+              <span className="faint small">{fileSize(f.size)}</span>
+              {canEdit && (
+                <button type="button" className="txn-file-remove" aria-label={`Remove ${f.name}`} onClick={() => void remove(f.id, f.name)}>
+                  <Icon name="x" size={13} />
+                </button>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+      {canEdit && (
+        <>
+          <input
+            ref={input}
+            type="file"
+            multiple
+            accept="image/*,application/pdf,.csv,.txt"
+            hidden
+            onChange={(e) => {
+              const chosen = [...(e.target.files ?? [])];
+              e.target.value = '';
+              if (chosen.length) void attach(chosen);
+            }}
+          />
+          <button type="button" className="onchain-add" onClick={() => input.current?.click()} disabled={action.busy}>
+            <Icon name="paperclip" size={14} />
+            {action.busy ? 'Attaching…' : list.length ? 'Attach another file' : 'Attach a receipt or file'}
+          </button>
+          {action.error && <p className="neg small">{action.error}</p>}
+        </>
+      )}
+    </section>
+  );
+}
+
 /** Say which chain a transaction happened on and give its hash, so the drawer and the row can link to it. */
 function OnchainEditor({ txn }: { txn: SourceTransaction }) {
   const { api, invalidate } = useCompany();
@@ -1197,6 +1278,7 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
             ]}
           />
 
+          <TransactionFiles txn={txn} canEdit={canPost} />
           {canPost && <OnchainEditor txn={txn} />}
 
           {txn.status === 'proposed' && (
