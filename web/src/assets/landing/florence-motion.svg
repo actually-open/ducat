@@ -26,10 +26,38 @@
       0%, 100% { opacity: 0; }
       45% { opacity: .85; transform: translate(7px, 1px); }
     }
+    /* Leave the left arch, then follow the bend towards the viewer. */
+    .passage { animation: sail 28s linear -11s infinite; }
+    @keyframes sail {
+      0%   { transform: translate(1027px, 638px) scale(.38); opacity: 0; }
+      6%   { transform: translate(1030px, 645px) scale(.46); opacity: 1; }
+      22%  { transform: translate(1056px, 665px) scale(.65); }
+      45%  { transform: translate(1116px, 685px) scale(.87); }
+      64%  { transform: translate(1184px, 702px) scale(1.04); }
+      80%  { transform: translate(1264px, 728px) scale(1.23); }
+      91%  { transform: translate(1346px, 771px) scale(1.42); }
+      100% { transform: translate(1444px, 866px) scale(1.65); opacity: 1; }
+    }
+    .boat { animation: rock 2.3s ease-in-out infinite alternate; }
+    @keyframes rock {
+      from { transform: rotate(-2deg) translateY(-.6px); }
+      to { transform: rotate(1deg) translateY(.6px); }
+    }
+    .wake { animation: trail 2.6s linear infinite; }
+    @keyframes trail { to { stroke-dashoffset: -32; } }
   </style>
   <defs>
     <path id="wings" d="M-18-7Q-6-7 0-1Q5-11 17-11Q7-8 1 1H-1Q-7-5-18-7"/>
     <path id="body" d="M-6-1Q-4 0-1-1Q3-3 5 0Q2 0-1 2L-6 2L-4 1Z"/>
+    <linearGradient id="linen" x1="0" y1="0" x2="1" y2=".45">
+      <stop stop-color="#c3965b"/>
+      <stop offset=".48" stop-color="#fff5cb"/>
+      <stop offset=".86" stop-color="#f7d399"/>
+      <stop offset="1" stop-color="#ae7341"/>
+    </linearGradient>
+    <clipPath id="river">
+      <path d="M930 565H1570V778H1360L1325 751L1304 756L1273 737L1250 750L1237 743L1190 751L1166 732L1124 704L1065 728L930 701Z"/>
+    </clipPath>
   </defs>
   <g class="flock" fill="#493b31">
     <g transform="translate(-76 -14) scale(.65)">
@@ -60,5 +88,26 @@
     <path style="animation-delay:-1s" d="M1010 671h7m10-4h4m116 25h12m88-16h6m4 2h7m145 85h14"/>
     <path style="animation-delay:-2s" d="M954 691h8m98 7h15m59-34h8m61 63h6m102-19h9m197 51h14"/>
     <path style="animation-delay:-3s" d="M1032 687h13m45-8h6m4 3h9m92-23h7m53 51h15m78 28h9"/>
+  </g>
+  <g clip-path="url(#river)">
+    <g class="passage">
+      <ellipse cy="1" rx="25" ry="3" fill="#472f1d" opacity=".44"/>
+      <g fill="none" stroke-linecap="round">
+        <path d="M-18 4h36m-29 3h26m-20 3h11" stroke="#513925" stroke-width="1.7" opacity=".55"/>
+        <path d="M-17 12h28m-24 3h28m-26 3h18m-14 4H8m-13 4h7m-1 4h4" stroke="#ffe2a0" stroke-width="2" opacity=".56"/>
+        <path class="wake" d="M20 0Q-18 4-62-7M-18 2L-53 6" stroke="#fff0c5" stroke-width="1.5" stroke-dasharray="12 3 5 5 2 5" opacity=".82"/>
+      </g>
+      <g class="boat">
+        <path d="M-23-7L2-48L24-7" fill="none" stroke="#60422b" stroke-width=".8"/>
+        <path d="M1-52H3L4-4H1Z" fill="#503220"/>
+        <path d="M1-51Q-4-53-12-49L1-46Z" fill="#a1381f"/>
+        <path d="M0-47Q-4-29-20-14Q-11-16 0-10Z" fill="url(#linen)"/>
+        <path d="M4-43Q16-29 22-12Q12-10 5-11Q11-26 4-43Z" fill="url(#linen)"/>
+        <path d="M-21-14L1-9M4-10L22-12" stroke="#91512a" stroke-width="1.5"/>
+        <path d="M-28-8Q-5-4 28-10L18-1Q2 2-19-1Z" fill="#42291b"/>
+        <path d="M-26-7Q-1-3 26-9L20-5Q1-1-22-4Z" fill="#a3552c"/>
+        <path d="M-28-8Q-1-4 28-10" fill="none" stroke="#ffe4aa" stroke-width="1.6"/>
+      </g>
+    </g>
   </g>
 </svg>

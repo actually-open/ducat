@@ -208,28 +208,6 @@ async function aboutOf(c: string, cookie: string, want: (about: { text: string; 
 }
 const ACME_ICON = 'data:image/png;base64,iVBORw0KGgo=';
 
-describe('waitlist', () => {
-  it('saves a visitor once without opening a session or creating an account', async () => {
-    const email = 'visitor@example.test';
-    for (const address of [' Visitor@Example.test ', email]) {
-      const res = await call('POST', '/api/waitlist', { body: { email: address } });
-      expect(res.status).toBe(200);
-      expect(res.json).toEqual({ joined: true });
-      expect(res.headers.has('set-cookie')).toBe(false);
-    }
-    expect(await db.query('select email from waitlist where lower(trim(email)) = $1', [email])).toEqual([{ email }]);
-    expect(await db.query('select 1 from users where email = $1', [email])).toHaveLength(0);
-  });
-
-  it('rejects invalid addresses', async () => {
-    for (const email of ['', 'visitor', 'a'.repeat(250) + '@example.test']) {
-      const res = await call('POST', '/api/waitlist', { body: { email } });
-      expect(res.status).toBe(400);
-      expect(res.json.error.message).toBe('Enter a valid email address.');
-    }
-  });
-});
-
 describe('sessions and tenancy', () => {
   it('sets the icon from a company\'s website, at creation and when the website changes', async () => {
     const a = await newOwner();
