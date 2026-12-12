@@ -1702,7 +1702,28 @@ a.chain-link:hover {
   gap: 40px;
 }
 .settings-main {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
   min-width: 0;
+}
+/* each section of Settings, one after another on the page; a jump to one stops just above its title */
+.settings-section {
+  scroll-margin-top: 24px;
+}
+.settings-section-title {
+  margin-bottom: 16px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.settings-section-title.is-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .settings-nav {
   position: sticky;
@@ -1809,14 +1830,21 @@ a.chain-link:hover {
     gap: 20px;
   }
   .settings-nav {
-    position: static;
+    position: sticky;
+    top: 0;
+    z-index: 5;
     order: -1;
+    padding-top: 12px;
+    background: var(--bg);
     flex-direction: row;
     gap: 22px;
     padding-left: 0;
     border-left: 0;
     border-bottom: 1px solid var(--line);
     overflow-x: auto;
+  }
+  .settings-section {
+    scroll-margin-top: 72px;
   }
   .settings-nav-item {
     padding: 0 0 10px;
