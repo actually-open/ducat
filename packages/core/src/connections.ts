@@ -8,6 +8,7 @@ import { postEntryIn, reverseEntryIn } from './entries';
 import { assertDate } from './money';
 import { addressExplorer } from './onchain';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
+import { currentSecretsKey, secretsKey } from './secretkeys';
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
@@ -127,18 +128,35 @@ function key(): Buffer {
   return createHash('sha256').update(secret).digest();
 }
 
+/**
+ * Seal a secret. With KMS, under the secrets key KMS wraps: "v2.<key id>.<iv>.<tag>.<body>". Without it, under
+ * the key FLORIN_SECRET_KEY gives: "v1.<iv>.<tag>.<body>". Either opens with decryptCredentials.
+ */
 export function encryptCredentials(value: Record<string, string>): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key(), iv);
+  const current = currentSecretsKey();
+  const cipher = createCipheriv('aes-256-gcm', current ? current.key : key(), iv);
+  // the key's id is bound in, so a value cannot be passed off as sealed under another key
+  if (current) cipher.setAAD(Buffer.from(`ducat secret:${current.id}`, 'utf8'));
   const body = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join('.');
+  const parts = [iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')];
+  return (current ? ['v2', current.id, ...parts] : ['v1', ...parts]).join('.');
 }
+
+/** Whether a sealed secret is under the secrets key KMS wraps now; if not, reencryptSecrets moves it. */
+export const sealedUnderCurrentKey = (stored: string): boolean => {
+  const current = currentSecretsKey();
+  return current ? stored.startsWith(`v2.${current.id}.`) : stored.startsWith('v1.');
+};
 
 export function decryptCredentials(stored: string | null): Record<string, string> {
   if (!stored) return {};
-  const [version, iv, tag, body] = stored.split('.');
-  if (version !== 'v1' || !iv || !tag || !body) throw new Error('Unreadable credentials.');
-  const decipher = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'));
+  const parts = stored.split('.');
+  const v2 = parts[0] === 'v2';
+  const [version, iv, tag, body] = v2 ? [parts[0], parts[2], parts[3], parts[4]] : parts;
+  if ((version !== 'v1' && !v2) || !iv || !tag || !body || (v2 && !parts[1])) throw new Error('Unreadable credentials.');
+  const decipher = createDecipheriv('aes-256-gcm', v2 ? secretsKey(parts[1]!) : key(), Buffer.from(iv, 'base64'));
+  if (v2) decipher.setAAD(Buffer.from(`ducat secret:${parts[1]}`, 'utf8'));
   decipher.setAuthTag(Buffer.from(tag, 'base64'));
   const text = Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
   return JSON.parse(text);

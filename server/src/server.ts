@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { connect, demoProvider, masterKeys, migrate, registerProvider, rewrapFileKeys } from '@florin/core';
+import { connect, demoProvider, initEncryption, keyWrapper, masterKeys, migrate, registerProvider, rewrapFileKeys } from '@florin/core';
 import { createApp } from './app';
 import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
@@ -30,6 +30,8 @@ if (env.production && env.inngest.dev) {
 
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 const applied = await migrate(db);
+// the secrets key comes from KMS before anything can seal or open a credential; failing here stops the deploy
+const encryption = await initEncryption(db);
 if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);
 
 if (!env.production) registerProvider(demoProvider);
@@ -101,17 +103,27 @@ const server = app.listen(env.port, () => {
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   console.log(`  files:    ${r2Missing.length === 0 ? 'Cloudflare R2' : files ? `this machine's disk (R2 needs ${r2Missing.join(', ')})` : `off (R2 needs ${r2Missing.join(', ')})`}`);
   if (files) {
-    const master = masterKeys();
-    console.log(`            each file sealed with its own key, wrapped by master key ${master.current.id}${process.env.FILES_MASTER_KEY ? '' : ' (from FLORIN_SECRET_KEY)'}`);
-    // keys under an older master key are moved to the current one; the files themselves are not touched
-    if (master.all.length > 1) {
+    const kms = keyWrapper('files');
+    const master = kms ? null : masterKeys();
+    console.log(
+      `            each file sealed with its own key, wrapped by ${kms ? kms.describe : `master key ${master!.current.id}${process.env.FILES_MASTER_KEY ? '' : ' (from FLORIN_SECRET_KEY)'}`}`,
+    );
+    // keys under an older master key, or not yet under KMS, are moved; the files themselves are not touched
+    if (kms || master!.all.length > 1) {
       rewrapFileKeys(db)
         .then(({ rewrapped, unreadable }) => {
-          if (rewrapped || unreadable) console.log(`Files: rewrapped ${rewrapped} keys under the current master key${unreadable ? `, ${unreadable} under a master key not configured` : ''}`);
+          if (rewrapped || unreadable) console.log(`Files: rewrapped ${rewrapped} keys under ${kms ? 'KMS' : 'the current master key'}${unreadable ? `, ${unreadable} under a master key not configured` : ''}`);
         })
         .catch((err) => console.error('Files: rewrapping keys failed', err));
     }
   }
+  console.log(
+    `  secrets:  ${
+      encryption.secretsKey
+        ? `sealed with secrets key ${encryption.secretsKey.id}${encryption.secretsKey.made ? ' (just made)' : ''}, wrapped by ${keyWrapper('secrets')!.describe}`
+        : 'sealed with the key from FLORIN_SECRET_KEY (no KMS_SECRETS_KEY_ID)'
+    }${encryption.resealed ? `; resealed ${encryption.resealed} under it` : ''}${encryption.unreadable ? `; ${encryption.unreadable} sealed under a key not set here` : ''}`,
+  );
   console.log(`  Telegram: ${telegram ? 'through the Bot API' : 'not configured (no TELEGRAM_BOT_TOKEN)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
