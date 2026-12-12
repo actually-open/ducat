@@ -1,6 +1,6 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '../ui/AccountPicker';
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
 import { client, errorMessage } from '../lib/api';
@@ -96,45 +96,183 @@ const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-key
 /** Linking a bank is the Accounts page now. */
 const MOVED_TO_ACCOUNTS = new Set(['connections', 'banks', 'bank']);
 
+const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
+  company: () => <CompanySection />,
+  people: () => <PeopleSection />,
+  channels: () => <MessagingSection />,
+  ai: () => <AiIntegrationsSection />,
+  profile: () => <ProfileSection />,
+  signin: () => <SecuritySection />,
+};
+
+/** Sections whose first card already carries the section's name: their own title is kept for screen readers only. */
+const SELF_TITLED = new Set<SectionKey>(['company', 'channels', 'ai']);
+
+/** How far below the top of the scrolling area a section's top must reach to count as the one being read. */
+const SPY_OFFSET = 120;
+
 export function Settings() {
   const { section } = useParams();
   const { path } = useCompany();
   const { search } = useLocation();
   // the names people guess for a section lead to it
-  const current = (ALIASES[section ?? ''] ?? section ?? 'company') as SectionKey;
-  useDocumentTitle(`Settings · ${SECTIONS.find((s) => s.key === current)?.label ?? ''}`);
+  const requested = (ALIASES[section ?? ''] ?? section ?? 'company') as SectionKey;
+  const known = SECTIONS.some((s) => s.key === requested);
+  const { active, scrollTo, setRef, mainRef } = useSectionSpy(known ? requested : 'company', section != null && known);
+  useDocumentTitle(`Settings · ${SECTIONS.find((s) => s.key === active)?.label ?? ''}`);
+
+  // the address follows the section being read, without telling the router: a new route would scroll the page to the top
+  useEffect(() => {
+    const url = path(active === 'company' ? 'settings' : `settings/${active}`) + window.location.search;
+    if (window.location.pathname + window.location.search !== url) window.history.replaceState(window.history.state, '', url);
+  }, [active, path]);
+
   if (MOVED_TO_API_KEYS.has(section ?? '')) return <Navigate to={path('api-keys')} replace />;
   if (MOVED_TO_ACCOUNTS.has(section ?? '')) return <Navigate to={`${path('accounts')}${search}`} replace />;
-  if (!SECTIONS.some((s) => s.key === current)) return <Navigate to={path('settings')} replace />;
+  if (!known) return <Navigate to={path('settings')} replace />;
 
   return (
     <>
       <PageHeader title="Settings" />
       <div className="settings-page">
-        <div className="settings-main">
-          {current === 'company' && <CompanySection />}
-          {current === 'people' && <PeopleSection />}
-          {current === 'channels' && <MessagingSection />}
-          {current === 'ai' && <AiIntegrationsSection />}
-          {current === 'profile' && <ProfileSection />}
-          {current === 'signin' && <SecuritySection />}
+        {/* every section on the one page, read by scrolling */}
+        <div className="settings-main" ref={mainRef}>
+          {SECTIONS.map((s) => (
+            <section key={s.key} id={`settings-${s.key}`} ref={setRef(s.key)} className="settings-section" aria-labelledby={`settings-${s.key}-title`}>
+              <h2 className={cx('settings-section-title', SELF_TITLED.has(s.key) && 'is-hidden')} id={`settings-${s.key}-title`}>
+                {s.label}
+              </h2>
+              {SECTION_BODIES[s.key]()}
+            </section>
+          ))}
         </div>
-        {/* the sections, down the right like a table of contents */}
+        {/* the sections, down the right like a table of contents; the one in view is marked */}
         <nav className="settings-nav" aria-label="Settings sections">
           {SECTIONS.map((s) => (
-            <Link
+            <a
               key={s.key}
-              to={path(s.key === 'company' ? 'settings' : `settings/${s.key}`)}
-              className={cx('settings-nav-item', s.key === current && 'is-active')}
-              aria-current={s.key === current ? 'page' : undefined}
+              href={path(s.key === 'company' ? 'settings' : `settings/${s.key}`)}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                scrollTo(s.key);
+              }}
+              className={cx('settings-nav-item', s.key === active && 'is-active')}
+              aria-current={s.key === active ? 'true' : undefined}
             >
               {s.label}
-            </Link>
+            </a>
           ))}
         </nav>
       </div>
     </>
   );
+}
+
+/** The element that scrolls the page: the shell's main area, or the window when there is none. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') return node;
+  }
+  return null;
+}
+
+/**
+ * Marks the section being read as the page scrolls, and scrolls to one when asked. A link to a section lands on it
+ * and stays on it while the sections above finish loading and grow, until the person scrolls themselves.
+ */
+function useSectionSpy(initial: SectionKey, landOnInitial: boolean) {
+  const [active, setActive] = useState<SectionKey>(initial);
+  const refs = useRef(new Map<SectionKey, HTMLElement>());
+  const mainRef = useRef<HTMLDivElement>(null);
+  // while a click's smooth scroll runs, the section clicked stays marked instead of each one it passes
+  const target = useRef<SectionKey | null>(null);
+
+  const setRef = useCallback(
+    (key: SectionKey) => (el: HTMLElement | null) => {
+      if (el) refs.current.set(key, el);
+      else refs.current.delete(key);
+    },
+    [],
+  );
+
+  const scrollTo = useCallback((key: SectionKey, behavior: ScrollBehavior = 'smooth') => {
+    const el = refs.current.get(key);
+    if (!el) return;
+    target.current = key;
+    setActive(key);
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduce ? 'auto' : behavior, block: 'start' });
+  }, []);
+
+  useEffect(() => {
+    const scroller = scrollParent(mainRef.current);
+    const source: HTMLElement | Window = scroller ?? window;
+    const viewTop = () => (scroller ? scroller.getBoundingClientRect().top : 0);
+
+    const measure = () => {
+      if (target.current) return;
+      const top = viewTop();
+      const atBottom = scroller
+        ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+        : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      let next: SectionKey = 'company';
+      if (atBottom) next = 'signin';
+      else
+        for (const s of SECTIONS) {
+          const el = refs.current.get(s.key);
+          if (el && el.getBoundingClientRect().top - top <= SPY_OFFSET) next = s.key;
+        }
+      setActive(next);
+    };
+
+    let frame = 0;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      // a click's scroll is over once the page stops moving
+      if (target.current) {
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          target.current = null;
+          measure();
+        }, 120);
+        return;
+      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+
+    // a link to a section holds it in view while the page above it loads, until the person takes over
+    let pinned = landOnInitial;
+    const release = () => {
+      pinned = false;
+    };
+    const pin = () => {
+      if (pinned) refs.current.get(initial)?.scrollIntoView({ block: 'start' });
+    };
+    const grow = new ResizeObserver(() => (pinned ? pin() : onScroll()));
+    if (mainRef.current) grow.observe(mainRef.current);
+    const pinFrame = requestAnimationFrame(pin);
+    const unpin = setTimeout(release, 4000);
+
+    source.addEventListener('scroll', onScroll, { passive: true });
+    for (const kind of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) source.addEventListener(kind, release, { passive: true });
+    if (!landOnInitial) measure();
+    return () => {
+      source.removeEventListener('scroll', onScroll);
+      for (const kind of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) source.removeEventListener(kind, release);
+      grow.disconnect();
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(pinFrame);
+      clearTimeout(settle);
+      clearTimeout(unpin);
+    };
+    // the page is set up once; a later change of address comes from this hook itself
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { active, scrollTo, setRef, mainRef };
 }
 
 export function SettingsBlock({ title, description, wide, children }: { title?: string; description?: ReactNode; wide?: boolean; children: ReactNode }) {
