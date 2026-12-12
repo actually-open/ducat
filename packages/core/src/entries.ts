@@ -4,7 +4,7 @@ import { pgError, type Db } from './db';
 import { assertDate } from './money';
 import { assertOpenDates } from './periods';
 
-export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system';
+export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
 
 export interface LineInput {
   accountId: string;
@@ -212,6 +212,28 @@ export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<
 }
 
 /**
+ * Refuse to undo a schedule's work piecemeal: the payment's own entry and the monthly entries move together,
+ * through undoing the schedule. Called before a recategorize or a reversal.
+ */
+export async function assertNotAmortized(ctx: Pick<Ctx, 'companyId'>, db: Db, by: { transactionId?: string; entryId?: string }): Promise<void> {
+  const [row] = await db.query<{ id: string }>(
+    `select s.id from amortization_schedules s
+       join source_transactions t on t.id = s.transaction_id
+      where s.company_id = $1 and s.status = 'active'
+        and (t.id = $2 or t.entry_id = $3
+             or exists (select 1 from journal_entries j where j.id = $3 and j.source_type = 'amortization' and j.source_id = s.id))
+      limit 1`,
+    [ctx.companyId, by.transactionId ?? null, by.entryId ?? null],
+  );
+  if (row) {
+    fail(
+      'conflict',
+      'This payment is spread over several months. Undo the amortization on its transaction first; that takes the monthly entries back out with it.',
+    );
+  }
+}
+
+/**
  * Post the mirror image of an entry. The original is left untouched.
  *
  * Every bank line the entry booked goes back to the review queue, unlinked: a line left posted on a reversed
@@ -225,6 +247,7 @@ export async function reverseEntryIn(
   opts: { date?: string; memo?: string } = {},
 ): Promise<string> {
   const original = await getEntry({ ...ctx, db: tx }, entryId);
+  await assertNotAmortized(ctx, tx, { entryId });
   if (original.reversedByEntryId) fail('conflict', `Entry #${original.entryNumber} has already been reversed.`);
   if (original.reversesEntryId) fail('validation', 'A reversing entry cannot itself be reversed; post a new entry.');
   await tx.query(

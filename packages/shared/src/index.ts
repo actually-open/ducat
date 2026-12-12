@@ -4,6 +4,7 @@
  * no server code reaches a client's bundle or type check.
  */
 import type {
+  AmortizationSchedule,
   AccountDeletionCompany,
   Account,
   StoredFile,
@@ -179,6 +180,18 @@ export interface CategorizeBody {
   tags?: string[];
   /** For a transaction in a closed month: post the correction on this date in an open month. */
   postOn?: string | null;
+}
+
+export interface AmortizeBody {
+  /** The expense account each month goes to. */
+  expenseAccountId: string;
+  months: number;
+  /** Any day in the first month it covers. */
+  startDate: string;
+  /** Leave out for the company's Prepaid Expenses account. */
+  prepaidAccountId?: string | null;
+  memo?: string | null;
+  contactName?: string | null;
 }
 
 export interface EntryBody {
@@ -468,6 +481,12 @@ export function createClient(options: ClientOptions = {}) {
           ),
         recategorize: (id: string, body: CategorizeBody) =>
           post<SourceTransaction>(`${c}/transactions/${id}/recategorize`, body),
+        /** Spread a payment over months: it waits in a prepaid asset and moves into the expense a month at a time. */
+        amortize: (id: string, body: AmortizeBody) => post<AmortizationSchedule>(`${c}/transactions/${id}/amortize`, body),
+        /** The schedule spreading a transaction, or null. */
+        amortization: (id: string) => get<AmortizationSchedule | null>(`${c}/transactions/${id}/amortization`),
+        /** Take the monthly entries back out and book the payment straight to its expense. */
+        undoAmortization: (scheduleId: string) => post<SourceTransaction>(`${c}/amortizations/${scheduleId}/undo`),
         exclude: (id: string, reason = '') => post<SourceTransaction>(`${c}/transactions/${id}/exclude`, { reason }),
         restore: (id: string) => post<SourceTransaction>(`${c}/transactions/${id}/restore`),
         /** Say which blockchain a transaction happened on and its hash. Leave both empty to clear it. */

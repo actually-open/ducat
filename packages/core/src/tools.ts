@@ -775,6 +775,42 @@ export const TOOLS: ToolDef<any>[] = [
       ),
   }),
   tool({
+    name: 'propose_amortization',
+    title: 'Propose spreading a payment over months',
+    description:
+      'Propose amortizing a payment for several months (an annual software plan, prepaid insurance or rent): approval books it to Prepaid Expenses and posts one entry a month, dated the last day of each, moving an equal share into the expense. Works on a transaction that is waiting for review or already posted.',
+    scope: 'propose',
+    input: {
+      transaction_id: uuid('The payment, money going out.'),
+      expense_account_id: uuid('The expense account each month goes to.'),
+      months: z.number().int().min(2).max(120).describe('How many months it covers, such as 3, 6 or 12.'),
+      start_date: date('Any day in the first month it covers. Usually the payment date.'),
+      prepaid_account_id: uuid('The asset it waits in. Leave out for the company\'s Prepaid Expenses account.').optional(),
+      memo: z.string().max(200).optional(),
+      reasoning: z.string(),
+      change_set: z.string().max(80).optional(),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(
+        await createProposal(ctx, {
+          kind: 'amortize',
+          payload: {
+            transactionId: i.transaction_id,
+            expenseAccountId: i.expense_account_id,
+            months: i.months,
+            startDate: i.start_date,
+            prepaidAccountId: i.prepaid_account_id ?? null,
+            memo: i.memo ?? null,
+          },
+          summary: `Spread a payment over ${i.months} months`,
+          reasoning: i.reasoning,
+          changeSet: i.change_set ?? null,
+        }),
+        env,
+        ctx,
+      ),
+  }),
+  tool({
     name: 'propose_journal_entry',
     title: 'Propose a journal entry',
     description: 'Propose a manual journal entry such as an accrual, depreciation or a correction. Debits must equal credits.',

@@ -38,7 +38,7 @@ export interface Account {
 
 // ---- from core/entries.ts
 
-export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system';
+export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
 
 export interface EntryLine {
   id: string;
@@ -182,7 +182,8 @@ export type ProposalKind =
   | 'transfer'
   | 'rule'
   | 'account_change'
-  | 'reverse';
+  | 'reverse'
+  | 'amortize';
 
 export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded' | 'withdrawn';
 
@@ -763,4 +764,37 @@ export interface AccountDeletionCompany {
   role: Role;
   /** True when they are its only owner: the company and all its books are deleted with the account. */
   erased: boolean;
+}
+
+// from amortization.ts
+
+export interface AmortizationMonth {
+  /** The last day of the month. */
+  date: string;
+  /** Minor units. */
+  amount: number;
+}
+
+export interface AmortizationEntryRef extends AmortizationMonth {
+  entryId: string;
+  entryNumber: number;
+}
+
+/** A payment spread over the months it pays for: booked to a prepaid asset, then moved into its expense a month at a time. */
+export interface AmortizationSchedule {
+  id: string;
+  transactionId: string;
+  status: 'active' | 'undone';
+  total: number;
+  months: number;
+  /** YYYY-MM-01 */
+  startMonth: string;
+  prepaidAccountId: string;
+  prepaidAccountName: string;
+  expenseAccountId: string;
+  expenseAccountName: string;
+  memo: string;
+  createdAt: string;
+  actorLabel: string;
+  entries: AmortizationEntryRef[];
 }
