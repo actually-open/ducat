@@ -1,13 +1,15 @@
-import { formatDate, formatMoney, type CashSummary } from '@florin/shared';
+import { formatMoney, type CashSummary } from '@florin/shared';
 import { useRouter } from 'expo-router';
-import { Fragment, useState } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
+import Svg, { Path } from 'react-native-svg';
 
-import { Sparkline } from '@/components/Sparkline';
+import { CashChart, type CashPoint } from '@/components/CashChart';
+import { TextDucat } from '@/components/TextDucat';
 import { useTabBarSpace } from '@/components/TabBar';
 import { Card, CountPill, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
-import { useApi } from '@/lib/session';
+import { useApi, useSession } from '@/lib/session';
 import { font, hairlineWidth, space, tabular, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
@@ -19,15 +21,31 @@ const useStyles = themed((t) => ({
   aside: { flex: 2, gap: space.xl },
   hero: { padding: space.xl, paddingBottom: space.lg },
   heroLabel: { ...type.overline, color: t.textSecondary },
-  heroFigure: { ...font('semibold', 38, 46), ...tabular, color: t.text, marginTop: 4 },
-  heroHead: { flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-between', gap: space.lg, marginBottom: space.md },
-  heroChange: { alignItems: 'flex-end', paddingBottom: 6 },
-  heroChangeFigure: { ...type.bodyStrong, ...tabular },
-  heroChangeLabel: { ...type.caption, color: t.textSecondary },
-  heroNote: { ...type.caption, color: t.textSecondary, marginTop: space.sm },
-  heroDelta: { ...type.small, ...tabular, color: t.textSecondary, marginTop: 2, marginBottom: space.md },
-  axis: { flexDirection: 'row', justifyContent: 'space-between', marginTop: space.xs },
-  axisLabel: { ...type.caption, color: t.textTertiary },
+  heroFigure: {
+    ...font('semibold', 38, 46),
+    ...tabular,
+    color: t.text,
+    marginTop: 4,
+  },
+  heroNote: { ...type.caption, color: t.textSecondary, marginTop: space.md },
+  heroDelta: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 2,
+    marginBottom: space.md,
+  },
+  heroDeltaFigure: { ...type.smallStrong, ...tabular },
+  heroDeltaSpan: { ...type.small, color: t.text },
+  ranges: { flexDirection: 'row', gap: 4, marginTop: space.sm },
+  range: {
+    minWidth: 40,
+    paddingVertical: 5,
+    paddingHorizontal: 10,
+    borderRadius: 8,
+    alignItems: 'center',
+  },
+  rangeText: { ...type.smallStrong, color: t.text },
   flow: { flexDirection: 'row' },
   flowCell: { flex: 1, padding: space.lg },
   flowDivider: { width: hairlineWidth, backgroundColor: t.hairline },
@@ -39,9 +57,27 @@ const useStyles = themed((t) => ({
 /** From this width the page has room for two columns. */
 const WIDE = 640;
 
+/** 'Good morning' before noon, 'Good afternoon' until six, 'Good evening' after, as on the web. */
+function greeting(): string {
+  const h = new Date().getHours();
+  return h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
+}
+
+/** 'Friday, December 11'. */
+function today(): string {
+  return new Date().toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  });
+}
+
 function monthName(iso: string): string {
   const [y, m] = iso.split('-').map(Number);
-  return new Date(Date.UTC(y!, (m ?? 1) - 1, 1)).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' });
+  return new Date(Date.UTC(y!, (m ?? 1) - 1, 1)).toLocaleDateString('en-US', {
+    month: 'long',
+    timeZone: 'UTC',
+  });
 }
 
 export default function Home() {
@@ -59,10 +95,11 @@ export default function Home() {
   const bottom = useTabBarSpace();
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
+  const firstName = useSession().user?.name?.trim().split(/\s+/)[0] ?? '';
 
   return (
     <Screen>
-      <ScreenHeader title="Home" />
+      <ScreenHeader eyebrow={today()} title={`${greeting()}${firstName ? `, ${firstName}` : ''}`} right={<TextDucat />} />
       {cash.loading && !data ? (
         <Loading />
       ) : (
@@ -88,7 +125,6 @@ export default function Home() {
               <View style={s.aside}>
                 {/* no heading here: the card's top lines up with the cash card beside it, and its rows say what they are */}
                 <NeedsAttention heading={false} />
-                <Accounts data={data} currency={currency} />
               </View>
             </View>
           ) : (
@@ -97,7 +133,6 @@ export default function Home() {
               {/* what to do comes before the month's figures: on a phone it should not need a scroll */}
               <NeedsAttention />
               {data ? <Month data={data} currency={currency} /> : null}
-              {data ? <Accounts data={data} currency={currency} /> : null}
             </>
           )}
         </ScrollView>
@@ -162,24 +197,6 @@ function Month({ data, currency }: { data: CashSummary; currency: string }) {
   );
 }
 
-function Accounts({ data, currency }: { data: CashSummary; currency: string }) {
-  const s = useStyles();
-  if (data.accounts.length === 0) return null;
-  return (
-    <View>
-      <SectionLabel>Cash accounts</SectionLabel>
-      <Card>
-        {data.accounts.map((account, i) => (
-          <Fragment key={account.accountId}>
-            {i > 0 ? <Hairline inset={16} /> : null}
-            <Row title={account.name} right={<Money amount={account.balance} currency={currency} style={s.figure} />} />
-          </Fragment>
-        ))}
-      </Card>
-    </View>
-  );
-}
-
 /** What is waiting on the owner, with a way to get there. */
 function NeedsAttention({ heading = true }: { heading?: boolean }) {
   const router = useRouter();
@@ -191,17 +208,17 @@ function NeedsAttention({ heading = true }: { heading?: boolean }) {
     <View>
       {heading ? <SectionLabel>Needs attention</SectionLabel> : null}
       <Card>
-        {reviewCount === 0 && proposalCount === 0 ? (
-          <Row
-            title="You're all caught up"
-            left={<SelectedMark />}
-          />
-        ) : null}
+        {reviewCount === 0 && proposalCount === 0 ? <Row title="You're all caught up" left={<SelectedMark />} /> : null}
         {reviewCount > 0 ? (
           <Row
             title={reviewCount === 1 ? 'Transaction to review' : 'Transactions to review'}
             right={<CountPill value={reviewCount} />}
-            onPress={() => router.navigate({ pathname: '/review', params: { show: 'transactions' } })}
+            onPress={() =>
+              router.navigate({
+                pathname: '/review',
+                params: { show: 'transactions' },
+              })
+            }
             accessibilityLabel={`${reviewCount} ${reviewCount === 1 ? 'transaction' : 'transactions'} to review`}
           />
         ) : null}
@@ -210,7 +227,12 @@ function NeedsAttention({ heading = true }: { heading?: boolean }) {
           <Row
             title={proposalCount === 1 ? 'Proposal to approve' : 'Proposals to approve'}
             right={<CountPill value={proposalCount} />}
-            onPress={() => router.navigate({ pathname: '/review', params: { show: 'proposals' } })}
+            onPress={() =>
+              router.navigate({
+                pathname: '/review',
+                params: { show: 'proposals' },
+              })
+            }
             accessibilityLabel={`${proposalCount} ${proposalCount === 1 ? 'proposal' : 'proposals'} to approve`}
           />
         ) : null}
@@ -219,56 +241,89 @@ function NeedsAttention({ heading = true }: { heading?: boolean }) {
   );
 }
 
+/** How far back the chart can look, as on the web; the report carries every day back to the first bank movement. */
+const RANGES = [
+  { key: '1W', days: 7, label: 'Past week', since: 'a week ago' },
+  { key: '1M', days: 30, label: 'Past month', since: 'a month ago' },
+  { key: '3M', days: 90, label: 'Past 3 months', since: '3 months ago' },
+  { key: '6M', days: 182, label: 'Past 6 months', since: '6 months ago' },
+  { key: '1Y', days: 365, label: 'Past year', since: 'a year ago' },
+  { key: '2Y', days: 730, label: 'Past 2 years', since: '2 years ago' },
+  { key: 'All', days: Infinity, label: 'All time', since: 'the start' },
+] as const;
+type RangeKey = (typeof RANGES)[number]['key'];
+
+/** The ranges worth offering for a trend this long: each one that shows more than the one before it. */
+const rangesFor = (length: number) =>
+  RANGES.filter((r, i) => i === 0 || (r.days === Infinity ? length - 1 > 365 : length - 1 > (RANGES[i - 1]!.days as number)));
+
+/** At most about 200 points, so a long range draws as quickly as a short one; the last day is always kept. */
+function thin<T>(points: T[]): T[] {
+  const step = Math.ceil(points.length / 200);
+  if (step <= 1) return points;
+  return points.filter((_, i) => (points.length - 1 - i) % step === 0);
+}
+
 function CashHero({ data, currency, wide = false }: { data: CashSummary; currency: string; wide?: boolean }) {
   const s = useStyles();
   const t = useTheme();
-  const first = data.trend[0];
-  const change = first ? data.totalCash - first.cash : 0;
-  const days = data.trend.length;
-  const changeColor = change > 0 ? t.positive : change < 0 ? t.negative : t.text;
-  const changeText = change === 0 ? 'No change' : formatMoney(change, currency, { sign: true });
-  const figure = (
-    <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit accessibilityLabel={`Total cash ${formatMoney(data.totalCash, currency)}`}>
-      {formatMoney(data.totalCash, currency)}
-    </Text>
-  );
+  const [range, setRange] = useState<RangeKey>('6M');
+  const [pointed, setPointed] = useState<CashPoint | null>(null);
+
+  const offered = rangesFor(data.trend.length);
+  const span = offered.find((r) => r.key === range) ?? offered[offered.length - 1]!;
+  const shown = thin(span.days === Infinity ? data.trend : data.trend.slice(-(span.days + 1)));
+  const first = shown[0];
+  // the day under the finger, when there is one, is what the figures above the chart describe
+  const at = pointed && shown.some((p) => p.date === pointed.date) ? pointed : null;
+  const value = at ? at.cash : data.totalCash;
+  const change = first ? value - first.cash : 0;
+  const percent = first && first.cash > 0 ? (change / first.cash) * 100 : null;
+  // the colour follows the whole span, as the line does, not the day being pointed at
+  const down = first !== undefined && data.totalCash < first.cash;
+  const tone = down ? t.negative : t.positive;
+  const toneSoft = down ? t.negativeSoft : t.positiveSoft;
+  const changeColor = change > 0 ? t.positive : change < 0 ? t.negative : t.textSecondary;
+
   return (
     <Card style={s.hero}>
-      <Text style={s.heroLabel}>Total cash</Text>
-      {wide ? (
-        // with the width to spare, the change sits beside the figure and the chart gets the height
-        <View style={s.heroHead}>
-          <View style={{ flexShrink: 1 }}>{figure}</View>
-          {first ? (
-            <View style={s.heroChange}>
-              <Text style={[s.heroChangeFigure, { color: changeColor }]}>{changeText}</Text>
-              <Text style={s.heroChangeLabel}>over {days} days</Text>
-            </View>
+      <Text style={s.heroLabel}>Cash</Text>
+      <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit accessibilityLabel={`Cash ${formatMoney(value, currency)}`}>
+        {formatMoney(value, currency)}
+      </Text>
+      {first ? (
+        <View style={s.heroDelta}>
+          {change !== 0 ? (
+            <Svg width={9} height={8} viewBox="0 0 9 8" style={change < 0 ? { transform: [{ rotate: '180deg' }] } : undefined}>
+              <Path d="M4.5 0 9 8H0Z" fill={changeColor} />
+            </Svg>
           ) : null}
+          <Text style={[s.heroDeltaFigure, { color: changeColor }]}>
+            {formatMoney(Math.abs(change), currency)}
+            {percent != null ? ` (${Math.abs(percent).toFixed(2)}%)` : ''}
+          </Text>
+          <Text style={s.heroDeltaSpan}>{at ? `since ${span.since}` : span.label}</Text>
         </View>
-      ) : (
-        <>
-          {figure}
-          {first ? (
-            <Text style={s.heroDelta}>
-              <Text style={[font('semibold'), { color: changeColor }]}>{changeText}</Text>
-              {` over ${days} days`}
-            </Text>
-          ) : null}
-        </>
-      )}
-      {days > 1 ? (
-        <>
-          <Sparkline
-            height={wide ? 128 : 72}
-            values={data.trend.map((p) => p.cash)}
-            accessibilityLabel={`Cash over the last ${days} days, from ${formatMoney(first!.cash, currency)} to ${formatMoney(data.totalCash, currency)}`}
-          />
-          <View style={s.axis}>
-            <Text style={s.axisLabel}>{formatDate(first!.date)}</Text>
-            <Text style={s.axisLabel}>Today</Text>
-          </View>
-        </>
+      ) : null}
+      <CashChart points={shown} currency={currency} height={wide ? 260 : 200} onPoint={setPointed} />
+      {data.trend.length > 31 ? (
+        <View style={s.ranges} accessibilityRole="radiogroup" accessibilityLabel="How far back the chart goes">
+          {offered.map((r) => {
+            const on = r.key === span.key;
+            return (
+              <Pressable
+                key={r.key}
+                onPress={() => setRange(r.key)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                accessibilityLabel={r.label}
+                style={[s.range, on && { backgroundColor: toneSoft }]}
+              >
+                <Text style={[s.rangeText, on && { color: tone }]}>{r.key}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
       ) : null}
       {data.cashTransactionsInReview > 0 ? (
         <Text style={s.heroNote}>
