@@ -1431,6 +1431,23 @@ function ConnectionCard({
                       </span>
                       <span className="txn-sub">
                         {sourceKindLabel(a.kind)} · posts to {a.ledgerAccountName}
+                        {a.explorer && (
+                          <>
+                            {' · '}
+                            <a
+                              className="chain-link"
+                              href={a.explorer.url}
+                              target="_blank"
+                              rel="noreferrer noopener"
+                              title={`See this address on ${a.explorer.name}`}
+                              onClick={(e) => e.stopPropagation()}
+                              onKeyDown={(e) => e.stopPropagation()}
+                            >
+                              View on {a.explorer.name}
+                              <Icon name="external" size={12} />
+                            </a>
+                          </>
+                        )}
                       </span>
                     </td>
                     <td className="num">{check?.reported == null ? <span className="faint" title="The institution has not reported a balance">—</span> : <Money value={check.reported} currency={currency} />}</td>

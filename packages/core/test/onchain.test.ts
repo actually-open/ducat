@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { detectOnchain, normalizeNetwork, ONCHAIN_NETWORKS, onchainRef } from '../src/onchain';
+import { addressExplorer, detectOnchain, normalizeNetwork, ONCHAIN_NETWORKS, onchainRef } from '../src/onchain';
 
 const EVM = `0x${'ab12'.repeat(16)}`;
 const BTC = 'f4184fc596403b9d638783cf57adfe4c75c605f6356fbc91338530e9831e9e16';
@@ -96,6 +96,21 @@ describe('explorer links', () => {
     const odd = 'abc/def:ghi+jkl=mnopqrstuv';
     expect(onchainRef({ network: 'xrp', hash: odd })!.explorerUrl).toBeNull();
     expect(onchainRef({ network: 'near', hash: 'a/../../b?x=1#frag-and-more-padding-here' })!.explorerUrl).toBeNull();
+  });
+});
+
+describe('address links', () => {
+  it('links a wallet address to its chain\'s explorer, and only an address that fits the chain', () => {
+    const evm = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
+    const sol = '6Ze9BMxkzyzG1YRQvxM6pdbu8E3NVuTNsW2kR3VnoNCq';
+    expect(addressExplorer('ethereum', evm)).toEqual({ url: `https://etherscan.io/address/${evm}`, name: 'Etherscan' });
+    expect(addressExplorer('base', evm)).toEqual({ url: `https://basescan.org/address/${evm}`, name: 'BaseScan' });
+    expect(addressExplorer('hyperevm', evm)!.url).toBe(`https://hyperevmscan.io/address/${evm}`);
+    expect(addressExplorer('solana', sol)).toEqual({ url: `https://solscan.io/account/${sol}`, name: 'Solscan' });
+    expect(addressExplorer('solana', evm)).toBeNull();
+    expect(addressExplorer('ethereum', sol)).toBeNull();
+    expect(addressExplorer('nowhere', evm)).toBeNull();
+    expect(addressExplorer('ethereum', '')).toBeNull();
   });
 });
 
