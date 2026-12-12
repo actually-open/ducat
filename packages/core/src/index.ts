@@ -19,6 +19,7 @@ export * from './charts';
 export * from './periods';
 export * from './auth';
 export * from './passkeys';
+export * from './totp';
 export * from './members';
 export * from './connections';
 export * from './demo';

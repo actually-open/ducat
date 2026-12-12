@@ -108,8 +108,13 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
 /** Sections whose first card already carries the section's name: their own title is kept for screen readers only. */
 const SELF_TITLED = new Set<SectionKey>(['company', 'channels', 'ai']);
 
-/** How far below the top of the scrolling area a section's top must reach to count as the one being read. */
+/**
+ * How far below the top of the scrolling area a section's top must reach to count as the one being read: a third
+ * of the way down, and never less than this. A third, so a short last section counts once it fills the lower part
+ * of the view, even when the page cannot scroll it any higher.
+ */
 const SPY_OFFSET = 120;
+const SPY_FRACTION = 1 / 3;
 
 export function Settings() {
   const { section } = useParams();
@@ -214,6 +219,7 @@ function useSectionSpy(initial: SectionKey, landOnInitial: boolean) {
     const measure = () => {
       if (target.current) return;
       const top = viewTop();
+      const line = Math.max(SPY_OFFSET, (scroller ? scroller.clientHeight : window.innerHeight) * SPY_FRACTION);
       const atBottom = scroller
         ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
         : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
@@ -222,7 +228,7 @@ function useSectionSpy(initial: SectionKey, landOnInitial: boolean) {
       else
         for (const s of SECTIONS) {
           const el = refs.current.get(s.key);
-          if (el && el.getBoundingClientRect().top - top <= SPY_OFFSET) next = s.key;
+          if (el && el.getBoundingClientRect().top - top <= line) next = s.key;
         }
       setActive(next);
     };

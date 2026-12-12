@@ -1,27 +1,71 @@
-import { useState } from 'react';
-import type { AccountKey, AccountKeyKind } from '@florin/shared';
+import { useEffect, useState } from 'react';
+import QRCode from 'qrcode';
+import type { AccountKeyKind, AccountSecurity } from '@florin/shared';
 import { client } from '../lib/api';
 import { day, timeAgo } from '../lib/format';
 import { useAction, useQuery } from '../lib/hooks';
 import { createKey, KeyCancelled, keysSupported } from '../lib/keys';
+import { Icon, type IconName } from '../ui/Icon';
 import { Modal, useConfirm, useToast } from '../ui/overlay';
-import { Badge, Button, Card, CopyButton, EmptyState, ErrorState, Field, FormError, Input, Notice, SkeletonRows } from '../ui/primitives';
+import { Badge, Button, Card, CopyButton, cx, EmptyState, ErrorState, Field, FormError, Input, Notice, SkeletonRows } from '../ui/primitives';
 import { SettingsBlock } from './Settings';
 
-const WORDS: Record<AccountKeyKind, { one: string; add: string; defaultName: string }> = {
-  passkey: { one: 'passkey', add: 'Add a passkey', defaultName: 'Passkey' },
-  security_key: { one: 'security key', add: 'Add a security key', defaultName: 'Security key' },
+/** The three kinds of sign-in method, in the order they are offered. */
+type MethodKind = 'passkey' | 'authenticator' | 'security_key';
+
+const KINDS: Record<MethodKind, { label: string; icon: IconName; detail: string; defaultName: string; secondStep: boolean }> = {
+  passkey: {
+    label: 'Passkey',
+    icon: 'key',
+    detail: 'Sign in with your fingerprint, face or device PIN, with no password to type.',
+    defaultName: 'Passkey',
+    secondStep: false,
+  },
+  authenticator: {
+    label: 'Authenticator app',
+    icon: 'phone',
+    detail: 'A 6-digit code from an app like 1Password, Google Authenticator or Authy, asked for after your password.',
+    defaultName: 'Authenticator app',
+    secondStep: true,
+  },
+  security_key: {
+    label: 'Security key',
+    icon: 'shield',
+    detail: 'A hardware key like a YubiKey that you plug in or tap, asked for after your password.',
+    defaultName: 'Security key',
+    secondStep: true,
+  },
 };
 
+/** One row of the list, whichever kind it is. */
+interface Method {
+  kind: MethodKind;
+  id: string;
+  name: string;
+  backedUp: boolean;
+  createdAt: string;
+  lastUsedAt: string | null;
+}
+
+function methodsOf(data: AccountSecurity): Method[] {
+  return [
+    ...data.passkeys.map((k) => ({ ...k, kind: 'passkey' as const })),
+    ...data.authenticators.map((a) => ({ ...a, kind: 'authenticator' as const, backedUp: false })),
+    ...data.securityKeys.map((k) => ({ ...k, kind: 'security_key' as const })),
+  ];
+}
+
 /**
- * Settings · Sign-in. Passkeys and security keys belong to the person, not to the company whose settings
- * these are.
+ * Settings · Sign-in. Every way into the account in one list, with one button to add another: a passkey on its own,
+ * or an authenticator app or security key as a second step. These belong to the person, not to the company whose
+ * settings these are.
  */
 export function SecuritySection() {
   const query = useQuery(() => client.accountSecurity(), []);
-  const [adding, setAdding] = useState<AccountKeyKind | null>(null);
-  const [renaming, setRenaming] = useState<AccountKey | null>(null);
-  const [codes, setCodes] = useState<{ codes: string[]; first: boolean } | null>(null);
+  const [choosing, setChoosing] = useState(false);
+  const [adding, setAdding] = useState<MethodKind | null>(null);
+  const [renaming, setRenaming] = useState<Method | null>(null);
+  const [codes, setCodes] = useState<{ codes: string[]; first: MethodKind | null } | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [making, setMaking] = useState(false);
   const toast = useToast();
@@ -31,25 +75,29 @@ export function SecuritySection() {
   if (query.error !== undefined || !query.data) return <ErrorState error={query.error} onRetry={() => void query.reload()} />;
   const data = query.data;
   const supported = keysSupported();
-  const secondStep = data.securityKeys.length > 0;
+  const methods = methodsOf(data);
+  const secondSteps = methods.filter((m) => KINDS[m.kind].secondStep);
+  const secondStep = secondSteps.length > 0;
 
-  const remove = async (key: AccountKey) => {
-    const lastSecurityKey = key.kind === 'security_key' && data.securityKeys.length === 1;
+  const remove = async (method: Method) => {
+    const lastSecondStep = KINDS[method.kind].secondStep && secondSteps.length === 1;
     const ok = await confirm({
-      title: `Remove ${key.name}?`,
-      body: lastSecurityKey
-        ? 'This is your only security key. Without it, signing in will no longer ask for a key, and your recovery codes will stop working.'
-        : key.kind === 'passkey'
+      title: `Remove ${method.name}?`,
+      body: lastSecondStep
+        ? 'This is your only second step. Without it, signing in will only ask for your password, and your recovery codes will stop working.'
+        : method.kind === 'passkey'
           ? 'You will no longer be able to sign in with it. Remove it from your password manager or device as well, so it is not offered again.'
-          : 'It will no longer be accepted when you sign in. Your other security keys keep working.',
+          : method.kind === 'authenticator'
+            ? 'Its codes will no longer be accepted. Delete the Ducat entry in the app as well.'
+            : 'It will no longer be accepted when you sign in.',
       confirmLabel: 'Remove',
       danger: true,
     });
     if (!ok) return;
-    setBusyId(key.id);
+    setBusyId(method.id);
     try {
-      const result = await client.removeKey(key.id);
-      toast({ tone: 'success', title: result.secondStepEnded ? 'Security key removed. Signing in no longer asks for a key.' : `${key.name} removed` });
+      const result = method.kind === 'authenticator' ? await client.removeAuthenticator(method.id) : await client.removeKey(method.id);
+      toast({ tone: 'success', title: result.secondStepEnded ? 'Removed. Signing in no longer asks for a second step.' : `${method.name} removed` });
       await query.reload();
     } catch (err) {
       toast({ tone: 'error', title: 'Could not remove it', body: err instanceof Error ? err.message : undefined });
@@ -67,7 +115,7 @@ export function SecuritySection() {
     if (!ok) return;
     setMaking(true);
     try {
-      setCodes({ codes: await client.newRecoveryCodes(), first: false });
+      setCodes({ codes: await client.newRecoveryCodes(), first: null });
       await query.reload();
     } catch (err) {
       toast({ tone: 'error', title: 'Could not make new codes', body: err instanceof Error ? err.message : undefined });
@@ -76,83 +124,76 @@ export function SecuritySection() {
     }
   };
 
-  const list = (keys: AccountKey[], kind: AccountKeyKind) =>
-    keys.length === 0 ? (
-      <EmptyState icon="key" title={kind === 'passkey' ? 'No passkeys yet' : 'No security keys yet'}>
-        {kind === 'passkey'
-          ? 'Add one to sign in with your fingerprint, face or device PIN.'
-          : 'Add one and signing in will ask for it after your password.'}
-      </EmptyState>
-    ) : (
-      <ul className="key-list">
-        {keys.map((key) => (
-          <li key={key.id} className={busyId === key.id ? 'is-busy' : undefined}>
-            <div className="key-list-main">
-              <span className="key-list-name">
-                {key.name}
-                {key.kind === 'passkey' && key.backedUp && (
-                  <Badge title="Kept by your password manager or your device's account, so it survives losing one device.">Synced</Badge>
-                )}
-              </span>
-              <span className="muted">
-                Added {day(key.createdAt)} · {key.lastUsedAt ? `last used ${timeAgo(key.lastUsedAt)}` : 'not used yet'}
-              </span>
-            </div>
-            <div className="key-list-actions">
-              <Button size="sm" variant="ghost" onClick={() => setRenaming(key)} disabled={busyId === key.id}>
-                Rename
-              </Button>
-              <Button size="sm" variant="ghost" onClick={() => void remove(key)} disabled={busyId === key.id}>
-                Remove
-              </Button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    );
+  const added = async (kind: MethodKind, name: string, recoveryCodes?: string[]) => {
+    setAdding(null);
+    if (recoveryCodes) setCodes({ codes: recoveryCodes, first: kind });
+    else toast({ tone: 'success', title: `${name} added` });
+    await query.reload();
+  };
 
   return (
     <div className="settings">
-      {!supported && (
-        <Notice tone="warn" title="This browser cannot use passkeys or security keys">
-          They need a current browser, on https or on localhost.
-        </Notice>
-      )}
-
       <SettingsBlock
-        title="Passkeys"
-        description="Sign in with your fingerprint, face or device PIN, with no password to type."
+        title="Ways to sign in"
+        description="A passkey signs you in on its own. An authenticator app or a security key adds a second step after your password, Google or Apple."
       >
         <Card
           flush
-          title="Your passkeys"
+          title={
+            <span className="signin-card-title">
+              Your sign-in methods
+              <Badge tone={secondStep ? 'pos' : 'neutral'} title="Whether signing in with a password, Google or Apple also asks for a code or key.">
+                {secondStep ? 'Two-step on' : 'Two-step off'}
+              </Badge>
+            </span>
+          }
           actions={
-            <Button size="sm" icon="plus" onClick={() => setAdding('passkey')} disabled={!supported}>
-              Add a passkey
+            <Button size="sm" icon="plus" onClick={() => setChoosing(true)}>
+              Add
             </Button>
           }
         >
-          {list(data.passkeys, 'passkey')}
+          {methods.length === 0 ? (
+            <EmptyState icon="key" title="Only your password so far">
+              Add a passkey to sign in without a password, or an authenticator app or security key to protect it.
+            </EmptyState>
+          ) : (
+            <ul className="key-list">
+              {methods.map((method) => (
+                <li key={method.id} className={busyId === method.id ? 'is-busy' : undefined}>
+                  <span className="signin-method-icon" aria-hidden="true">
+                    <Icon name={KINDS[method.kind].icon} size={16} />
+                  </span>
+                  <div className="key-list-main">
+                    <span className="key-list-name">
+                      {method.name}
+                      {method.kind === 'passkey' && method.backedUp && (
+                        <Badge title="Kept by your password manager or your device's account, so it survives losing one device.">Synced</Badge>
+                      )}
+                    </span>
+                    <span className="muted">
+                      {KINDS[method.kind].label}
+                      {KINDS[method.kind].secondStep ? ' · second step' : ''} · added {day(method.createdAt)} ·{' '}
+                      {method.lastUsedAt ? `last used ${timeAgo(method.lastUsedAt)}` : 'not used yet'}
+                    </span>
+                  </div>
+                  <div className="key-list-actions">
+                    <Button size="sm" variant="ghost" onClick={() => setRenaming(method)} disabled={busyId === method.id}>
+                      Rename
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => void remove(method)} disabled={busyId === method.id}>
+                      Remove
+                    </Button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
         </Card>
-      </SettingsBlock>
-
-      <SettingsBlock
-        title="Security keys"
-      >
-        <Card
-          flush
-          title="Your security keys"
-          actions={
-            <Button size="sm" icon="plus" onClick={() => setAdding('security_key')} disabled={!supported}>
-              Add a security key
-            </Button>
-          }
-        >
-          {list(data.securityKeys, 'security_key')}
-        </Card>
-        {secondStep && data.securityKeys.length === 1 && (
-          <Notice tone="neutral" title="Add a spare key">
-            With one key, losing it leaves only your recovery codes. A second key kept somewhere safe is the usual answer.
+        {secondSteps.length === 1 && (
+          <Notice tone="neutral" title="Add a spare">
+            With one second step, losing it leaves only your recovery codes. A second authenticator app or a spare key kept somewhere safe is the
+            usual answer.
           </Notice>
         )}
         {secondStep && (
@@ -160,8 +201,8 @@ export function SecuritySection() {
             <div className="recovery-row">
               <p className={data.recoveryCodesLeft <= 2 ? 'neg' : undefined}>
                 {data.recoveryCodesLeft === 0
-                  ? 'You have no recovery codes left. If you lose your keys, you will not be able to sign in.'
-                  : `${data.recoveryCodesLeft} of 10 codes left. Each one signs you in once without a key.`}
+                  ? 'You have no recovery codes left. If you lose your phone and keys, you will not be able to sign in.'
+                  : `${data.recoveryCodesLeft} of 10 codes left. Each one signs you in once in place of the second step.`}
               </p>
               <Button size="sm" onClick={() => void newCodes()} busy={making}>
                 Make new codes
@@ -171,21 +212,29 @@ export function SecuritySection() {
         )}
       </SettingsBlock>
 
-      {adding && (
+      {choosing && (
+        <ChooseMethod
+          keysSupported={supported}
+          onClose={() => setChoosing(false)}
+          onChosen={(kind) => {
+            setChoosing(false);
+            setAdding(kind);
+          }}
+        />
+      )}
+      {adding === 'authenticator' && (
+        <AddAuthenticator first={!secondStep} onClose={() => setAdding(null)} onAdded={(name, recoveryCodes) => added('authenticator', name, recoveryCodes)} />
+      )}
+      {(adding === 'passkey' || adding === 'security_key') && (
         <AddKey
           kind={adding}
           first={adding === 'security_key' && !secondStep}
           onClose={() => setAdding(null)}
-          onAdded={async (name, recoveryCodes) => {
-            setAdding(null);
-            if (recoveryCodes) setCodes({ codes: recoveryCodes, first: true });
-            else toast({ tone: 'success', title: `${name} added` });
-            await query.reload();
-          }}
+          onAdded={(name, recoveryCodes) => added(adding, name, recoveryCodes)}
         />
       )}
       {renaming && (
-        <RenameKey
+        <RenameMethod
           target={renaming}
           onClose={() => setRenaming(null)}
           onRenamed={async () => {
@@ -196,6 +245,165 @@ export function SecuritySection() {
       )}
       {codes && <RecoveryCodes codes={codes.codes} first={codes.first} onClose={() => setCodes(null)} />}
     </div>
+  );
+}
+
+/** The Add button's question: which kind of method. */
+function ChooseMethod({ keysSupported, onClose, onChosen }: { keysSupported: boolean; onClose: () => void; onChosen: (kind: MethodKind) => void }) {
+  const [chosen, setChosen] = useState<MethodKind>(keysSupported ? 'passkey' : 'authenticator');
+  const order: MethodKind[] = ['passkey', 'authenticator', 'security_key'];
+  return (
+    <Modal
+      title="Add a way to sign in"
+      onClose={onClose}
+      width={480}
+      footer={
+        <>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button variant="primary" type="submit" form="choose-method">
+            Continue
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="choose-method"
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          onChosen(chosen);
+        }}
+      >
+        <div className="choice-list" role="radiogroup" aria-label="Kind of sign-in method">
+          {order.map((kind) => {
+            const disabled = kind !== 'authenticator' && !keysSupported;
+            return (
+              <label key={kind} className={cx('choice', chosen === kind && 'is-selected', disabled && 'is-disabled')}>
+                <input type="radio" name="method" value={kind} checked={chosen === kind} disabled={disabled} onChange={() => setChosen(kind)} />
+                <span>
+                  <span className="choice-title">
+                    {KINDS[kind].label}
+                    {KINDS[kind].secondStep && <Badge>Second step</Badge>}
+                  </span>
+                  <span className="choice-detail">{disabled ? 'This browser cannot use them. They need a current browser, on https.' : KINDS[kind].detail}</span>
+                </span>
+              </label>
+            );
+          })}
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Notice for the first second step: what changes from now on. */
+function TurnsOnSecondStep({ what }: { what: string }) {
+  return (
+    <Notice tone="warn" title="This turns on a second step">
+      From now on, signing in with your password, Google or Apple will also ask for {what}. You will get recovery codes next, for the day you do
+      not have it with you.
+    </Notice>
+  );
+}
+
+/** Set up an authenticator app: scan the code, then type the first code it makes, which proves it was saved. */
+function AddAuthenticator({
+  first,
+  onClose,
+  onAdded,
+}: {
+  first: boolean;
+  onClose: () => void;
+  onAdded: (name: string, recoveryCodes?: string[]) => void | Promise<void>;
+}) {
+  const [setup, setSetup] = useState<{ ticket: string; secret: string; qr: string } | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [name, setName] = useState(KINDS.authenticator.defaultName);
+  const [code, setCode] = useState('');
+  const action = useAction();
+
+  useEffect(() => {
+    let live = true;
+    void (async () => {
+      try {
+        const made = await client.authenticatorOptions();
+        const qr = await QRCode.toDataURL(made.uri, { margin: 1, width: 360, errorCorrectionLevel: 'M' });
+        if (live) setSetup({ ticket: made.ticket, secret: made.secret, qr });
+      } catch (err) {
+        if (live) setLoadError(err instanceof Error ? err.message : 'Could not start. Try again.');
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, []);
+
+  const digits = code.replace(/\D/g, '');
+  const submit = () =>
+    action.run(async () => {
+      if (!setup) return;
+      const done = await client.addAuthenticator(setup.ticket, name.trim(), digits);
+      await onAdded(done.authenticator.name, done.recoveryCodes);
+    });
+
+  return (
+    <Modal
+      title="Add an authenticator app"
+      description="Scan the code with your authenticator app, then type the 6-digit code it shows."
+      onClose={onClose}
+      width={520}
+      busy={action.busy}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={action.busy}>
+            Cancel
+          </Button>
+          <Button variant="primary" type="submit" form="add-authenticator" busy={action.busy} disabled={!setup || !name.trim() || digits.length !== 6}>
+            Turn on
+          </Button>
+        </>
+      }
+    >
+      <form
+        id="add-authenticator"
+        className="form"
+        onSubmit={(e) => {
+          e.preventDefault();
+          void submit();
+        }}
+      >
+        {first && <TurnsOnSecondStep what="a code from this app" />}
+        {loadError ? (
+          <FormError message={loadError} />
+        ) : (
+          <div className="totp-setup">
+            <div className="totp-qr">{setup ? <img src={setup.qr} alt="QR code to scan with your authenticator app" /> : <span className="totp-qr-wait" />}</div>
+            <div className="totp-manual">
+              <span className="muted">Cannot scan it? Type this key into the app instead.</span>
+              <code className="totp-secret">{setup ? setup.secret.match(/.{1,4}/g)!.join(' ') : '…'}</code>
+              {setup && <CopyButton text={setup.secret} label="Copy key" />}
+            </div>
+          </div>
+        )}
+        <Field label="Code from the app">
+          <Input
+            autoComplete="one-time-code"
+            inputMode="numeric"
+            maxLength={7}
+            required
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/[^0-9 ]/g, ''))}
+            placeholder="123456"
+            className="input-code"
+            disabled={!setup}
+          />
+        </Field>
+        <Field label="Name" hint='So you can tell your apps apart, like "1Password" or "Phone".'>
+          <Input required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
+        </Field>
+        <FormError message={action.error} />
+      </form>
+    </Modal>
   );
 }
 
@@ -210,8 +418,7 @@ function AddKey({
   onClose: () => void;
   onAdded: (name: string, recoveryCodes?: string[]) => void | Promise<void>;
 }) {
-  const words = WORDS[kind];
-  const [name, setName] = useState(words.defaultName);
+  const [name, setName] = useState(KINDS[kind].defaultName);
   const [waiting, setWaiting] = useState(false);
   const action = useAction();
 
@@ -233,7 +440,7 @@ function AddKey({
 
   return (
     <Modal
-      title={words.add}
+      title={kind === 'passkey' ? 'Add a passkey' : 'Add a security key'}
       description={
         kind === 'passkey'
           ? 'Your browser will ask where to keep it: this device, your password manager, or a phone.'
@@ -261,12 +468,7 @@ function AddKey({
           void submit();
         }}
       >
-        {first && (
-          <Notice tone="warn" title="This turns on a second step">
-            From now on, signing in with your password, Google or Apple will also ask for a security key. You will get recovery codes next, for
-            the day you do not have the key with you.
-          </Notice>
-        )}
+        {first && <TurnsOnSecondStep what="a security key" />}
         <Field label="Name" hint={kind === 'passkey' ? 'So you can tell your passkeys apart, like "MacBook" or "1Password".' : 'So you can tell your keys apart, like "YubiKey on my keyring".'}>
           <Input autoFocus required maxLength={60} value={name} onChange={(e) => setName(e.target.value)} onFocus={(e) => e.target.select()} />
         </Field>
@@ -276,7 +478,7 @@ function AddKey({
   );
 }
 
-function RenameKey({ target, onClose, onRenamed }: { target: AccountKey; onClose: () => void; onRenamed: () => void | Promise<void> }) {
+function RenameMethod({ target, onClose, onRenamed }: { target: Method; onClose: () => void; onRenamed: () => void | Promise<void> }) {
   const [name, setName] = useState(target.name);
   const action = useAction();
   return (
@@ -302,7 +504,8 @@ function RenameKey({ target, onClose, onRenamed }: { target: AccountKey; onClose
         onSubmit={(e) => {
           e.preventDefault();
           void action.run(async () => {
-            await client.renameKey(target.id, name.trim());
+            if (target.kind === 'authenticator') await client.renameAuthenticator(target.id, name.trim());
+            else await client.renameKey(target.id, name.trim());
             await onRenamed();
           });
         }}
@@ -317,13 +520,13 @@ function RenameKey({ target, onClose, onRenamed }: { target: AccountKey; onClose
 }
 
 /** Shown once. The server keeps only hashes, so there is no way to see these again. */
-function RecoveryCodes({ codes, first, onClose }: { codes: string[]; first: boolean; onClose: () => void }) {
+function RecoveryCodes({ codes, first, onClose }: { codes: string[]; first: MethodKind | null; onClose: () => void }) {
   const [saved, setSaved] = useState(false);
   /** They tried to close before saving the codes. */
   const [nudge, setNudge] = useState(false);
   const text = codes.join('\n');
   const download = () => {
-    const url = URL.createObjectURL(new Blob([`Ducat recovery codes\nEach code signs you in once, in place of your security key.\n\n${text}\n`], { type: 'text/plain' }));
+    const url = URL.createObjectURL(new Blob([`Ducat recovery codes\nEach code signs you in once, in place of your authenticator app or security key.\n\n${text}\n`], { type: 'text/plain' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = 'ducat-recovery-codes.txt';
@@ -333,8 +536,8 @@ function RecoveryCodes({ codes, first, onClose }: { codes: string[]; first: bool
   };
   return (
     <Modal
-      title={first ? 'Security key added. Save your recovery codes' : 'Your new recovery codes'}
-      description="Each code signs you in once, in place of your security key. Keep them somewhere other than this computer. They will not be shown again."
+      title={first ? `${KINDS[first].label} added. Save your recovery codes` : 'Your new recovery codes'}
+      description="Each code signs you in once, in place of your authenticator app or security key. Keep them somewhere other than this computer. They will not be shown again."
       // closing by accident would lose them for good, so it closes only once they are copied or downloaded
       onClose={() => (saved ? onClose() : setNudge(true))}
       width={460}
