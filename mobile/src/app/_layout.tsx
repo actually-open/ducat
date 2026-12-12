@@ -2,9 +2,10 @@ import { useFonts } from 'expo-font';
 import { DarkTheme, DefaultTheme, SplashScreen, Stack, ThemeProvider } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useMemo } from 'react';
-import { Text, View } from 'react-native';
+import { Text } from 'react-native';
 
-import { Button, Loading, Screen } from '@/components/ui';
+import { Launch } from '@/components/Launch';
+import { Button, Screen } from '@/components/ui';
 import { SessionProvider, useSession } from '@/lib/session';
 import { fontSources, navigationFonts, space, type, useTheme } from '@/lib/theme';
 
@@ -12,7 +13,6 @@ import { fontSources, navigationFonts, space, type, useTheme } from '@/lib/theme
 void SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
-  const t = useTheme();
   const [fontsLoaded, fontsError] = useFonts(fontSources);
   // a font that fails to load must not lock the app out: carry on in the system face
   const fontsReady = fontsLoaded || fontsError !== null;
@@ -21,8 +21,8 @@ export default function RootLayout() {
     if (fontsReady) void SplashScreen.hideAsync();
   }, [fontsReady]);
 
-  // on the web there is no splash screen: hold a blank page in the background colour instead
-  if (!fontsReady) return <View style={{ flex: 1, backgroundColor: t.bg }} />;
+  // the splash picture again, under the native one (and on the web, which has none)
+  if (!fontsReady) return <Launch />;
 
   return (
     <SessionProvider>
@@ -47,11 +47,7 @@ function Root() {
 
   let content;
   if (session.status === 'loading') {
-    content = (
-      <Screen>
-        <Loading />
-      </Screen>
-    );
+    content = <Launch />;
   } else if (session.status === 'unreachable') {
     content = <Unreachable />;
   } else {
@@ -75,8 +71,8 @@ function Root() {
   return (
     <ThemeProvider value={navigationTheme}>
       {content}
-      {/* the first screen is a painting with a dark fade at the top, whatever the theme */}
-      <StatusBar style={session.status === 'signedOut' ? 'light' : 'auto'} />
+      {/* the launch picture and the first screen are a painting with a dark fade at the top, whatever the theme */}
+      <StatusBar style={session.status === 'signedOut' || session.status === 'loading' ? 'light' : 'auto'} />
     </ThemeProvider>
   );
 }

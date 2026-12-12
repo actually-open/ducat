@@ -10,7 +10,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "tax.ducat.app",
       "appleTeamId": "XXTY7Q3LDQ",
-      "buildNumber": "5",
+      "buildNumber": "6",
       "config": {
         "usesNonExemptEncryption": false
       }
@@ -33,7 +33,16 @@
     "plugins": [
       "expo-router",
       "expo-secure-store",
-      "expo-web-browser"
+      "expo-web-browser",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash.png",
+          "resizeMode": "cover",
+          "enableFullScreenImage_legacy": true,
+          "backgroundColor": "#1E1E1B"
+        }
+      ]
     ],
     "scheme": "florin",
     "experiments": {

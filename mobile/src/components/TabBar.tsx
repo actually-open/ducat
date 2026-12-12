@@ -91,6 +91,7 @@ const useStyles = themed((t) => ({
     backgroundColor: t.dark ? 'rgba(255,255,255,0.14)' : 'rgba(30,30,26,0.08)',
   },
   // what the selection turns into while it is held: lighter, with an edge, as if lifted off the bar
+  drop: { ...fill, borderRadius: ROUND },
   lensHeld: {
     ...fill,
     borderRadius: ROUND,
@@ -246,6 +247,7 @@ export function TabBar() {
   const touch = useRef({ held: false, at: 0, placed: false });
   // the tab under a held selection, and which tab was current when the hold began (a hold is over once that changes)
   const [over, setOver] = useState<{ index: number; from: number } | null>(null);
+  const [held, setHeld] = useState(false);
   const active = over && over.from === focused ? over.index : focused;
 
   const now = useRef({ step, slot, vertical, focused, switchTab });
@@ -277,6 +279,7 @@ export function TabBar() {
     };
     const settle = (index: number) => {
       touch.current.held = false;
+      setHeld(false);
       Animated.spring(pos, {
         toValue: index * now.current.step,
         ...SPRING,
@@ -289,6 +292,7 @@ export function TabBar() {
         onMoveShouldSetPanResponderCapture: () => true,
         onPanResponderGrant: (e) => {
           touch.current.held = true;
+          setHeld(true);
           touch.current.at = under(e);
           Animated.spring(pos, {
             toValue: touch.current.at,
@@ -317,27 +321,33 @@ export function TabBar() {
     };
   });
 
+  const lensBox = [
+    s.lens,
+    vertical ? { width: SIDE_ITEM, height: slot } : { width: slot, height: BOTTOM_BAR - PAD * 2 },
+    {
+      transform: [
+        vertical ? { translateY: pos } : { translateX: pos },
+        { scale: lift.interpolate({ inputRange: [0, 1], outputRange: [1, vertical ? 1.15 : 1.2] }) },
+      ],
+    },
+  ];
+
+  // at rest: a tint under the current tab's icon
   const lens = slot > 0 && (
-    <Animated.View
-      pointerEvents="none"
-      style={[
-        s.lens,
-        vertical ? { width: SIDE_ITEM, height: slot } : { width: slot, height: BOTTOM_BAR - PAD * 2 },
-        {
-          transform: [
-            vertical ? { translateY: pos } : { translateX: pos },
-            {
-              scale: lift.interpolate({
-                inputRange: [0, 1],
-                outputRange: [1, vertical ? 1.1 : 1.05],
-              }),
-            },
-          ],
-        },
-      ]}
-    >
-      <View style={s.lensFill} />
-      <Animated.View style={[s.lensHeld, { opacity: lift }]} />
+    <Animated.View pointerEvents="none" style={lensBox}>
+      <Animated.View style={[s.lensFill, glass && { opacity: lift.interpolate({ inputRange: [0, 1], outputRange: [1, 0] }) }]} />
+      {glass ? null : <Animated.View style={[s.lensHeld, { opacity: lift }]} />}
+    </Animated.View>
+  );
+
+  // held: a drop of the system's clear glass laid over the icons, bending them as it is dragged along, as the
+  // system's own bar does. Glass is never faded with opacity (it renders wrongly): its style animates in and out.
+  const drop = glass && slot > 0 && (
+    <Animated.View pointerEvents="none" style={lensBox}>
+      <GlassView
+        glassEffectStyle={{ style: held ? 'clear' : 'none', animate: true, animationDuration: 0.2 }}
+        style={s.drop}
+      />
     </Animated.View>
   );
 
@@ -355,6 +365,7 @@ export function TabBar() {
           onActivate={() => switchTab(tab.name, {})}
         />
       ))}
+      {drop}
     </View>
   );
 
