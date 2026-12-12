@@ -42,6 +42,7 @@ import type {
   ViewSummary,
   Problem,
   FixRun,
+  ModelProvider,
   ModelSettings,
   SyncOutcome,
   TransferCandidate,
@@ -149,10 +150,10 @@ export interface Company {
   features: { claude: boolean; ask: boolean; messaging: boolean };
 }
 
-/** Bring your own keys: the company's own OpenRouter key and model, as the apps see them. */
+/** AI integrations: the company's own provider, key and model, as the apps see them. */
 export interface CompanyModelSettings extends ModelSettings {
-  /** The model a company key runs when none is named. */
-  defaultModel: string | null;
+  /** The model each provider runs when none is named. */
+  defaultModels: Record<ModelProvider, string> | null;
   /** Whether the server has a key of its own for companies that bring none. */
   serverHasKey: boolean;
 }
@@ -376,10 +377,10 @@ export function createClient(options: ClientOptions = {}) {
         removeMember: (userId: string) => del(`${c}/members/${userId}`),
         /** Read the company's website again and rewrite what is known about the business. Takes a few seconds. */
         researchCompany: () => post<Company>(`${c}/company/research`),
-        /** The company's own OpenRouter key (whether there is one, never the key) and the model it chose. */
+        /** The company's own AI integration: provider, whether there is a key (never the key), and the model. */
         modelSettings: () => get<CompanyModelSettings>(`${c}/company/model`),
-        /** Owners only. A new key is checked with OpenRouter first; null removes it. Left out, a field stays. */
-        setModelSettings: (body: { key?: string | null; model?: string | null }) => put<CompanyModelSettings>(`${c}/company/model`, body),
+        /** Owners only. A new key is checked with its provider first; `key: null` removes the integration. Left out, a field stays. */
+        setModelSettings: (body: { provider?: ModelProvider; key?: string | null; model?: string | null }) => put<CompanyModelSettings>(`${c}/company/model`, body),
 
         accounts: (query: { asOf?: string; includeInactive?: boolean } = {}) => get<Account[]>(`${c}/accounts`, query),
         createAccount: (body: {

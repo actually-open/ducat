@@ -4,6 +4,7 @@ import * as core from '@florin/core';
 import { z } from 'zod';
 import { renderChartPng } from './chart-image';
 import { type MerchantLookup, merchantQueryName } from './exa';
+import { openAIFetch } from './openai';
 import type { Describer } from './research';
 
 /**
@@ -21,18 +22,30 @@ const OPENROUTER_URL = 'https://openrouter.ai/api';
 /** The model when FLORIN_MODEL is unset, as OpenRouter names it. */
 export const DEFAULT_MODEL = 'anthropic/claude-opus-5.5';
 
+/** The model a company's own key runs when it names none, as each provider names it. */
+export const DEFAULT_MODELS: Record<core.ModelProvider, string> = {
+  openrouter: DEFAULT_MODEL,
+  anthropic: 'claude-opus-5-5',
+  openai: 'gpt-5',
+};
+
+const ANTHROPIC_URL = 'https://api.anthropic.com';
+
 /**
  * OpenRouter's own request field, which the SDK's types do not know. Anthropic's
  * endpoint goes first because structured output and effort are only guaranteed
  * there; the other hosts of the same model stay as backups if it is down.
  */
 const ANTHROPIC_FIRST: object = { provider: { order: ['anthropic'] } };
-/** Another maker's model is left to OpenRouter to place. */
-const routing = (model: string): object => (model.startsWith('anthropic/') ? ANTHROPIC_FIRST : {});
+/** Only OpenRouter takes this, and another maker's model is left to it to place. */
+const routing = (config: ModelConfig): object =>
+  (config.provider ?? 'openrouter') === 'openrouter' && config.model.startsWith('anthropic/') ? ANTHROPIC_FIRST : {};
 
 export interface ModelConfig {
-  /** Model id for both the categorizer and the assistant, as OpenRouter names it. */
+  /** Model id for both the categorizer and the assistant, as the provider names it. */
   model: string;
+  /** Who the requests go to; OpenRouter when unset. */
+  provider?: core.ModelProvider;
   webUrl: string;
 }
 
@@ -82,7 +95,7 @@ export function createSuggester(client: Anthropic, config: ModelConfig, lookup?:
         const response = await client.beta.messages.parse({
           model: config.model,
           max_tokens: 16000,
-          ...routing(config.model),
+          ...routing(config),
           output_config: { effort: 'low', format: betaZodOutputFormat(Suggestions) },
           system: CATEGORIZER_SYSTEM,
           messages: [
@@ -135,7 +148,7 @@ export function createDescriber(client: Anthropic, config: ModelConfig): Describ
     const response = await client.beta.messages.create({
       model: config.model,
       max_tokens: 2000,
-      ...routing(config.model),
+      ...routing(config),
       output_config: { effort: 'low' },
       system: RESEARCH_SYSTEM,
       messages: [
@@ -378,7 +391,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
         {
           model: config.model,
           max_tokens: 16000,
-          ...routing(config.model),
+          ...routing(config),
           output_config: { effort: opts.effort ?? 'medium' },
           cache_control: { type: 'ephemeral' },
           system: ASSISTANT_SYSTEM,
@@ -479,11 +492,19 @@ export function createClient(key = process.env.OPENROUTER_API_KEY, fetcher?: typ
   return new Anthropic({ baseURL: OPENROUTER_URL, authToken: key, apiKey: null, ...(fetcher ? { fetch: fetcher } : {}) });
 }
 
+/** A client for a company's own key, with whichever provider it is for. */
+export function createProviderClient(provider: core.ModelProvider, key: string, fetcher?: typeof fetch): Anthropic {
+  if (provider === 'anthropic') return new Anthropic({ baseURL: ANTHROPIC_URL, apiKey: key, authToken: null, ...(fetcher ? { fetch: fetcher } : {}) });
+  // the SDK's own address is never reached: the fetch answers from OpenAI
+  if (provider === 'openai') return new Anthropic({ baseURL: 'https://openai.invalid', apiKey: 'unused', authToken: null, fetch: openAIFetch(key, fetcher) });
+  return createClient(key, fetcher)!;
+}
+
 export function describeError(err: unknown): string {
-  if (err instanceof Anthropic.AuthenticationError) return 'The OpenRouter key was rejected.';
+  if (err instanceof Anthropic.AuthenticationError) return 'The AI provider rejected the key.';
   if (err instanceof Anthropic.RateLimitError) return 'The model is rate limited right now.';
   if (err instanceof Anthropic.APIConnectionError) return 'The model could not be reached.';
-  if (err instanceof Anthropic.APIError && err.status === 402) return 'The OpenRouter account is out of credits.';
+  if (err instanceof Anthropic.APIError && err.status === 402) return 'The AI provider account is out of credits.';
   if (err instanceof Anthropic.APIError) return `The model returned an error (${err.status}).`;
   return 'Something went wrong while answering.';
 }
@@ -516,19 +537,26 @@ export function createModels(
   const serverClient = createClient(server.key ?? undefined, server.fetch);
   // one client per key, kept while the key is in use
   const clients = new Map<string, Anthropic>();
-  const clientFor = (key: string): Anthropic => {
-    let c = clients.get(key);
+  const clientFor = (provider: core.ModelProvider, key: string): Anthropic => {
+    const id = `${provider}:${key}`;
+    let c = clients.get(id);
     if (!c) {
       if (clients.size > 200) clients.clear();
-      c = createClient(key, server.fetch)!;
-      clients.set(key, c);
+      c = createProviderClient(provider, key, server.fetch);
+      clients.set(id, c);
     }
     return c;
   };
 
   const resolve = async (from: core.Db, companyId: string): Promise<ModelSource | null> => {
     const own = await core.companyModelKey(from, companyId);
-    if (own.key) return { client: clientFor(own.key), config: { model: own.model || DEFAULT_MODEL, webUrl: server.webUrl }, own: true };
+    if (own) {
+      return {
+        client: clientFor(own.provider, own.key),
+        config: { model: own.model || DEFAULT_MODELS[own.provider], provider: own.provider, webUrl: server.webUrl },
+        own: true,
+      };
+    }
     if (serverClient) return { client: serverClient, config: { model: server.model, webUrl: server.webUrl }, own: false };
     return null;
   };
@@ -545,7 +573,7 @@ export function createModels(
   const ask: Ask = Object.assign(
     async (ctx: core.Ctx, question: string, opts?: AskOptions) => {
       const source = await resolve(ctx.db, ctx.companyId);
-      if (!source) core.fail('conflict', 'Ducat has no model to answer with. An owner can add an OpenRouter key in Settings, under Bring your own keys.');
+      if (!source) core.fail('conflict', 'Ducat has no model to answer with. An owner can connect Claude, ChatGPT or OpenRouter in Settings, under AI Integrations.');
       return createAsk(source!.client, source!.config, suggester)(ctx, question, opts);
     },
     { available: async (companyId: string) => !!(await resolve(db, companyId)) },
@@ -559,29 +587,52 @@ export function createModels(
   return { resolve, suggester, ask, describe };
 }
 
+const PROVIDER_NAME: Record<core.ModelProvider, string> = { openrouter: 'OpenRouter', anthropic: 'Anthropic', openai: 'OpenAI' };
+
 /**
- * Checks a key, and the model when one is named, with OpenRouter before they are kept. Returns what is wrong,
- * in words for the person, or null when both are fine.
+ * Checks a key, and the model when one is named, with the provider before they are kept. Returns what is
+ * wrong, in words for the person, or null when both are fine. With no key, only the model is checked, and
+ * only where the provider lists models without one (OpenRouter).
  */
-export async function checkOpenRouter(key: string | null, model: string | null, fetcher: typeof fetch = fetch): Promise<string | null> {
-  const get = (path: string, auth?: string) =>
-    fetcher(`${OPENROUTER_URL}/v1/${path}`, { headers: auth ? { authorization: `Bearer ${auth}` } : {}, signal: AbortSignal.timeout(10_000) });
+export async function checkModelKey(
+  provider: core.ModelProvider,
+  key: string | null,
+  model: string | null,
+  fetcher: typeof fetch = fetch,
+): Promise<string | null> {
+  const name = PROVIDER_NAME[provider];
+  const headers = (k: string): Record<string, string> =>
+    provider === 'anthropic' ? { 'x-api-key': k, 'anthropic-version': '2023-06-01' } : { authorization: `Bearer ${k}` };
+  const get = (url: string, k?: string) => fetcher(url, { headers: k ? headers(k) : {}, signal: AbortSignal.timeout(10_000) });
+  const refused = (res: Response) => res.status === 401 || res.status === 403;
   try {
-    if (key) {
-      const res = await get('key', key);
-      if (res.status === 401 || res.status === 403) return 'OpenRouter did not accept that key.';
-      if (!res.ok) return `OpenRouter could not check the key right now (${res.status}). Try again in a minute.`;
-    }
-    if (model) {
-      const res = await get('models');
-      if (res.ok) {
-        const body = (await res.json()) as { data?: { id: string }[] };
-        if (Array.isArray(body.data) && !body.data.some((m) => m.id === model)) return `OpenRouter has no model named ${model}.`;
+    if (provider === 'openrouter') {
+      if (key) {
+        const res = await get(`${OPENROUTER_URL}/v1/key`, key);
+        if (refused(res)) return 'OpenRouter did not accept that key.';
+        if (!res.ok) return `OpenRouter could not check the key right now (${res.status}). Try again in a minute.`;
       }
-      // a list that cannot be read is no reason to refuse a model OpenRouter may well have
+      if (model) {
+        const res = await get(`${OPENROUTER_URL}/v1/models`);
+        if (res.ok) {
+          const body = (await res.json()) as { data?: { id: string }[] };
+          if (Array.isArray(body.data) && !body.data.some((m) => m.id === model)) return `OpenRouter has no model named ${model}.`;
+        }
+        // a list that cannot be read is no reason to refuse a model OpenRouter may well have
+      }
+      return null;
     }
+    if (!key) return null;
+    const base = provider === 'anthropic' ? `${ANTHROPIC_URL}/v1/models` : 'https://api.openai.com/v1/models';
+    const res = await get(model ? `${base}/${encodeURIComponent(model)}` : base, key);
+    if (refused(res)) return `${name} did not accept that key.`;
+    if (res.status === 404 && model) return `${name} has no model named ${model} for this key.`;
+    if (!res.ok) return `${name} could not check the key right now (${res.status}). Try again in a minute.`;
     return null;
   } catch {
-    return 'OpenRouter could not be reached to check the key. Try again in a minute.';
+    return `${name} could not be reached to check the key. Try again in a minute.`;
   }
 }
+
+/** The OpenRouter check, as it was before other providers. */
+export const checkOpenRouter = (key: string | null, model: string | null, fetcher?: typeof fetch) => checkModelKey('openrouter', key, model, fetcher);

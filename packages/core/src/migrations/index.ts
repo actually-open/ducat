@@ -15,6 +15,7 @@ import { AddLookupIndexes1797900000000 } from './1797900000000-AddLookupIndexes'
 import { OrderMessages1797950000000 } from './1797950000000-OrderMessages';
 import { AddEmailVerification1798000000000 } from './1798000000000-AddEmailVerification';
 import { AddCompanyModelKey1798100000000 } from './1798100000000-AddCompanyModelKey';
+import { AiIntegrations1798200000000 } from './1798200000000-AiIntegrations';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -37,4 +38,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   OrderMessages1797950000000,
   AddEmailVerification1798000000000,
   AddCompanyModelKey1798100000000,
+  AiIntegrations1798200000000,
 ];

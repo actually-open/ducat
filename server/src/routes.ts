@@ -173,35 +173,48 @@ export function companyRoutes(deps: Deps): Router {
     if (about !== undefined) await core.setCompanyAbout(ctx, about);
     res.json(await companyView(ctx));
   });
-  // ------------------------------------------------------------ bring your own keys
-  /** The company's own OpenRouter key (whether there is one, never the key) and the model it chose. */
+  // ------------------------------------------------------------ AI integrations
+  const modelView = async (ctx: core.Ctx) => ({
+    ...(await core.getModelSettings(ctx)),
+    defaultModels: deps.defaultModels ?? null,
+    serverHasKey: !!deps.serverModelKey,
+  });
+  /** The company's own AI integration: which provider, whether there is a key (never the key), and the model. */
   r.get('/company/model', requireSession, async (req, res) => {
-    const ctx = ctxOf(req);
-    res.json({ ...(await core.getModelSettings(ctx)), defaultModel: deps.defaultModel ?? null, serverHasKey: !!deps.serverModelKey });
+    res.json(await modelView(ctxOf(req)));
   });
   r.put('/company/model', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
-    if (ctx.role !== 'owner') throw new core.FlorinError('forbidden', 'Only an owner can change the company’s model key.');
+    if (ctx.role !== 'owner') throw new core.FlorinError('forbidden', 'Only an owner can change the company’s AI integrations.');
     const input = body(
       req,
       z.object({
-        /** A new key; null removes the one there is; left out, the key stays. */
+        provider: z.enum(['openrouter', 'anthropic', 'openai']).optional(),
+        /** A new key; null removes the integration; left out, the key stays. */
         key: z.string().max(300).nullable().optional(),
-        /** The model to use with the company's key; null or empty for the default. */
+        /** The model to use; null or empty for the provider's default. */
         model: z.string().max(300).nullable().optional(),
       }),
     );
-    const key = input.key === undefined ? undefined : input.key?.trim() || null;
-    const model = input.model === undefined ? undefined : input.model?.trim() || null;
-    if (model && !core.MODEL_ID.test(model)) throw new core.FlorinError('validation', 'Name the model as OpenRouter does, such as anthropic/claude-opus-5.5.');
-    // a model is only checked against the key it will run on: a new one, or the one kept
-    const runsOn = key ?? (key === undefined ? (await core.companyModelKey(ctx.db, ctx.companyId)).key : null);
-    if (deps.checkModelKey && (key || (model && runsOn))) {
-      const problem = await deps.checkModelKey(key ?? null, model ?? null);
-      if (problem) throw new core.FlorinError('validation', problem);
+    if (input.key !== null) {
+      const own = await core.companyModelKey(ctx.db, ctx.companyId);
+      const provider = input.provider ?? own?.provider;
+      if (!provider) throw new core.FlorinError('validation', 'Choose OpenRouter, Claude or ChatGPT.');
+      const key = input.key?.trim() || null;
+      const model = input.model?.trim() || null;
+      if (model) {
+        const problem = core.modelIdProblem(provider, model);
+        if (problem) throw new core.FlorinError('validation', problem);
+      }
+      // a model is checked against the key it will run on: a new one, or the one kept for the same provider
+      const runsOn = key ?? (own?.provider === provider ? own.key : null);
+      if (deps.checkModelKey && (key || model)) {
+        const problem = await deps.checkModelKey(provider, runsOn, model);
+        if (problem) throw new core.FlorinError('validation', problem);
+      }
     }
-    const settings = await core.setModelSettings(ctx, { key, model });
-    res.json({ ...settings, defaultModel: deps.defaultModel ?? null, serverHasKey: !!deps.serverModelKey });
+    await core.setModelSettings(ctx, input);
+    res.json(await modelView(ctx));
   });
 
   // ------------------------------------------------------------ people

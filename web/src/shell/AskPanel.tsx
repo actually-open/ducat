@@ -140,9 +140,9 @@ export function AskPanel({
       <div className="ask-thread">
         {messages.length === 0 && !busy && !company.features.ask && (
           <Notice tone="warn" title="Ask Ducat is not connected yet">
-            It needs a model, reached through OpenRouter. An owner can add your company’s own OpenRouter key in{' '}
-            <Link to={path('settings/byok')} className="link">
-              Settings, Bring your own keys
+            It needs an AI model. An owner can connect your company’s own Claude, ChatGPT or OpenRouter account in{' '}
+            <Link to={path('settings/ai')} className="link">
+              Settings, AI Integrations
             </Link>
             . Until then, Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
             <Link to={path('api-keys')} className="link">
@@ -171,9 +171,9 @@ export function AskPanel({
             </div>
           ) : m.kind === 'unconfigured' ? (
             <Notice key={i} tone="warn" title="Ask Ducat has no model yet">
-              It needs an OpenRouter key. An owner can add one in{' '}
-              <Link to={path('settings/byok')} className="link">
-                Settings, Bring your own keys
+              It needs an AI model. An owner can connect Claude, ChatGPT or OpenRouter in{' '}
+              <Link to={path('settings/ai')} className="link">
+                Settings, AI Integrations
               </Link>
               . Everything else in Ducat works without it.
             </Notice>
