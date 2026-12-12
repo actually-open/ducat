@@ -2675,6 +2675,31 @@ fieldset:disabled .choice {
   cursor: default;
   opacity: 0.6;
 }
+/* the Add chooser: what each kind is, pictured on the left; the choice on the right */
+.choice-method {
+  align-items: center;
+  gap: 14px;
+}
+.choice-method > span:not(.choice-method-icon) {
+  flex: 1;
+  min-width: 0;
+}
+.choice-method-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.choice-method.is-selected .choice-method-icon {
+  color: var(--text);
+}
+.choice-method input {
+  margin: 0;
+}
 .totp-setup {
   display: flex;
   align-items: center;
