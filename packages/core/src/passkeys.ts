@@ -82,8 +82,8 @@ export async function touchCredential(db: Db, id: string, signCount: number): Pr
 /**
  * Remove a key. The last passkey of an account that has no password and no
  * linked Google or Apple identity stays, because nothing else opens that
- * account. Removing the last security key ends the second step, and with it
- * the recovery codes that stood in for a key.
+ * account. Removing the last security key, when there is no authenticator app
+ * either, ends the second step, and with it the recovery codes.
  */
 export async function removeCredential(db: Db, userId: string, id: string): Promise<{ secondStepEnded: boolean }> {
   return db.tx(async (tx) => {
@@ -99,21 +99,28 @@ export async function removeCredential(db: Db, userId: string, id: string): Prom
       if (!other) fail('conflict', 'This passkey is the only way into your account. Add another passkey before removing it.');
     }
     await tx.query(`delete from webauthn_credentials where id = $1 and user_id = $2`, [id, userId]);
-    const secondStepEnded = target!.kind === 'security_key' && !all.some((c) => c.kind === 'security_key' && c.id !== id);
+    const secondStepEnded =
+      target!.kind === 'security_key' &&
+      !all.some((c) => c.kind === 'security_key' && c.id !== id) &&
+      !(await tx.query(`select 1 from totp_authenticators where user_id = $1 limit 1`, [userId])).length;
     if (secondStepEnded) await tx.query(`delete from recovery_codes where user_id = $1`, [userId]);
     return { secondStepEnded };
   });
 }
 
-/** An account with a security key is asked for a key after its password, or after Google or Apple. */
+/** An account with a security key or an authenticator app is asked for one after its password, or after Google or Apple. */
 export async function needsSecondStep(db: Db, userId: string): Promise<boolean> {
-  const [row] = await db.query(`select 1 from webauthn_credentials where user_id = $1 and kind = 'security_key' limit 1`, [userId]);
+  const [row] = await db.query(
+    `select 1 from webauthn_credentials where user_id = $1 and kind = 'security_key'
+     union all select 1 from totp_authenticators where user_id = $1 limit 1`,
+    [userId],
+  );
   return Boolean(row);
 }
 
 // ------------------------------------------------------------------ a sign-in or registration under way
 
-export type StepPurpose = 'passkey_login' | 'second_step' | 'register_passkey' | 'register_security_key';
+export type StepPurpose = 'passkey_login' | 'second_step' | 'register_passkey' | 'register_security_key' | 'register_totp';
 
 /** What a step remembers besides its challenge. All of it is set by the server. */
 export interface StepData {
@@ -126,6 +133,8 @@ export interface StepData {
   linked?: string;
   /** How the first step was passed, for the session's name. */
   via?: string;
+  /** An authenticator app being set up: its secret, encrypted, until its first code is right. */
+  secret?: string;
 }
 
 export interface AuthStep {

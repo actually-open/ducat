@@ -86,7 +86,7 @@ export interface Session {
   token?: string;
 }
 
-/** The password was right, but the account has a security key: the sign-in waits for it. */
+/** The password was right, but the account has a security key or an authenticator app: the sign-in waits for it. */
 export interface SecondStep {
   secondStep: { ticket: string };
 }
@@ -116,7 +116,17 @@ export interface AccountSecurity {
   passkeys: AccountKey[];
   /** While there is one, signing in any other way than with a passkey also asks for a key. */
   securityKeys: AccountKey[];
+  /** Authenticator apps (six-digit codes). Like a security key, one turns on the second step. */
+  authenticators: Authenticator[];
   recoveryCodesLeft: number;
+}
+
+/** An authenticator app on the signed-in person's account. Its secret is never sent back. */
+export interface Authenticator {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 /** WebAuthn options, passed to the browser as they came. */
@@ -284,14 +294,18 @@ export function createClient(options: ClientOptions = {}) {
     baseUrl: base,
     signUp: (input: { email: string; name: string; password: string; companyName?: string }) =>
       post<Session>('/auth/signup', input),
-    /** A session, or `secondStep` when the account has a security key. */
+    /** A session, or `secondStep` when the account has a security key or an authenticator app. */
     logIn: (email: string, password: string) => post<Session | SecondStep>('/auth/login', { email, password }),
     /** Begin signing in with a passkey. The phone app's sign-in comes with a ticket; the web app's is given one. */
     passkeyOptions: (ticket?: string) => post<{ ticket: string; options: KeyOptions }>('/auth/passkey/options', ticket ? { ticket } : {}),
     passkeyVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/passkey/verify', { ticket, response }),
     secondStepOptions: (ticket: string) =>
-      post<{ options: KeyOptions; recoveryCodes: boolean; toApp: boolean }>('/auth/second-step/options', { ticket }),
+      post<{ options: KeyOptions; securityKey: boolean; authenticator: boolean; recoveryCodes: boolean; toApp: boolean }>(
+        '/auth/second-step/options',
+        { ticket },
+      ),
     secondStepVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/second-step/verify', { ticket, response }),
+    secondStepTotp: (ticket: string, code: string) => post<StepResult>('/auth/second-step/totp', { ticket, code }),
     secondStepRecovery: (ticket: string, code: string) => post<StepResult>('/auth/second-step/recovery', { ticket, code }),
     /** The phone app asks which web page to open in the system browser for a step it cannot do itself. */
     browserStep: (input: { purpose: 'sign_in' | 'passkey' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
@@ -306,6 +320,13 @@ export function createClient(options: ClientOptions = {}) {
       post<{ credential: AccountKey; recoveryCodes?: string[] }>('/account/keys', { ticket, name, response }),
     renameKey: (id: string, name: string) => patch<void>(`/account/keys/${id}`, { name }),
     removeKey: (id: string) => request<{ secondStepEnded: boolean }>('DELETE', `/account/keys/${id}`),
+    /** A new secret for an authenticator app to scan: `uri` is what its QR code holds. */
+    authenticatorOptions: () => post<{ ticket: string; secret: string; uri: string }>('/account/authenticators/options'),
+    /** `recoveryCodes` come once, with the first second step. */
+    addAuthenticator: (ticket: string, name: string, code: string) =>
+      post<{ authenticator: Authenticator; recoveryCodes?: string[] }>('/account/authenticators', { ticket, name, code }),
+    renameAuthenticator: (id: string, name: string) => patch<void>(`/account/authenticators/${id}`, { name }),
+    removeAuthenticator: (id: string) => request<{ secondStepEnded: boolean }>('DELETE', `/account/authenticators/${id}`),
     /** A new set; the old codes stop working. */
     newRecoveryCodes: () => post<{ codes: string[] }>('/account/recovery-codes').then((r) => r.codes),
     logOut: () => post<void>('/auth/logout'),

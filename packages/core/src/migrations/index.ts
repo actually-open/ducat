@@ -20,6 +20,7 @@ import { AddTelegram1798300000000 } from './1798300000000-AddTelegram';
 import { AddFiles1798400000000 } from './1798400000000-AddFiles';
 import { SealFiles1798500000000 } from './1798500000000-SealFiles';
 import { EraseCompany1798600000000 } from './1798600000000-EraseCompany';
+import { AddAuthenticatorApps1798700000000 } from './1798700000000-AddAuthenticatorApps';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -47,4 +48,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddFiles1798400000000,
   SealFiles1798500000000,
   EraseCompany1798600000000,
+  AddAuthenticatorApps1798700000000,
 ];

@@ -2652,7 +2652,73 @@ fieldset:disabled .choice {
   }
 }
 
-/* Settings · Sign-in: passkeys, security keys and recovery codes */
+/* Settings · Sign-in: passkeys, authenticator apps, security keys and recovery codes, in one list */
+.signin-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.signin-method-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.key-list > li > .key-list-main {
+  flex: 1;
+}
+.choice.is-disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.totp-setup {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.totp-qr {
+  flex: none;
+  width: 156px;
+  height: 156px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #fff;
+}
+.totp-qr img,
+.totp-qr-wait {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.totp-manual {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.totp-secret {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+  user-select: all;
+}
+@media (max-width: 520px) {
+  .totp-setup {
+    flex-direction: column;
+  }
+}
+
 .key-list {
   margin: 0;
   padding: 0;
