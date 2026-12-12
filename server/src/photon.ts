@@ -4,6 +4,7 @@ import type { Env } from './env';
 import type { ReplyRequest } from './jobs';
 import { type Ask, canAsk, type ChartImage, describeError, ownerActionTools, runNow, type Step, worthRetrying } from './model';
 import { type Inbound, type Line, type Status, spectrumLine } from './spectrum';
+import type { TelegramLine } from './telegram';
 import { startFix } from './fixer';
 
 /**
@@ -101,6 +102,8 @@ export interface PhotonDeps {
   ask: Ask | null;
   /** The connection to Photon. Replaced in tests; otherwise made from the config. */
   line?: Line;
+  /** The Telegram bot, when one is set up. */
+  telegram?: TelegramLine;
   /** Hands a text to the jobs to answer. Without it, each text is answered here as it arrives. */
   queue?: (request: ReplyRequest) => Promise<void>;
   log?: (message: string) => void;
@@ -122,6 +125,9 @@ export function createPhoton(deps: PhotonDeps) {
       ? spectrumLine({ projectId: config.projectId, projectSecret: config.projectSecret }, log)
       : null);
   const configured = line !== null;
+  const telegram = deps.telegram ?? null;
+  /** The connection a link's messages go through: its own channel's. */
+  const lineFor = (link: Pick<core.MessagingLink, 'provider'>): Line | null => (link.provider === 'telegram' ? telegram : line);
 
   /** Send one text on an existing thread and record it. */
   async function send(
@@ -129,6 +135,7 @@ export function createPhoton(deps: PhotonDeps) {
     text: string,
     ref: { transactionId?: string | null; proposalId?: string | null } = {},
   ): Promise<boolean> {
+    const line = lineFor(link);
     if (!line || !link.spaceId) return false;
     if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
       log(`daily cap reached for link ${link.id}`);
@@ -141,6 +148,7 @@ export function createPhoton(deps: PhotonDeps) {
 
   /** Send a chart picture on an existing thread; it counts toward the day's texts like any other. */
   async function sendImage(link: core.MessagingLink, image: ChartImage): Promise<boolean> {
+    const line = lineFor(link);
     if (!line || !link.spaceId) return false;
     if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
       log(`daily cap reached for link ${link.id}`);
@@ -153,6 +161,7 @@ export function createPhoton(deps: PhotonDeps) {
 
   /** Send a Ducat link on its own, so it unfurls; a line that cannot sends it as text. */
   async function sendLink(link: core.MessagingLink, url: string): Promise<boolean> {
+    const line = lineFor(link);
     if (!line?.sendLink) return send(link, url);
     if (!link.spaceId) return false;
     if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
@@ -169,6 +178,7 @@ export function createPhoton(deps: PhotonDeps) {
    * which carries the project's profile; best effort, since the welcome has already gone out.
    */
   async function shareContact(link: core.MessagingLink): Promise<void> {
+    const line = lineFor(link);
     const route = routeOf(link).line;
     if (!line?.shareContact || !link.spaceId || !route || route === 'shared') return;
     try {
@@ -205,7 +215,7 @@ export function createPhoton(deps: PhotonDeps) {
     return {
       db,
       companyId: link.companyId,
-      actor: { kind: 'user', id: link.userId, label: user.name, channel: 'imessage' },
+      actor: { kind: 'user', id: link.userId, label: user.name, channel: link.provider === 'telegram' ? 'telegram' : 'imessage' },
       userId: link.userId,
       role,
       scopes: new Set(core.ALL_SCOPES),
@@ -409,15 +419,17 @@ export function createPhoton(deps: PhotonDeps) {
     return ++tries.n <= 5;
   };
 
-  async function handleMessage(message: Inbound): Promise<void> {
+  async function handleMessage(message: Inbound, provider: core.MessagingProvider): Promise<void> {
+    const line = lineFor({ provider });
     const text = message.text.trim();
-    // for iMessage the sender's id is their handle: a phone number or an email
-    const sender = { senderId: message.senderId, handle: message.senderId, spaceId: message.spaceId };
+    // for iMessage the sender's id is their handle, a phone number or an email; Telegram gives a name to show
+    const sender = { senderId: message.senderId, handle: message.handle ?? message.senderId, spaceId: message.spaceId };
     if (!line || !text || !sender.senderId || !sender.spaceId || message.group) return;
     const route: Route = message.line ? { line: message.line } : {};
 
-    const claimed = /DUCAT-[A-Z0-9]{6}/i.test(text) && mayTryCode(sender.senderId) ? await core.claimLink(db, text, sender) : null;
-    let link = claimed ?? (await core.findLinkBySender(db, sender.senderId));
+    const claimed =
+      /DUCAT-[A-Z0-9]{6}/i.test(text) && mayTryCode(`${provider}:${sender.senderId}`) ? await core.claimLink(db, text, sender, provider) : null;
+    let link = claimed ?? (await core.findLinkBySender(db, sender.senderId, provider));
     if (link && (link.spaceId !== sender.spaceId || routeOf(link).line !== route.line)) {
       // remember where to reach them, so alerts can be sent later
       await db.query(`update messaging_links set space_id = $2, settings = settings || $3::jsonb where id = $1`, [
@@ -435,14 +447,16 @@ export function createPhoton(deps: PhotonDeps) {
       unlinkedReplies.set(sender.senderId, Date.now());
       await line.send(
         { spaceId: sender.spaceId, line: message.line },
-        'This number is not linked to a Ducat company. In Ducat, open Settings, then iMessage, to get a code to text here.',
+        provider === 'telegram'
+          ? 'This chat is not linked to a Ducat company. In Ducat, open Settings, then Channels, and choose Connect Telegram.'
+          : 'This number is not linked to a Ducat company. In Ducat, open Settings, then Channels, to get a code to text here.',
       );
       return;
     }
 
     const ctx = await userCtx(link);
     if (!ctx) {
-      await core.revokeBySender(db, sender.senderId);
+      await core.revokeBySender(db, sender.senderId, provider);
       return;
     }
     await core.recordMessage(db, link, 'in', text, { externalId: message.id });
@@ -454,7 +468,13 @@ export function createPhoton(deps: PhotonDeps) {
       await shareContact(link);
       return;
     }
-    const command = text.toUpperCase();
+    // Telegram's commands start with a slash: /stop is STOP
+    if (provider === 'telegram' && /^\/start(@\w+)?$/i.test(text)) {
+      // the button Telegram shows a new chat, pressed again
+      await send(link, `You are linked to ${(await core.getCompany(ctx)).name}. Ask me anything.`);
+      return;
+    }
+    const command = (provider === 'telegram' ? text.replace(/^\/([a-z]+)(@\w+)?$/i, '$1') : text).toUpperCase();
     if (command === 'STOP' || command === 'PAUSE') {
       await db.query(`update messaging_links set settings = settings || '{"paused": true}'::jsonb where id = $1`, [link.id]);
       await send(link, 'Paused. I will not text you until you reply START. You can still ask me questions.');
@@ -466,8 +486,8 @@ export function createPhoton(deps: PhotonDeps) {
       return;
     }
     if (command === 'UNLINK') {
-      await send(link, 'This number is unlinked from Ducat.');
-      await core.revokeBySender(db, sender.senderId);
+      await send(link, provider === 'telegram' ? 'This chat is unlinked from Ducat.' : 'This number is unlinked from Ducat.');
+      await core.revokeBySender(db, sender.senderId, provider);
       return;
     }
 
@@ -501,9 +521,9 @@ export function createPhoton(deps: PhotonDeps) {
     return () =>
       (found ??= held
         ? Promise.resolve(held)
-        : line?.statusFor && link.spaceId
-          ? line
-              .statusFor({ spaceId: link.spaceId, line: routeOf(link).line }, messageId)
+        : lineFor(link)?.statusFor && link.spaceId
+          ? lineFor(link)!
+              .statusFor!({ spaceId: link.spaceId, line: routeOf(link).line }, messageId)
               .then((s) => s ?? undefined)
               .catch((err) => {
                 log(`finding the text failed: ${(err as Error).message}`);
@@ -609,10 +629,10 @@ export function createPhoton(deps: PhotonDeps) {
   let draining = false;
 
   /** One inbound text. Photon may deliver the same one twice; the second is dropped. */
-  async function receive(message: Inbound): Promise<void> {
+  async function receive(message: Inbound, provider: core.MessagingProvider = 'photon'): Promise<void> {
     if (draining) return;
-    if (!(await core.firstDelivery(db, 'photon', message.id))) return;
-    const handling = handleMessage(message).finally(() => inFlight.delete(message.id));
+    if (!(await core.firstDelivery(db, provider, message.id))) return;
+    const handling = handleMessage(message, provider).finally(() => inFlight.delete(message.id));
     inFlight.set(message.id, handling);
     await handling;
   }
@@ -623,7 +643,7 @@ export function createPhoton(deps: PhotonDeps) {
    * model reads the texts before it, and each one only once, whichever process gets to it.
    */
   async function recover(opts: { olderThanMs?: number; withinMs?: number } = {}): Promise<number> {
-    if (!line || queue) return 0;
+    if ((!line && !telegram) || queue) return 0;
     const rows = await db.query<{ link_id: string; external_id: string; body: string }>(
       `select m.link_id, m.external_id, m.body from messages m
         join messaging_links l on l.id = m.link_id and l.status = 'linked'
@@ -719,7 +739,7 @@ export function createPhoton(deps: PhotonDeps) {
         for (const [companyId, list] of byCompany) {
           const alerts = list.map(alertFor).filter((a): a is string => a !== null);
           if (alerts.length === 0) continue;
-          const links = line ? await core.linkedPhones(db, companyId) : [];
+          const links = line || telegram ? await core.linkedPhones(db, companyId) : [];
           for (const link of links) {
             if (quiet(link.settings)) continue;
             for (const alert of alerts) {
@@ -745,6 +765,8 @@ export function createPhoton(deps: PhotonDeps) {
   return {
     configured,
     lineNumber: config.lineNumber ?? null,
+    /** Whether a Telegram bot is set up, and its username for t.me links. */
+    telegram: { configured: telegram !== null, username: async () => (telegram ? telegram.username() : null) },
     assign,
     dispatch,
     receive,
@@ -756,9 +778,10 @@ export function createPhoton(deps: PhotonDeps) {
     },
     /** Open the connection for inbound texts and start turning events into alerts. */
     start(intervalMs = 2000): void {
-      if (line && !listening) {
+      if (!listening) {
         listening = true;
-        line.listen(receive);
+        line?.listen((m) => receive(m, 'photon'));
+        telegram?.listen((m) => receive(m, 'telegram'));
       }
       timer ??= setInterval(() => {
         dispatch().catch((err) => log(`dispatch failed: ${(err as Error).message}`));
@@ -773,14 +796,14 @@ export function createPhoton(deps: PhotonDeps) {
         }, after);
         sweep.unref?.();
       };
-      if (line && !sweep) look(RECOVER_FIRST_MS);
+      if ((line || telegram) && !sweep) look(RECOVER_FIRST_MS);
     },
     async stop(): Promise<void> {
       if (timer) clearInterval(timer);
       timer = null;
       if (sweep) clearTimeout(sweep);
       sweep = null;
-      await line?.stop();
+      await Promise.all([line?.stop(), telegram?.stop()]);
     },
     drain,
     recover,

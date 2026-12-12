@@ -71,6 +71,11 @@ export const env = {
     /** A dedicated line's number, shown in Settings. A shared line gives each phone its own. */
     lineNumber: process.env.SPECTRUM_LINE_NUMBER || undefined,
   },
+  /** A Telegram bot, from @BotFather. Its username is asked of Telegram; this one is used when Telegram cannot say. */
+  telegram: {
+    botToken: process.env.TELEGRAM_BOT_TOKEN || undefined,
+    username: process.env.TELEGRAM_BOT_USERNAME?.replace(/^@/, '') || undefined,
+  },
   /**
    * Background jobs through Inngest: syncs and website reading survive a deploy, retry on their own and run one at
    * a time per bank connection. With neither keys nor INNGEST_DEV they run inside this process instead.

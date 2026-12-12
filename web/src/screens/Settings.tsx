@@ -57,16 +57,18 @@ import solanaLogo from '../assets/providers/solana.svg';
 const SECTIONS = [
   { key: 'company', label: 'Company' },
   { key: 'people', label: 'People' },
-  { key: 'imessage', label: 'iMessage' },
+  { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
   { key: 'profile', label: 'Profile' },
   { key: 'signin', label: 'Sign-in' },
 ] as const;
 type SectionKey = (typeof SECTIONS)[number]['key'];
 const ALIASES: Record<string, SectionKey> = {
-  messages: 'imessage',
-  messaging: 'imessage',
-  phone: 'imessage',
+  messages: 'channels',
+  messaging: 'channels',
+  phone: 'channels',
+  imessage: 'channels',
+  telegram: 'channels',
   security: 'signin',
   passkeys: 'signin',
   passkey: 'signin',
@@ -111,7 +113,7 @@ export function Settings() {
         <div className="settings-main">
           {current === 'company' && <CompanySection />}
           {current === 'people' && <PeopleSection />}
-          {current === 'imessage' && <MessagingSection />}
+          {current === 'channels' && <MessagingSection />}
           {current === 'ai' && <AiIntegrationsSection />}
           {current === 'profile' && <ProfileSection />}
           {current === 'signin' && <SecuritySection />}
@@ -1884,7 +1886,7 @@ function ProfileSection() {
   );
 }
 
-// ------------------------------------------------------------------ iMessage
+// ------------------------------------------------------------------ Channels: iMessage and Telegram
 
 const hourLabel = (h: number): string => `${h % 12 === 0 ? 12 : h % 12}:00 ${h < 12 ? 'AM' : 'PM'}`;
 
@@ -1914,25 +1916,25 @@ export function MessagingSection() {
   return (
     <div className="settings">
       <SettingsBlock
-        title="Ducat over iMessage"
-        description="Text Ducat the way you would text a bookkeeper. Ask what cash is or what you spent on software, get a text when a transaction needs a category, and reply to categorize it or approve a proposal. Reply STOP at any time."
+        title="Channels"
+        description="Message Ducat the way you would message a bookkeeper, over iMessage or Telegram. Ask what cash is or what you spent on software, and reply to approve a proposal. Send STOP at any time."
       >
         <Loadable query={query} rows={2}>
           {(data) => (
             <div className="stack">
-              {!data.configured && (
-                <Notice tone="warn" title="iMessage is not turned on yet">
-                  There is no number to text until whoever runs this server adds its iMessage keys (the SPECTRUM settings in .env.example). You can create a link code now; it will
-                  work once the line is on.
-                </Notice>
-              )}
-              {data.configured && !company.features.ask && (
+              {(data.configured || data.telegram.configured) && !company.features.ask && (
                 <Notice tone="warn" title="Claude is not connected">
-                  Without it Ducat can still text you alerts and link codes, but it answers questions with a short cash and inbox summary
+                  Without it Ducat can still send you alerts and link codes, but it answers questions with a short cash and inbox summary
                   only.
                 </Notice>
               )}
-              <Card title="Link a phone">
+              <Card title="iMessage">
+                {!data.configured && (
+                  <Notice tone="warn" title="iMessage is not turned on yet">
+                    There is no number to text until whoever runs this server adds its iMessage keys (the SPECTRUM settings in .env.example). You can create a link code now; it
+                    will work once the line is on.
+                  </Notice>
+                )}
                 <form
                   className="form"
                   onSubmit={(e) => {
@@ -1979,20 +1981,21 @@ export function MessagingSection() {
                   </Notice>
                 )}
               </Card>
+              <TelegramCard configured={data.telegram.configured} username={data.telegram.username} links={data.links} onChanged={query.reload} />
             </div>
           )}
         </Loadable>
       </SettingsBlock>
 
-      <SettingsBlock title="Linked phones">
+      <SettingsBlock title="Linked">
         {query.loading ? (
           <Card flush>
             <SkeletonRows rows={2} />
           </Card>
         ) : query.error !== undefined ? null : links.length === 0 ? (
           <Card>
-            <EmptyState icon="phone" title="No phones linked">
-              Link a phone above to start texting with Ducat.
+            <EmptyState icon="message" title="Nothing linked yet">
+              Link a phone or Telegram above to start messaging Ducat.
             </EmptyState>
           </Card>
         ) : (
@@ -2004,6 +2007,96 @@ export function MessagingSection() {
         )}
       </SettingsBlock>
     </div>
+  );
+}
+
+/** Telegram's paper plane, in its blue circle. */
+function TelegramMark({ size = 18 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 24 24" width={size} height={size} aria-hidden="true">
+      <circle cx="12" cy="12" r="12" fill="#229ED9" />
+      <path fill="#fff" d="M5.4 11.7 16.9 7.3c.5-.2 1 .1.8.9l-2 9.3c-.1.6-.5.8-1.1.5l-3-2.2-1.5 1.4c-.2.2-.3.3-.6.3l.2-3.1 5.6-5.1c.2-.2 0-.3-.4-.1l-6.9 4.4-3-.9c-.6-.2-.6-.6.4-1z" />
+    </svg>
+  );
+}
+
+/**
+ * Connecting Telegram: a code, and a link that opens the bot with the code already in it, so linking is one tap.
+ * The page looks for the chat to appear while the code waits.
+ */
+function TelegramCard({ configured, username, links, onChanged }: { configured: boolean; username: string | null; links: MessagingLink[]; onChanged: () => Promise<unknown> }) {
+  const { api } = useCompany();
+  const action = useAction();
+  const [started, setStarted] = useState<(MessagingLink & { openUrl: string | null }) | null>(null);
+  const waiting = !!started && links.some((l) => l.id === started.id && l.status === 'pending');
+  usePolling(onChanged, 4000, waiting);
+  const justLinked = !!started && links.some((l) => l.id === started.id && l.status === 'linked');
+
+  const start = () =>
+    action.run(async () => {
+      const link = await api.startTelegramLink();
+      setStarted(link);
+      void onChanged();
+      // open the chat straight away; the button below is there if the browser held the window back
+      if (link.openUrl) window.open(link.openUrl, '_blank', 'noopener');
+    });
+
+  return (
+    <Card title="Telegram">
+      {!configured ? (
+        <Notice tone="warn" title="Telegram is not turned on yet">
+          Whoever runs this server adds a bot token from @BotFather (TELEGRAM_BOT_TOKEN in .env.example) to turn it on.
+        </Notice>
+      ) : (
+        <div className="form">
+          <p className="muted">
+            Message Ducat from Telegram{username ? (
+              <>
+                {' '}
+                as <strong>@{username}</strong>
+              </>
+            ) : null}
+            . Connecting opens the chat with your link code in it; press Start there.
+          </p>
+          <FormError message={action.error} />
+          <div>
+            <Button variant="primary" icon="message" busy={action.busy} onClick={() => void start()}>
+              Connect Telegram
+            </Button>
+          </div>
+        </div>
+      )}
+      {started && !justLinked && (
+        <div className="link-code">
+          {started.openUrl ? (
+            <p className="link-code-line">
+              <a className="link" href={started.openUrl} target="_blank" rel="noreferrer noopener">
+                Open Telegram <Icon name="external" size={12} />
+              </a>{' '}
+              and press Start.
+            </p>
+          ) : null}
+          <p className="muted small">
+            Or send <code className="link-code-value">/start {started.linkCode}</code>
+            {username ? (
+              <>
+                {' '}
+                to <strong>@{username}</strong>
+              </>
+            ) : null}
+            . This page updates when the chat is linked.
+          </p>
+          <div className="link-code-actions">
+            <CopyButton text={`/start ${started.linkCode}`} label="Copy message" />
+          </div>
+        </div>
+      )}
+      {justLinked && (
+        <Notice tone="pos" icon="check" title="Telegram linked">
+          Ducat will answer in that chat from now on.
+        </Notice>
+      )}
+    </Card>
   );
 }
 
@@ -2057,8 +2150,12 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
   const unlink = async () => {
     const pending = link.status === 'pending';
     const ok = await confirm({
-      title: pending ? 'Cancel this link code?' : `Unlink ${link.handle ?? 'this phone'}?`,
-      body: pending ? 'The code stops working.' : 'Ducat stops texting this phone and no longer answers messages from it.',
+      title: pending ? 'Cancel this link code?' : `Unlink ${link.handle ?? (link.provider === 'telegram' ? 'this chat' : 'this phone')}?`,
+      body: pending
+        ? 'The code stops working.'
+        : link.provider === 'telegram'
+          ? 'Ducat stops messaging this Telegram chat and no longer answers messages from it.'
+          : 'Ducat stops texting this phone and no longer answers messages from it.',
       confirmLabel: pending ? 'Cancel code' : 'Unlink',
       cancelLabel: pending ? 'Keep it' : 'Cancel',
       danger: true,
@@ -2080,19 +2177,25 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
   };
 
   const pending = link.status === 'pending';
+  const onTelegram = link.provider === 'telegram';
 
   return (
     <Card className={cx(removing && 'is-busy')}>
       <div className="connection-head link-head">
-        <span className="provider-icon">
-          <Icon name="phone" size={18} />
-        </span>
+        <span className="provider-icon">{onTelegram ? <TelegramMark size={18} /> : <Icon name="phone" size={18} />}</span>
         <div className="connection-head-text">
           <p className="connection-name">
-            {link.handle ?? (pending ? `Code ${link.linkCode}` : 'Linked phone')}
-            <Badge tone={pending ? 'warn' : s.paused ? 'neutral' : 'pos'}>{pending ? 'Waiting for a text' : s.paused ? 'Paused' : 'Linked'}</Badge>
+            {link.handle ?? (pending ? `Code ${link.linkCode}` : onTelegram ? 'Telegram chat' : 'Linked phone')}
+            <Badge tone={pending ? 'warn' : s.paused ? 'neutral' : 'pos'}>{pending ? 'Waiting for a message' : s.paused ? 'Paused' : 'Linked'}</Badge>
           </p>
-          <p className="muted small">{pending ? `Send ${link.linkCode} from the phone to finish linking.` : `Linked ${dateTime(link.linkedAt)}`}</p>
+          <p className="muted small">
+            {onTelegram ? 'Telegram · ' : 'iMessage · '}
+            {pending
+              ? onTelegram
+                ? `Send /start ${link.linkCode} to the bot to finish linking.`
+                : `Send ${link.linkCode} from the phone to finish linking.`
+              : `Linked ${dateTime(link.linkedAt)}`}
+          </p>
         </div>
         <div className="connection-actions">
           {!pending && (

@@ -99,6 +99,7 @@ const CHANNELS: Record<string, string> = {
   mobile: 'Mobile app',
   mcp: 'Claude (MCP)',
   imessage: 'iMessage',
+  telegram: 'Telegram',
   api: 'API',
   system: 'Automation',
 };

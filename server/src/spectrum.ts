@@ -27,6 +27,8 @@ export interface Inbound {
   group: boolean;
   /** Which of the project's numbers received it; "shared" on a shared line. */
   line: string | null;
+  /** The name to show for the sender when it is not their id: a Telegram @username. */
+  handle?: string;
   /** Shows the person that their text is being worked on. Missing in tests and replays. */
   status?: Status;
 }

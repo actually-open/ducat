@@ -11,6 +11,7 @@ import { checkModelKey, createModels, DEFAULT_MODEL, DEFAULT_MODELS } from './mo
 import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton, DRAIN_MS } from './photon';
+import { telegramLine } from './telegram';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
@@ -40,7 +41,8 @@ const merchantLookup = process.env.EXA_API_KEY ? createExaLookup(process.env.EXA
 const models = createModels(db, { key: serverKey, model: config.model, webUrl: env.webUrl, lookup: merchantLookup });
 const model = models.suggester;
 const ask = models.ask;
-const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask });
+const telegram = env.telegram.botToken ? telegramLine({ token: env.telegram.botToken, username: env.telegram.username }, (m) => console.log(`[telegram] ${m}`)) : undefined;
+const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask, telegram });
 
 const deps: Deps = {
   db,
@@ -56,7 +58,7 @@ const deps: Deps = {
   checkModelKey: (provider, key, model) => checkModelKey(provider, key, model),
   defaultModels: DEFAULT_MODELS,
   serverModelKey: !!serverKey,
-  messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
+  messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign, telegram: photon.telegram },
   sendMail: env.email.resendApiKey ? resendMailer(env.email.resendApiKey, env.email.from) : env.production ? undefined : consoleMailer(),
 };
 deps.jobs = createJobs(
@@ -91,6 +93,7 @@ const server = app.listen(env.port, () => {
   console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own AI integration)'}`);
   console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
+  console.log(`  Telegram: ${telegram ? 'through the Bot API' : 'not configured (no TELEGRAM_BOT_TOKEN)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);
   console.log(`  passkeys: bound to ${env.passkeyRpId ?? new URL(env.webUrl).hostname}`);

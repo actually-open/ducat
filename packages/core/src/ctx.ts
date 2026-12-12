@@ -1,7 +1,7 @@
 import type { Db } from './db';
 
 export type ActorKind = 'user' | 'agent' | 'rule' | 'system';
-export type Channel = 'web' | 'mobile' | 'mcp' | 'imessage' | 'api' | 'system';
+export type Channel = 'web' | 'mobile' | 'mcp' | 'imessage' | 'telegram' | 'api' | 'system';
 export type Role = 'owner' | 'accountant' | 'viewer';
 export type Scope = 'ledger:read' | 'ledger:propose' | 'ledger:post';
 
@@ -90,7 +90,7 @@ export function requirePost(ctx: Ctx): void {
 
 /** Locking periods, connections and members: people only, never an agent channel. */
 export function requireHumanAdmin(ctx: Ctx): void {
-  if (ctx.actor.kind !== 'user' || ctx.actor.channel === 'mcp' || ctx.actor.channel === 'imessage') {
+  if (ctx.actor.kind !== 'user' || ctx.actor.channel === 'mcp' || ctx.actor.channel === 'imessage' || ctx.actor.channel === 'telegram') {
     fail('forbidden', 'Only a signed-in person can do this, in the web or mobile app.');
   }
   if (ctx.role === 'viewer') fail('forbidden', 'Viewers cannot do this.');

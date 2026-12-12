@@ -18,6 +18,8 @@ let server: Server;
 let base: string;
 
 const sentTexts: { spaceId: string; line: string | null; text: string }[] = [];
+/** Messages the fake Telegram bot sent, by chat. */
+const telegramSent: { chatId: string; text: string }[] = [];
 const sharedCards: { spaceId: string; line: string | null }[] = [];
 const sentImages: { spaceId: string; name: string; png: Buffer }[] = [];
 const assignedTo: string[] = [];
@@ -120,6 +122,17 @@ beforeAll(async () => {
       listen: () => {},
       stop: async () => {},
     },
+    // stands in for the Telegram bot
+    telegram: {
+      send: async (to, text) => {
+        telegramSent.push({ chatId: to.spaceId, text });
+      },
+      sendImage: async () => {},
+      assign: async () => null,
+      username: async () => 'ducat_agent_bot',
+      listen: () => {},
+      stop: async () => {},
+    },
   });
   (globalThis as any).__photon = photon;
   const deps: Deps = {
@@ -149,6 +162,7 @@ beforeAll(async () => {
         return sharedLineOnly ? null : photon.lineNumber;
       },
       assign: photon.assign,
+      telegram: photon.telegram,
     },
   };
   const app = createApp(deps, {
@@ -1412,6 +1426,64 @@ describe('iMessage through Photon', () => {
     const late = text('0008', 'what is my cash balance?');
     await stopping.receive(late);
     expect(await core.firstDelivery(db, 'photon', late.id)).toBe(true);
+  });
+
+  it('links a Telegram chat with a code, answers there, and sends its alerts there', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const chat = '700000001';
+    const tg = (body: string, id = `${chat}:${++n}`): Inbound => ({ id, text: body, senderId: '4242', spaceId: chat, group: false, line: null, handle: '@ada' });
+    const inChat = () => telegramSent.filter((m) => m.chatId === chat);
+
+    const info = await call('GET', `${a.c}/messaging`, { cookie: a.cookie });
+    expect(info.json.telegram).toEqual({ configured: true, username: 'ducat_agent_bot' });
+    const company = await call('GET', `${a.c}/company`, { cookie: a.cookie });
+    expect(company.json.features).toMatchObject({ telegram: true });
+
+    // an iMessage code is for iMessage: sent to the bot, it links nothing
+    const phoneCode = (await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: {} })).json.linkCode as string;
+    await photon().receive(tg(`/start ${phoneCode}`), 'telegram');
+    expect(inChat().at(-1)!.text).toContain('not linked');
+
+    // the Telegram code comes with a link that opens the bot with the code in it
+    const started = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { channel: 'telegram' } });
+    expect(started.status).toBe(201);
+    expect(started.json.provider).toBe('telegram');
+    expect(started.json.openUrl).toBe(`https://t.me/ducat_agent_bot?start=${started.json.linkCode}`);
+    let before = inChat().length;
+    await photon().receive(tg(`/start ${started.json.linkCode}`), 'telegram');
+    expect(inChat().slice(before).map((m) => m.text)).toEqual(expect.arrayContaining(['Hello, this is Ducat!']));
+    const linked = (await call('GET', `${a.c}/messaging`, { cookie: a.cookie })).json.links.find((l: any) => l.id === started.json.id);
+    expect(linked).toMatchObject({ status: 'linked', provider: 'telegram', handle: '@ada' });
+
+    // a question is answered in the chat, and what the assistant does is recorded as through Telegram
+    let seen: core.Ctx | null = null;
+    nextAsk = async (ctx) => {
+      seen = ctx;
+      return 'Cash is fine.';
+    };
+    const textsBefore = sentTexts.length;
+    await photon().receive(tg('how much cash do we have?'), 'telegram');
+    expect(inChat().at(-1)!.text).toBe('Cash is fine.');
+    expect(seen!.actor.channel).toBe('telegram');
+    expect(sentTexts.length).toBe(textsBefore);
+
+    // /start again just says hello; /stop pauses alerts
+    await photon().receive(tg('/start'), 'telegram');
+    expect(inChat().at(-1)!.text).toContain('You are linked to');
+    await photon().receive(tg('/stop'), 'telegram');
+    expect(inChat().at(-1)!.text).toContain('Paused');
+    await photon().receive(tg('/start@ducat_agent_bot'), 'telegram');
+    await photon().receive(tg('START'), 'telegram');
+    expect(inChat().at(-1)!.text).toBe('Alerts are back on.');
+
+    // an alert goes to the chat, not to a phone
+    before = inChat().length;
+    await core.emit(db, a.companyId, 'balance.low', { accountName: 'Checking', balance: 1000, floor: 500000 });
+    await photon().dispatch();
+    expect(inChat().length).toBe(before + 1);
+    expect(inChat().at(-1)!.text).toContain('Low balance');
+    expect(sentTexts.length).toBe(textsBefore);
   });
 
   it('sends a chart as a picture and shows what it is doing as a reaction', async () => {
