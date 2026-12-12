@@ -16,21 +16,21 @@ type MethodKind = 'passkey' | 'authenticator' | 'security_key';
 const KINDS: Record<MethodKind, { label: string; icon: IconName; detail: string; defaultName: string; secondStep: boolean }> = {
   passkey: {
     label: 'Passkey',
-    icon: 'key',
+    icon: 'fingerprint',
     detail: 'Sign in with your fingerprint, face or device PIN, with no password to type.',
     defaultName: 'Passkey',
     secondStep: false,
   },
   authenticator: {
     label: 'Authenticator app',
-    icon: 'phone',
+    icon: 'qr',
     detail: 'A 6-digit code from an app like 1Password, Google Authenticator or Authy, asked for after your password.',
     defaultName: 'Authenticator app',
     secondStep: true,
   },
   security_key: {
     label: 'Security key',
-    icon: 'shield',
+    icon: 'usbKey',
     detail: 'A hardware key like a YubiKey that you plug in or tap, asked for after your password.',
     defaultName: 'Security key',
     secondStep: true,
@@ -278,8 +278,10 @@ function ChooseMethod({ keysSupported, onClose, onChosen }: { keysSupported: boo
           {order.map((kind) => {
             const disabled = kind !== 'authenticator' && !keysSupported;
             return (
-              <label key={kind} className={cx('choice', chosen === kind && 'is-selected', disabled && 'is-disabled')}>
-                <input type="radio" name="method" value={kind} checked={chosen === kind} disabled={disabled} onChange={() => setChosen(kind)} />
+              <label key={kind} className={cx('choice', 'choice-method', chosen === kind && 'is-selected', disabled && 'is-disabled')}>
+                <span className="choice-method-icon" aria-hidden="true">
+                  <Icon name={KINDS[kind].icon} size={20} />
+                </span>
                 <span>
                   <span className="choice-title">
                     {KINDS[kind].label}
@@ -287,6 +289,7 @@ function ChooseMethod({ keysSupported, onClose, onChosen }: { keysSupported: boo
                   </span>
                   <span className="choice-detail">{disabled ? 'This browser cannot use them. They need a current browser, on https.' : KINDS[kind].detail}</span>
                 </span>
+                <input type="radio" name="method" value={kind} checked={chosen === kind} disabled={disabled} onChange={() => setChosen(kind)} />
               </label>
             );
           })}
