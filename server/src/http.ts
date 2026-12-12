@@ -45,6 +45,15 @@ export interface Deps {
   /** Answers a question with the agent loop; null when no model is configured. */
   ask: Ask | null;
   /**
+   * Checks a company's own OpenRouter key, and the model when one is named, before they are kept: what is
+   * wrong, or null. Unset, nothing is checked.
+   */
+  checkModelKey?: (key: string | null, model: string | null) => Promise<string | null>;
+  /** The model a company's own key runs when it names none, to show as the default. */
+  defaultModel?: string;
+  /** Whether the server has a key of its own, for companies that bring none. */
+  serverModelKey?: boolean;
+  /**
    * Sends email, for confirming addresses. Unset when the server has no way to send mail: then nothing waits
    * on a confirmation, since nobody could get one.
    */

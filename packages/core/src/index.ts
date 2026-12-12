@@ -25,3 +25,4 @@ export * from './demo';
 export * from './tools';
 export * from './messaging';
 export * from './email-verification';
+export * from './model-settings';

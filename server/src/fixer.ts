@@ -1,5 +1,5 @@
 import * as core from '@florin/core';
-import type { Ask } from './model';
+import { type Ask, canAsk } from './model';
 
 /**
  * The fixer: someone asks for the books to be fixed, the checks say what is wrong, and the assistant looks
@@ -40,7 +40,9 @@ export interface FixerDeps {
  * process and the run says when it is done.
  */
 export async function startFix(deps: FixerDeps, ctx: core.Ctx, opts: { month?: string } = {}): Promise<core.FixRun> {
-  if (!deps.ask) core.fail('conflict', 'The assistant is not set up on this server, so it cannot fix the books.');
+  if (!(await canAsk(deps.ask, ctx.companyId))) {
+    core.fail('conflict', 'Ducat has no model to fix the books with. An owner can add an OpenRouter key in Settings, under Bring your own keys.');
+  }
   const run = await core.startFixRun(ctx, opts);
   if (run.status !== 'running') return run;
   void fix(deps.ask!, ctx, run);

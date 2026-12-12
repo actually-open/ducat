@@ -2,7 +2,7 @@ import * as core from '@florin/core';
 import { z } from 'zod';
 import type { Env } from './env';
 import type { ReplyRequest } from './jobs';
-import { type Ask, type ChartImage, describeError, ownerActionTools, runNow, type Step, worthRetrying } from './model';
+import { type Ask, canAsk, type ChartImage, describeError, ownerActionTools, runNow, type Step, worthRetrying } from './model';
 import { type Inbound, type Line, type Status, spectrumLine } from './spectrum';
 import { startFix } from './fixer';
 
@@ -461,7 +461,7 @@ export function createPhoton(deps: PhotonDeps) {
     }
 
     // a reaction on their text says what the assistant is doing while it works
-    if (deps.ask) {
+    if (await canAsk(deps.ask, link.companyId)) {
       quietly('reaction', message.status?.react(WORKING));
       quietly('typing', message.status?.typing(true));
     }
@@ -538,10 +538,11 @@ export function createPhoton(deps: PhotonDeps) {
     const status = statusOf(link, request.messageId, held);
 
     let reply: string;
-    if (deps.ask) {
+    const asking = await canAsk(deps.ask, ctx.companyId);
+    if (asking) {
       const context = await step('read the thread', () => threadBefore(link.id, request.messageId));
       try {
-        reply = await deps.ask(ctx, text, {
+        reply = await deps.ask!(ctx, text, {
           style: 'text',
           context,
           step,
@@ -566,7 +567,7 @@ export function createPhoton(deps: PhotonDeps) {
     }
     await step('send the reply', async () => {
       // the last reaction stays on their text, saying what the assistant did for this answer
-      if (deps.ask) quietly('typing', (await status())?.typing(false));
+      if (asking) quietly('typing', (await status())?.typing(false));
       const { text: words, links } = splitLinks(reply, deps.webUrl);
       if (words) await send(link, words.slice(0, 3000));
       for (const url of links.slice(0, 3)) {

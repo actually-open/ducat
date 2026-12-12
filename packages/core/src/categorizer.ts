@@ -19,6 +19,8 @@ export const AUTO_POST_CONFIDENCE = 0.9;
 export const ASK_BELOW_CONFIDENCE = 0.6;
 
 export interface ModelRequest {
+  /** Whose books these are: a company may run on its own model key. */
+  companyId?: string;
   companyName: string;
   /** What the company does, when that is known: it decides what a payout, a hosting bill or a contractor is to these books. */
   companyAbout?: string | null;
@@ -46,6 +48,14 @@ export interface ModelSuggestion {
 /** The model step, injected so the ledger never depends on a provider being configured. */
 export interface ModelSuggester {
   suggest(request: ModelRequest): Promise<ModelSuggestion[]>;
+  /** Whether there is a model for this company, its own key or the server's. Missing means always. */
+  available?(companyId: string): Promise<boolean>;
+}
+
+/** Whether a model step can run for this company. */
+export async function modelAvailable(model: ModelSuggester | null | undefined, companyId: string): Promise<boolean> {
+  if (!model) return false;
+  return model.available ? model.available(companyId) : true;
 }
 
 /** "AMZN Mktp US*2K4AB1" and "AMZN Mktp US*9ZZ0Q2" should count as the same merchant. */
@@ -227,7 +237,7 @@ export async function categorizeTransactions(
   }
 
   // 4. The model, for whatever is left.
-  if (opts.model && forModel.length > 0) {
+  if (opts.model && forModel.length > 0 && (await modelAvailable(opts.model, ctx.companyId))) {
     const accounts = await ctx.db.query<{ id: string; code: string; name: string; type: string; subtype: string | null }>(
       `select id, code, name, type, subtype from accounts
         where company_id = $1 and is_active and coalesce(subtype, '') not in ('bank', 'clearing')
@@ -243,6 +253,7 @@ export async function categorizeTransactions(
       const batch = forModel.slice(i, i + 40);
       try {
         const answers = await opts.model.suggest({
+          companyId: ctx.companyId,
           companyName: company?.name ?? 'the company',
           companyAbout: company?.about?.trim() || null,
           accounts,

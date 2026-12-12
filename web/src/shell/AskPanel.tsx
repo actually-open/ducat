@@ -140,8 +140,11 @@ export function AskPanel({
       <div className="ask-thread">
         {messages.length === 0 && !busy && !company.features.ask && (
           <Notice tone="warn" title="Ask Ducat is not connected yet">
-            It needs Claude, which this server reaches through OpenRouter. Whoever runs it sets <code>OPENROUTER_API_KEY</code> in its environment and restarts it. Until then,
-            Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
+            It needs a model, reached through OpenRouter. An owner can add your company’s own OpenRouter key in{' '}
+            <Link to={path('settings/byok')} className="link">
+              Settings, Bring your own keys
+            </Link>
+            . Until then, Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
             <Link to={path('api-keys')} className="link">
               Claude and agents
             </Link>
@@ -167,9 +170,12 @@ export function AskPanel({
               {m.content}
             </div>
           ) : m.kind === 'unconfigured' ? (
-            <Notice key={i} tone="warn" title="The assistant is not set up on this server">
-              Ask Ducat needs an OpenRouter key. Set <code>OPENROUTER_API_KEY</code> in the API server’s environment and restart it. Everything else
-              in Ducat works without it.
+            <Notice key={i} tone="warn" title="Ask Ducat has no model yet">
+              It needs an OpenRouter key. An owner can add one in{' '}
+              <Link to={path('settings/byok')} className="link">
+                Settings, Bring your own keys
+              </Link>
+              . Everything else in Ducat works without it.
             </Notice>
           ) : m.kind === 'error' ? (
             <Notice

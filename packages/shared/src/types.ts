@@ -667,8 +667,8 @@ export interface ViewSummary {
  * Finding and fixing what is wrong in the books.
  *
  * The checks here are plain queries: a bank account that does not agree with the bank, a credit card the
- * company is owed money on, money parked in Uncategorized, transfers never matched, a review queue left to
- * age. They say what is wrong and give the figures; they change nothing.
+ * company is owed money on, a bank line left on a reversed entry or an entry no bank line points at, money
+ * parked in Uncategorized, transfers never matched, a review queue left to age. They say what is wrong and give the figures; they change nothing.
  *
  * A fix run hands them to the assistant, which looks into each one and proposes corrections as one change
  * set, each with its reason. The person who started the run can post, so the set is applied for them; what
@@ -714,4 +714,16 @@ export interface FixRun {
   startedBy: string;
   startedAt: string;
   finishedAt: string | null;
+}
+
+// ---- from core/model-settings.ts
+
+/** What the apps are told about a company's own model key. */
+export interface ModelSettings {
+  /** Whether the company has its own OpenRouter key. */
+  hasKey: boolean;
+  /** The last few characters of the key, so a person can tell which one it is. */
+  keyHint: string | null;
+  /** The model the company chose, as OpenRouter names it; null for the default. Used only with its own key. */
+  model: string | null;
 }
