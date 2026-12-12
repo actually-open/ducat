@@ -1884,7 +1884,53 @@ function ProfileSection() {
           </div>
         </form>
       </SettingsBlock>
+      <DeleteAccountBlock />
     </div>
+  );
+}
+
+/** Delete your own account, after saying which books go with it. */
+function DeleteAccountBlock() {
+  const { signOut } = useSession();
+  const confirm = useConfirm();
+  const action = useAction();
+
+  const start = () =>
+    action.run(async () => {
+      const companies = await client.accountDeletion();
+      const erased = companies.filter((c) => c.erased);
+      const left = companies.filter((c) => !c.erased);
+      const ok = await confirm({
+        title: 'Delete your Ducat account?',
+        body: (
+          <>
+            {erased.length > 0 && (
+              <p>
+                This also deletes {erased.map((c) => c.name).join(', ')}: all of the books, bank connections, receipts and settings, for everyone who has
+                access.
+              </p>
+            )}
+            {left.length > 0 && <p>You will be removed from {left.map((c) => c.name).join(', ')}, which other owners keep.</p>}
+            <p>This cannot be undone.</p>
+          </>
+        ),
+        confirmLabel: 'Delete account',
+        danger: true,
+      });
+      if (!ok) return;
+      await client.deleteAccount();
+      await signOut();
+    });
+
+  return (
+    <SettingsBlock title="Delete account" description="Deletes your account and every company only you own. Companies you share with another owner stay with them.">
+      <FormError message={action.error} />
+      <div>
+        <Button variant="danger" busy={action.busy} onClick={() => void start()}>
+          Delete account
+        </Button>
+      </div>
+    </SettingsBlock>
   );
 }
 

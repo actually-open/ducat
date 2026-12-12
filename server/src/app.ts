@@ -179,6 +179,19 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     if (replaced) await deps.files?.delete(replaced).catch(() => undefined);
     res.status(204).end();
   });
+  // what deleting the account would take with it, for the confirmation
+  api.get('/account/deletion', requireSession, async (req, res) => {
+    res.json(await core.accountDeletionPreview(deps.db, req.auth!.user.id));
+  });
+  // a person deletes their own account, and the books only they own; the body guards against a stray request
+  api.delete('/account', requireSession, async (req, res) => {
+    body(req, z.object({ confirm: z.literal('delete') }));
+    const channel = req.headers['x-florin-client'] === 'mobile' ? 'mobile' : 'web';
+    const { storageKeys } = await core.deleteAccount(deps.db, req.auth!.user.id, channel);
+    for (const key of storageKeys) await deps.files?.delete(key).catch((err) => console.error('could not delete a stored file', key, err));
+    clearSessionCookie(res);
+    res.status(204).end();
+  });
   // a person's picture, for them and for anyone in a company with them; its address changes with the picture
   api.get('/users/:userId/avatar', requireSession, async (req, res) => {
     const found = await core.avatarForViewer(deps.db, req.auth!.user.id, String(req.params.userId));

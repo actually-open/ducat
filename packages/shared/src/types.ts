@@ -753,3 +753,14 @@ export interface ModelSettings {
   /** The model the company chose, as its provider names it; null for that provider's default. */
   model: string | null;
 }
+
+// ---- from core/account.ts
+
+/** A company the person belongs to, and what deleting their account does to it. */
+export interface AccountDeletionCompany {
+  id: string;
+  name: string;
+  role: Role;
+  /** True when they are its only owner: the company and all its books are deleted with the account. */
+  erased: boolean;
+}

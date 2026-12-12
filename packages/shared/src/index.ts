@@ -4,6 +4,7 @@
  * no server code reaches a client's bundle or type check.
  */
 import type {
+  AccountDeletionCompany,
   Account,
   StoredFile,
   AccountType,
@@ -330,6 +331,10 @@ export function createClient(options: ClientOptions = {}) {
     /** A profile picture: PNG, JPEG, WebP or GIF, up to 5 MB. */
     uploadAvatar: (blob: Blob, name: string) => request<{ avatarUrl: string }>('PUT', '/account/avatar', { file: { blob, name } }),
     removeAvatar: () => del('/account/avatar'),
+    /** What deleting the signed-in person's account would do: the companies deleted with it, and those only left. */
+    accountDeletion: () => get<AccountDeletionCompany[]>('/account/deletion'),
+    /** Delete the signed-in person's account for good, and every company they alone own. Ends every session. */
+    deleteAccount: () => request<void>('DELETE', '/account', { body: { confirm: 'delete' } }),
     /** With a website, the server looks for its icon and sets it on the company. */
     createCompany: (name: string, website?: string) => post<CompanySummary>('/companies', { name, ...(website ? { website } : {}) }),
 
