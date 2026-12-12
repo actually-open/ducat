@@ -78,7 +78,7 @@ const PATHS = {
   shield: 'M12 3.5L19 6V12.5L12 20.5L5 12.5V6Z',
   // a fingertip's ridges: how a passkey is unlocked
   fingerprint:
-    'M6.2 7.6A7.2 7.2 0 0 1 18.8 9.8M5.1 11.4v2.2M8 19.2c-.7-1.5-1-3.100-1-4.700V11a5 5 0 0 1 10 0v1.300M16.9 15.500c-.1 1.300-.4 2.500-.8 3.700M10 11a2 2 0 0 1 4 0v2.800c0 2.200.4 4.100 1.200 5.900M12 13v.8c0 2.300-.5 4.400-1.500 6.200',
+    'M6.3 5.7A8 8 0 0 1 20 11v1M4 9.5A8 8 0 0 0 4 11v4M7.5 19.5V11a4.5 4.5 0 0 1 9 0v3c0 2.5-.4 4.7-1.2 6.5M12 11v3.5c0 2.7-.5 5-1.5 6.8M19.8 16c-.2 1.4-.5 2.7-1 4',
   // a hardware key: the plug on top, the body with its touch pad
   usbKey: 'M9.500 3.500h5V8h-5ZM11 5.700h.01M13 5.700h.01M7.500 8h9v10.500a2 2 0 0 1-2 2h-5a2 2 0 0 1-2-2ZM12 12.300a1.700 1.700 0 1 0 0 3.400a1.700 1.700 0 0 0 0-3.400Z',
   // a QR code, which an authenticator app scans

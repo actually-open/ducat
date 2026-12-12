@@ -330,7 +330,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
     const step = opts.step ?? runNow;
     const agent = agentCtx(ctx);
     const extra = [...(opts.extraTools ?? []), chartImageTool(opts.onImage)];
-    const defs = [...core.toolsFor(agent), ...extra];
+    const defs = [...core.toolsFor(agent).filter((def) => def.name !== 'attach_file'), ...extra];
     const byName = new Map(defs.map((def) => [def.name, def]));
     const tools = defs.map((def) => {
       const { input_schema } = betaZodTool({ name: def.name, description: def.description, inputSchema: z.object(def.input), run: () => '' }) as unknown as Anthropic.Beta.BetaTool;
