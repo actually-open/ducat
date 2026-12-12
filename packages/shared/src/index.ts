@@ -147,7 +147,7 @@ export interface Company {
   role: 'owner' | 'accountant' | 'viewer';
   counts: Record<TxnStatus, number> & { openProposals: number };
   /** What this server is set up to do: Claude for categorizing, Ask Ducat, and iMessage. */
-  features: { claude: boolean; ask: boolean; messaging: boolean };
+  features: { claude: boolean; ask: boolean; messaging: boolean; telegram: boolean };
 }
 
 /** AI integrations: the company's own provider, key and model, as the apps see them. */
@@ -565,10 +565,19 @@ export function createClient(options: ClientOptions = {}) {
 
         /** `textTo` is the number this person texts: the line's own, or the one their linked phone was given. */
         messaging: () =>
-          get<{ configured: boolean; lineNumber: string | null; textTo: string | null; links: MessagingLink[] }>(`${c}/messaging`),
+          get<{
+            configured: boolean;
+            lineNumber: string | null;
+            textTo: string | null;
+            telegram: { configured: boolean; username: string | null };
+            links: MessagingLink[];
+          }>(`${c}/messaging`),
         /** Returns a code to text to `textTo` from the phone being linked. */
         startLink: (handle?: string) =>
           post<MessagingLink & { textTo: string | null }>(`${c}/messaging/link`, { handle }),
+        /** A code for Telegram, and the t.me link that hands it to the bot in one tap. */
+        startTelegramLink: () =>
+          post<MessagingLink & { textTo: string | null; openUrl: string | null }>(`${c}/messaging/link`, { channel: 'telegram' }),
         updateLink: (id: string, settings: LinkSettings) => patch<MessagingLink>(`${c}/messaging/${id}`, settings),
         revokeLink: (id: string) => del(`${c}/messaging/${id}`),
 

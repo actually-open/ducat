@@ -19,8 +19,13 @@ export interface LinkSettings {
   textTo?: string;
 }
 
+/** Where a person talks to Ducat: iMessage through Photon, or a Telegram bot. */
+export type MessagingProvider = 'photon' | 'telegram';
+export const MESSAGING_PROVIDERS: MessagingProvider[] = ['photon', 'telegram'];
+
 export interface MessagingLink {
   id: string;
+  provider: MessagingProvider;
   companyId: string;
   userId: string;
   status: 'pending' | 'linked' | 'revoked';
@@ -35,6 +40,7 @@ export interface MessagingLink {
 const toLink = (r: Record<string, any>): MessagingLink => ({
   id: r.id,
   companyId: r.company_id,
+  provider: r.provider ?? 'photon',
   userId: r.user_id,
   status: r.status,
   linkCode: r.link_code,
@@ -79,17 +85,17 @@ function newCode(): string {
   return `DUCAT-${code}`;
 }
 
-/** Start linking a phone: returns a one-time code the owner texts to the line. */
-export async function createLink(ctx: Ctx): Promise<MessagingLink> {
+/** Start linking a phone or a chat: returns a one-time code the owner sends to Ducat on that channel. */
+export async function createLink(ctx: Ctx, provider: MessagingProvider = 'photon'): Promise<MessagingLink> {
   if (ctx.actor.kind !== 'user' || !ctx.userId) fail('forbidden', 'Only a signed-in person can link a phone.');
   await ctx.db.query(
     `update messaging_links set status = 'revoked'
-      where company_id = $1 and user_id = $2 and status = 'pending'`,
-    [ctx.companyId, ctx.userId],
+      where company_id = $1 and user_id = $2 and status = 'pending' and provider = $3`,
+    [ctx.companyId, ctx.userId, provider],
   );
   const [row] = await ctx.db.query<Record<string, any>>(
-    `insert into messaging_links (company_id, user_id, link_code) values ($1, $2, $3) returning *`,
-    [ctx.companyId, ctx.userId, newCode()],
+    `insert into messaging_links (company_id, user_id, link_code, provider) values ($1, $2, $3, $4) returning *`,
+    [ctx.companyId, ctx.userId, newCode(), provider],
   );
   await audit(ctx, 'messaging.link_started', 'messaging_link', row!.id);
   return toLink(row!);
@@ -132,26 +138,27 @@ export async function setLinkTextTo(ctx: Ctx, id: string, textTo: string): Promi
   );
 }
 
-/** Find the code in a first text and bind that sender to the user who created it. */
+/** Find the code in a first message and bind that sender to the user who created it, on the channel it was made for. */
 export async function claimLink(
   db: Db,
   text: string,
   sender: { senderId: string; handle: string | null; spaceId: string | null },
+  provider: MessagingProvider = 'photon',
 ): Promise<MessagingLink | null> {
   const match = /DUCAT-[A-Z0-9]{6}/i.exec(text);
   if (!match) return null;
   return db.tx(async (tx) => {
     const [pending] = await tx.query<Record<string, any>>(
       `select * from messaging_links
-        where link_code = $1 and status = 'pending' and created_at > now() - interval '1 day'
+        where link_code = $1 and status = 'pending' and provider = $2 and created_at > now() - interval '1 day'
         for update`,
-      [match[0].toUpperCase()],
+      [match[0].toUpperCase(), provider],
     );
     if (!pending) return null;
     // one phone, one company at a time: a new link replaces the old one
     await tx.query(
-      `update messaging_links set status = 'revoked' where provider = 'photon' and sender_id = $1 and status = 'linked'`,
-      [sender.senderId],
+      `update messaging_links set status = 'revoked' where provider = $2 and sender_id = $1 and status = 'linked'`,
+      [sender.senderId, provider],
     );
     const [row] = await tx.query<Record<string, any>>(
       `update messaging_links
@@ -163,10 +170,10 @@ export async function claimLink(
   });
 }
 
-export async function findLinkBySender(db: Db, senderId: string): Promise<MessagingLink | null> {
+export async function findLinkBySender(db: Db, senderId: string, provider: MessagingProvider = 'photon'): Promise<MessagingLink | null> {
   const [row] = await db.query<Record<string, any>>(
-    `select * from messaging_links where provider = 'photon' and sender_id = $1 and status = 'linked'`,
-    [senderId],
+    `select * from messaging_links where provider = $2 and sender_id = $1 and status = 'linked'`,
+    [senderId, provider],
   );
   return row ? toLink(row) : null;
 }
@@ -177,8 +184,8 @@ export async function findLink(db: Db, id: string): Promise<MessagingLink | null
   return row ? toLink(row) : null;
 }
 
-export async function revokeBySender(db: Db, senderId: string): Promise<void> {
-  await db.query(`update messaging_links set status = 'revoked' where sender_id = $1 and status = 'linked'`, [senderId]);
+export async function revokeBySender(db: Db, senderId: string, provider: MessagingProvider = 'photon'): Promise<void> {
+  await db.query(`update messaging_links set status = 'revoked' where provider = $2 and sender_id = $1 and status = 'linked'`, [senderId, provider]);
 }
 
 export async function linkedPhones(db: Db, companyId: string): Promise<MessagingLink[]> {

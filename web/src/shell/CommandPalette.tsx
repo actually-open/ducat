@@ -91,7 +91,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       { id: 'agents', group: 'Go to', icon: 'code', label: 'API keys', keywords: 'mcp token claude agents codex cursor oauth connect', run: go(path('api-keys')) },
       { id: 'profile', group: 'Go to', icon: 'user', label: 'Profile', keywords: 'name email account me', run: go(path('settings/profile')) },
       { id: 'signin', group: 'Go to', icon: 'shield', label: 'Sign-in and security', keywords: 'passkey security key password 2fa', run: go(path('settings/signin')) },
-      { id: 'imessage', group: 'Go to', icon: 'message', label: 'iMessage', keywords: 'phone text sms photon', run: go(path('settings/imessage')) },
+      { id: 'channels', group: 'Go to', icon: 'message', label: 'Channels', keywords: 'imessage telegram phone text sms photon chat bot', run: go(path('settings/channels')) },
     ];
     for (const c of session?.companies ?? []) {
       if (c.id === company.id) continue;

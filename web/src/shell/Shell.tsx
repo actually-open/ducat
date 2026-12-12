@@ -482,7 +482,7 @@ function TextDucat() {
   const data = query.data;
   if (!company.features.messaging || !data?.configured) return null;
   const number = data.textTo;
-  const linked = data.links.some((l) => l.status === 'linked');
+  const linked = data.links.some((l) => l.status === 'linked' && l.provider === 'photon');
   const body = (
     <>
       <span className="side-text-icon">
@@ -501,7 +501,7 @@ function TextDucat() {
           {body}
         </a>
       ) : (
-        <NavLink className="side-text-main" to={path('settings/imessage')} title="Link your phone to text Ducat">
+        <NavLink className="side-text-main" to={path('settings/channels')} title="Link your phone to text Ducat">
           {body}
         </NavLink>
       )}

@@ -133,7 +133,7 @@ export function companyRoutes(deps: Deps): Router {
       role: ctx.role,
       counts: { ...counts, openProposals },
       // what this server is set up to do, so the apps can say so before someone tries
-      features: { claude, ask, messaging: deps.messaging.configured },
+      features: { claude, ask, messaging: deps.messaging.configured, telegram: !!deps.messaging.telegram?.configured },
     };
   };
   r.get('/company', async (req, res) => {
@@ -866,7 +866,8 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/messaging', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
     const links = await core.listLinks(ctx);
-    const linked = links.find((l) => l.status === 'linked');
+    // the iMessage phone: a Telegram chat has no number to text
+    const linked = links.find((l) => l.status === 'linked' && l.provider === 'photon');
     // the number this person texts: the line's own, or the one their phone was given on a shared line
     let textTo = linked?.settings.textTo ?? deps.messaging.lineNumber;
     // a phone linked on a shared line before its number was kept: ask once more and keep it this time
@@ -878,11 +879,24 @@ export function companyRoutes(deps: Deps): Router {
         linked.settings = { ...linked.settings, textTo };
       }
     }
-    res.json({ configured: deps.messaging.configured, lineNumber: deps.messaging.lineNumber, textTo, links });
+    const telegram = deps.messaging.telegram?.configured
+      ? { configured: true, username: await deps.messaging.telegram.username() }
+      : { configured: false, username: null };
+    res.json({ configured: deps.messaging.configured, lineNumber: deps.messaging.lineNumber, textTo, telegram, links });
   });
   r.post('/messaging/link', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
-    const { handle } = body(req, z.object({ handle: z.string().min(3).max(120).optional() }));
+    const { handle, channel } = body(
+      req,
+      z.object({ handle: z.string().min(3).max(120).optional(), channel: z.enum(['imessage', 'telegram']).default('imessage') }),
+    );
+    if (channel === 'telegram') {
+      // a link to the bot that hands it the code, so linking is one tap in Telegram
+      const link = await core.createLink(ctx, 'telegram');
+      const username = deps.messaging.telegram?.configured ? await deps.messaging.telegram.username() : null;
+      res.status(201).json({ ...link, textTo: username ? `@${username}` : null, openUrl: username ? `https://t.me/${username}?start=${link.linkCode}` : null });
+      return;
+    }
     const link = await core.createLink(ctx);
     // on a shared line every phone gets its own number to text
     const assigned = handle ? await deps.messaging.assign(handle.trim()) : null;

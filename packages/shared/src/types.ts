@@ -4,7 +4,7 @@
 
 export type ActorKind = 'user' | 'agent' | 'rule' | 'system';
 
-export type Channel = 'web' | 'mobile' | 'mcp' | 'imessage' | 'api' | 'system';
+export type Channel = 'web' | 'mobile' | 'mcp' | 'imessage' | 'telegram' | 'api' | 'system';
 
 export type Role = 'owner' | 'accountant' | 'viewer';
 
@@ -499,8 +499,12 @@ export interface LinkSettings {
   textTo?: string;
 }
 
+export type MessagingProvider = 'photon' | 'telegram';
+
 export interface MessagingLink {
   id: string;
+  /** The channel: iMessage through Photon, or Telegram. */
+  provider: MessagingProvider;
   companyId: string;
   userId: string;
   status: 'pending' | 'linked' | 'revoked';

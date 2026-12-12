@@ -64,6 +64,8 @@ export interface Deps {
     lineNumber: string | null;
     /** The number a phone should text; null when Photon cannot say. */
     assign: (handle: string) => Promise<string | null>;
+    /** The Telegram bot: whether there is one, and its username for t.me links. */
+    telegram?: { configured: boolean; username: () => Promise<string | null> };
   };
 }
 

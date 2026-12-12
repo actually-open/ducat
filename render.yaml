@@ -105,6 +105,8 @@ services:
       #   Sign in with Apple:   APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
       #   iMessage via Photon:  SPECTRUM_PROJECT_ID, SPECTRUM_PROJECT_SECRET (a project of its
       #                         own, not the one a local server uses), SPECTRUM_LINE_NUMBER
+      #   Telegram:             TELEGRAM_BOT_TOKEN (@ducat_agent_bot's token from @BotFather; a local
+      #                         server needs a bot of its own)
       #   Passkeys:             PASSKEY_RP_ID, only to bind keys to a parent domain (see the README)
       #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
       #                         MERCURY_WEBHOOK_SECRET
