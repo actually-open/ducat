@@ -2,6 +2,7 @@ import { formatMoney, type Proposal, type ProposalKind } from '@florin/shared';
 import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
+import { ChevronRight } from '@/components/icons';
 import { useTabBarSpace } from '@/components/TabBar';
 import { Button, Card, Empty, Hairline, Loading, Note } from '@/components/ui';
 import { useLive } from '@/lib/live';
@@ -14,22 +15,44 @@ const useStyles = themed((t) => ({
   content: { paddingHorizontal: space.lg, gap: space.lg, ...readable },
   head: { padding: space.lg, gap: space.sm },
   byline: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  avatar: { width: 28, height: 28, borderRadius: 14, backgroundColor: t.gold, alignItems: 'center', justifyContent: 'center' },
+  avatar: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: t.gold,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   avatarText: { ...type.captionStrong, color: t.onGold },
   actor: { ...type.smallStrong, color: t.text },
   via: { ...type.captionRegular, color: t.textSecondary },
   kind: { ...type.overline, color: t.textSecondary, marginTop: space.xs },
   summary: { ...type.bodyStrong, color: t.text },
   reasoning: { ...type.small, color: t.textSecondary },
-  more: { ...type.smallMedium, color: t.text, textDecorationLine: 'underline', paddingVertical: 6 },
+  more: {
+    ...type.smallMedium,
+    color: t.text,
+    textDecorationLine: 'underline',
+    paddingVertical: 6,
+  },
   lines: { paddingHorizontal: space.lg, paddingVertical: space.md, gap: 6 },
   lineRow: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },
   lineHead: { ...type.caption, color: t.textTertiary },
   lineAccount: { ...type.small, color: t.text, flex: 1 },
   lineCode: { color: t.textTertiary },
   lineSide: { ...type.caption, color: t.textTertiary },
-  lineAmount: { ...type.small, ...tabular, color: t.text, minWidth: 84, textAlign: 'right' },
-  comments: { paddingHorizontal: space.lg, paddingVertical: space.md, gap: space.sm },
+  lineAmount: {
+    ...type.small,
+    ...tabular,
+    color: t.text,
+    minWidth: 84,
+    textAlign: 'right',
+  },
+  comments: {
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+    gap: space.sm,
+  },
   comment: { ...type.small, color: t.textSecondary },
   commentAuthor: { ...font('semibold'), color: t.text },
   actions: { padding: space.lg, gap: space.md },
@@ -48,6 +71,14 @@ const useStyles = themed((t) => ({
     ...noFocusRing,
   },
   buttons: { flexDirection: 'row', gap: space.md },
+  toggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: space.lg,
+    paddingVertical: space.md,
+  },
+  toggleText: { ...type.smallMedium, color: t.textSecondary, flex: 1 },
 }));
 
 const kinds: Record<ProposalKind, string> = {
@@ -137,6 +168,8 @@ function ProposalCard({ proposal, currency, canDecide, onResolved }: ProposalCar
   const api = useApi();
   const { notify } = useNotify();
   const [expanded, setExpanded] = useState(false);
+  // what it would post and what people said about it fold away under the summary
+  const [open, setOpen] = useState(false);
   const [commenting, setCommenting] = useState(false);
   const [comment, setComment] = useState('');
   const [busy, setBusy] = useState<'approve' | 'reject' | null>(null);
@@ -204,47 +237,61 @@ function ProposalCard({ proposal, currency, canDecide, onResolved }: ProposalCar
       </View>
 
       <Hairline />
-      {proposal.preview.length > 0 ? (
-        <View style={s.lines} accessibilityLabel="Lines this would post">
-          <Text style={s.lineHead}>Would post</Text>
-          {proposal.preview.map((line, i) => (
-            <View
-              key={`${line.accountId}-${i}`}
-              style={s.lineRow}
-              accessible
-              accessibilityLabel={`${line.accountName}, ${line.debit ? `debit ${money(line.debit)}` : `credit ${money(line.credit)}`}`}
-            >
-              <Text style={s.lineAccount}>
-                <Text style={s.lineCode}>{line.accountCode} </Text>
-                {line.accountName}
-              </Text>
-              {/* one amount column: two would leave the account name a third of the card */}
-              <Text style={s.lineSide}>{line.debit ? 'Debit' : 'Credit'}</Text>
-              <Text style={s.lineAmount}>{money(line.debit || line.credit)}</Text>
-            </View>
-          ))}
+      <Pressable onPress={() => setOpen((v) => !v)} accessibilityRole="button" accessibilityState={{ expanded: open }} style={s.toggle}>
+        <Text style={s.toggleText}>
+          Details
+          {proposal.comments.length > 0 ? ` · ${proposal.comments.length} comment${proposal.comments.length === 1 ? '' : 's'}` : ''}
+        </Text>
+        <View style={{ transform: [{ rotate: open ? '-90deg' : '90deg' }] }}>
+          <ChevronRight size={16} color={t.textTertiary} />
         </View>
-      ) : (
-        <View style={s.lines}>
-          <Text style={s.reasoning}>
-            {proposal.kind === 'rule' || proposal.kind === 'account_change'
-              ? 'This changes setup rather than posting an entry, so there are no ledger lines to preview.'
-              : 'No preview of ledger lines is available for this proposal.'}
-          </Text>
-        </View>
-      )}
-
-      {proposal.comments.length > 0 ? (
+      </Pressable>
+      {open ? (
         <>
           <Hairline />
-          <View style={s.comments}>
-            {proposal.comments.map((c) => (
-              <Text key={c.id} style={s.comment}>
-                <Text style={s.commentAuthor}>{c.actorLabel}: </Text>
-                {c.body}
+          {proposal.preview.length > 0 ? (
+            <View style={s.lines} accessibilityLabel="Lines this would post">
+              <Text style={s.lineHead}>Would post</Text>
+              {proposal.preview.map((line, i) => (
+                <View
+                  key={`${line.accountId}-${i}`}
+                  style={s.lineRow}
+                  accessible
+                  accessibilityLabel={`${line.accountName}, ${line.debit ? `debit ${money(line.debit)}` : `credit ${money(line.credit)}`}`}
+                >
+                  <Text style={s.lineAccount}>
+                    <Text style={s.lineCode}>{line.accountCode} </Text>
+                    {line.accountName}
+                  </Text>
+                  {/* one amount column: two would leave the account name a third of the card */}
+                  <Text style={s.lineSide}>{line.debit ? 'Debit' : 'Credit'}</Text>
+                  <Text style={s.lineAmount}>{money(line.debit || line.credit)}</Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <View style={s.lines}>
+              <Text style={s.reasoning}>
+                {proposal.kind === 'rule' || proposal.kind === 'account_change'
+                  ? 'This changes setup rather than posting an entry, so there are no ledger lines to preview.'
+                  : 'No preview of ledger lines is available for this proposal.'}
               </Text>
-            ))}
-          </View>
+            </View>
+          )}
+
+          {proposal.comments.length > 0 ? (
+            <>
+              <Hairline />
+              <View style={s.comments}>
+                {proposal.comments.map((c) => (
+                  <Text key={c.id} style={s.comment}>
+                    <Text style={s.commentAuthor}>{c.actorLabel}: </Text>
+                    {c.body}
+                  </Text>
+                ))}
+              </View>
+            </>
+          ) : null}
         </>
       ) : null}
 
@@ -253,7 +300,7 @@ function ProposalCard({ proposal, currency, canDecide, onResolved }: ProposalCar
           <Hairline />
           <View style={s.actions}>
             {error ? <Note tone="error">{error}</Note> : null}
-            {commenting ? (
+            {!open && !commenting ? null : commenting ? (
               <TextInput
                 value={comment}
                 onChangeText={setComment}
