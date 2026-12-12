@@ -3,23 +3,20 @@ import { dirname, resolve, sep } from 'node:path';
 import { AwsClient } from 'aws4fetch';
 
 /**
- * Where files are kept: a private Cloudflare R2 bucket, spoken to over its S3 API with signed requests. The bucket
- * is never public. The server puts each file itself (so the bucket needs no CORS rules), and a person reading one
- * is sent to a link signed for a few minutes.
+ * Where files are kept: a private Cloudflare R2 bucket, spoken to over its S3 API with requests signed with the
+ * R2 access key (AWS Signature V4). The bucket is never public, and holds only sealed bytes (see core's
+ * filecrypt.ts): the server puts each file and reads it back, opening it on the way out.
  *
- *   PUT    https://<account>.r2.cloudflarestorage.com/<bucket>/<key>   (signed headers)
+ *   PUT    https://<account>.r2.cloudflarestorage.com/<bucket>/<key>
+ *   GET    the same
  *   DELETE the same
- *   GET    the same, signed in the query (X-Amz-Expires, X-Amz-Signature), with response-content-type and
- *          response-content-disposition so the browser shows or saves it as it should
  */
 
 export interface FileStore {
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
-  /** A link that reads the file for `expiresIn` seconds. */
-  signedUrl(key: string, opts: { contentType: string; filename?: string; inline: boolean; expiresIn?: number }): Promise<string>;
+  /** The bytes as stored, or null when there is no such file. */
+  read(key: string): Promise<Uint8Array | null>;
   delete(key: string): Promise<void>;
-  /** The bytes, for a store with no links of its own to hand out (one on this machine): the server sends them itself. */
-  read?(key: string): Promise<Uint8Array | null>;
 }
 
 export interface R2Config {
@@ -59,22 +56,19 @@ export function r2Store(config: R2Config, fetcher: typeof fetch = fetch): FileSt
 
   const send = async (request: Request, what: string) => {
     const res = await fetcher(await client.sign(request));
-    if (!res.ok && !(request.method === 'DELETE' && res.status === 404)) {
+    if (!res.ok && !(request.method !== 'PUT' && res.status === 404)) {
       throw new Error(`R2 ${what} failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
     }
+    return res;
   };
 
   return {
     async put(key, body, contentType) {
       await send(new Request(urlOf(key), { method: 'PUT', body, headers: { 'content-type': contentType, 'content-length': String(body.byteLength) } }), 'upload');
     },
-    async signedUrl(key, { contentType, filename, inline, expiresIn = 300 }) {
-      const url = new URL(urlOf(key));
-      url.searchParams.set('X-Amz-Expires', String(expiresIn));
-      url.searchParams.set('response-content-type', contentType);
-      url.searchParams.set('response-content-disposition', contentDisposition(inline, filename));
-      const signed = await client.sign(new Request(url, { method: 'GET' }), { aws: { signQuery: true } });
-      return signed.url;
+    async read(key) {
+      const res = await send(new Request(urlOf(key), { method: 'GET' }), 'read');
+      return res.status === 404 ? null : new Uint8Array(await res.arrayBuffer());
     },
     async delete(key) {
       await send(new Request(urlOf(key), { method: 'DELETE' }), 'delete');
@@ -89,9 +83,6 @@ export function memoryStore(): FileStore & { files: Map<string, { body: Uint8Arr
     files,
     async put(key, body, contentType) {
       files.set(key, { body, contentType });
-    },
-    async signedUrl() {
-      throw new Error('A memory store has no links; read the file instead.');
     },
     async delete(key) {
       files.delete(key);
@@ -114,9 +105,6 @@ export function diskStore(dir: string): FileStore {
       const path = pathOf(key);
       await mkdir(dirname(path), { recursive: true });
       await writeFile(path, body);
-    },
-    async signedUrl() {
-      throw new Error('A disk store has no links; read the file instead.');
     },
     async delete(key) {
       await rm(pathOf(key), { force: true });

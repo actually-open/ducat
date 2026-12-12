@@ -1134,6 +1134,12 @@ describe('files', () => {
     const me = await call('GET', '/api/me', { cookie: a.cookie });
     expect(me.json.user.avatarUrl).toBe(put.json.avatarUrl);
 
+    // the bucket holds only sealed bytes, told nothing of what they are
+    const inBucket = [...stored.files.values()].at(-1)!;
+    expect(Buffer.from(inBucket.body).subarray(0, 4).toString()).toBe('DCF1');
+    expect(Buffer.from(inBucket.body).includes(Buffer.from(PNG))).toBe(false);
+    expect(inBucket.contentType).toBe('application/octet-stream');
+
     const picture = await fetch(`${base}${put.json.avatarUrl}`, { headers: { cookie: a.cookie } });
     expect(picture.status).toBe(200);
     expect(picture.headers.get('content-type')).toBe('image/png');

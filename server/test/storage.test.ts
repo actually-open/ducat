@@ -32,16 +32,14 @@ describe('R2 storage', () => {
     await expect(store.put('k', new Uint8Array([1]), 'image/png')).rejects.toThrow('R2 upload failed (403)');
   });
 
-  it('signs a short-lived link that names the file and its type', async () => {
-    const store = r2Store(config);
-    const url = new URL(await store.signedUrl('users/u1/avatar/f1', { contentType: 'image/png', inline: true, expiresIn: 600 }));
-    expect(url.origin + url.pathname).toBe('https://acct123.r2.cloudflarestorage.com/ducat-files/users/u1/avatar/f1');
-    expect(url.searchParams.get('X-Amz-Expires')).toBe('600');
-    expect(url.searchParams.get('X-Amz-Signature')).toMatch(/^[0-9a-f]{64}$/);
-    expect(url.searchParams.get('response-content-type')).toBe('image/png');
-    expect(url.searchParams.get('response-content-disposition')).toBe('inline');
-    const saved = new URL(await store.signedUrl('k', { contentType: 'text/csv', filename: 'Café.csv', inline: false }));
-    expect(saved.searchParams.get('response-content-disposition')).toBe(`attachment; filename="Caf_.csv"; filename*=UTF-8''Caf%C3%A9.csv`);
+  it('reads a file back with a signed GET, and says when there is none', async () => {
+    const store = r2Store(config, (async (req: Request) => {
+      expect(req.headers.get('authorization')).toMatch(/^AWS4-HMAC-SHA256 /);
+      return req.url.endsWith('/gone') ? new Response('NoSuchKey', { status: 404 }) : new Response(new Uint8Array([7, 8, 9]));
+    }) as typeof fetch);
+    expect(await store.read('users/u1/avatar/f1')).toEqual(new Uint8Array([7, 8, 9]));
+    expect(await store.read('gone')).toBeNull();
+    expect(contentDisposition(false, 'Café.csv')).toBe(`attachment; filename="Caf_.csv"; filename*=UTF-8''Caf%C3%A9.csv`);
   });
 
   it('knows a file by its first bytes', () => {

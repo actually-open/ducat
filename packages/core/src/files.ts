@@ -24,6 +24,16 @@ export interface PutFile {
   contentType: string;
   size: number;
   storageKey: string;
+  /** Its data key, wrapped with the master key (filecrypt.ts). */
+  wrappedKey: string;
+}
+
+/** Where a file's bytes are and how to open them. A null wrappedKey is a file stored before sealing began. */
+export interface FileLocation {
+  id: string;
+  storageKey: string;
+  contentType: string;
+  wrappedKey: string | null;
 }
 
 const toFile = (r: Record<string, any>): StoredFile => ({
@@ -66,9 +76,9 @@ export async function addAttachment(ctx: Ctx, transactionId: string, file: PutFi
   requirePropose(ctx);
   await ownTransaction(ctx, transactionId);
   const [row] = await ctx.db.query<Record<string, any>>(
-    `insert into files (id, company_id, transaction_id, purpose, name, content_type, size, storage_key, uploaded_by)
-     values ($1, $2, $3, 'attachment', $4, $5, $6, $7, $8) returning *`,
-    [file.id, ctx.companyId, transactionId, safeFileName(file.name), file.contentType, file.size, file.storageKey, ctx.userId ?? null],
+    `insert into files (id, company_id, transaction_id, purpose, name, content_type, size, storage_key, uploaded_by, wrapped_key)
+     values ($1, $2, $3, 'attachment', $4, $5, $6, $7, $8, $9) returning *`,
+    [file.id, ctx.companyId, transactionId, safeFileName(file.name), file.contentType, file.size, file.storageKey, ctx.userId ?? null, file.wrappedKey],
   );
   await audit(ctx, 'file.attached', 'source_transaction', transactionId, { fileId: file.id, name: safeFileName(file.name) });
   return toFile({ ...row!, uploaded_by_name: null });
@@ -88,14 +98,14 @@ export async function listAttachments(ctx: Ctx, transactionId: string): Promise<
 }
 
 /** One attachment and where its bytes are, for reading it back. */
-export async function getAttachment(ctx: Ctx, fileId: string): Promise<StoredFile & { storageKey: string }> {
+export async function getAttachment(ctx: Ctx, fileId: string): Promise<StoredFile & FileLocation> {
   requireRead(ctx);
   const [row] = await ctx.db.query<Record<string, any>>(
     `select * from files where company_id = $1 and id = $2 and purpose = 'attachment'`,
     [ctx.companyId, fileId],
   );
   if (!row) fail('not_found', 'No such file.');
-  return { ...toFile(row!), storageKey: row!.storage_key };
+  return { ...toFile(row!), storageKey: row!.storage_key, wrappedKey: row!.wrapped_key ?? null };
 }
 
 /** Take an attachment off; returns where its bytes were, for the caller to delete. */
@@ -118,8 +128,8 @@ export async function setAvatar(db: Db, userId: string, file: PutFile): Promise<
       [userId],
     );
     await tx.query(
-      `insert into files (id, purpose, name, content_type, size, storage_key, uploaded_by) values ($1, 'avatar', $2, $3, $4, $5, $6)`,
-      [file.id, safeFileName(file.name), file.contentType, file.size, file.storageKey, userId],
+      `insert into files (id, purpose, name, content_type, size, storage_key, uploaded_by, wrapped_key) values ($1, 'avatar', $2, $3, $4, $5, $6, $7)`,
+      [file.id, safeFileName(file.name), file.contentType, file.size, file.storageKey, userId, file.wrappedKey],
     );
     await tx.query(`update users set avatar_file_id = $2 where id = $1`, [userId, file.id]);
     if (old?.id) await tx.query(`delete from files where id = $1`, [old.id]);
@@ -150,13 +160,13 @@ export async function avatarOf(db: Db, userId: string): Promise<string | null> {
  * Where a person's picture is, for someone looking at it: themselves, or anyone in a company with them.
  * Null when there is none or the viewer may not see it.
  */
-export async function avatarForViewer(db: Db, viewerId: string, userId: string): Promise<{ storageKey: string; contentType: string } | null> {
-  const [row] = await db.query<{ storage_key: string; content_type: string }>(
-    `select f.storage_key, f.content_type from users u join files f on f.id = u.avatar_file_id
+export async function avatarForViewer(db: Db, viewerId: string, userId: string): Promise<FileLocation | null> {
+  const [row] = await db.query<{ id: string; storage_key: string; content_type: string; wrapped_key: string | null }>(
+    `select f.id, f.storage_key, f.content_type, f.wrapped_key from users u join files f on f.id = u.avatar_file_id
       where u.id = $2
         and ($1 = $2 or exists (
           select 1 from memberships a join memberships b on a.company_id = b.company_id where a.user_id = $1 and b.user_id = $2))`,
     [viewerId, userId],
   );
-  return row ? { storageKey: row.storage_key, contentType: row.content_type } : null;
+  return row ? { id: row.id, storageKey: row.storage_key, contentType: row.content_type, wrappedKey: row.wrapped_key } : null;
 }

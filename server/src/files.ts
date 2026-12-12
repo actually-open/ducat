@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import * as core from '@florin/core';
 import express, { type Request, type Response } from 'express';
-import { type FileStore, sniff } from './storage';
+import { contentDisposition, type FileStore, sniff } from './storage';
 
 /**
  * Uploads and downloads, shared by attachments and profile pictures. A file arrives as the request body with
@@ -39,29 +39,31 @@ export function incoming(req: Request, allowed: (kind: string) => boolean, what:
   return { id: randomUUID(), bytes, name, contentType: kind };
 }
 
-/** Send a stored file: from the bucket by a link signed for a few minutes, or straight from a store on this machine. */
+/** Seal a file with a key of its own and put it in storage; returns the wrapped key for its row. */
+export async function storeSealed(store: FileStore, storageKey: string, file: { id: string; bytes: Uint8Array; contentType: string }): Promise<string> {
+  const sealed = core.sealFile(file.id, file.bytes);
+  // the bucket is told nothing of what is inside
+  await store.put(storageKey, sealed.body, 'application/octet-stream');
+  return sealed.wrappedKey;
+}
+
+/** Read a stored file back, open it, and send it. */
 export async function sendStored(
   res: Response,
   store: FileStore,
-  file: { storageKey: string; contentType: string; name?: string },
+  file: core.FileLocation & { name?: string },
   opts: { inline: boolean; cacheSeconds: number },
 ): Promise<void> {
-  if (store.read) {
-    const bytes = await store.read(file.storageKey);
-    if (!bytes) core.fail('not_found', 'The file is missing from storage.');
-    res.setHeader('content-type', file.contentType);
-    res.setHeader('cache-control', `private, max-age=${opts.cacheSeconds}`);
-    res.setHeader('x-content-type-options', 'nosniff');
-    // shown on this origin, so nothing in it may run: a sandbox and no inline display of anything but pictures and PDFs
-    res.setHeader('content-security-policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
-    if (!opts.inline && file.name) res.setHeader('content-disposition', `attachment; filename*=UTF-8''${encodeURIComponent(file.name)}`);
-    res.end(Buffer.from(bytes!));
-    return;
-  }
-  // the link outlives the cache by a margin, so a cached redirect never points at an expired one
-  const url = await store.signedUrl(file.storageKey, { contentType: file.contentType, filename: file.name, inline: opts.inline, expiresIn: opts.cacheSeconds + 600 });
+  const stored = await store.read(file.storageKey);
+  if (!stored) core.fail('not_found', 'The file is missing from storage.');
+  const bytes = file.wrappedKey ? core.openFile(file.id, stored!, file.wrappedKey) : stored!;
+  res.setHeader('content-type', file.contentType);
   res.setHeader('cache-control', `private, max-age=${opts.cacheSeconds}`);
-  res.redirect(302, url);
+  res.setHeader('x-content-type-options', 'nosniff');
+  // shown on this origin, so nothing in it may run: a sandbox and no inline display of anything but pictures and PDFs
+  res.setHeader('content-security-policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");
+  if (!opts.inline && file.name) res.setHeader('content-disposition', contentDisposition(false, file.name));
+  res.end(Buffer.from(bytes));
 }
 
 /** Pictures and PDFs open in the browser; anything else is saved. */

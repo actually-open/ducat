@@ -8,7 +8,7 @@ import { renderChartPng } from './chart-image';
 import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
-import { incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored } from './files';
+import { incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored, storeSealed } from './files';
 import { canAsk, describeError, ownerActionTools } from './model';
 import { plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
@@ -872,9 +872,9 @@ export function companyRoutes(deps: Deps): Router {
     core.requirePropose(ctx);
     const file = incoming(req, () => true, 'attached');
     const storageKey = core.attachmentKey(ctx.companyId, transactionId, file.id, file.name);
-    await store.put(storageKey, file.bytes, file.contentType);
+    const wrappedKey = await storeSealed(store, storageKey, file);
     try {
-      const saved = await core.addAttachment(ctx, transactionId, { ...file, size: file.bytes.byteLength, storageKey });
+      const saved = await core.addAttachment(ctx, transactionId, { ...file, size: file.bytes.byteLength, storageKey, wrappedKey });
       res.status(201).json(saved);
     } catch (err) {
       await store.delete(storageKey).catch(() => undefined);
