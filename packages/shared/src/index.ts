@@ -321,6 +321,7 @@ export function createClient(options: ClientOptions = {}) {
 
   return {
     baseUrl: base,
+    joinWaitlist: (email: string) => post<{ joined: boolean }>('/waitlist', { email }),
     signUp: (input: { email: string; name: string; password: string; companyName?: string }) =>
       post<Session>('/auth/signup', input),
     /** A session, or `secondStep` when the account has a security key or an authenticator app. */

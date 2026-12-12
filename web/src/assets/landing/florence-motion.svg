@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2021" height="778" viewBox="0 0 2021 778">
+  <!-- Coordinates match the panorama so the reflections stay on the Arno as it crops. -->
+  <style>
+    .flock { animation: flight 19s linear -9s infinite; }
+    @keyframes flight {
+      0%   { transform: translate(140px, 363px); opacity: 0; }
+      14%  { transform: translate(310px, 314px); opacity: .75; }
+      26%  { transform: translate(455px, 283px); }
+      47%  { transform: translate(710px, 329px); }
+      71%  { transform: translate(1000px, 285px); opacity: .82; }
+      100% { transform: translate(1350px, 368px); opacity: 0; }
+    }
+    .swift { animation: bank 5s ease-in-out infinite alternate; }
+    @keyframes bank {
+      from { transform: translateY(-9px) rotate(-12deg); }
+      to   { transform: translateY(8px) rotate(15deg); }
+    }
+    .wings { animation: beat 2.8s ease-in-out infinite; }
+    @keyframes beat {
+      0%, 19%, 38%, 100% { transform: scaleY(1); }
+      9%, 28% { transform: scaleY(-.7); }
+      64% { transform: scaleY(.55); }
+    }
+    .ripples path { animation: glimmer 4s ease-in-out infinite; }
+    @keyframes glimmer {
+      0%, 100% { opacity: 0; }
+      45% { opacity: .85; transform: translate(7px, 1px); }
+    }
+  </style>
+  <defs>
+    <path id="wings" d="M-18-7Q-6-7 0-1Q5-11 17-11Q7-8 1 1H-1Q-7-5-18-7"/>
+    <path id="body" d="M-6-1Q-4 0-1-1Q3-3 5 0Q2 0-1 2L-6 2L-4 1Z"/>
+  </defs>
+  <g class="flock" fill="#493b31">
+    <g transform="translate(-76 -14) scale(.65)">
+      <g class="swift" style="animation-delay:-3s">
+        <use href="#body"/>
+        <use class="wings" href="#wings" style="animation-delay:-1.8s"/>
+      </g>
+    </g>
+    <g transform="translate(-32 28) scale(.8)">
+      <g class="swift" style="animation-delay:-6s">
+        <use href="#body"/>
+        <use class="wings" href="#wings" style="animation-delay:-.6s"/>
+      </g>
+    </g>
+    <g class="swift">
+      <use href="#body"/>
+      <use class="wings" href="#wings"/>
+    </g>
+    <g transform="translate(56 -21) scale(.75)">
+      <g class="swift" style="animation-delay:-4s">
+        <use href="#body"/>
+        <use class="wings" href="#wings" style="animation-delay:-1.1s"/>
+      </g>
+    </g>
+  </g>
+  <g class="ripples" fill="none" stroke="#fff0c2" stroke-width="2" stroke-linecap="round">
+    <path d="M969 684h12m8-2h4m90-15h8m98 33h5m4 2h10m116 25h7m30 16h15"/>
+    <path style="animation-delay:-1s" d="M1010 671h7m10-4h4m116 25h12m88-16h6m4 2h7m145 85h14"/>
+    <path style="animation-delay:-2s" d="M954 691h8m98 7h15m59-34h8m61 63h6m102-19h9m197 51h14"/>
+    <path style="animation-delay:-3s" d="M1032 687h13m45-8h6m4 3h9m92-23h7m53 51h15m78 28h9"/>
+  </g>
+</svg>

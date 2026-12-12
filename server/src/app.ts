@@ -90,6 +90,15 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   const api = Router();
   api.use(authenticate(deps));
 
+  const waitlistEntry = z.object({ email: z.string().trim().max(254).email().toLowerCase() });
+  api.post('/waitlist', rateLimit(10, 60_000), async (req, res) => {
+    const input = waitlistEntry.safeParse(req.body);
+    if (!input.success) throw new core.FlorinError('validation', 'Enter a valid email address.');
+    // A repeat submission keeps the original place in line and gets the same response.
+    await deps.db.query('insert into waitlist (email) values ($1) on conflict (email) do nothing', [input.data.email]);
+    res.json({ joined: true });
+  });
+
   const startSession = async (req: Request, res: express.Response, user: core.User): Promise<void> => {
     res.status(201).json(await openSession(deps, req, res, user));
   };
