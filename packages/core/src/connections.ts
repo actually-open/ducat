@@ -45,7 +45,16 @@ export interface Provider {
    */
   connect(
     credentials: Record<string, string>,
-  ): Promise<{ displayName: string; externalId?: string | null; credentials?: Record<string, string> }>;
+  ): Promise<{
+    displayName: string;
+    externalId?: string | null;
+    credentials?: Record<string, string>;
+    /**
+     * The accounts this connection will hold, by their externalId, when they are known up front (a wallet's
+     * address). Connecting is refused while another connection to the same provider already holds one.
+     */
+    accounts?: string[];
+  }>;
   sync(credentials: Record<string, string>, cursor: string | null, opts?: SyncOptions): Promise<SyncResult>;
   /**
    * True when sync honours `opts.from`. A connection's first sync reads its first year, so it is ready quickly;
@@ -203,11 +212,13 @@ export async function createConnection(
   let credentials = input.credentials ?? {};
   let displayName = input.displayName ?? input.provider;
   let externalId: string | null = null;
+  let claims: string[] = [];
   if (input.provider !== 'csv') {
     const info = await getProvider(input.provider).connect(credentials);
     displayName = input.displayName ?? info.displayName;
     externalId = info.externalId ?? null;
     credentials = info.credentials ?? credentials;
+    claims = info.accounts ?? [];
   }
   // The same login connected twice would sync every account twice over. One that works is refused; one that
   // has stopped working is replaced, which is what connecting it again means.
@@ -221,6 +232,24 @@ export async function createConnection(
     : [];
   if (same?.status === 'active') {
     fail('conflict', `${same.display_name} is already connected. Sync it instead, or disconnect it first to connect it again.`);
+  }
+  // One wallet read by two connections (on its own and in a portfolio) would count every transaction twice.
+  if (claims.length) {
+    const [held] = await ctx.db.query<{ external_id: string; name: string; mask: string | null; display_name: string }>(
+      `select sa.external_id, sa.name, sa.mask, c.display_name
+         from source_accounts sa
+         join connections c on c.company_id = sa.company_id and c.id = sa.connection_id
+        where sa.company_id = $1 and c.provider = $2 and c.status <> 'disconnected'
+          and sa.external_id = any($3::text[]) and ($4::uuid is null or c.id <> $4::uuid)
+        limit 1`,
+      [ctx.companyId, input.provider, claims, same?.id ?? null],
+    );
+    if (held) {
+      fail(
+        'conflict',
+        `${withMask(held.name, held.mask)} is already connected in ${held.display_name}. Leave it out, or disconnect ${held.display_name} first; its history moves over.`,
+      );
+    }
   }
   const [row] = await ctx.db.query<{ id: string }>(
     `insert into connections (company_id, provider, display_name, external_id, credentials)
@@ -337,6 +366,20 @@ export async function disconnect(ctx: Ctx, connectionId: string): Promise<void> 
     [ctx.companyId, connectionId],
   );
   await audit(ctx, 'connection.disconnected', 'connection', connectionId);
+}
+
+/** Whether another connection to the same provider, not disconnected, already holds this account. */
+async function heldElsewhere(db: Db, companyId: string, connectionId: string, externalId: string): Promise<boolean> {
+  const rows = await db.query(
+    `select 1 from source_accounts sa
+       join connections old on old.company_id = sa.company_id and old.id = sa.connection_id
+       join connections cur on cur.company_id = sa.company_id and cur.id = $2
+      where sa.company_id = $1 and sa.external_id = $3 and old.provider = cur.provider
+        and old.id <> cur.id and old.status <> 'disconnected'
+      limit 1`,
+    [companyId, connectionId, externalId],
+  );
+  return rows.length > 0;
 }
 
 /**
@@ -501,6 +544,8 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
 
   const sourceIds = new Map<string, string>();
   for (const account of result.accounts) {
+    // a wallet another live connection already reads (on its own, or in a portfolio) stays with that one
+    if (account.kind === 'wallet' && (await heldElsewhere(ctx.db, ctx.companyId, connectionId, account.externalId))) continue;
     sourceIds.set(account.externalId, await ensureSourceAccount(ctx.db, ctx.companyId, connectionId, account));
   }
   const byAccount = new Map<string, IncomingTransaction[]>();
@@ -576,6 +621,9 @@ async function postOpeningBalances(ctx: Ctx, connectionId: string): Promise<void
                              current_date), 'YYYY-MM-DD') as opening_date
        from source_accounts sa
       where sa.company_id = $1 and sa.connection_id = $2 and sa.reported_balance is not null
+        -- a wallet's history is read from its first transaction, so there is no before; what it is worth today
+        -- differs from what went in by its gain or loss, which is not an opening balance
+        and sa.kind <> 'wallet'
         and not exists (select 1 from entry_lines l where l.company_id = sa.company_id and l.account_id = sa.ledger_account_id)`,
     [ctx.companyId, connectionId],
   );

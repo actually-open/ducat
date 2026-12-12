@@ -41,6 +41,11 @@ const tx = (over: Record<string, string>) => ({ blockNumber: '100', timeStamp: S
 function baseWallet(url: URL) {
   if (url.hostname === 'api.etherscan.io') {
     const action = url.searchParams.get('action');
+    // holds 0.6 ETH and 1,000 USDC today
+    if (action === 'balance') return { body: { status: '1', message: 'OK', result: String(6n * 10n ** 17n) } };
+    if (action === 'tokenbalance') {
+      return { body: { status: '1', message: 'OK', result: url.searchParams.get('contractaddress') === USDC_BASE ? '1000000000' : '5000000000000000000000' } };
+    }
     if (action === 'txlist') {
       return {
         body: {
@@ -76,6 +81,9 @@ function baseWallet(url: URL) {
     };
   }
   if (url.hostname === 'pro-api.coingecko.com') {
+    if (url.pathname.endsWith('/simple/price')) return { body: { ethereum: { usd: ETH_PRICE } } };
+    // CoinGecko prices no token here: the spam token is unknown, and USDC is never asked for
+    if (url.pathname.includes('/simple/token_price/')) return { body: {} };
     if (url.pathname.endsWith('/coins/ethereum/market_chart/range')) return { body: { prices: [[(DAY - 3600) * 1000, ETH_PRICE]] } };
     // CoinGecko does not know the spam token
     return { status: 404, body: { error: 'coin not found' } };
@@ -99,7 +107,7 @@ afterEach(() => {
 describe('connecting a wallet', () => {
   it('checks the network and the address, and keeps EVM addresses lowercased', async () => {
     const made = await walletProvider.connect({ network: 'base', address: ` ${ME.toUpperCase().replace('0X', '0x')} ` });
-    expect(made).toEqual({ displayName: 'Base wallet 0x1111…1111', externalId: `base:${ME}`, credentials: { network: 'base', address: ME } });
+    expect(made).toEqual({ displayName: 'Base wallet 0x1111…1111', externalId: `base:${ME}`, credentials: { network: 'base', address: ME }, accounts: [`base:${ME}`] });
     await expect(walletProvider.connect({ network: 'base', address: 'not an address' })).rejects.toThrow(/not a Base address/);
     await expect(walletProvider.connect({ network: 'dogechain', address: ME })).rejects.toThrow(/Choose a network/);
     await expect(walletProvider.connect({ network: 'solana', address: ME })).rejects.toThrow(/not a Solana address/);
@@ -125,7 +133,8 @@ describe('a Base wallet', () => {
     const result = await walletProvider.sync({ network: 'base', address: ME }, null);
     const got = rows(result);
 
-    expect(result.accounts).toEqual([{ externalId: `base:${ME}`, name: 'Base wallet', mask: '1111', kind: 'wallet', currency: 'USD', balance: null }]);
+    // what it holds today: 0.6 ETH at $3,000 and 1,000 USDC; the spam token has no price and counts for nothing
+    expect(result.accounts).toEqual([{ externalId: `base:${ME}`, name: 'Base wallet', mask: '1111', kind: 'wallet', currency: 'USD', balance: 280_000 }]);
     // 1,250 USDC paid out, at a dollar each
     expect(got.get('base:0xpay')).toMatchObject({ amount: -125_000, description: 'Sent 1,250 USDC to 0x2222…2222', network: 'base', txHash: '0xpay', postedDate: '2025-12-06' });
     // 0.5 ETH in at $3,000
@@ -143,21 +152,43 @@ describe('a Base wallet', () => {
     expect(got.has('base:0xin:fee')).toBe(false);
     // the spam token has no price and is left out
     expect(got.has('base:0xspam')).toBe(false);
-    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 104 });
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 104, tokens: { [USDC_BASE]: 6, [SPAM]: 18 } });
 
-    // the key went only where it had to; the stablecoin needed no price
+    // the key went only where it had to; the stablecoin needed no price, and the unpriced token no balance call
     const etherscan = calls.filter((c) => c.url.hostname === 'api.etherscan.io');
-    expect(etherscan.map((c) => c.url.searchParams.get('chainid'))).toEqual(['8453', '8453', '8453']);
+    expect(etherscan.map((c) => c.url.searchParams.get('chainid'))).toEqual(['8453', '8453', '8453', '8453', '8453']);
+    expect(etherscan.map((c) => c.url.searchParams.get('action'))).toEqual(['txlist', 'txlistinternal', 'tokentx', 'balance', 'tokenbalance']);
+    expect(etherscan.at(-1)!.url.searchParams.get('contractaddress')).toBe(USDC_BASE);
     expect(etherscan.every((c) => c.url.searchParams.get('apikey') === 'test-etherscan-key')).toBe(true);
     const gecko = calls.filter((c) => c.url.hostname.includes('coingecko'));
     expect(gecko.every((c) => c.headers.get('x-cg-pro-api-key') === 'test-coingecko-key')).toBe(true);
-    expect(gecko.some((c) => c.url.pathname.includes(USDC_BASE))).toBe(false);
+    expect(gecko.some((c) => c.url.pathname.includes(USDC_BASE) || c.url.search.includes(USDC_BASE))).toBe(false);
   });
 
   it('starts the next sync at the last block it read', async () => {
     const calls = stubFetch(baseWallet);
-    await walletProvider.sync({ network: 'base', address: ME }, JSON.stringify({ v: 1, block: 102 }));
-    expect(calls.filter((c) => c.url.hostname === 'api.etherscan.io').every((c) => c.url.searchParams.get('startblock') === '102')).toBe(true);
+    await walletProvider.sync({ network: 'base', address: ME }, JSON.stringify({ v: 1, block: 102, tokens: { [USDC_BASE]: 6 } }));
+    const lists = calls.filter((c) => c.url.hostname === 'api.etherscan.io' && c.url.searchParams.get('startblock'));
+    expect(lists).toHaveLength(3);
+    expect(lists.every((c) => c.url.searchParams.get('startblock') === '102')).toBe(true);
+  });
+
+  it('learns which tokens a wallet synced before balances has held, once, from its whole token history', async () => {
+    const calls = stubFetch(baseWallet);
+    const result = await walletProvider.sync({ network: 'base', address: ME }, JSON.stringify({ v: 1, block: 105 }));
+    const tokenLists = calls.filter((c) => c.url.searchParams.get('action') === 'tokentx').map((c) => c.url.searchParams.get('startblock'));
+    expect(tokenLists).toEqual(['105', '0']);
+    expect(JSON.parse(result.cursor!).tokens).toEqual({ [USDC_BASE]: 6, [SPAM]: 18 });
+    expect(result.accounts[0]!.balance).toBe(280_000);
+  });
+
+  it('gives no balance when it cannot price the coin the wallet holds, rather than a wrong one', async () => {
+    vi.stubEnv('COINGECKO_API_KEY', '');
+    stubFetch(baseWallet);
+    const result = await walletProvider.sync({ network: 'base', address: ME }, null);
+    expect(result.accounts[0]!.balance).toBeNull();
+    // the history still came in
+    expect(result.transactions.length).toBeGreaterThan(0);
   });
 
   it('keeps only stablecoins when there is no price key', async () => {
@@ -182,7 +213,9 @@ describe('a Base wallet', () => {
     stubFetch(() => ({ body: { status: '0', message: 'No transactions found', result: [] } }));
     const result = await walletProvider.sync({ network: 'hyperevm', address: ME }, null);
     expect(result.transactions).toEqual([]);
-    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 0 });
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 0, tokens: {} });
+    // Etherscan gave no balance either: the account says nothing rather than zero
+    expect(result.accounts[0]!.balance).toBeNull();
   });
 });
 
@@ -194,6 +227,7 @@ describe('a Solana wallet', () => {
 
   it('uses the dollar value Solscan gives, and a dollar for stablecoins, and stops at the last sync', async () => {
     const calls = stubFetch((url) => {
+      if (url.hostname === 'pro-api.solscan.io' && url.pathname.endsWith('/account/portfolio')) return solanaPortfolio();
       if (url.hostname === 'pro-api.solscan.io') {
         return {
           body: {
@@ -220,5 +254,105 @@ describe('a Solana wallet', () => {
     expect(calls[0]!.url.searchParams.get('token')).toBeNull();
     // every value was known: no price lookups
     expect(calls.some((c) => c.url.hostname.includes('coingecko'))).toBe(false);
+    // 2 SOL worth $360, and 100 USDC at a dollar (not Solscan's $99.98); the unpriced token counts for nothing
+    expect(result.accounts[0]!.balance).toBe(46_000);
+    const portfolio = calls.find((c) => c.url.pathname.endsWith('/account/portfolio'))!;
+    expect(portfolio.url.searchParams.get('address')).toBe(WALLET);
+    expect(portfolio.headers.get('token')).toBe('test-solscan-key');
+  });
+
+  function solanaPortfolio() {
+    return {
+      body: {
+        success: true,
+        data: {
+          total_value: 999_999,
+          native_balance: { amount: 2_000_000_000, balance: 2, token_price: 180, token_value: 360, value: 360 },
+          tokens: [
+            { token_address: USDC, amount: 100_000_000, token_decimals: 6, balance: 100, token_price: 0.9998, value: 99.98 },
+            { token_address: 'SpamMint1111111111111111111111111111111111', amount: 1_000_000, token_decimals: 0 },
+          ],
+        },
+      },
+    };
+  }
+});
+
+describe('a portfolio', () => {
+  const SOL_WALLET = '7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2';
+  const USDC_SOL = 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v';
+
+  it('takes addresses one a line, reads an EVM address on every EVM chain, and names the wallets it will hold', async () => {
+    const made = await walletProvider.connect({ addresses: `${SOL_WALLET}\n ${ME.toUpperCase().replace('0X', '0x')}, ${ME}\n`, name: ' Treasury ' });
+    expect(made.displayName).toBe('Treasury');
+    expect(made.externalId).toMatch(/^portfolio:[0-9a-f]{24}$/);
+    expect(made.credentials).toEqual({ addresses: [ME, SOL_WALLET].sort().join('\n') });
+    expect(made.accounts).toEqual([`solana:${SOL_WALLET}`, `ethereum:${ME}`, `base:${ME}`, `hyperevm:${ME}`]);
+    // the same addresses in another order are the same portfolio
+    expect((await walletProvider.connect({ addresses: `${ME} ${SOL_WALLET}` })).externalId).toBe(made.externalId);
+    expect((await walletProvider.connect({ addresses: ME })).displayName).toBe('Crypto portfolio (1 address)');
+
+    await expect(walletProvider.connect({ addresses: `${ME}\nnot-an-address` })).rejects.toThrow(/not an address Ducat can read/);
+    await expect(walletProvider.connect({ addresses: ' \n ' })).rejects.toThrow(/at least one/);
+    vi.stubEnv('SOLSCAN_API_KEY', '');
+    await expect(walletProvider.connect({ addresses: SOL_WALLET })).rejects.toThrow(/SOLSCAN_API_KEY/);
+  });
+
+  it('makes an account of each chain an address was used on, and carries on past a chain it cannot read', async () => {
+    const calls = stubFetch((url) => {
+      if (url.hostname === 'api.etherscan.io') {
+        const chainId = url.searchParams.get('chainid');
+        if (chainId === '8453') return baseWallet(url);
+        // Hyperliquid is not in this key's plan; the address was never used on it anyway
+        if (chainId === '999') return { body: { status: '0', message: 'NOTOK', result: 'Free API access is not supported for this chain' } };
+        // Ethereum: never used
+        const action = url.searchParams.get('action');
+        if (action === 'balance') return { body: { status: '1', message: 'OK', result: '0' } };
+        return { body: { status: '0', message: 'No transactions found', result: [] } };
+      }
+      if (url.hostname === 'pro-api.solscan.io' && url.pathname.endsWith('/account/portfolio')) {
+        return { body: { success: true, data: { native_balance: { amount: 0, balance: 0, value: 0 }, tokens: [{ token_address: USDC_SOL, balance: 50, token_decimals: 6 }] } } };
+      }
+      if (url.hostname === 'pro-api.solscan.io') {
+        return {
+          body: {
+            success: true,
+            data: [{ trans_id: 'sigIn', block_time: DAY, from_address: ME, to_address: SOL_WALLET, token_address: USDC_SOL, token_decimals: 6, amount: 50_000_000, flow: 'in' }],
+          },
+        };
+      }
+      return baseWallet(url);
+    });
+    const { credentials } = await walletProvider.connect({ addresses: `${ME}\n${SOL_WALLET}` });
+    const result = await walletProvider.sync(credentials!, null);
+
+    expect(result.accounts.map((a) => [a.externalId, a.balance])).toEqual([
+      [`base:${ME}`, 280_000],
+      [`solana:${SOL_WALLET}`, 5_000],
+    ]);
+    const got = rows(result);
+    expect(got.get('base:0xpay')).toMatchObject({ amount: -125_000 });
+    expect(got.get('solana:sigIn')).toMatchObject({ amount: 5_000 });
+    expect(result.transactions.find((t) => t.transaction.externalId === 'solana:sigIn')!.accountExternalId).toBe(`solana:${SOL_WALLET}`);
+    // the chains it was never used on are not kept, so they are looked at again next time
+    expect(Object.keys(JSON.parse(result.cursor!).wallets)).toEqual([`base:${ME}`, `solana:${SOL_WALLET}`]);
+    expect(calls.some((c) => c.url.searchParams.get('chainid') === '1')).toBe(true);
+
+    // the next sync goes on from each wallet's own position
+    const next = stubFetch(baseWallet);
+    await walletProvider.sync(credentials!, JSON.stringify({ v: 1, wallets: { [`base:${ME}`]: { block: 104, tokens: {} } } })).catch(() => null);
+    const baseLists = next.filter((c) => c.url.searchParams.get('chainid') === '8453' && c.url.searchParams.get('startblock'));
+    expect(baseLists.every((c) => c.url.searchParams.get('startblock') === '104')).toBe(true);
+  });
+
+  it('fails when a wallet it has read before cannot be read now', async () => {
+    stubFetch((url) => {
+      if (url.hostname === 'api.etherscan.io' && url.searchParams.get('chainid') === '8453') {
+        return { body: { status: '0', message: 'NOTOK', result: 'Max rate limit reached' } };
+      }
+      return { body: { status: '0', message: 'No transactions found', result: [] } };
+    });
+    const cursor = JSON.stringify({ v: 1, wallets: { [`base:${ME}`]: { block: 104, tokens: {} } } });
+    await expect(walletProvider.sync({ addresses: ME }, cursor)).rejects.toThrow(/limiting how often/);
   });
 });

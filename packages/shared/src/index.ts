@@ -198,7 +198,7 @@ export interface ProviderInfo {
   /** instant: no input. credentials: show `fields`. plaid_link: open Plaid Link in the browser. */
   flow: 'instant' | 'credentials' | 'plaid_link';
   /** optional: may be left empty; every other field must be filled in. */
-  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string; optional?: boolean }[];
+  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string; optional?: boolean; multiline?: boolean }[];
   /** False when the server is missing what this provider needs; show `note`. */
   available: boolean;
   note?: string;
