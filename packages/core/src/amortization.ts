@@ -276,7 +276,18 @@ export async function amortizeTransaction(ctx: Ctx, transactionId: string, input
  */
 export async function undoAmortization(ctx: Ctx, scheduleId: string): Promise<SourceTransaction> {
   requirePost(ctx);
-  const transactionId = await ctx.db.tx(async (tx) => {
+  const { transactionId } = await ctx.db.tx((tx) => undoAmortizationIn(ctx, tx, scheduleId));
+  return getTransaction(ctx, transactionId);
+}
+
+/** Undo inside a transaction already open, as approving an unamortize proposal does. Returns the payment's new entry. */
+export async function undoAmortizationIn(
+  ctx: Ctx,
+  tx: Db,
+  scheduleId: string,
+  opts: { explanation?: string | null } = {},
+): Promise<{ transactionId: string; entryId: string }> {
+  {
     const [row] = await tx.query<Record<string, any>>(
       `select * from amortization_schedules where company_id = $1 and id = $2 for update`,
       [ctx.companyId, scheduleId],
@@ -292,14 +303,14 @@ export async function undoAmortization(ctx: Ctx, scheduleId: string): Promise<So
       await reverseEntryIn(ctx, tx, entry.entryId, { memo: `Undo amortization: reversal of #${entry.entryNumber}` });
     }
     const open = await firstOpenDay(ctx, tx);
-    await recategorizeIn(ctx, tx, schedule.transactionId, {
+    const entryId = await recategorizeIn(ctx, tx, schedule.transactionId, {
       accountId: schedule.expenseAccountId,
       contactName: txn.merchantName,
       memo: schedule.memo,
       postOn: open && txn.date < open ? open : null,
+      explanation: opts.explanation ?? null,
     });
     await audit(ctx, 'amortization.undone', 'transaction', schedule.transactionId, { scheduleId }, tx);
-    return schedule.transactionId;
-  });
-  return getTransaction(ctx, transactionId);
+    return { transactionId: schedule.transactionId, entryId };
+  }
 }

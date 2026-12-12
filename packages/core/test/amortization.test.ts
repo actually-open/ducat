@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ALL_SCOPES,
+  callTool,
   amortizationForTransaction,
   amortizationPlan,
   amortizeTransaction,
@@ -247,5 +248,54 @@ describe('an agent proposing it', () => {
     });
     await rejectProposal(owner, proposal.id);
     expect((await getTransaction(owner, txn.id)).status).toBe('needs_review');
+  });
+
+  it('proposes undoing a schedule, and approval books the payment straight to the expense', async () => {
+    const { owner, agent, acct } = await newCompany();
+    const txn = await payment(owner, '-1200.00', '2026-04-04', 'AGENT UNDOES');
+    const schedule = await amortizeTransaction(owner, txn.id, { expenseAccountId: acct('6200'), months: 12, startDate: '2026-04-04' });
+    const proposal = await createProposal(agent, {
+      kind: 'unamortize',
+      payload: { scheduleId: schedule.id, transactionId: txn.id, expenseAccountId: acct('6200') },
+      summary: 'Stop spreading it',
+    });
+    expect(proposal.preview.map((l) => [l.accountCode, l.debit, l.credit])).toEqual([
+      ['6200', 120000, 0],
+      ['1200', 0, 120000],
+    ]);
+    await approveProposal(owner, proposal.id);
+    expect(await amortizationForTransaction(owner, txn.id)).toBeNull();
+    expect((await getTransaction(owner, txn.id)).category.map((c) => c.accountCode)).toEqual(['6200']);
+    expect(await movement(owner, acct('6200'), '2026-04-01', '2026-04-30')).toBe(120000);
+  });
+});
+
+describe('the agent tools', () => {
+  const env = { webUrl: 'http://web.test' };
+
+  it('reads a schedule, proposes undoing it, and spreads straight away with a token that can post', async () => {
+    const { owner, agent, acct } = await newCompany();
+    const txn = await payment(owner, '-600.00', '2026-05-05', 'TOOLS');
+
+    const none = await callTool(agent, env, 'get_amortization', { transaction_id: txn.id });
+    expect(none).toEqual({ ok: true, result: { amortized: false, transaction_id: txn.id } });
+    // an agent that can only propose cannot spread it directly
+    expect((await callTool(agent, env, 'amortize_transaction', { transaction_id: txn.id, expense_account_id: acct('6200'), months: 6, start_date: '2026-05-05' })).ok).toBe(false);
+
+    const made = await callTool(owner, env, 'amortize_transaction', { transaction_id: txn.id, expense_account_id: acct('6200'), months: 6, start_date: '2026-05-05' });
+    expect(made.ok).toBe(true);
+    const got = await callTool(agent, env, 'get_amortization', { transaction_id: txn.id });
+    const view = (got as any).result;
+    expect(view).toMatchObject({ amortized: true, total: '600.00', months: 6, first_month: '2026-05', expense_account: { name: 'Software and Subscriptions' } });
+    expect(view.entries.map((e: any) => [e.date, e.amount])[0]).toEqual(['2026-05-31', '100.00']);
+
+    const proposed = await callTool(agent, env, 'propose_undo_amortization', { schedule_id: view.schedule_id, reasoning: 'It was a one-off fee' });
+    expect(proposed.ok).toBe(true);
+    const undone = await callTool(owner, env, 'undo_amortization', { schedule_id: view.schedule_id });
+    expect(undone.ok).toBe(true);
+    // the proposal can no longer be approved: there is nothing left to undo
+    const proposalId = (proposed as any).result.id as string;
+    expect(proposalId).toMatch(/^[0-9a-f-]{36}$/);
+    await expectError(approveProposal(owner, proposalId), 'conflict', /already undone/);
   });
 });

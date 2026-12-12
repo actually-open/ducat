@@ -87,7 +87,6 @@ export function Home() {
     (activity.data?.length ?? 0) <= 1;
 
   const firstName = session?.user.name.split(/\s+/)[0] ?? '';
-  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric' });
 
   if (untouched) return <GetStarted />;
 
@@ -149,7 +148,6 @@ export function Home() {
     <>
       <PageHeader
         title={`${greeting()}${firstName ? `, ${firstName}` : ''}`}
-        subtitle={today}
         actions={
           <Link to={path('build')} className="home-own">
             <span className="home-own-icon">

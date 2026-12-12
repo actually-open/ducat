@@ -183,7 +183,8 @@ export type ProposalKind =
   | 'rule'
   | 'account_change'
   | 'reverse'
-  | 'amortize';
+  | 'amortize'
+  | 'unamortize';
 
 export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded' | 'withdrawn';
 
