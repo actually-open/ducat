@@ -489,6 +489,48 @@ describe('feeds, categorization and reports', () => {
     expect((await cashSummary(owner, { asOf: '2026-03-31' })).totalCash).toBe(1_000_000);
   });
 
+  it('reads a wallet through one connection only, and takes no opening balance from what it is worth today', async () => {
+    // stands in for the wallet provider: a single wallet, or a portfolio of addresses
+    registerProvider({
+      id: 'wallet',
+      connect: async (c) =>
+        c.addresses != null
+          ? { displayName: 'Portfolio', externalId: `portfolio:${c.addresses}`, accounts: c.addresses.split('\n').map((a) => `base:${a}`) }
+          : { displayName: `Base wallet ${c.address}`, externalId: `base:${c.address}`, accounts: [`base:${c.address}`] },
+      sync: async (c) => {
+        const addresses = c.addresses != null ? c.addresses.split('\n') : [c.address!];
+        return {
+          accounts: addresses.map((a) => ({ externalId: `base:${a}`, name: 'Base wallet', mask: a.slice(-4), kind: 'wallet' as const, balance: 150_000 })),
+          transactions: addresses.map((a) => ({
+            accountExternalId: `base:${a}`,
+            transaction: { externalId: `base:${a}:in`, postedDate: '2026-03-10', amount: 100_000, description: `Received 0.05 ETH (${a})` },
+          })),
+          cursor: 'done',
+        };
+      },
+    });
+    const { owner } = await newCompany('Wallet Co');
+    const single = await createConnection(owner, { provider: 'wallet', credentials: { address: 'aaaa' } });
+    await syncConnection(owner, single.id);
+    // the ETH that came in for $1,000 is worth $1,500 now: that is a gain, not an opening balance
+    const [check] = await balanceCheck(owner);
+    expect(check).toMatchObject({ kind: 'wallet', reported: 150_000 });
+    expect(await db.query(`select 1 from journal_entries where company_id = $1 and source_type = 'opening'`, [owner.companyId])).toHaveLength(0);
+
+    // a portfolio that holds the same address is refused while the wallet is connected on its own
+    await expectError(createConnection(owner, { provider: 'wallet', credentials: { addresses: 'aaaa\nbbbb' } }), 'conflict');
+    // one that does not is connected; a wallet it later finds another connection holds stays with that one
+    const portfolio = await createConnection(owner, { provider: 'wallet', credentials: { addresses: 'bbbb' } });
+    await db.query(`update connections set credentials = (select credentials from connections where id = $2) where id = $1`, [portfolio.id, single.id]);
+    await syncConnection(owner, portfolio.id);
+    const held = await db.query<{ connection_id: string }>(`select connection_id from source_accounts where company_id = $1 and external_id = 'base:aaaa'`, [owner.companyId]);
+    expect(held.map((r) => r.connection_id)).toEqual([single.id]);
+    // and a single wallet already in a portfolio is refused the same way
+    const holdsB = await createConnection(owner, { provider: 'wallet', credentials: { addresses: 'cccc' } });
+    await syncConnection(owner, holdsB.id);
+    await expectError(createConnection(owner, { provider: 'wallet', credentials: { address: 'cccc' } }), 'conflict');
+  });
+
   it('reconnects a connection in place: a new key is checked first, and its accounts stay', async () => {
     registerProvider({
       id: 'meow',

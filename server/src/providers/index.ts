@@ -23,7 +23,7 @@ export interface ProviderInfo {
   description: string;
   flow: 'instant' | 'credentials' | 'plaid_link';
   /** optional: may be left empty; every other field must be filled in. */
-  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string; optional?: boolean }[];
+  fields: { key: string; label: string; secret: boolean; placeholder?: string; help?: string; optional?: boolean; multiline?: boolean }[];
   available: boolean;
   note?: string;
   /** For wallets: the chains, each shown as a choice of its own. */
@@ -149,7 +149,7 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
   {
     id: 'wallet',
     name: 'Crypto wallet',
-    description: 'A wallet address on Ethereum, Base, Hyperliquid or Solana, read from Etherscan or Solscan.',
+    description: 'A wallet address on Ethereum, Base, Hyperliquid or Solana, or a portfolio of them, read from Etherscan or Solscan.',
     flow: 'credentials',
     fields: [
       { key: 'network', label: 'Network', secret: false },
