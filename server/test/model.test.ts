@@ -1,7 +1,7 @@
 import * as core from '@florin/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Anthropic from '@anthropic-ai/sdk';
-import { canAsk, checkOpenRouter, createAsk, createClient, createModels, createSuggester, DEFAULT_MODEL, describeError, ownerActionTools, worthRetrying } from '../src/model';
+import { canAsk, checkModelKey, createAsk, createClient, createModels, createSuggester, DEFAULT_MODEL, DEFAULT_MODELS, describeError, ownerActionTools, worthRetrying } from '../src/model';
 
 /**
  * These tests replace the network with canned Messages API responses. They
@@ -108,7 +108,7 @@ describe('client', () => {
         (err) => describeError(err),
       );
     };
-    expect(await failure(401)).toContain('OpenRouter key was rejected');
+    expect(await failure(401)).toContain('rejected the key');
     expect(await failure(402)).toContain('out of credits');
   });
 });
@@ -524,12 +524,16 @@ describe('assistant', () => {
   });
 });
 
-describe('bring your own keys', () => {
-  // the network, recording which key and model each request carried
-  const sent: { auth: string | null; model: string; provider: unknown }[] = [];
-  const fetcher = (async (_url: unknown, init: RequestInit) => {
+describe('AI integrations', () => {
+  // the network, recording where each request went, with which key and model
+  const sent: { url: string; headers: Headers; body: any }[] = [];
+  let openaiReplies: any[] = [];
+  const fetcher = (async (url: unknown, init: RequestInit) => {
     const body = JSON.parse(String(init.body));
-    sent.push({ auth: new Headers(init.headers as Record<string, string>).get('authorization'), model: body.model, provider: body.provider });
+    sent.push({ url: String(url), headers: new Headers(init.headers as Record<string, string>), body });
+    if (String(url).includes('api.openai.com')) {
+      return new Response(JSON.stringify(openaiReplies.shift()), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     return new Response(JSON.stringify(message([{ type: 'text', text: 'Fine.' }], 'end_turn')), { status: 200, headers: { 'content-type': 'application/json' } });
   }) as unknown as typeof fetch;
 
@@ -539,55 +543,131 @@ describe('bring your own keys', () => {
     const company = await core.createCompany(db, user.id, { name: 'Own Key Co' });
     other = { db, companyId: company.id, actor: { kind: 'user', id: user.id, label: user.name, channel: 'web' }, userId: user.id, role: 'owner', scopes: new Set(core.ALL_SCOPES) };
   });
+  const models = () => createModels(db, { key: 'server-key', model: DEFAULT_MODEL, webUrl: 'http://web.test', fetch: fetcher });
 
   it('keeps the key sealed and hands out only how it ends', async () => {
-    const settings = await core.setModelSettings(other, { key: 'sk-or-v1-secret-abcd', model: 'openai/gpt-5' });
-    expect(settings).toEqual({ hasKey: true, keyHint: '…abcd', model: 'openai/gpt-5' });
-    const [row] = await db.query<{ openrouter_key: string }>(`select openrouter_key from companies where id = $1`, [other.companyId]);
-    expect(row!.openrouter_key).not.toContain('secret');
+    const settings = await core.setModelSettings(other, { provider: 'openrouter', key: 'sk-or-v1-secret-abcd', model: 'openai/gpt-5' });
+    expect(settings).toEqual({ provider: 'openrouter', hasKey: true, keyHint: '…abcd', model: 'openai/gpt-5' });
+    const [row] = await db.query<{ model_key: string }>(`select model_key from companies where id = $1`, [other.companyId]);
+    expect(row!.model_key).not.toContain('secret');
     expect(JSON.stringify(await core.getCompany(other))).not.toContain('v1.');
   });
 
-  it('is changed only by an owner', async () => {
+  it('is changed only by an owner, with a key for a new provider and a model named its way', async () => {
     await expect(core.setModelSettings({ ...other, role: 'accountant' }, { key: 'sk-or-v1-other' })).rejects.toThrow(/owner/);
     await expect(core.setModelSettings(other, { model: 'not a model' })).rejects.toThrow(/OpenRouter/);
+    await expect(core.setModelSettings(other, { provider: 'anthropic' })).rejects.toThrow(/key/);
+    await expect(core.setModelSettings(other, { provider: 'anthropic', key: 'sk-ant-x', model: 'anthropic/claude' })).rejects.toThrow(/Anthropic/);
   });
 
-  it('runs a company on its own key and model, and the rest on the server’s', async () => {
-    const models = createModels(db, { key: 'server-key', model: DEFAULT_MODEL, webUrl: 'http://web.test', fetch: fetcher });
+  it('runs a company on its own OpenRouter key and model, and the rest on the server’s', async () => {
     sent.length = 0;
-    await models.ask(other, 'How is cash?');
-    expect(sent[0]).toMatchObject({ auth: 'Bearer sk-or-v1-secret-abcd', model: 'openai/gpt-5' });
+    await models().ask(other, 'How is cash?');
+    expect(sent[0]!.headers.get('authorization')).toBe('Bearer sk-or-v1-secret-abcd');
+    expect(sent[0]!.body.model).toBe('openai/gpt-5');
     // another maker's model is not pinned to Anthropic's endpoint
-    expect(sent[0]!.provider).toBeUndefined();
+    expect(sent[0]!.body.provider).toBeUndefined();
 
     sent.length = 0;
-    await models.ask(ctx, 'How is cash?');
-    expect(sent[0]).toMatchObject({ auth: 'Bearer server-key', model: DEFAULT_MODEL });
+    await models().ask(ctx, 'How is cash?');
+    expect(sent[0]!.headers.get('authorization')).toBe('Bearer server-key');
+    expect(sent[0]!.body.model).toBe(DEFAULT_MODEL);
+  });
+
+  it('calls Anthropic directly with a Claude key, without OpenRouter’s fields', async () => {
+    const settings = await core.setModelSettings(other, { provider: 'anthropic', key: 'sk-ant-secret-wxyz' });
+    // a new provider starts from its own default model
+    expect(settings).toMatchObject({ provider: 'anthropic', keyHint: '…wxyz', model: null });
+    sent.length = 0;
+    await models().ask(other, 'How is cash?');
+    expect(sent[0]!.url).toBe('https://api.anthropic.com/v1/messages');
+    // the SDK sends an Anthropic key as a bearer token
+    expect(sent[0]!.headers.get('authorization')).toBe('Bearer sk-ant-secret-wxyz');
+    expect(sent[0]!.body.model).toBe(DEFAULT_MODELS.anthropic);
+    expect(sent[0]!.body.provider).toBeUndefined();
+  });
+
+  it('answers through OpenAI with a ChatGPT key, tool calls and all', async () => {
+    await core.setModelSettings(other, { provider: 'openai', key: 'sk-openai-secret', model: 'gpt-5' });
+    openaiReplies = [
+      {
+        id: 'chatcmpl-1',
+        model: 'gpt-5',
+        choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'get_company', arguments: '{}' } }] } }],
+        usage: { prompt_tokens: 10, completion_tokens: 5 },
+      },
+      { id: 'chatcmpl-2', model: 'gpt-5', choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: 'Own Key Co is set up.' } }], usage: { prompt_tokens: 20, completion_tokens: 5 } },
+    ];
+    sent.length = 0;
+    const answer = await models().ask(other, 'What company is this?');
+    expect(answer).toBe('Own Key Co is set up.');
+    expect(sent.map((r) => r.url)).toEqual(['https://api.openai.com/v1/chat/completions', 'https://api.openai.com/v1/chat/completions']);
+    const [first, second] = sent;
+    expect(first!.headers.get('authorization')).toBe('Bearer sk-openai-secret');
+    expect(first!.body).toMatchObject({ model: 'gpt-5', reasoning_effort: 'medium' });
+    expect(first!.body.messages[0].role).toBe('system');
+    expect(first!.body.tools.some((t: any) => t.type === 'function' && t.function.name === 'get_company')).toBe(true);
+    expect(first!.body.provider).toBeUndefined();
+    // the call and its answer go back as OpenAI pairs them
+    const tail = second!.body.messages.slice(-2);
+    expect(tail[0]).toMatchObject({ role: 'assistant', tool_calls: [{ id: 'call_1', function: { name: 'get_company' } }] });
+    expect(tail[1]).toMatchObject({ role: 'tool', tool_call_id: 'call_1' });
+    expect(tail[1].content).toContain('Own Key Co');
+  });
+
+  it('gets structured categorizer output from OpenAI', async () => {
+    const { transactions } = await core.listTransactions(ctx, { status: ['needs_review'], limit: 1 });
+    const [account] = await core.listAccounts(other, {});
+    openaiReplies = [
+      {
+        id: 'chatcmpl-3',
+        model: 'gpt-5',
+        choices: [
+          {
+            finish_reason: 'stop',
+            message: { role: 'assistant', content: JSON.stringify({ suggestions: [{ transactionId: transactions[0]!.id, accountId: account!.id, confidence: 0.8, reason: 'Looks like it.', contactName: null }] }) },
+          },
+        ],
+      },
+    ];
+    sent.length = 0;
+    const out = await models().suggester.suggest({
+      companyId: other.companyId,
+      companyName: 'Own Key Co',
+      accounts: [{ id: account!.id, code: account!.code, name: account!.name, type: account!.type }],
+      examples: [],
+      transactions: [{ id: transactions[0]!.id, date: '2026-01-01', amount: '10.00', direction: 'money out', description: 'x', merchantName: null, account: 'Checking' }],
+    });
+    expect(out).toHaveLength(1);
+    expect(sent[0]!.body.response_format.type).toBe('json_schema');
   });
 
   it('has no model for a company without a key on a server without one', async () => {
-    const models = createModels(db, { key: null, model: DEFAULT_MODEL, webUrl: 'http://web.test', fetch: fetcher });
-    expect(await canAsk(models.ask, ctx.companyId)).toBe(false);
-    expect(await core.modelAvailable(models.suggester, ctx.companyId)).toBe(false);
-    expect(await canAsk(models.ask, other.companyId)).toBe(true);
-    await expect(models.ask(ctx, 'How is cash?')).rejects.toThrow(/OpenRouter key/);
+    const bare = createModels(db, { key: null, model: DEFAULT_MODEL, webUrl: 'http://web.test', fetch: fetcher });
+    expect(await canAsk(bare.ask, ctx.companyId)).toBe(false);
+    expect(await core.modelAvailable(bare.suggester, ctx.companyId)).toBe(false);
+    expect(await canAsk(bare.ask, other.companyId)).toBe(true);
+    await expect(bare.ask(ctx, 'How is cash?')).rejects.toThrow(/AI Integrations/);
 
-    await core.setModelSettings(other, { key: null });
-    expect(await canAsk(models.ask, other.companyId)).toBe(false);
+    expect(await core.setModelSettings(other, { key: null })).toEqual({ provider: null, hasKey: false, keyHint: null, model: null });
+    expect(await canAsk(bare.ask, other.companyId)).toBe(false);
   });
 
-  it('checks a key and a model with OpenRouter', async () => {
-    const openrouter = (async (url: unknown, init: RequestInit) => {
+  it('checks a key and a model with each provider', async () => {
+    const network = (async (url: unknown, init: RequestInit) => {
       const path = String(url);
-      if (path.endsWith('/v1/key')) {
-        const ok = new Headers(init.headers as Record<string, string>).get('authorization') === 'Bearer good';
-        return new Response('{}', { status: ok ? 200 : 401 });
-      }
-      return new Response(JSON.stringify({ data: [{ id: 'anthropic/claude-opus-5.5' }] }), { status: 200 });
+      const h = new Headers(init.headers as Record<string, string>);
+      const good = h.get('authorization') === 'Bearer good' || h.get('x-api-key') === 'good';
+      if (path.endsWith('/v1/key')) return new Response('{}', { status: good ? 200 : 401 });
+      if (path === 'https://openrouter.ai/api/v1/models') return new Response(JSON.stringify({ data: [{ id: 'anthropic/claude-opus-5.5' }] }), { status: 200 });
+      if (!good) return new Response('{}', { status: 401 });
+      return new Response('{}', { status: /made-up/.test(path) ? 404 : 200 });
     }) as unknown as typeof fetch;
-    expect(await checkOpenRouter('good', 'anthropic/claude-opus-5.5', openrouter)).toBeNull();
-    expect(await checkOpenRouter('bad', null, openrouter)).toMatch(/did not accept/);
-    expect(await checkOpenRouter('good', 'made/up', openrouter)).toMatch(/no model named/);
+    expect(await checkModelKey('openrouter', 'good', 'anthropic/claude-opus-5.5', network)).toBeNull();
+    expect(await checkModelKey('openrouter', 'bad', null, network)).toMatch(/did not accept/);
+    expect(await checkModelKey('openrouter', 'good', 'made/up', network)).toMatch(/no model named/);
+    expect(await checkModelKey('anthropic', 'good', 'claude-opus-5-5', network)).toBeNull();
+    expect(await checkModelKey('anthropic', 'bad', null, network)).toBe('Anthropic did not accept that key.');
+    expect(await checkModelKey('openai', 'good', 'made-up', network)).toMatch(/OpenAI has no model named made-up/);
   });
 });

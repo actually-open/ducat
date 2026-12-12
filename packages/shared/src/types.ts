@@ -718,12 +718,17 @@ export interface FixRun {
 
 // ---- from core/model-settings.ts
 
+/** Where a company's own key is for. */
+export type ModelProvider = 'openrouter' | 'anthropic' | 'openai';
+
 /** What the apps are told about a company's own model key. */
 export interface ModelSettings {
-  /** Whether the company has its own OpenRouter key. */
+  /** Which provider the company's own key is for; null when it has none. */
+  provider: ModelProvider | null;
+  /** Whether the company has its own key. */
   hasKey: boolean;
   /** The last few characters of the key, so a person can tell which one it is. */
   keyHint: string | null;
-  /** The model the company chose, as OpenRouter names it; null for the default. Used only with its own key. */
+  /** The model the company chose, as its provider names it; null for that provider's default. */
   model: string | null;
 }

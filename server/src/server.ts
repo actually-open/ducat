@@ -7,7 +7,7 @@ import { env } from './env';
 import type { Deps } from './http';
 import { mcpRouter } from './mcp';
 import { createIconFetcher, createPageFetcher } from './favicon';
-import { checkOpenRouter, createModels, DEFAULT_MODEL } from './model';
+import { checkModelKey, createModels, DEFAULT_MODEL, DEFAULT_MODELS } from './model';
 import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton } from './photon';
@@ -53,8 +53,8 @@ const deps: Deps = {
   research: createResearcher(createPageFetcher(), models.describe),
   model,
   ask,
-  checkModelKey: (key, model) => checkOpenRouter(key, model),
-  defaultModel: DEFAULT_MODEL,
+  checkModelKey: (provider, key, model) => checkModelKey(provider, key, model),
+  defaultModels: DEFAULT_MODELS,
   serverModelKey: !!serverKey,
   messaging: { configured: photon.configured, lineNumber: photon.lineNumber, assign: photon.assign },
   sendMail: env.email.resendApiKey ? resendMailer(env.email.resendApiKey, env.email.from) : env.production ? undefined : consoleMailer(),
@@ -88,7 +88,7 @@ const stopJobs = deps.jobs.start();
 const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
-  console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own OpenRouter key)'}`);
+  console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own AI integration)'}`);
   console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);

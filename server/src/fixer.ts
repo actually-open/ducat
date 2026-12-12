@@ -41,7 +41,7 @@ export interface FixerDeps {
  */
 export async function startFix(deps: FixerDeps, ctx: core.Ctx, opts: { month?: string } = {}): Promise<core.FixRun> {
   if (!(await canAsk(deps.ask, ctx.companyId))) {
-    core.fail('conflict', 'Ducat has no model to fix the books with. An owner can add an OpenRouter key in Settings, under Bring your own keys.');
+    core.fail('conflict', 'Ducat has no model to fix the books with. An owner can connect Claude, ChatGPT or OpenRouter in Settings, under AI Integrations.');
   }
   const run = await core.startFixRun(ctx, opts);
   if (run.status !== 'running') return run;
