@@ -1430,22 +1430,23 @@ function ConnectionCard({
                         )}
                       </span>
                       <span className="txn-sub">
-                        {sourceKindLabel(a.kind)} · posts to {a.ledgerAccountName}
-                        {a.explorer && (
+                        {a.explorer ? (
+                          // a wallet: just where to see it, which stays visible on a narrow screen
+                          <a
+                            className="chain-link"
+                            href={a.explorer.url}
+                            target="_blank"
+                            rel="noreferrer noopener"
+                            title={`See this address on ${a.explorer.name}`}
+                            onClick={(e) => e.stopPropagation()}
+                            onKeyDown={(e) => e.stopPropagation()}
+                          >
+                            View on {a.explorer.name}
+                            <Icon name="external" size={12} />
+                          </a>
+                        ) : (
                           <>
-                            {' · '}
-                            <a
-                              className="chain-link"
-                              href={a.explorer.url}
-                              target="_blank"
-                              rel="noreferrer noopener"
-                              title={`See this address on ${a.explorer.name}`}
-                              onClick={(e) => e.stopPropagation()}
-                              onKeyDown={(e) => e.stopPropagation()}
-                            >
-                              View on {a.explorer.name}
-                              <Icon name="external" size={12} />
-                            </a>
+                            {sourceKindLabel(a.kind)} · posts to {a.ledgerAccountName}
                           </>
                         )}
                       </span>
