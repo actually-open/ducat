@@ -37,6 +37,9 @@ services:
     preDeployCommand: pnpm migrate
     startCommand: pnpm --filter @florin/server start
     healthCheckPath: /health
+    # An old instance keeps answering the texts it has started for up to 100 seconds after a deploy
+    # (DRAIN_MS in server/src/photon.ts); without this Render stops it after 30 and the answer is lost.
+    maxShutdownDelaySeconds: 120
     buildFilter:
       paths:
         - server/**

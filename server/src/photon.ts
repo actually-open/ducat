@@ -83,6 +83,17 @@ const ALERT_MAX_AGE_MS = 10 * 60 * 1000;
 const CLAIM_BATCH = 500;
 const DEFAULT_APPROVAL_LIMIT = 50_000; // 500.00
 
+/** How long a shutdown waits for answers under way. Render's shutdown delay (render.yaml) must be longer. */
+export const DRAIN_MS = 100_000;
+/** The first look for unanswered texts waits until a process being replaced has surely stopped. */
+const RECOVER_FIRST_MS = 150_000;
+const RECOVER_EVERY_MS = 60_000;
+/** A text is unanswered once it has waited this long with nothing sent after it, and still worth answering until this. */
+const RECOVER_AFTER_MS = 3 * 60_000;
+const RECOVER_WITHIN_MS = 30 * 60_000;
+/** Texts that are commands, not questions: never handed to the agent late. */
+const COMMANDS = new Set(['STOP', 'PAUSE', 'START', 'RESUME', 'UNLINK']);
+
 export interface PhotonDeps {
   db: core.Db;
   config: Env['photon'];
@@ -592,10 +603,64 @@ export function createPhoton(deps: PhotonDeps) {
 
   let queue = deps.queue;
 
+  /** Texts this process is handling now, by Photon's id: the sweep leaves them alone, and a shutdown waits for them. */
+  const inFlight = new Map<string, Promise<void>>();
+  /** Shutting down: a text that arrives now is left for the instance replacing this one, which is listening too. */
+  let draining = false;
+
   /** One inbound text. Photon may deliver the same one twice; the second is dropped. */
   async function receive(message: Inbound): Promise<void> {
+    if (draining) return;
     if (!(await core.firstDelivery(db, 'photon', message.id))) return;
-    await handleMessage(message);
+    const handling = handleMessage(message).finally(() => inFlight.delete(message.id));
+    inFlight.set(message.id, handling);
+    await handling;
+  }
+
+  /**
+   * Answer the texts that were kept but never answered: the process answering one stopped part-way (a deploy,
+   * a crash) after Photon's delivery had already been taken. Only a thread's latest text is answered, since the
+   * model reads the texts before it, and each one only once, whichever process gets to it.
+   */
+  async function recover(opts: { olderThanMs?: number; withinMs?: number } = {}): Promise<number> {
+    if (!line || queue) return 0;
+    const rows = await db.query<{ link_id: string; external_id: string; body: string }>(
+      `select m.link_id, m.external_id, m.body from messages m
+        join messaging_links l on l.id = m.link_id and l.status = 'linked'
+        where m.direction = 'in' and m.external_id is not null
+          and m.created_at < now() - ($1::int * interval '1 millisecond')
+          and m.created_at > now() - ($2::int * interval '1 millisecond')
+          and not exists (select 1 from messages o where o.link_id = m.link_id and o.seq > m.seq)
+        order by m.seq`,
+      [opts.olderThanMs ?? RECOVER_AFTER_MS, opts.withinMs ?? RECOVER_WITHIN_MS],
+    );
+    let answered = 0;
+    for (const row of rows) {
+      if (inFlight.has(row.external_id) || COMMANDS.has(row.body.trim().toUpperCase())) continue;
+      if (!(await core.firstDelivery(db, 'photon-recover', row.external_id))) continue;
+      log(`answering text ${row.external_id}, which was never answered`);
+      const request: ReplyRequest = { linkId: row.link_id, messageId: row.external_id };
+      const handling = answer(request, runNow)
+        .catch(async (err) => {
+          log(`agent failed: ${(err as Error).message}`);
+          await failed(request);
+        })
+        .catch((err) => log(`failure reply failed: ${(err as Error).message}`))
+        .finally(() => inFlight.delete(row.external_id));
+      inFlight.set(row.external_id, handling);
+      await handling;
+      answered++;
+    }
+    return answered;
+  }
+
+  /** Stop taking texts and let the answers under way finish, up to `ms`; what is left the next process answers. */
+  async function drain(ms: number): Promise<void> {
+    draining = true;
+    if (inFlight.size) {
+      log(`waiting for ${inFlight.size} answer(s) before stopping`);
+      await Promise.race([Promise.allSettled([...inFlight.values()]), new Promise((r) => setTimeout(r, ms).unref?.())]);
+    }
   }
 
   // ---------------------------------------------------------------- alerts
@@ -636,11 +701,11 @@ export function createPhoton(deps: PhotonDeps) {
     }
   }
 
-  let draining = false;
+  let dispatching = false;
   /** Turn new outbox events into texts. Safe to call on a timer. */
   async function dispatch(): Promise<number> {
-    if (draining) return 0;
-    draining = true;
+    if (dispatching) return 0;
+    dispatching = true;
     let sent = 0;
     try {
       // drain the whole backlog each time, so a large import cannot delay a fresh alert
@@ -669,12 +734,13 @@ export function createPhoton(deps: PhotonDeps) {
         if (events.length < CLAIM_BATCH) break;
       }
     } finally {
-      draining = false;
+      dispatching = false;
     }
     return sent;
   }
 
   let timer: ReturnType<typeof setInterval> | null = null;
+  let sweep: ReturnType<typeof setTimeout> | null = null;
   let listening = false;
   return {
     configured,
@@ -698,12 +764,26 @@ export function createPhoton(deps: PhotonDeps) {
         dispatch().catch((err) => log(`dispatch failed: ${(err as Error).message}`));
       }, intervalMs);
       timer.unref?.();
+      // a text left unanswered by a process that stopped is picked up here; the first look waits out that process's shutdown
+      const look = (after: number) => {
+        sweep = setTimeout(() => {
+          recover()
+            .catch((err) => log(`recovering unanswered texts failed: ${(err as Error).message}`))
+            .finally(() => look(RECOVER_EVERY_MS));
+        }, after);
+        sweep.unref?.();
+      };
+      if (line && !sweep) look(RECOVER_FIRST_MS);
     },
     async stop(): Promise<void> {
       if (timer) clearInterval(timer);
       timer = null;
+      if (sweep) clearTimeout(sweep);
+      sweep = null;
       await line?.stop();
     },
+    drain,
+    recover,
   };
 }
 
