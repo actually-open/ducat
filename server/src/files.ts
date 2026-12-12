@@ -64,7 +64,7 @@ export async function attachToTransaction(store: FileStore, ctx: core.Ctx, trans
 
 /** Seal a file with a key of its own and put it in storage; returns the wrapped key for its row. */
 export async function storeSealed(store: FileStore, storageKey: string, file: { id: string; bytes: Uint8Array; contentType: string }): Promise<string> {
-  const sealed = core.sealFile(file.id, file.bytes);
+  const sealed = await core.sealFile(file.id, file.bytes);
   // the bucket is told nothing of what is inside
   await store.put(storageKey, sealed.body, 'application/octet-stream');
   return sealed.wrappedKey;
@@ -79,7 +79,7 @@ export async function sendStored(
 ): Promise<void> {
   const stored = await store.read(file.storageKey);
   if (!stored) core.fail('not_found', 'The file is missing from storage.');
-  const bytes = file.wrappedKey ? core.openFile(file.id, stored!, file.wrappedKey) : stored!;
+  const bytes = file.wrappedKey ? await core.openFile(file.id, stored!, file.wrappedKey) : stored!;
   res.setHeader('content-type', file.contentType);
   res.setHeader('cache-control', `private, max-age=${opts.cacheSeconds}`);
   res.setHeader('x-content-type-options', 'nosniff');

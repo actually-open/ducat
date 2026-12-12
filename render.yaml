@@ -56,10 +56,26 @@ services:
         value: "24"
       - key: NODE_ENV
         value: production
-      # Encrypts bank and processor credentials at rest. Made once and kept: changing it later
-      # makes the stored credentials unreadable.
+      # Encrypts bank and processor credentials at rest when KMS is not set up. Made once and kept:
+      # changing it later makes the stored credentials unreadable. With KMS (below) everything moves to
+      # keys KMS wraps at the next start; keep this until the log says nothing is left under it.
       - key: FLORIN_SECRET_KEY
         generateValue: true
+      # AWS KMS, reached with Render's OpenID Connect token: no AWS secret is stored here. See
+      # docs/kms.md for the key, the role and its trust policy. Leave these unset to keep the keys above.
+      - key: AWS_REGION
+        sync: false
+      - key: AWS_ROLE_ARN
+        sync: false
+      # the key file keys are wrapped with, and the key the secrets key is wrapped with (ARN or alias)
+      - key: KMS_FILES_KEY_ID
+        sync: false
+      - key: KMS_SECRETS_KEY_ID
+        sync: false
+      # where Render puts the service's OIDC token, if it writes it to a file; or set
+      # AWS_WEB_IDENTITY_TOKEN to the token itself
+      - key: AWS_WEB_IDENTITY_TOKEN_FILE
+        sync: false
       # PlanetScale Postgres, through its PgBouncer port (6432). Asked for when the Blueprint is
       # first created.
       - key: DATABASE_URL
@@ -109,8 +125,8 @@ services:
       #                         server needs a bot of its own)
       #   Files (Cloudflare R2): R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY, R2_BUCKET, R2_ACCOUNT_ID
       #                         (or R2_ENDPOINT); without them, uploads are turned off. Files are
-      #                         sealed with keys wrapped by FILES_MASTER_KEY, or by FLORIN_SECRET_KEY
-      #                         when that is unset; FILES_MASTER_KEYS_PREVIOUS while rotating
+      #                         sealed with keys wrapped by KMS (KMS_FILES_KEY_ID), or without it by
+      #                         FILES_MASTER_KEY, or FLORIN_SECRET_KEY when that is unset
       #   Passkeys:             PASSKEY_RP_ID, only to bind keys to a parent domain (see the README)
       #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
       #                         MERCURY_WEBHOOK_SECRET
