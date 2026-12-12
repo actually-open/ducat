@@ -1,5 +1,5 @@
 import { attachment, richlink, Spectrum } from '@spectrum-ts/core';
-import { imessage } from '@spectrum-ts/imessage';
+import { imessage, nativeContactCard } from '@spectrum-ts/imessage';
 
 /**
  * The connection to Photon Stable (Spectrum Cloud), which carries iMessage.
@@ -55,6 +55,11 @@ export interface Line {
   sendImage(to: Conversation, png: Buffer, name: string): Promise<void>;
   /** Send a link on its own, for the phone to unfurl into a preview. Without it a link goes as plain text. */
   sendLink?(to: Conversation, url: string): Promise<void>;
+  /**
+   * Share this line's own contact card, the project profile's name and photo, for the person to save. Only a
+   * dedicated line shows that profile: on a shared line the card would be Photon's.
+   */
+  shareContact?(to: Conversation): Promise<void>;
   /**
    * The number this phone should text. A shared line gives each phone its own
    * number; null when Photon cannot say (not a phone number, a dedicated line,
@@ -125,6 +130,10 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
 
     async sendLink(to, url) {
       await (await spaceOf(to)).send(richlink(url));
+    },
+
+    async shareContact(to) {
+      await (await spaceOf(to)).send(nativeContactCard());
     },
 
     async statusFor(to, messageId) {

@@ -8,6 +8,7 @@
     "start": "tsx src/server.ts",
     "web": "tsx src/web.ts",
     "seed": "tsx src/seed.ts",
+    "photon:profile": "tsx src/photon-profile.ts",
     "test": "vitest run",
     "typecheck": "tsc -p tsconfig.json"
   },
