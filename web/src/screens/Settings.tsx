@@ -378,6 +378,7 @@ const PROVIDER_ICON: Record<string, IconName> = {
   demo: 'sparkle',
   csv: 'download',
   wallet: 'key',
+  'chain-portfolio': 'chart',
 };
 /** Each provider's own mark in its own colours, on a white tile so the dark ones still show in dark mode. */
 const PROVIDER_LOGO: Record<string, string> = {
@@ -406,6 +407,11 @@ const BANKS = [
   { mark: 'citi', name: 'Citi', description: 'Checking, savings and cards.', also: 'citibank' },
   { mark: 'wellsfargo', name: 'Wells Fargo', description: 'Checking, savings and cards.', also: 'wf wellsfargo' },
   { mark: 'amex', name: 'American Express', description: 'Business and corporate cards.', also: 'amex' },
+];
+/** What a portfolio asks for: a name, and its addresses one a line. */
+const PORTFOLIO_FIELDS: ProviderInfo['fields'] = [
+  { key: 'addresses', label: 'Wallet addresses', secret: false, multiline: true, placeholder: '0x…\n6Ze9BM…' },
+  { key: 'name', label: 'Name (optional)', secret: false, optional: true, placeholder: 'Treasury' },
 ];
 /** The sections of the Add account list, in order. Crypto sits below the money accounts. */
 const PROVIDER_GROUPS = [
@@ -600,6 +606,17 @@ const GUIDES: Record<string, Guide> = {
 };
 /** bank: the named bank a Plaid card stands for, or null for "Other banks". */
 function guideFor(provider: ProviderInfo, bank: string | null): Guide {
+  if (provider.id === 'wallet' && provider.fields.some((f) => f.key === 'addresses')) {
+    return {
+      steps: [
+        <>Paste the public addresses the business holds money in, one a line. Addresses that start with 0x are read on Ethereum, Base and Hyperliquid; the rest on Solana.</>,
+        <>
+          Each address becomes an account in the books on every chain it has been used on, with its history from Etherscan or Solscan and what it holds today. Ducat
+          never asks for a seed phrase or a private key, and cannot move anything.
+        </>,
+      ],
+    };
+  }
   if (provider.id === 'wallet') {
     const explorer = provider.name === 'Solana' ? 'Solscan' : 'Etherscan';
     return {
@@ -857,6 +874,25 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                   onConnected={(outcome) => done(`${n.name} wallet connected`, outcome)}
                 />
               ))
+          : []),
+        // a portfolio: many addresses across chains in one connection
+        ...(p.id === 'wallet' && keep({ id: 'chain-portfolio', name: 'Crypto portfolio', description: 'portfolio many wallets addresses crypto multichain' })
+          ? [
+              <ProviderCard
+                key="chain-portfolio"
+                row={row}
+                provider={{
+                  ...p,
+                  name: 'Crypto portfolio',
+                  description: 'Several wallet addresses across Ethereum, Base, Hyperliquid and Solana, in one connection.',
+                  fields: PORTFOLIO_FIELDS,
+                }}
+                mark="chain-portfolio"
+                canEdit={canPost}
+                onActive={(active) => setInFlow((f) => (!!f['chain-portfolio'] === active ? f : { ...f, 'chain-portfolio': active }))}
+                onConnected={(outcome) => done('Crypto portfolio connected', outcome)}
+              />,
+            ]
           : []),
         ...(p.id !== 'wallet' && keep(p)
           ? [
@@ -1466,14 +1502,25 @@ function CredentialSteps({
           <div className="connect-step-body">
             {provider.fields.map((f, i) => (
               <Field key={f.key} label={i === 0 ? `Paste the ${f.label.toLowerCase().replace('api', 'API')} here` : f.label}>
-                <Input
-                  type={f.secret ? 'password' : 'text'}
-                  autoComplete="off"
-                  spellCheck={false}
-                  placeholder={f.placeholder}
-                  value={values[f.key] ?? ''}
-                  onChange={(e) => onChange(f.key, e.target.value)}
-                />
+                {f.multiline ? (
+                  <Textarea
+                    rows={5}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={f.placeholder}
+                    value={values[f.key] ?? ''}
+                    onChange={(e) => onChange(f.key, e.target.value)}
+                  />
+                ) : (
+                  <Input
+                    type={f.secret ? 'password' : 'text'}
+                    autoComplete="off"
+                    spellCheck={false}
+                    placeholder={f.placeholder}
+                    value={values[f.key] ?? ''}
+                    onChange={(e) => onChange(f.key, e.target.value)}
+                  />
+                )}
               </Field>
             ))}
             {provider.allowIps && provider.allowIps.length > 0 && (

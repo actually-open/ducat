@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { IncomingTransaction, Provider, SyncResult } from '@florin/core';
 import { ProviderError, readCursor, requestJson } from './http';
 
@@ -24,8 +25,21 @@ import { ProviderError, readCursor, requestJson } from './http';
  *       /coins/{platform}/contract/{address}/market_chart/range ?vs_currency=usd &from &to (seconds)
  *       -> { prices: [[ms, usd], ...] }. A demo key uses api.coingecko.com and x-cg-demo-api-key instead.
  *
+ * What a wallet holds today is its balance in the books ("Bank says"), in dollars at today's prices:
+ *   GET https://api.etherscan.io/v2/api ?chainid &module=account &action=balance|tokenbalance &address
+ *       [&contractaddress] &tag=latest &apikey -> { status: '1', result: '<base units>' }
+ *   GET https://pro-api.solscan.io/v2.0/account/portfolio ?address, header `token`
+ *       -> { success, data: { total_value, native_balance, tokens: [{ token_address, amount, balance, token_decimals, token_price, value }] } }
+ *   GET coingecko /simple/price ?ids &vs_currencies=usd and /simple/token_price/{platform} ?contract_addresses &vs_currencies=usd
+ * The ledger adds up what went in and out at each day's price, so for anything but stablecoins the two differ
+ * by the gain or loss since: that difference is shown, never booked as an opening balance.
+ *
+ * A portfolio is one connection of many addresses: an EVM address is read on every EVM chain, a Solana one
+ * on Solana, and each becomes an account on the chains it has been used on.
+ *
  * NOT verified against a live account (the keys here are placeholders): whether Solscan's `value` is
- * always present, and HyperEVM's chain id and stablecoin contracts on Etherscan.
+ * always present, the field names of Solscan's portfolio answer (read defensively above), and HyperEVM's
+ * chain id and stablecoin contracts on Etherscan.
  */
 
 export interface WalletChain {
@@ -150,6 +164,8 @@ interface Leg {
   counterparty: string | null;
   /** A dollar value the explorer already gave, when it did. */
   usd?: number | null;
+  /** The token's decimals, for an EVM token: kept to read its balance later. */
+  decimals?: number;
 }
 
 interface Fee {
@@ -285,6 +301,7 @@ async function readEvm(chain: WalletChain, address: string, fromBlock: number): 
       time: Number(row.timeStamp),
       token: row.contractAddress.toLowerCase(),
       symbol: (row.tokenSymbol ?? '').slice(0, 16) || 'token',
+      decimals: Number(row.tokenDecimal ?? 18),
       amount: sign * amount,
       counterparty: sign > 0 ? row.from : row.to,
     });
@@ -367,28 +384,54 @@ async function readSolana(chain: WalletChain, address: string, sinceTime: number
 
 // ---------------------------------------------------------------- prices
 
-/** Daily dollar prices for one token, from CoinGecko; empty when it has none or no key is set. */
-async function priceHistory(path: string, from: number, to: number): Promise<[number, number][]> {
+/** One CoinGecko call; null when there is no key or it has no answer (a 404 is the usual answer for spam). */
+async function gecko<T>(path: string, query: Record<string, string | number>): Promise<T | null> {
   const key = coingeckoKey();
-  if (!key) return [];
-  const range = { vs_currency: 'usd', from: from - 86_400, to: to + 86_400 };
+  if (!key) return null;
   // a paid key and a demo key use different hosts; try the paid one first
   for (const [host, header] of [
     ['https://pro-api.coingecko.com/api/v3', 'x-cg-pro-api-key'],
     ['https://api.coingecko.com/api/v3', 'x-cg-demo-api-key'],
   ] as const) {
     try {
-      const reply = await requestJson<{ prices?: [number, number][] }>('CoinGecko', `${host}${path}`, { query: range, headers: { [header]: key }, secrets: [key] });
-      return Array.isArray(reply.prices) ? reply.prices : [];
+      return await requestJson<T>('CoinGecko', `${host}${path}`, { query, headers: { [header]: key }, secrets: [key] });
     } catch (err) {
       const status = err instanceof ProviderError ? err.upstreamStatus : 0;
-      // 404: CoinGecko does not know the token, which is the usual answer for spam
-      if (status === 404) return [];
-      if (status !== 400 && status !== 401 && status !== 403) return [];
+      if (status !== 400 && status !== 401 && status !== 403) return null;
     }
   }
-  return [];
+  return null;
 }
+
+/** Daily dollar prices for one token, from CoinGecko; empty when it has none or no key is set. */
+async function priceHistory(path: string, from: number, to: number): Promise<[number, number][]> {
+  const reply = await gecko<{ prices?: [number, number][] }>(path, { vs_currency: 'usd', from: from - 86_400, to: to + 86_400 });
+  return Array.isArray(reply?.prices) ? reply.prices : [];
+}
+
+/** Today's dollar price for the native coin ('native') and for each contract CoinGecko knows. Stablecoins are a dollar. */
+async function currentPrices(chain: WalletChain, contracts: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const native = await gecko<Record<string, { usd?: number }>>('/simple/price', { ids: chain.native.coingecko, vs_currencies: 'usd' });
+  const nativeUsd = native?.[chain.native.coingecko]?.usd;
+  if (typeof nativeUsd === 'number' && Number.isFinite(nativeUsd)) out.set('native', nativeUsd);
+  const unknown: string[] = [];
+  for (const c of contracts) {
+    if (chain.stable[c]) out.set(c, 1);
+    else unknown.push(c);
+  }
+  for (let i = 0; i < unknown.length; i += PRICE_BATCH) {
+    const batch = unknown.slice(i, i + PRICE_BATCH);
+    const reply = await gecko<Record<string, { usd?: number }>>(`/simple/token_price/${chain.platform}`, { contract_addresses: batch.join(','), vs_currencies: 'usd' });
+    for (const [contract, value] of Object.entries(reply ?? {})) {
+      const match = batch.find((c) => c.toLowerCase() === contract.toLowerCase());
+      if (match && typeof value?.usd === 'number' && Number.isFinite(value.usd)) out.set(match, value.usd);
+    }
+  }
+  return out;
+}
+
+const PRICE_BATCH = 30;
 
 /** The price at a moment: the last one at or before it, else the first after. */
 const priceAt = (prices: [number, number][], seconds: number): number | null => {
@@ -500,17 +543,272 @@ export function toRows(chain: WalletChain, legs: Leg[], fees: Fee[], price: (tok
   return rows.sort((a, b) => (a.occurredAt! < b.occurredAt! ? -1 : 1));
 }
 
-// ---------------------------------------------------------------- the provider
+// ---------------------------------------------------------------- what the wallet holds now
 
-interface Cursor {
-  v: 1;
+/** Pause between Etherscan calls: the free tier allows a few a second. */
+const ETHERSCAN_GAP_MS = 250;
+/** No more than this many token contracts are remembered for a wallet. */
+const MAX_TOKENS = 200;
+
+/** One Etherscan call whose result is a whole number in base units, such as a balance. */
+async function etherscanValue(chain: WalletChain, query: Record<string, string>): Promise<string> {
+  const key = etherscanKey();
+  const reply = await requestJson<{ status: string; message: string; result: unknown }>('Etherscan', 'https://api.etherscan.io/v2/api', {
+    query: { chainid: chain.chainId, module: 'account', ...query, tag: 'latest', apikey: key },
+    secrets: [key],
+  });
+  if (reply.status !== '1' || typeof reply.result !== 'string' || !/^\d+$/.test(reply.result)) {
+    throw new ProviderError(`Etherscan did not give the ${chain.name} balance.`);
+  }
+  return reply.result;
+}
+
+/** Every token contract the wallet has ever sent or received, with its decimals. For a wallet synced before these were kept. */
+async function tokensSeen(chain: WalletChain, address: string): Promise<Record<string, number>> {
+  const { rows } = await etherscanList<EtherscanTx>(chain, 'tokentx', address, 0);
+  const out: Record<string, number> = {};
+  for (const row of rows) {
+    if (row.contractAddress && Object.keys(out).length < MAX_TOKENS) out[row.contractAddress.toLowerCase()] = Number(row.tokenDecimal ?? 18);
+  }
+  return out;
+}
+
+/**
+ * What an EVM wallet holds today, in cents: its coin from Etherscan's balance, and each token it has held
+ * that CoinGecko prices (or that is a stablecoin) from tokenbalance. A token with no price is left out, as in
+ * the history. Null when the wallet holds its coin and there is no price for it: a figure without it would be wrong.
+ */
+async function evmBalance(chain: WalletChain, address: string, tokens: Record<string, number>): Promise<number | null> {
+  const prices = await currentPrices(chain, Object.keys(tokens));
+  let usd = 0;
+  const coin = units(await etherscanValue(chain, { action: 'balance', address }), chain.native.decimals);
+  if (coin > 0) {
+    const p = prices.get('native');
+    if (p == null) return null;
+    usd += coin * p;
+  }
+  for (const [contract, decimals] of Object.entries(tokens)) {
+    const p = prices.get(contract);
+    if (p == null) continue;
+    await sleep(ETHERSCAN_GAP_MS);
+    usd += units(await etherscanValue(chain, { action: 'tokenbalance', contractaddress: contract, address }), decimals) * p;
+  }
+  return Math.round(usd * 100);
+}
+
+interface SolscanHolding {
+  token_address?: string;
+  amount?: number | string;
+  balance?: number | string;
+  token_decimals?: number;
+  token_price?: number;
+  value?: number;
+}
+
+interface SolscanPortfolio {
+  success: boolean;
+  data?: { total_value?: number; native_balance?: SolscanHolding; tokens?: SolscanHolding[] };
+}
+
+/**
+ * What a Solana wallet holds today, in cents, from Solscan's portfolio: its SOL and tokens at Solscan's
+ * prices, stablecoins at a dollar. Null when the answer has nothing that can be put in dollars.
+ */
+async function solanaBalance(chain: WalletChain, address: string): Promise<number | null> {
+  const key = solscanKey();
+  const reply = await requestJson<SolscanPortfolio>('Solscan', 'https://pro-api.solscan.io/v2.0/account/portfolio', {
+    query: { address },
+    headers: { token: key },
+    secrets: [key],
+  });
+  if (!reply.success || !reply.data) return null;
+  const num = (v: unknown): number | null => {
+    const n = typeof v === 'string' ? Number(v) : v;
+    return typeof n === 'number' && Number.isFinite(n) ? n : null;
+  };
+  const worth = (h: SolscanHolding): number | null => {
+    const whole = num(h.balance) ?? (num(h.amount) != null && h.token_decimals != null ? num(h.amount)! / 10 ** h.token_decimals : null);
+    if (h.token_address && chain.stable[h.token_address] && whole != null) return whole;
+    const value = num(h.value);
+    if (value != null) return value;
+    const price = num(h.token_price);
+    return whole != null && price != null ? whole * price : null;
+  };
+  let usd = 0;
+  let known = false;
+  for (const h of [reply.data.native_balance, ...(reply.data.tokens ?? [])]) {
+    if (!h) continue;
+    const v = worth(h);
+    if (v == null) continue;
+    usd += v;
+    known = true;
+  }
+  if (!known) {
+    const total = num(reply.data.total_value);
+    return total == null ? null : Math.round(total * 100);
+  }
+  return Math.round(usd * 100);
+}
+
+// ---------------------------------------------------------------- one wallet
+
+/** Where one wallet's last sync stopped, and the tokens it has held. */
+interface WalletCursor {
   block?: number;
   time?: number;
+  /** EVM token contracts the wallet has held, with their decimals, to read their balances. */
+  tokens?: Record<string, number>;
 }
+
+/** A single wallet keeps its position at the top; a portfolio keeps one a wallet under `wallets`. */
+interface Cursor extends WalletCursor {
+  v: 1;
+  wallets?: Record<string, WalletCursor>;
+}
+
+/** One address on one chain: one account in the books. */
+interface Target {
+  chain: WalletChain;
+  address: string;
+}
+
+const keyOf = (t: Target): string => `${t.chain.id}:${t.address}`;
+
+const accountOf = (t: Target, balance: number | null) => ({
+  externalId: keyOf(t),
+  name: `${t.chain.name} wallet`,
+  mask: t.address.slice(-4),
+  kind: 'wallet' as const,
+  currency: 'USD',
+  balance,
+});
+
+/** A wallet's new rows, where to start next time, and what it holds now (null when that could not be read). */
+async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ rows: IncomingTransaction[]; next: WalletCursor; balance: number | null }> {
+  const { chain, address } = t;
+  let legs: Leg[];
+  let fees: Fee[] = [];
+  let next: WalletCursor;
+  if (chain.via === 'etherscan') {
+    const read = await readEvm(chain, address, prev?.block ?? 0);
+    legs = read.legs;
+    fees = read.fees;
+    const tokens = { ...(prev?.tokens ?? ((prev?.block ?? 0) > 0 ? await tokensSeen(chain, address) : {})) };
+    for (const leg of legs) {
+      if (leg.token !== 'native' && leg.decimals != null && (leg.token in tokens || Object.keys(tokens).length < MAX_TOKENS)) tokens[leg.token] = leg.decimals;
+    }
+    next = { block: read.lastBlock, tokens };
+  } else {
+    const read = await readSolana(chain, address, prev?.time ?? 0);
+    legs = read.legs;
+    next = { time: read.lastTime };
+  }
+  const price = await pricer(chain, legs, fees);
+  const rows = toRows(chain, legs, fees, price);
+  // the balance is worth having but not worth failing the sync for: the history still comes in without it
+  let balance: number | null = null;
+  try {
+    balance = chain.via === 'etherscan' ? await evmBalance(chain, address, next.tokens ?? {}) : await solanaBalance(chain, address);
+  } catch {
+    balance = null;
+  }
+  return { rows, next, balance };
+}
+
+// ---------------------------------------------------------------- a portfolio
+
+/** No more addresses than this in one portfolio, so a sync ends in reasonable time. */
+const MAX_PORTFOLIO = 25;
+
+/**
+ * The wallets a portfolio's addresses stand for: an EVM address on every EVM chain (the same address holds
+ * money on each), a Solana address on Solana. Addresses may be separated by new lines, commas or spaces.
+ */
+export function portfolioTargets(text: string | undefined): Target[] {
+  const seen = new Set<string>();
+  const out: Target[] = [];
+  const words = (text ?? '').split(/[\s,;]+/).filter(Boolean);
+  for (const word of words) {
+    if (EVM_ADDRESS.test(word)) {
+      const address = word.toLowerCase();
+      if (seen.has(address)) continue;
+      seen.add(address);
+      for (const chain of WALLET_CHAINS.filter((c) => c.via === 'etherscan')) out.push({ chain, address });
+    } else if (SOLANA_ADDRESS.test(word)) {
+      if (seen.has(word)) continue;
+      seen.add(word);
+      out.push({ chain: walletChain('solana'), address: word });
+    } else {
+      throw new ProviderError(`${short(word)} is not an address Ducat can read. Use addresses that start with 0x (Ethereum, Base, Hyperliquid) or Solana addresses.`);
+    }
+  }
+  if (seen.size === 0) throw new ProviderError('Add at least one wallet address.');
+  if (seen.size > MAX_PORTFOLIO) throw new ProviderError(`A portfolio holds up to ${MAX_PORTFOLIO} addresses. Split the rest into a second portfolio.`);
+  return out;
+}
+
+/** The addresses, one a line, as a portfolio keeps them. */
+const portfolioAddresses = (targets: Target[]): string[] => [...new Set(targets.map((t) => t.address))];
+
+async function syncPortfolio(credentials: Record<string, string>, from: Cursor | null): Promise<SyncResult> {
+  const targets = portfolioTargets(credentials.addresses);
+  const before = from?.wallets ?? {};
+  const wallets: Record<string, WalletCursor> = {};
+  const result: SyncResult = { accounts: [], transactions: [] };
+  let read = 0;
+  for (const t of targets) {
+    const key = keyOf(t);
+    // a chain whose explorer key is not set here is skipped, and read once it is
+    if (!chainReadiness(t.chain).available) {
+      if (before[key]) wallets[key] = before[key];
+      continue;
+    }
+    read++;
+    let got: Awaited<ReturnType<typeof readWallet>>;
+    try {
+      got = await readWallet(t, before[key]);
+    } catch (err) {
+      // a wallet with history that cannot be read is a problem to show; a chain the address was never used on is not
+      if (before[key]) throw err;
+      continue;
+    }
+    // an address is only an account on the chains it has been used on
+    if (!before[key] && got.rows.length === 0 && !(got.balance && got.balance > 0)) continue;
+    wallets[key] = got.next;
+    result.accounts.push(accountOf(t, got.balance));
+    for (const transaction of got.rows) result.transactions.push({ accountExternalId: key, transaction });
+  }
+  if (read === 0) throw new ProviderError('None of these wallets can be read on this server. It needs ETHERSCAN_API_KEY or SOLSCAN_API_KEY.');
+  result.cursor = JSON.stringify({ v: 1, wallets } satisfies Cursor);
+  return result;
+}
+
+// ---------------------------------------------------------------- the provider
+
+/** A connection is a portfolio when it was given a list of addresses, and a single wallet when given a network and an address. */
+const isPortfolio = (credentials: Record<string, string>): boolean => credentials.addresses != null;
 
 export const walletProvider: Provider = {
   id: 'wallet',
-  async connect(credentials) {
+  async connect(credentials): Promise<{ displayName: string; externalId: string; credentials: Record<string, string>; accounts: string[] }> {
+    if (isPortfolio(credentials)) {
+      const targets = portfolioTargets(credentials.addresses);
+      const addresses = portfolioAddresses(targets);
+      for (const address of addresses) {
+        const chains = targets.filter((t) => t.address === address).map((t) => t.chain);
+        if (!chains.some((c) => chainReadiness(c).available)) {
+          throw new ProviderError(`${short(address)} cannot be read on this server. ${chainReadiness(chains[0]!).note}`);
+        }
+      }
+      const sorted = [...addresses].sort();
+      const name = credentials.name?.trim().slice(0, 80);
+      return {
+        displayName: name || `Crypto portfolio (${addresses.length} ${addresses.length === 1 ? 'address' : 'addresses'})`,
+        externalId: `portfolio:${createHash('sha256').update(sorted.join('\n')).digest('hex').slice(0, 24)}`,
+        credentials: { addresses: sorted.join('\n') },
+        accounts: targets.map(keyOf),
+      };
+    }
     const chain = walletChain(credentials.network);
     const address = walletAddress(chain, credentials.address);
     const ready = chainReadiness(chain);
@@ -519,36 +817,22 @@ export const walletProvider: Provider = {
       displayName: `${chain.name} wallet ${short(address)}`,
       externalId: `${chain.id}:${address}`,
       credentials: { network: chain.id, address },
+      accounts: [`${chain.id}:${address}`],
     };
   },
   async sync(credentials, cursor): Promise<SyncResult> {
+    const from = readCursor<Cursor>(cursor, 1);
+    if (isPortfolio(credentials)) return syncPortfolio(credentials, from);
     const chain = walletChain(credentials.network);
     const address = walletAddress(chain, credentials.address);
     const ready = chainReadiness(chain);
     if (!ready.available) throw new ProviderError(`${chain.name} wallets are not set up on this server. ${ready.note}`);
-    const from = readCursor<Cursor>(cursor, 1);
-    const accountId = `${chain.id}:${address}`;
-    const account = { externalId: accountId, name: `${chain.name} wallet`, mask: address.slice(-4), kind: 'wallet' as const, currency: 'USD', balance: null };
-
-    let legs: Leg[];
-    let fees: Fee[] = [];
-    let next: Cursor;
-    if (chain.via === 'etherscan') {
-      const read = await readEvm(chain, address, from?.block ?? 0);
-      legs = read.legs;
-      fees = read.fees;
-      next = { v: 1, block: read.lastBlock };
-    } else {
-      const read = await readSolana(chain, address, from?.time ?? 0);
-      legs = read.legs;
-      next = { v: 1, time: read.lastTime };
-    }
-    const price = await pricer(chain, legs, fees);
-    const rows = toRows(chain, legs, fees, price);
+    const t = { chain, address };
+    const { rows, next, balance } = await readWallet(t, from ?? undefined);
     return {
-      accounts: [account],
-      transactions: rows.map((transaction) => ({ accountExternalId: accountId, transaction })),
-      cursor: JSON.stringify(next),
+      accounts: [accountOf(t, balance)],
+      transactions: rows.map((transaction) => ({ accountExternalId: keyOf(t), transaction })),
+      cursor: JSON.stringify({ v: 1, ...next } satisfies Cursor),
     };
   },
 };
