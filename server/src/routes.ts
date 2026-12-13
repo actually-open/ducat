@@ -370,16 +370,18 @@ export function companyRoutes(deps: Deps): Router {
         skipped.push({ id: txnId, reason: err.message });
       }
     }
-    res.json({ posted, recategorized, skipped });
+    // one transaction changed by hand: offer the rule, as categorizing one does
+    const one = ids.length === 1 && posted.length + recategorized.length === 1 ? ids[0]! : null;
+    res.json({ posted, recategorized, skipped, rule: one ? await core.ruleOfferFor(ctx, one) : null });
   });
   r.post('/transactions/:id/recategorize', async (req, res) => {
     const ctx = ctxOf(req);
-    res.json(
-      await core.recategorizeTransaction(ctx, id(req), {
-        ...body(req, categorize),
-        explanation: `Recategorized by ${ctx.actor.label}`,
-      }),
-    );
+    const txn = await core.recategorizeTransaction(ctx, id(req), {
+      ...body(req, categorize),
+      explanation: `Recategorized by ${ctx.actor.label}`,
+    });
+    // a correction by hand is the best moment to offer the rule that would have got it right
+    res.json({ ...txn, rule: await core.ruleOfferFor(ctx, txn.id) });
   });
   /** Spread a payment over months: booked to a prepaid asset, then one entry a month into the expense. */
   const amortize = z.object({

@@ -304,8 +304,9 @@ export function Transactions() {
     });
 
   /** Said after one decision by hand: what else waits from that merchant, the rule that would do it every time, and Undo. */
-  const postedToast = (heading: string, entryId: string, more: SimilarWaiting | null, rule: RuleOffer | null) => {
-    const undoIt = { label: 'Undo', onClick: () => undo(entryId) };
+  const postedToast = (heading: string, entryId: string | null, more: SimilarWaiting | null, rule: RuleOffer | null) => {
+    // a correction has no simple way back: Undo is for something just posted from the inbox
+    const undoIt = entryId ? { label: 'Undo', onClick: () => undo(entryId) } : undefined;
     const always = rule ? { label: 'Always do this', onClick: () => makeRule(rule) } : undefined;
     const waiting = more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : '';
     const ruleSays = rule ? `Make a rule to put ${rule.conditions.textContains} in ${rule.accountName} every time?` : '';
@@ -363,12 +364,13 @@ export function Transactions() {
       async () => {
         const chosen = everyMatch ? await fetchAllMatching() : targets;
         const ids = chosen.map((t) => t.id);
-        const done = { posted: 0, recategorized: 0, skipped: [] as { id: string; reason: string }[] };
+        const done = { posted: 0, recategorized: 0, skipped: [] as { id: string; reason: string }[], rule: null as RuleOffer | null };
         for (let i = 0; i < ids.length; i += 1000) {
           const result = await api.categorizeMany(ids.slice(i, i + 1000), accountId);
           done.posted += result.posted.length;
           done.recategorized += result.recategorized?.length ?? 0;
           done.skipped.push(...result.skipped);
+          done.rule = result.rule ?? null;
         }
         const changed = done.posted + done.recategorized;
         if (done.skipped.length > 0) {
@@ -382,6 +384,10 @@ export function Transactions() {
         setSelected(new Set());
         setAllMatching(false);
         if (!changed) return undefined;
+        if (done.rule && ids.length === 1) {
+          postedToast(`${title(chosen[0]!)} ${done.posted ? 'posted' : 'moved'} to ${accountName}`, null, null, done.rule);
+          return undefined;
+        }
         const parts = [done.posted ? `posted ${plural(done.posted, 'transaction')}` : '', done.recategorized ? `recategorized ${plural(done.recategorized, 'transaction')}` : ''];
         const said = parts.filter(Boolean).join(' and ');
         return `${said.charAt(0).toUpperCase()}${said.slice(1)} to ${accountName}`;
@@ -806,7 +812,7 @@ export function Transactions() {
       )}
 
       {openId && (
-        <TransactionDrawer key={openId} id={openId} onClose={() => open(null)} />
+        <TransactionDrawer key={openId} id={openId} onClose={() => open(null)} onRuleOffer={(heading, entryId, rule) => postedToast(heading, entryId, null, rule)} />
       )}
     </>
   );
@@ -1357,7 +1363,16 @@ function ScheduleCard({
   );
 }
 
-function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void }) {
+function TransactionDrawer({
+  id,
+  onClose,
+  onRuleOffer,
+}: {
+  id: string;
+  onClose: () => void;
+  /** Said in place of the plain confirmation when the decision made a rule worth offering. */
+  onRuleOffer: (heading: string, entryId: string | null, rule: RuleOffer) => void;
+}) {
   const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
   const toast = useToast();
   const query = useQuery(...queries.transaction(api, versions, id));
@@ -1421,13 +1436,17 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     remaining === 0 &&
     splits.every((s, i) => (!s.accountId && !s.amount.trim()) || (!!s.accountId && (splitCents[i] ?? 0) > 0));
 
+  const offer = useRef<{ entryId: string | null; rule: RuleOffer } | null>(null);
   const run = (name: string, fn: () => Promise<string>, closeAfter = true) => {
     setDoing(name);
     return action
       .run(async () => {
+        offer.current = null;
         const message = await fn();
         invalidate('transactions', 'entries');
-        toast({ tone: 'success', key: 'txn', title: message });
+        const o = offer.current as { entryId: string | null; rule: RuleOffer } | null;
+        if (o) onRuleOffer(message, o.entryId, o.rule);
+        else toast({ tone: 'success', key: 'txn', title: message });
         if (closeAfter) onClose();
       })
       .finally(() => setDoing(null));
@@ -1535,8 +1554,8 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                       });
                       return `Spread over ${months} months`;
                     }
-                    if (posted) await api.recategorize(txn.id, body());
-                    else await api.categorize(txn.id, body());
+                    const done = posted ? await api.recategorize(txn.id, body()) : await api.categorize(txn.id, body());
+                    if (done.rule) offer.current = { entryId: posted ? null : done.entryId, rule: done.rule };
                     return posted ? 'Recategorized' : 'Posted to the ledger';
                   })
                 }
@@ -1675,6 +1694,7 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                       void run('accept', async () => {
                         const result = await api.acceptSuggestions([txn.id]);
                         if (result.accepted.length === 0) throw new Error(result.skipped[0]?.reason ?? 'The suggestion could not be accepted.');
+                        if (result.rule) offer.current = { entryId: result.entryId, rule: result.rule };
                         return 'Suggestion accepted';
                       })
                     }

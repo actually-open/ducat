@@ -166,6 +166,7 @@ export function Shell() {
     { to: path('chart'), label: 'Chart of accounts', icon: 'chart' },
     { to: path('ledger'), label: 'Ledger', icon: 'ledger' },
     { to: path('vendors'), label: 'Vendors', icon: 'building' },
+    { to: path('rules'), label: 'Rules', icon: 'rules' },
     { to: path('close'), label: 'Close books', icon: 'close' },
   ];
   const inMore = more.some((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
