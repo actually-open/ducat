@@ -167,16 +167,9 @@ export function useTabBarSpace(): number {
 
 function Surface({ style, children }: { style: StyleProp<ViewStyle>; children: ReactNode }) {
   const s = useStyles();
-  const t = useTheme();
   if (glass) {
-    // clear glass blurs far less than regular; a light wash of the page colour keeps the labels readable
     return (
-      <GlassView
-        glassEffectStyle="clear"
-        tintColor={t.dark ? 'rgba(18, 18, 16, 0.42)' : 'rgba(250, 248, 243, 0.5)'}
-        isInteractive
-        style={[s.bar, style]}
-      >
+      <GlassView glassEffectStyle="regular" isInteractive style={[s.bar, style]}>
         {children}
       </GlassView>
     );
@@ -347,8 +340,8 @@ export function TabBar() {
     </Animated.View>
   );
 
-  // held: a drop of the system's clear glass under the icons, following the finger. It sits beneath them, not
-  // over them: glass laid on top blurred the icons. Glass is never faded with opacity (it renders wrongly): its style animates in and out.
+  // held: a drop of the system's clear glass laid over the icons, bending them as it is dragged along, as the
+  // system's own bar does. Glass is never faded with opacity (it renders wrongly): its style animates in and out.
   const drop = glass && slot > 0 && (
     <Animated.View pointerEvents="none" style={lensBox}>
       <GlassView
@@ -361,7 +354,6 @@ export function TabBar() {
   const body = (
     <View style={vertical ? s.column : s.row} onLayout={(e) => setLength(e.nativeEvent.layout.width)} {...pan.responder.panHandlers}>
       {lens}
-      {drop}
       {tabs.map((tab, i) => (
         <Tab
           key={tab.name}
@@ -373,6 +365,7 @@ export function TabBar() {
           onActivate={() => switchTab(tab.name, {})}
         />
       ))}
+      {drop}
     </View>
   );
 
