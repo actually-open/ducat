@@ -462,27 +462,53 @@ export function renderCardSvg(card: Card): string {
   if (card.label) out.push(text(40, 52, card.label.toUpperCase(), `font-size="11" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
   const stats = (card.stats ?? []).slice(0, 3);
   if (stats.length) {
-    // title and line under it at the top, the figures in a row of tiles along the bottom
-    const title = wrap(card.title, 32, 2);
-    title.forEach((line, i) => out.push(text(40, 96 + i * 32, line, `font-size="26" font-weight="600" letter-spacing="-0.5" fill="${C.ink}"`)));
-    if (card.description) {
-      out.push(text(40, 96 + (title.length - 1) * 32 + 28, clipText(card.description, 66), `font-size="13.5" fill="${C.muted}"`));
-    }
-    const gap = 12;
-    const left = 40;
-    const tileW = (W - 2 * left - gap * (stats.length - 1)) / stats.length;
-    const top = 212;
-    const tileH = 104;
+    // the result leads: the report's last figure (net income, equity, net this month) large, the figures it
+    // comes from under it, and between them a bar of how much of the first the second takes
     const currency = card.currency ?? 'USD';
-    stats.forEach((stat, i) => {
-      const x = left + i * (tileW + gap);
-      const fill = stat.tone === 'pos' ? C.posSoft : stat.tone === 'neg' ? C.negSoft : C.bg;
-      const ink = stat.tone === 'pos' ? C.pos : stat.tone === 'neg' ? C.neg : C.ink;
-      out.push(`<rect x="${r1(x)}" y="${top}" width="${r1(tileW)}" height="${tileH}" rx="10" fill="${fill}"/>`);
-      out.push(text(x + 16, top + 30, stat.label.toUpperCase(), `font-size="10.5" font-weight="600" letter-spacing="0.7" fill="${C.muted}"`));
-      const figure = tileMoney(stat.value, currency);
-      const size = figure.length > 10 ? 21 : 25;
-      out.push(text(x + 16, top + 74, figure, `font-size="${size}" font-weight="600" letter-spacing="-0.6" fill="${ink}"`));
+    const hero = stats[stats.length - 1]!;
+    const parts = stats.slice(0, -1);
+    const left = 40;
+    const right = W - 40;
+    out.push(text(left, 82, clipText(card.title, 44), `font-size="20" font-weight="600" letter-spacing="-0.4" fill="${C.ink}"`));
+    if (card.description) out.push(text(left, 103, clipText(card.description, 70), `font-size="12.5" fill="${C.muted}"`));
+
+    const heroInk = hero.tone === 'pos' ? C.pos : hero.tone === 'neg' ? C.neg : C.ink;
+    out.push(text(left, 154, hero.label.toUpperCase(), `font-size="10.5" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
+    const heroFigure = tileMoney(hero.value, currency);
+    out.push(text(left - 2, 204, heroFigure, `font-size="${heroFigure.length > 11 ? 40 : 46}" font-weight="600" letter-spacing="-1.6" fill="${heroInk}"`));
+
+    // income less expenses is net income, assets less liabilities is equity: then the bar says how it splits
+    const [a, b] = [parts[0]?.value ?? 0, parts[1]?.value ?? 0];
+    const splits = parts.length === 2 && a > 0 && b >= 0 && Math.abs(a - b - hero.value) < 1;
+    if (splits) {
+      const share = Math.round((hero.value / a) * 100);
+      out.push(
+        rightPill(right, 184, `${share < 0 ? '−' : ''}${Math.abs(share)}% of ${parts[0]!.label.toLowerCase()}`, hero.value < 0 ? C.neg : C.pos, hero.value < 0 ? C.negSoft : C.posSoft, 22, 11.5),
+      );
+      const barY = 234;
+      const barH = 10;
+      const total = Math.max(a, b);
+      const outW = ((right - left) * b) / total;
+      out.push(`<defs><clipPath id="bar"><rect x="${left}" y="${barY}" width="${right - left}" height="${barH}" rx="${barH / 2}"/></clipPath></defs>`);
+      out.push(`<g clip-path="url(#bar)">`);
+      out.push(`<rect x="${left}" y="${barY}" width="${right - left}" height="${barH}" fill="${C.up}"/>`);
+      out.push(`<rect x="${left}" y="${barY}" width="${r1(outW)}" height="${barH}" fill="${C.down}"/>`);
+      // a gap where the money out ends, so the two never read as one colour
+      if (outW > 0 && outW < right - left) out.push(`<rect x="${r1(left + outW)}" y="${barY}" width="2" height="${barH}" fill="${C.surface}"/>`);
+      out.push(`</g>`);
+      // a loss: where the money in would have covered it
+      if (hero.value < 0) out.push(`<rect x="${r1(left + ((right - left) * a) / total - 1)}" y="${barY - 4}" width="2" height="${barH + 8}" rx="1" fill="${C.ink}"/>`);
+    } else if (parts.length) {
+      out.push(`<line x1="${left}" x2="${right}" y1="238" y2="238" stroke="${C.surfaceBorder}"/>`);
+    }
+
+    const colW = (right - left) / parts.length;
+    parts.forEach((stat, i) => {
+      const x = left + i * colW;
+      const dot = splits ? (i === 0 ? C.up : C.down) : null;
+      if (dot) out.push(`<rect x="${r1(x)}" y="266" width="8" height="8" rx="2.5" fill="${dot}"/>`);
+      out.push(text(x + (dot ? 14 : 0), 274, stat.label.toUpperCase(), `font-size="10.5" font-weight="600" letter-spacing="0.7" fill="${C.muted}"`));
+      out.push(text(x, 308, tileMoney(stat.value, currency), `font-size="24" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`));
     });
   } else {
     const title = wrap(card.title, 26, 3);
