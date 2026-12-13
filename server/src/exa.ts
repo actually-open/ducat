@@ -110,3 +110,61 @@ export function createExaLookup(apiKey: string, log: (message: string) => void =
     cache.set(name.toLowerCase(), { text, until: Date.now() + (text ? TTL_MS : MISS_TTL_MS) });
   }
 }
+
+/** Finds a vendor's own website from its name, or null when the web has none that is plainly its own. Throws when the search failed. */
+export type VendorSiteFinder = (name: string) => Promise<string | null>;
+
+/** Sites that are about a business rather than its own: a logo from one of these would be the wrong one. */
+const NOT_ITS_OWN =
+  /(^|\.)(linkedin|crunchbase|facebook|instagram|twitter|x|youtube|tiktok|wikipedia|wikidata|yelp|bbb|zoominfo|dnb|bloomberg|pitchbook|glassdoor|indeed|opencorporates|bizapedia|manta|yellowpages|mapquest|tripadvisor|google|apple|amazon|github|medium|reddit|cbinsights|owler|rocketreach|apollo|craft|tracxn|ycombinator|producthunt|g2|capterra|trustpilot)\.[a-z.]+$/;
+
+/** Words in a bank line that say nothing about which business it is. */
+const FILLER = new Set(['inc', 'llc', 'ltd', 'corp', 'co', 'com', 'the', 'and', 'sq', 'tst', 'pos', 'www', 'pmt', 'payment', 'purchase', 'debit', 'card', 'online', 'usa', 'us', 'svc', 'services', 'company']);
+
+/**
+ * Whether a website plausibly belongs to the business named: some word of the name is in the site's own name, or
+ * the site's name is in the name ("PILOT.COM INC" and pilot.com, "SQ *BLUE BOTTLE" and bluebottlecoffee.com).
+ * A search always answers with something; this keeps a stranger's logo off a transaction.
+ */
+export function siteMatchesName(host: string, name: string): boolean {
+  const label = host.split('.').slice(0, -1).join('').replace(/[^a-z0-9]/g, '');
+  if (label.length < 2) return false;
+  const words = name
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !FILLER.has(w));
+  const squeezed = words.join('');
+  return words.some((w) => label.includes(w)) || (label.length >= 4 && squeezed.includes(label));
+}
+
+/** Exa's company search, asked for one vendor's own website. Only the vendor's name leaves this server. */
+export function createExaSiteFinder(apiKey: string, fetcher: typeof fetch = fetch): VendorSiteFinder {
+  return async (raw) => {
+    const name = merchantQueryName(raw);
+    if (!name) return null;
+    const response = await fetcher(EXA_SEARCH, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'x-api-key': apiKey },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+      body: JSON.stringify({
+        query: `${name} official website`,
+        category: 'company',
+        type: 'auto',
+        numResults: 5,
+      }),
+    });
+    if (!response.ok) throw new Error(`Exa returned ${response.status}`);
+    const body = (await response.json()) as { results?: ExaResult[] };
+    for (const r of body.results ?? []) {
+      let host: string;
+      try {
+        host = new URL(r.url ?? '').hostname.toLowerCase().replace(/^www\./, '');
+      } catch {
+        continue;
+      }
+      if (NOT_ITS_OWN.test(host)) continue;
+      if (siteMatchesName(host, name)) return host;
+    }
+    return null;
+  };
+}

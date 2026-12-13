@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategorySheet } from '@/components/CategorySheet';
 import { ChevronRight, CloseIcon } from '@/components/icons';
+import { Logo } from '@/components/Logo';
 import { Button, Card, Hairline, Loading, Note, Screen, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useReview, type Resolution } from '@/lib/review';
@@ -45,6 +46,7 @@ const useStyles = themed((t) => ({
     marginBottom: 6,
   },
   avatarText: { ...font('semibold', 20, 24), color: t.text },
+  logo: { marginBottom: 6 },
   merchant: { ...type.title, color: t.text, textAlign: 'center' },
   amount: { ...font('semibold', 40, 48), ...tabular },
   chip: {
@@ -261,9 +263,15 @@ export default function TransactionScreen() {
           <>
             <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
               <View style={s.hero}>
-                <View style={s.avatar}>
-                  <Text style={s.avatarText}>{initials(txn.merchantName ?? txn.description)}</Text>
-                </View>
+                {txn.logo ? (
+                  <View style={s.logo}>
+                    <Logo name={txn.merchantName ?? txn.description} logo={txn.logo} size={60} />
+                  </View>
+                ) : (
+                  <View style={s.avatar}>
+                    <Text style={s.avatarText}>{initials(txn.merchantName ?? txn.description)}</Text>
+                  </View>
+                )}
                 <Text style={s.merchant} numberOfLines={2}>
                   {txn.merchantName ?? txn.description}
                 </Text>

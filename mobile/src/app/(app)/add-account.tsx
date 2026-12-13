@@ -3,7 +3,7 @@ import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Fragment, useMemo, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View, type ImageSourcePropType } from 'react-native';
+import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field } from '@/components/Field';
@@ -13,6 +13,7 @@ import { useLive } from '@/lib/live';
 import { describeError, useApi } from '@/lib/session';
 import { font, hairlineWidth, noFocusRing, radius, space, themed, touch, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
+import { PROVIDER_LOGOS } from '@/lib/providerLogos';
 
 const useStyles = themed((t) => ({
   bar: {
@@ -66,24 +67,7 @@ const useStyles = themed((t) => ({
   logoLetter: { ...font('semibold', 16, 20), color: t.text },
 }));
 
-const LOGOS: Record<string, ImageSourcePropType> = {
-  mercury: require('../../../assets/providers/mercury.png'),
-  meow: require('../../../assets/providers/meow.png'),
-  brex: require('../../../assets/providers/brex.png'),
-  ramp: require('../../../assets/providers/ramp.png'),
-  stripe: require('../../../assets/providers/stripe.png'),
-  stripe_treasury: require('../../../assets/providers/stripe.png'),
-  plaid: require('../../../assets/providers/plaid.png'),
-  chase: require('../../../assets/providers/chase.png'),
-  bankofamerica: require('../../../assets/providers/bankofamerica.png'),
-  citi: require('../../../assets/providers/citi.png'),
-  wellsfargo: require('../../../assets/providers/wellsfargo.png'),
-  amex: require('../../../assets/providers/amex.png'),
-  'chain-ethereum': require('../../../assets/providers/ethereum.png'),
-  'chain-base': require('../../../assets/providers/base.png'),
-  'chain-hyperevm': require('../../../assets/providers/hyperliquid.png'),
-  'chain-solana': require('../../../assets/providers/solana.png'),
-};
+const LOGOS = PROVIDER_LOGOS;
 
 /** The banks people look for by name. Each opens the same Plaid pages as "Other banks", where they pick it. */
 const BANKS = [

@@ -3,6 +3,7 @@ import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { assertNotAmortized, ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
 import { merchantLogo, type MerchantLogo } from './merchants';
+import { vendorKeySql } from './vendors';
 import { assertDate } from './money';
 import { detectOnchain, isSaneHash, normalizeNetwork, onchainRef, type OnchainRef } from './onchain';
 import { closedThrough } from './periods';
@@ -109,7 +110,8 @@ const TXN_SELECT = `
          sa.ledger_account_id,
          (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code, 'classId', l.class_id, 'departmentId', l.department_id)), '[]'::json)
             from entry_lines l join accounts a on a.id = l.account_id
-           where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category
+           where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category,
+         (select v.domain from vendor_sites v where v.name_key = ${vendorKeySql('t.merchant_name')}) as vendor_domain
     from source_transactions t
     join source_accounts sa on sa.id = t.source_account_id`;
 
@@ -131,7 +133,10 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   suggestion: r.suggestion ?? null,
   category: r.entry_id ? (r.category ?? []) : [],
   onchain: onchainOf(r),
-  logo: merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }),
+  // one the bank sent or Ducat knows, else the website a search found for this merchant
+  logo:
+    merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }) ??
+    (r.vendor_domain ? { url: null, domain: r.vendor_domain } : null),
 });
 
 export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {

@@ -46,6 +46,7 @@ import type {
   RuleConditions,
   Scope,
   SourceTransaction,
+  Vendor,
   View,
   ViewSummary,
   Problem,
@@ -551,6 +552,7 @@ export function createClient(options: ClientOptions = {}) {
         reverseEntry: (id: string, body: { date?: string; memo?: string } = {}) =>
           post<Entry>(`${c}/entries/${id}/reverse`, body),
         contacts: () => get<{ id: string; name: string; kind: string; entryCount: number }[]>(`${c}/contacts`),
+        vendors: () => get<{ vendors: Vendor[] }>(`${c}/vendors`),
         audit: (query: { objectType?: string; objectId?: string; limit?: number } = {}) =>
           get<AuditEvent[]>(`${c}/audit`, query),
 

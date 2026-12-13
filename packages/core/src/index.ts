@@ -11,6 +11,7 @@ export * from './rules';
 export * from './proposals';
 export * from './categorizer';
 export * from './merchants';
+export * from './vendors';
 export * from './links';
 export * from './short-links';
 export * from './views';
