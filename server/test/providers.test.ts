@@ -486,8 +486,58 @@ describe('stripe', () => {
     expect(lists[0]!.url.searchParams.get('created[gte]')).toBe(String(NOW_SECONDS - 365 * 86400));
     expect(lists[0]!.url.searchParams.get('limit')).toBe('100');
     expect(lists[1]!.url.searchParams.get('starting_after')).toBe('txn_dispute');
-    // history is complete, so only the position of the newest transaction is kept
-    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, newest: T0 + 500 });
+    // history is complete: the position of the newest transaction, and how far back has been read
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, newest: T0 + 500, covered: { floor: NOW_SECONDS - 365 * 86400, oldest: 'txn_issuing' } });
+    expect(result.historyPending).toBe(false);
+  });
+
+  it('marks payouts as moves to the bank, so they are matched rather than categorized', async () => {
+    stubStripe();
+    const txns = byId(await stripeProvider.sync({ apiKey: 'rk_live_abc' }, null));
+    expect(txns.get('txn_payout')).toMatchObject({ ownTransfer: true });
+    expect(txns.get('txn_charge')!.ownTransfer).toBeUndefined();
+    expect(txns.get('txn_charge:fee')!.ownTransfer).toBeUndefined();
+  });
+
+  it('leaves an unfinished backfill alone when the daily sync re-reads the last few days', async () => {
+    const floor = T0 - 30 * 86400;
+    const cursor = JSON.stringify({ v: 1, newest: T0 + 500, backfill: { floor, after: 'txn_dispute' } });
+    const calls = stubStripe();
+    const recent = new Date((T0 - 7 * 86400) * 1000).toISOString().slice(0, 10);
+    const result = await stripeProvider.sync({ apiKey: 'rk_live_abc' }, cursor, { from: recent });
+    const lists = calls.filter((c) => c.path === '/v1/balance_transactions');
+    // the re-read window, from the top
+    expect(lists[0]!.url.searchParams.get('created[gte]')).toBe(String(Date.parse(`${recent}T00:00:00Z`) / 1000));
+    expect(lists[0]!.url.searchParams.get('starting_after')).toBeNull();
+    // and the backfill carries on from where it stopped, down to its own floor
+    const backfill = lists.filter((c) => c.url.searchParams.get('created[gte]') === String(floor));
+    expect(backfill.map((c) => c.url.searchParams.get('starting_after'))).toEqual(['txn_dispute']);
+    expect(JSON.parse(result.cursor!).covered).toEqual({ floor, oldest: 'txn_issuing' });
+  });
+
+  it('reads older history from where the first year stopped, not from the top again', async () => {
+    const cursor = JSON.stringify({ v: 1, newest: T0 + 500, covered: { floor: T0 + 350, oldest: 'txn_dispute' } });
+    const calls = stubStripe();
+    await stripeProvider.sync({ apiKey: 'rk_live_abc' }, cursor, { from: '2010-01-01' });
+    const deep = String(Date.parse('2010-01-01T00:00:00Z') / 1000);
+    const backfill = calls.filter((c) => c.path === '/v1/balance_transactions' && c.url.searchParams.get('created[gte]') === deep);
+    // one page, after the oldest already read: nothing newer is read twice
+    expect(backfill.map((c) => c.url.searchParams.get('starting_after'))).toEqual(['txn_dispute']);
+  });
+
+  it('says when older history is still to come, past what one sync reads', async () => {
+    let n = 0;
+    stubFetch((call) => {
+      if (call.path === '/v1/balance') return { body: { available: [{ amount: 0, currency: 'usd' }], pending: [] } };
+      if (call.path === '/v1/balance_transactions') {
+        const data = Array.from({ length: 100 }, () => bt(`txn_${n}`, 'charge', 100, 0, T0 - n++));
+        return { body: { object: 'list', has_more: true, data } };
+      }
+      return { status: 404, body: {} };
+    });
+    const result = await stripeProvider.sync({ apiKey: 'rk_live_abc' }, null);
+    expect(result.historyPending).toBe(true);
+    expect(JSON.parse(result.cursor!).backfill.after).toBe(`txn_${n - 1}`);
   });
 
   it('asks only for what is new on the next sync, and repeats nothing under a different id', async () => {
@@ -499,7 +549,7 @@ describe('stripe', () => {
     expect(lists[0]!.url.searchParams.get('created[gte]')).toBe(String(T0 + 500 - 3600));
     const before = byId(first);
     for (const [id, t] of byId(second)) expect(before.get(id)).toMatchObject({ amount: t.amount });
-    expect(JSON.parse(second.cursor!)).toEqual({ v: 1, newest: T0 + 500 });
+    expect(JSON.parse(second.cursor!)).toMatchObject({ v: 1, newest: T0 + 500 });
   });
 });
 

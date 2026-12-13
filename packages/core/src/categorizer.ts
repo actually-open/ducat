@@ -1,13 +1,15 @@
 import { audit, emit } from './audit';
-import { type Actor, type Ctx, requirePost } from './ctx';
+import { type Actor, type Ctx, FlorinError, requirePost } from './ctx';
 import { knownMerchant } from './merchants';
 import { closedThrough } from './periods';
 import { listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
 import {
   categorizeIn,
+  findPostedCounterparts,
   findTransferCandidates,
   getTransaction,
   matchTransferIn,
+  ownTransferIds,
   setSuggestion,
   type SourceTransaction,
   type Suggestion,
@@ -169,15 +171,44 @@ export async function categorizeTransactions(
   const closedTo = await closedThrough(ctx);
   const wanted = new Set(txnIds);
 
-  // 1. Transfers between the company's own accounts are one entry, not two.
   const transferred = new Set<string>();
+  const system = { ...ctx, actor: { kind: 'system' as const, label: 'Ducat transfer detection', channel: 'system' as const } };
+
+  // 0. A payout from a processor whose bank deposit was already booked to a category (revenue, usually, from
+  //    before the processor was connected): the deposit's entry is reversed and the pair booked as one transfer,
+  //    or offered that way under review_all. Otherwise the money would count once as the processor's charges
+  //    and again as the deposit.
+  for (const pair of await findPostedCounterparts(ctx, [...wanted])) {
+    const reason = `The deposit in ${pair.counterpartAccountName} was booked to ${pair.categoryName}. It is this payout arriving, so the two are one transfer and the revenue comes from the charges.`;
+    if (policy !== 'review_all') {
+      try {
+        await ctx.db.tx((tx) => matchTransferIn(system, tx, pair.ownId, pair.counterpartId, reason, { rebookPosted: true }));
+        result.posted.push(pair.ownId);
+        transferred.add(pair.ownId);
+        continue;
+      } catch (err) {
+        if (!(err instanceof FlorinError)) throw err;
+        // something else holds the deposit (a schedule, a bigger entry): offered instead, for a person
+      }
+    }
+    await setSuggestion(ctx.db, pair.ownId, {
+      method: 'transfer',
+      confidence: 0.95,
+      reason,
+      counterpartTransactionId: pair.counterpartId,
+      rebooksCounterpart: true,
+    });
+    result.queued.push(pair.ownId);
+    transferred.add(pair.ownId);
+  }
+
+  // 1. Transfers between the company's own accounts are one entry, not two.
   for (const pair of await findTransferCandidates(ctx)) {
     if (!wanted.has(pair.out.id) && !wanted.has(pair.in.id)) continue;
+    if (transferred.has(pair.out.id) || transferred.has(pair.in.id)) continue;
     const reason = `Matches an equal and opposite movement in ${pair.out.sourceAccountName} and ${pair.in.sourceAccountName}.`;
     if (policy !== 'review_all' && pair.daysApart <= 3) {
-      await ctx.db.tx((tx) =>
-        matchTransferIn({ ...ctx, actor: { kind: 'system', label: 'Ducat transfer detection', channel: 'system' } }, tx, pair.out.id, pair.in.id, reason),
-      );
+      await ctx.db.tx((tx) => matchTransferIn(system, tx, pair.out.id, pair.in.id, reason));
       result.posted.push(pair.out.id, pair.in.id);
     } else {
       await setSuggestion(ctx.db, pair.out.id, {
@@ -204,8 +235,15 @@ export async function categorizeTransactions(
   const forModel: SourceTransaction[] = [];
   const txns: SourceTransaction[] = [];
 
+  // a payout the provider marked as a move between own accounts never gets a category of its own: under
+  // auto_all it would post to whatever was guessed. It waits for its deposit, which step 1 matches when it lands.
+  const ownTransfers = await ownTransferIds(ctx, txnIds.filter((id) => !transferred.has(id)));
   for (const id of txnIds) {
     if (transferred.has(id)) continue;
+    if (ownTransfers.has(id)) {
+      result.queued.push(id);
+      continue;
+    }
     const txn = await getTransaction(ctx, id);
     if (txn.status !== 'needs_review') continue;
     txns.push(txn);

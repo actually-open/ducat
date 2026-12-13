@@ -1,0 +1,218 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import {
+  ALL_SCOPES,
+  balanceCheck,
+  categorizeTransaction,
+  connect,
+  createCompany,
+  createConnection,
+  type Ctx,
+  type Db,
+  depositsBookedAsIncome,
+  generalLedger,
+  getTransaction,
+  type IncomingTransaction,
+  listAccounts,
+  listTransactions,
+  matchTransfer,
+  migrate,
+  type ProviderAccount,
+  registerProvider,
+  signUp,
+  syncConnection,
+} from '../src';
+
+/**
+ * A processor connected to books whose bank feed already holds its payouts: the charges are the revenue, and
+ * each payout is one transfer with its bank deposit, even a deposit already booked as revenue.
+ */
+
+let db: Db;
+let n = 0;
+
+type Line = { accountExternalId: string; transaction: IncomingTransaction };
+/** What the fake bank and the fake processor hand over on their next sync. */
+const feed: Record<'mercury' | 'stripe', { accounts: ProviderAccount[]; lines: Line[] }> = {
+  mercury: { accounts: [], lines: [] },
+  stripe: { accounts: [], lines: [] },
+};
+
+async function newCompany(postingPolicy: 'auto_all' | 'review_all') {
+  n += 1;
+  const user = await signUp(db, { email: `payout${n}@example.com`, name: `Payout ${n}`, password: 'correct horse battery' });
+  const company = await createCompany(db, user.id, { name: `Payouts ${n}`, postingPolicy });
+  const owner: Ctx = {
+    db,
+    companyId: company.id,
+    actor: { kind: 'user', id: user.id, label: user.name, channel: 'web' },
+    userId: user.id,
+    role: 'owner',
+    scopes: new Set(ALL_SCOPES),
+  };
+  const byCode = new Map((await listAccounts(owner)).map((a) => [a.code, a.id]));
+  return { owner, acct: (code: string) => byCode.get(code)! };
+}
+
+const bank = (lines: [string, string, number, string][], balance: number) => {
+  feed.mercury = {
+    accounts: [{ externalId: 'chk', name: 'Checking', kind: 'checking', balance }],
+    lines: lines.map(([externalId, postedDate, amount, description]) => ({ accountExternalId: 'chk', transaction: { externalId, postedDate, amount, description } })),
+  };
+};
+const stripe = (lines: [string, string, number, string, boolean?][], balance: number) => {
+  feed.stripe = {
+    accounts: [{ externalId: 'balance:usd', name: 'Stripe balance (USD)', kind: 'processor', balance }],
+    lines: lines.map(([externalId, postedDate, amount, description, ownTransfer]) => ({
+      accountExternalId: 'balance:usd',
+      transaction: { externalId, postedDate, amount, description, ...(ownTransfer ? { ownTransfer } : {}) },
+    })),
+  };
+};
+
+const byExternal = async (owner: Ctx, externalId: string) =>
+  (await listTransactions(owner, { limit: 500 })).transactions.find((t) => t.externalId === externalId)!;
+/** An account's balance over the year, as the ledger reports it: revenue as a positive number. */
+const credited = async (owner: Ctx, accountId: string) => {
+  const gl = await generalLedger(owner, { from: '2026-01-01', to: '2026-12-31', accountId });
+  return (gl.accounts[0]?.closingBalance ?? 0) + 0;
+};
+
+beforeAll(async () => {
+  db = await connect({ databaseUrl: process.env.TEST_DATABASE_URL });
+  await migrate(db);
+  for (const id of ['mercury', 'stripe'] as const) {
+    registerProvider({
+      id,
+      connect: async () => ({ displayName: id }),
+      sync: async () => ({ accounts: feed[id].accounts, transactions: feed[id].lines, cursor: 'c' }),
+    });
+  }
+});
+
+afterAll(async () => {
+  await db.close();
+});
+
+describe('processor payouts', () => {
+  it('rebooks a deposit already booked as revenue as the transfer from Stripe, so revenue is the charges once', async () => {
+    const { owner, acct } = await newCompany('auto_all');
+    // the bank feed came first, and booked the Stripe deposit as revenue on its own
+    bank([['d1', '2026-11-12', 50_000, 'STRIPE TRANSFER ACME']], 50_000);
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const deposit = await byExternal(owner, 'd1');
+    expect(deposit.status).toBe('posted');
+    expect(deposit.category.map((c) => c.accountId)).toEqual([acct('4000')]);
+    expect(await depositsBookedAsIncome(owner, 'stripe')).toEqual({ count: 1, total: 50_000 });
+
+    // then Stripe: the charge, its fee, and the payout that is that deposit
+    stripe(
+      [
+        ['ch', '2026-11-09', 52_000, 'Stripe charge: Invoice 7'],
+        ['ch:fee', '2026-11-09', -2_000, 'Stripe processing fees on charge'],
+        ['po', '2026-11-10', -50_000, 'Stripe payout po_1', true],
+      ],
+      0,
+    );
+    const processor = await createConnection(owner, { provider: 'stripe' });
+    await syncConnection(owner, processor.id);
+
+    const payout = await byExternal(owner, 'po');
+    const rebooked = await getTransaction(owner, deposit.id);
+    expect(payout.status).toBe('posted');
+    expect(rebooked.status).toBe('posted');
+    expect(rebooked.entryId).toBe(payout.entryId);
+    // revenue is the charge alone, not the charge and the deposit
+    expect(await credited(owner, acct('4000'))).toBe(52_000);
+    expect(await depositsBookedAsIncome(owner, 'stripe')).toEqual({ count: 0, total: 0 });
+    // and the books still agree with the bank and with Stripe
+    expect((await balanceCheck(owner)).map((b) => b.difference)).toEqual([0, 0]);
+  });
+
+  it('holds a payout that arrives before its deposit instead of posting it to a guess, then matches it', async () => {
+    const { owner, acct } = await newCompany('auto_all');
+    stripe(
+      [
+        ['ch', '2026-11-09', 30_000, 'Stripe charge'],
+        ['po', '2026-11-10', -30_000, 'Stripe payout po_2', true],
+      ],
+      0,
+    );
+    const processor = await createConnection(owner, { provider: 'stripe' });
+    await syncConnection(owner, processor.id);
+    // everything else posts under auto_all; the payout waits for the bank
+    expect((await byExternal(owner, 'ch')).status).toBe('posted');
+    const waiting = await byExternal(owner, 'po');
+    expect(waiting.status).toBe('needs_review');
+    expect(waiting.entryId).toBeNull();
+
+    bank([['d2', '2026-11-12', 30_000, 'STRIPE TRANSFER ACME']], 30_000);
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const payout = await byExternal(owner, 'po');
+    const deposit = await byExternal(owner, 'd2');
+    expect(payout.status).toBe('posted');
+    expect(deposit.entryId).toBe(payout.entryId);
+    expect(await credited(owner, acct('4000'))).toBe(30_000);
+  });
+
+  it('offers the rebooking under review_all, and accepting it reverses the revenue entry first', async () => {
+    const { owner, acct } = await newCompany('review_all');
+    bank([['d3', '2026-11-12', 40_000, 'STRIPE TRANSFER ACME']], 40_000);
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const deposit = await byExternal(owner, 'd3');
+    await categorizeTransaction(owner, deposit.id, { accountId: acct('4000') });
+
+    stripe([['po', '2026-11-10', -40_000, 'Stripe payout po_3', true]], 0);
+    const processor = await createConnection(owner, { provider: 'stripe' });
+    await syncConnection(owner, processor.id);
+    const payout = await byExternal(owner, 'po');
+    expect(payout.status).toBe('needs_review');
+    expect(payout.suggestion).toMatchObject({ method: 'transfer', counterpartTransactionId: deposit.id, rebooksCounterpart: true });
+    // the deposit is untouched until someone says yes
+    expect((await getTransaction(owner, deposit.id)).category.map((c) => c.accountId)).toEqual([acct('4000')]);
+
+    await matchTransfer(owner, payout.id, deposit.id, { rebookPosted: true });
+    expect((await getTransaction(owner, deposit.id)).entryId).toBe((await getTransaction(owner, payout.id)).entryId);
+    expect(await credited(owner, acct('4000'))).toBe(0);
+  });
+});
+
+describe('history read over several syncs', () => {
+  it('moves the opening balance back for older lines in every sync until the provider has read them all', async () => {
+    let call = 0;
+    registerProvider({
+      id: 'brex',
+      history: true,
+      connect: async () => ({ displayName: 'Slow Bank' }),
+      sync: async () => {
+        call += 1;
+        const at = (externalId: string, postedDate: string, amount: number) => ({ accountExternalId: 'chk', transaction: { externalId, postedDate, amount, description: externalId } });
+        if (call === 1) return { accounts: [{ externalId: 'chk', name: 'Checking', kind: 'checking', balance: 1_000_000 }], transactions: [at('recent', '2026-11-20', -100_000)], cursor: 's1' };
+        if (call === 2) {
+          return { accounts: [{ externalId: 'chk', name: 'Checking', kind: 'checking', balance: 1_000_000 }], transactions: [at('older1', '2026-06-01', 200_000)], cursor: 's2', historyPending: true };
+        }
+        // the last of the history, and a new deposit made today alongside it
+        return {
+          accounts: [{ externalId: 'chk', name: 'Checking', kind: 'checking', balance: 1_030_000 }],
+          transactions: [at('older2', '2026-02-01', -50_000), at('new', '2026-12-10', 30_000)],
+          cursor: 's3',
+        };
+      },
+    });
+    const { owner } = await newCompany('review_all');
+    const { id } = await createConnection(owner, { provider: 'brex' });
+    for (let i = 0; i < 3; i++) {
+      await syncConnection(owner, id);
+      expect((await balanceCheck(owner)).map((b) => b.difference)).toEqual([0]);
+    }
+    const [row] = await db.query<{ history_synced_at: string | null }>(`select history_synced_at from connections where id = $1`, [id]);
+    expect(row!.history_synced_at).not.toBeNull();
+    // nothing is categorized yet, so what is posted is the opening balance alone: what the account held before its
+    // oldest line, 1,030,000 less the four lines (+30,000, -100,000, +200,000, -50,000). Without moving it on the
+    // last history sync it would still be 900,000 and the books 50,000 apart from the bank.
+    const check = (await balanceCheck(owner))[0]!;
+    expect(check.ledger).toBe(950_000);
+  });
+});
