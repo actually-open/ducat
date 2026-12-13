@@ -19,6 +19,14 @@ import { getItem, keys, removeItem, setItem } from './storage';
 const SERVER_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
 
 /** A build that talks to a server on this computer: a local test, never one people install. */
+/**
+ * The web app, for what the phone leaves to it (passkeys, the full settings): EXPO_PUBLIC_WEB_URL, or the API's
+ * address without its "api." (api.books.ducat.tax serves books.ducat.tax), or Vite's port next to a local server.
+ */
+export const WEB_URL = (
+  process.env.EXPO_PUBLIC_WEB_URL ||
+  (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(SERVER_URL) ? 'http://localhost:5173' : SERVER_URL.replace(/^(https?:\/\/)api\./, '$1'))
+).replace(/\/$/, '');
 export const LOCAL_SERVER = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(SERVER_URL);
 
 /**
