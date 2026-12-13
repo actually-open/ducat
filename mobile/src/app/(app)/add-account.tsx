@@ -2,16 +2,16 @@ import type { ProviderInfo } from '@florin/shared';
 import * as Linking from 'expo-linking';
 import { useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { Fragment, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, View } from 'react-native';
+import { Fragment, useMemo, useState } from 'react';
+import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View, type ImageSourcePropType } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field } from '@/components/Field';
-import { CloseIcon } from '@/components/icons';
+import { CloseIcon, SearchIcon } from '@/components/icons';
 import { Button, Card, Hairline, Loading, Note, Row, Screen, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { describeError, useApi } from '@/lib/session';
-import { space, themed, touch, type, useTheme } from '@/lib/theme';
+import { font, hairlineWidth, noFocusRing, radius, space, themed, touch, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
@@ -34,7 +34,101 @@ const useStyles = themed((t) => ({
   choiceLabel: { ...type.body, color: t.text, flex: 1 },
   choiceNote: { ...type.captionRegular, color: t.textTertiary },
   muted: { opacity: 0.45 },
+  search: {
+    minHeight: touch,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingHorizontal: space.md,
+    borderRadius: radius.md,
+    borderWidth: hairlineWidth,
+    borderColor: t.hairline,
+    backgroundColor: t.surface,
+  },
+  searchFocused: { borderColor: t.text },
+  searchInput: { flex: 1, ...font('body', 16), color: t.text, paddingVertical: space.md, ...noFocusRing },
+  group: { gap: 0 },
+  // each provider's own mark, on a white tile so dark marks still show in dark mode
+  logo: {
+    width: 40,
+    height: 40,
+    borderRadius: 10,
+    borderCurve: 'continuous',
+    backgroundColor: '#FFFFFF',
+    borderWidth: hairlineWidth,
+    borderColor: t.hairline,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  logoImage: { width: 26, height: 26 },
+  logoBlank: { backgroundColor: t.goldSoft, borderColor: t.goldSoft },
+  logoLetter: { ...font('semibold', 16, 20), color: t.text },
 }));
+
+const LOGOS: Record<string, ImageSourcePropType> = {
+  mercury: require('../../../assets/providers/mercury.png'),
+  meow: require('../../../assets/providers/meow.png'),
+  brex: require('../../../assets/providers/brex.png'),
+  ramp: require('../../../assets/providers/ramp.png'),
+  stripe: require('../../../assets/providers/stripe.png'),
+  stripe_treasury: require('../../../assets/providers/stripe.png'),
+  plaid: require('../../../assets/providers/plaid.png'),
+  chase: require('../../../assets/providers/chase.png'),
+  bankofamerica: require('../../../assets/providers/bankofamerica.png'),
+  citi: require('../../../assets/providers/citi.png'),
+  wellsfargo: require('../../../assets/providers/wellsfargo.png'),
+  amex: require('../../../assets/providers/amex.png'),
+  'chain-ethereum': require('../../../assets/providers/ethereum.png'),
+  'chain-base': require('../../../assets/providers/base.png'),
+  'chain-hyperevm': require('../../../assets/providers/hyperliquid.png'),
+  'chain-solana': require('../../../assets/providers/solana.png'),
+};
+
+/** The banks people look for by name. Each opens the same Plaid pages as "Other banks", where they pick it. */
+const BANKS = [
+  { mark: 'chase', name: 'Chase', description: 'Checking, savings and cards.', also: 'jpmorgan jp morgan ink' },
+  { mark: 'bankofamerica', name: 'Bank of America', description: 'Checking, savings and cards.', also: 'bofa boa merrill' },
+  { mark: 'citi', name: 'Citi', description: 'Checking, savings and cards.', also: 'citibank' },
+  { mark: 'wellsfargo', name: 'Wells Fargo', description: 'Checking, savings and cards.', also: 'wf' },
+  { mark: 'amex', name: 'American Express', description: 'Business and corporate cards.', also: 'amex' },
+];
+
+const GROUPS = [
+  { id: 'banks', title: 'Banks' },
+  { id: 'cards', title: 'Credit cards' },
+  { id: 'processors', title: 'Payment processors' },
+  { id: 'chains', title: 'Wallets and blockchains' },
+  { id: 'other', title: 'Other' },
+] as const;
+type GroupId = (typeof GROUPS)[number]['id'];
+
+function groupOf(mark: string): GroupId {
+  if (mark.startsWith('chain-')) return 'chains';
+  if (mark === 'brex' || mark === 'ramp' || mark === 'amex') return 'cards';
+  if (mark === 'stripe') return 'processors';
+  if (mark === 'mercury' || mark === 'meow' || mark === 'stripe_treasury' || mark === 'plaid' || BANKS.some((b) => b.mark === mark)) return 'banks';
+  return 'other';
+}
+
+/** One thing to tap in the list: a provider as the server describes it, a named bank through Plaid, or a wallet's chain. */
+interface Choice {
+  mark: string;
+  provider: ProviderInfo;
+  /** What the form starts with, such as the wallet's chain. */
+  preset?: Record<string, string>;
+  keywords: string;
+}
+
+function ProviderLogo({ mark, name }: { mark: string; name: string }) {
+  const s = useStyles();
+  const logo = LOGOS[mark];
+  return (
+    <View style={[s.logo, !logo && s.logoBlank]}>
+      {logo ? <Image source={logo} style={s.logoImage} resizeMode="contain" /> : <Text style={s.logoLetter}>{name.slice(0, 1).toUpperCase()}</Text>}
+    </View>
+  );
+}
 
 /** Plaid first, as most people's bank is there; sample data last, since it is not for real books. */
 const ORDER: Record<string, number> = { plaid: 0, demo: 99 };
@@ -55,6 +149,10 @@ export default function AddAccount() {
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  /** The row tapped, so only it says it is opening when several go through Plaid. */
+  const [tapped, setTapped] = useState<string | null>(null);
+  const [searching, setSearching] = useState(false);
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -68,6 +166,48 @@ export default function AddAccount() {
   };
 
   const providers = [...(conns.data?.providerInfo ?? [])].sort((a, b) => (ORDER[a.id] ?? 50) - (ORDER[b.id] ?? 50));
+
+  /** Every way to connect: named banks in front of Plaid's "other banks", and a wallet once for each chain. */
+  const choices = useMemo<Choice[]>(
+    () =>
+      providers.flatMap((p): Choice[] => {
+        const own: Choice = { mark: p.id, provider: p, keywords: `${p.name} ${p.description}` };
+        if (p.id === 'plaid' && p.available) {
+          return [
+            ...BANKS.map((b) => ({
+              mark: b.mark,
+              provider: { ...p, name: b.name, description: b.description },
+              keywords: `${b.name} ${b.description} ${b.also}`,
+            })),
+            { ...own, provider: { ...p, name: 'Other banks', description: 'Thousands of US banks and credit unions, through Plaid.' }, keywords: `${own.keywords} other bank credit union plaid` },
+          ];
+        }
+        if (p.id === 'wallet' && p.networks?.length) {
+          return p.networks.map((n) => ({
+            mark: `chain-${n.id}`,
+            provider: {
+              ...p,
+              name: n.name,
+              description: `A wallet on ${n.name}.`,
+              available: n.available,
+              note: n.note,
+              fields: p.fields.filter((f) => f.key !== 'network'),
+            },
+            preset: { network: n.id },
+            keywords: `${n.name} crypto wallet blockchain chain onchain`,
+          }));
+        }
+        return [own];
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [conns.data],
+  );
+
+  const sections = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const shown = needle ? choices.filter((c) => c.keywords.toLowerCase().includes(needle)) : choices;
+    return GROUPS.map((g) => ({ ...g, choices: shown.filter((c) => groupOf(c.mark) === g.id) })).filter((g) => g.choices.length > 0);
+  }, [choices, query]);
 
   /** A bank through Plaid: Plaid hosts Link; it comes back into the app, and the server says what was added. */
   const connectPlaid = async (provider: ProviderInfo) => {
@@ -105,8 +245,9 @@ export default function AddAccount() {
     }
   };
 
-  const pick = (provider: ProviderInfo) => {
+  const pick = ({ mark, provider, preset }: Choice) => {
     if (!provider.available || busy) return;
+    setTapped(mark);
     if (provider.flow === 'plaid_link') return void connectPlaid(provider);
     if (provider.flow === 'instant') {
       Alert.alert(`Add ${provider.name}?`, provider.description, [
@@ -116,7 +257,7 @@ export default function AddAccount() {
       return;
     }
     setError(null);
-    setValues(provider.networks?.length ? { network: provider.networks.find((n) => n.available)?.id ?? '' } : {});
+    setValues(preset ?? (provider.networks?.length ? { network: provider.networks.find((n) => n.available)?.id ?? '' } : {}));
     setChosen(provider);
   };
 
@@ -216,21 +357,49 @@ export default function AddAccount() {
             ) : (
               <>
                 <Text style={s.lead}>Connect a bank, card, payment processor or wallet. Ducat only reads from it, and never moves money.</Text>
-                <Card>
-                  {providers.map((p, i) => (
-                    <Fragment key={p.id}>
-                      {i > 0 ? <Hairline inset={16} /> : null}
-                      <View style={!p.available ? s.muted : undefined}>
-                        <Row
-                          title={p.name}
-                          subtitle={p.available ? p.description : (p.note ?? 'Not set up on this server.')}
-                          onPress={p.available && !busy ? () => pick(p) : undefined}
-                          right={busy === p.id ? <Text style={s.detail}>Opening…</Text> : undefined}
-                        />
-                      </View>
-                    </Fragment>
-                  ))}
-                </Card>
+                <View style={[s.search, searching && s.searchFocused]}>
+                  <SearchIcon size={18} color={t.textTertiary} />
+                  <TextInput
+                    value={query}
+                    onChangeText={setQuery}
+                    placeholder="Search banks, cards and more"
+                    placeholderTextColor={t.textTertiary}
+                    selectionColor={t.text}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    returnKeyType="search"
+                    clearButtonMode="while-editing"
+                    accessibilityLabel="Search banks, cards and more"
+                    onFocus={() => setSearching(true)}
+                    onBlur={() => setSearching(false)}
+                    style={s.searchInput}
+                  />
+                </View>
+                {sections.length === 0 ? (
+                  <Note>{`Nothing matches “${query.trim()}”. Most banks are under Other banks, through Plaid.`}</Note>
+                ) : (
+                  sections.map((section) => (
+                    <View key={section.id} style={s.group}>
+                      <SectionLabel>{section.title}</SectionLabel>
+                      <Card>
+                        {section.choices.map((c, i) => (
+                          <Fragment key={c.mark}>
+                            {i > 0 ? <Hairline inset={72} /> : null}
+                            <View style={!c.provider.available ? s.muted : undefined}>
+                              <Row
+                                left={<ProviderLogo mark={c.mark} name={c.provider.name} />}
+                                title={c.provider.name}
+                                subtitle={c.provider.available ? c.provider.description : (c.provider.note ?? 'Not set up on this server.')}
+                                onPress={c.provider.available && !busy ? () => pick(c) : undefined}
+                                right={busy === c.provider.id && tapped === c.mark ? <Text style={s.detail}>Opening…</Text> : undefined}
+                              />
+                            </View>
+                          </Fragment>
+                        ))}
+                      </Card>
+                    </View>
+                  ))
+                )}
               </>
             )}
           </ScrollView>
