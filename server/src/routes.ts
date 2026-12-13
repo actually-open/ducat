@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { renderChartPng } from './chart-image';
 import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
+import { iconAsPng } from './icon-png';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
 import { attachToTransaction, incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored } from './files';
 import { canAsk, describeError, ownerActionTools } from './model';
@@ -705,7 +706,9 @@ export function companyRoutes(deps: Deps): Router {
     ctxOf(req);
     const domain = core.siteHost(String(req.params.domain));
     if (!domain || domain !== String(req.params.domain).toLowerCase()) throw new core.FlorinError('not_found', 'No logo.');
-    const icon = await logoOf(deps.fetchIcon, domain);
+    const found = await logoOf(deps.fetchIcon, domain);
+    // the phone app asks for a PNG: it cannot draw an SVG or an .ico, which the web shows as they are
+    const icon = found && req.query.format === 'png' ? iconAsPng(found) : found;
     if (!icon) {
       // a site with no usable icon is asked again a day later, not on every page
       res.set('Cache-Control', 'private, max-age=86400').status(404).end();
