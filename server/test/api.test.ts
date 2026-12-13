@@ -746,6 +746,10 @@ describe('API tokens and the MCP server', () => {
     const stats = await core.pageLinkStats(db, { companyId: a.companyId, path: pl.opens });
     expect(stats!.map((s) => s.label)).toEqual(['Income', 'Expenses', 'Net income']);
     expect(stats![0]!.value - stats![1]!.value).toBeCloseTo(stats![2]!.value, 2);
+    // in whole dollars, as the report says them: the ledger's cents are not shown as dollars
+    const report = (await call('GET', `${a.c}/reports/profit-and-loss?from=2026-01-01&to=2026-12-31`, { cookie: a.cookie })).json;
+    expect(report.netIncome).not.toBe(0);
+    expect(stats![2]!.value).toBeCloseTo(report.netIncome / 100, 2);
     expect(await core.pageLinkStats(db, { companyId: a.companyId, path: card.opens })).toBeNull();
     expect((await call('GET', '/l/AAAAAAAAAAAAAAAAAAAAAA')).status).toBe(404);
     expect((await call('GET', '/l/short')).status).toBe(404);
