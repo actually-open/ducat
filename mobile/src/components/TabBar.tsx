@@ -167,9 +167,16 @@ export function useTabBarSpace(): number {
 
 function Surface({ style, children }: { style: StyleProp<ViewStyle>; children: ReactNode }) {
   const s = useStyles();
+  const t = useTheme();
   if (glass) {
+    // clear glass blurs far less than regular; a light wash of the page colour keeps the labels readable
     return (
-      <GlassView glassEffectStyle="regular" isInteractive style={[s.bar, style]}>
+      <GlassView
+        glassEffectStyle="clear"
+        tintColor={t.dark ? 'rgba(18, 18, 16, 0.42)' : 'rgba(250, 248, 243, 0.5)'}
+        isInteractive
+        style={[s.bar, style]}
+      >
         {children}
       </GlassView>
     );
