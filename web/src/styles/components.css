@@ -1983,3 +1983,17 @@ tr.is-cursor .row-action,
   border-radius: 4px;
   background: var(--tone);
 }
+
+/* Turnstile: out of the form's flow, and out of sight, until Cloudflare asks for a click */
+.human-check {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.human-check-shown {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
+}

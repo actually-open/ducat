@@ -124,6 +124,7 @@ services:
       # feature. Each is described in .env.example.
       #   Sign in with Google:  GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET
       #   Sign in with Apple:   APPLE_CLIENT_ID, APPLE_TEAM_ID, APPLE_KEY_ID, APPLE_PRIVATE_KEY
+      #   Turnstile on sign-in: TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY
       #   iMessage via Photon:  SPECTRUM_PROJECT_ID, SPECTRUM_PROJECT_SECRET (a project of its
       #                         own, not the one a local server uses), SPECTRUM_LINE_NUMBER
       #   Telegram:             TELEGRAM_BOT_TOKEN (@ducat_agent_bot's token from @BotFather; a local

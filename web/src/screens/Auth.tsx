@@ -1,10 +1,11 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Link, Navigate, useSearchParams } from 'react-router-dom';
 import type { AuthProviderId, CompanySummary, Scope } from '@florin/shared';
 import florence from '../assets/florence.jpg';
 import { client, errorMessage } from '../lib/api';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { safeNext, useSession } from '../state/session';
+import { HumanCheck, type HumanCheckHandle } from '../ui/HumanCheck';
 import { Icon, Mark, Wordmark } from '../ui/Icon';
 import { Button, ErrorState, Field, FormError, Input, Notice, Select, Spinner } from '../ui/primitives';
 import { SecondStep } from './KeyStep';
@@ -166,6 +167,7 @@ export function Login() {
   const [email, setEmail] = useState(() => new URLSearchParams(window.location.search).get('email') ?? '');
   const [password, setPassword] = useState('');
   const action = useAction();
+  const human = useRef<HumanCheckHandle>(null);
   /** The password was right and the account has a security key: this sign-in now waits for the key. */
   const [ticket, setTicket] = useState<string | null>(null);
   // a sign-in with Google or Apple that did not finish comes back here saying why; read it once, then tidy the address
@@ -212,7 +214,7 @@ export function Login() {
         onSubmit={(e) => {
           e.preventDefault();
           void action.run(async () => {
-            const result = await client.logIn(email.trim(), password);
+            const result = await client.logIn(email.trim(), password, await human.current?.token());
             if ('secondStep' in result) setTicket(result.secondStep.ticket);
             else setSession(result);
           });
@@ -224,6 +226,7 @@ export function Login() {
         <Field label="Password">
           <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
         </Field>
+        <HumanCheck ref={human} />
         <FormError message={action.error} />
         <Button variant="primary" type="submit" busy={action.busy} className="btn-block">
           Sign in with email
@@ -250,6 +253,7 @@ export function Signup() {
   const [password, setPassword] = useState('');
   const [companyName, setCompanyName] = useState('');
   const action = useAction();
+  const human = useRef<HumanCheckHandle>(null);
 
   if (session) return <Navigate to={next} replace />;
 
@@ -306,7 +310,15 @@ export function Signup() {
           e.preventDefault();
           if (password.length < 10) return;
           void action.run(async () =>
-            setSession(await client.signUp({ name: name.trim(), email: email.trim(), password, companyName: companyName.trim() || undefined })),
+            setSession(
+              await client.signUp({
+                name: name.trim(),
+                email: email.trim(),
+                password,
+                companyName: companyName.trim() || undefined,
+                turnstile: await human.current?.token(),
+              }),
+            ),
           );
         }}
       >
@@ -321,6 +333,7 @@ export function Signup() {
         <Field label="Company name" hint="The business these books are for. You can add more later.">
           <Input autoComplete="organization" required maxLength={120} value={companyName} onChange={(e) => setCompanyName(e.target.value)} placeholder="Acme, Inc." />
         </Field>
+        <HumanCheck ref={human} />
         <FormError message={action.error} />
         <Button variant="primary" type="submit" busy={action.busy} className="btn-block" disabled={short}>
           Create account
