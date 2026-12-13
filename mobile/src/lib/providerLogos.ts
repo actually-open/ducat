@@ -1,0 +1,46 @@
+import type { Connection } from '@florin/shared';
+import type { ImageSourcePropType } from 'react-native';
+
+/** Each provider's and well-known bank's own mark, kept in the app so it shows at once and offline. */
+export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
+  mercury: require('../../assets/providers/mercury.png'),
+  meow: require('../../assets/providers/meow.png'),
+  brex: require('../../assets/providers/brex.png'),
+  ramp: require('../../assets/providers/ramp.png'),
+  stripe: require('../../assets/providers/stripe.png'),
+  stripe_treasury: require('../../assets/providers/stripe.png'),
+  plaid: require('../../assets/providers/plaid.png'),
+  chase: require('../../assets/providers/chase.png'),
+  bankofamerica: require('../../assets/providers/bankofamerica.png'),
+  citi: require('../../assets/providers/citi.png'),
+  wellsfargo: require('../../assets/providers/wellsfargo.png'),
+  amex: require('../../assets/providers/amex.png'),
+  'chain-ethereum': require('../../assets/providers/ethereum.png'),
+  'chain-base': require('../../assets/providers/base.png'),
+  'chain-hyperevm': require('../../assets/providers/hyperliquid.png'),
+  'chain-solana': require('../../assets/providers/solana.png'),
+};
+
+/** Banks reached through Plaid whose mark the app keeps, by how Plaid names them. */
+const BANKS: [RegExp, string][] = [
+  [/\bchase\b|\bjp ?morgan\b/i, 'chase'],
+  [/\bbank of america\b|\bmerrill\b/i, 'bankofamerica'],
+  [/\bciti(bank)?\b/i, 'citi'],
+  [/\bwells fargo\b/i, 'wellsfargo'],
+  [/\bamerican express\b|\bamex\b/i, 'amex'],
+  [/\bmercury\b/i, 'mercury'],
+  [/\bbrex\b/i, 'brex'],
+  [/\bramp\b/i, 'ramp'],
+];
+
+/**
+ * The mark kept in the app for a connection: its provider's, or for a bank through Plaid the bank's. Undefined
+ * when the app keeps none, and the server's logo for it (its website's icon) is shown instead.
+ */
+export function connectionLogo(c: Pick<Connection, 'provider' | 'displayName'>): ImageSourcePropType | undefined {
+  if (c.provider === 'plaid') {
+    const bank = BANKS.find(([pattern]) => pattern.test(c.displayName))?.[1];
+    return bank ? PROVIDER_LOGOS[bank] : undefined;
+  }
+  return PROVIDER_LOGOS[c.provider];
+}

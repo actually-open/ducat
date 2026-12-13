@@ -15,6 +15,7 @@ const WANTED = {
   'entries.ts': ['SourceType', 'EntryLine', 'Entry'],
   'onchain.ts': ['OnchainRef'],
   'merchants.ts': ['MerchantLogo'],
+  'vendors.ts': ['Vendor'],
   'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'TransferCandidate'],
   'rules.ts': ['RuleConditions', 'RuleActions', 'Rule'],
   'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'ProposalSubject', 'Proposal'],

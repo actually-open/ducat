@@ -92,7 +92,7 @@ describe('background jobs', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as { function_count?: number };
       // the failure handler for answering texts is a function of its own
-      expect(body.function_count).toBe(6);
+      expect(body.function_count).toBe(8);
     } finally {
       server.close();
     }
@@ -120,13 +120,17 @@ describe('background jobs', () => {
     const { id } = await core.createConnection(owner, { provider: 'mercury', credentials: { token: 'x' } });
     const jobs = inngestJobs({ db, model: null }, { dev: '1' });
     // a fresh engine per run: one keeps the step results of its last run
-    const engine = () => new InngestTestEngine({ function: jobs.functions!['sync-connection']! });
+    const engine = () =>
+      new InngestTestEngine({ function: jobs.functions!['sync-connection']!, steps: [{ id: 'find vendor websites', handler: () => ({ ids: [] }) }] });
     const event = { name: 'ducat/connection.sync', data: { companyId, connectionId: id, reason: 'Webhook', from: '' } };
 
     const first = await engine().execute({ events: [event] as never });
     expect(first.result).toEqual({ newTransactions: 45, posted: 0 });
     const steps = (first.ctx as unknown as { step: { run: { mock: { calls: unknown[][] } } } }).step.run.mock.calls.map((c) => c[0]);
     expect(steps).toEqual(['fetch from the bank', 'categorize 1-40', 'categorize 41-45', 'finish']);
+    // new transactions may bring vendors never seen: their websites are looked for next
+    const sentEvents = (first.ctx as unknown as { step: { sendEvent: { mock: { calls: unknown[][] } } } }).step.sendEvent.mock.calls;
+    expect(sentEvents.map((c) => c[1])).toEqual([{ name: 'ducat/vendor-sites.find', data: { companyId } }]);
 
     // run again: the bank's ids match what is stored, so nothing new
     const again = await engine().execute({ events: [event] as never });
