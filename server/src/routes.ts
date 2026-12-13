@@ -313,6 +313,18 @@ export function companyRoutes(deps: Deps): Router {
       }),
     );
   });
+  /** What is waiting, by what the transactions have in common: one decision for each group. */
+  r.get('/transactions/groups', async (req, res) => {
+    res.json(await core.reviewGroups(ctxOf(req)));
+  });
+  r.post('/transactions/groups/categorize', async (req, res) => {
+    const ctx = ctxOf(req);
+    const input = body(
+      req,
+      z.object({ text: z.string().min(3).max(200), direction: z.enum(['in', 'out']), accountId: uuid, makeRule: z.boolean().optional() }),
+    );
+    res.json(await core.categorizeGroup(ctx, { ...input, postOn: await core.firstOpenDay(ctx) }));
+  });
   r.get('/transactions/:id', async (req, res) => {
     res.json(await core.getTransaction(ctxOf(req), id(req)));
   });

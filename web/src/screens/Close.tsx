@@ -54,6 +54,19 @@ export function Close() {
     !!month && /^\d{4}-\d{2}$/.test(month),
   );
 
+  // Closing a month closes every open month before it, so the quickest close is the latest month whose checklist
+  // is already done: looked up once, and offered when it is later than the month on screen.
+  const latestEnded = (periods.data ?? []).filter((p) => p.status === 'open' && ended(p)).sort((a, b) => b.month.localeCompare(a.month))[0];
+  const latestStatus = useQuery(
+    () => api.closeStatus(latestEnded!.month),
+    [api, latestEnded?.month, versions.periods, versions.entries, versions.transactions, versions.proposals, versions.connections],
+    !!latestEnded && !!month && latestEnded.month > month,
+  );
+  const readyThrough =
+    latestEnded && month && latestEnded.month > month && latestStatus.data && latestStatus.data.steps.every((s) => s.done || s.key === 'lock')
+      ? latestEnded
+      : null;
+
   if (monthParam && !/^\d{4}-\d{2}$/.test(monthParam)) return <Navigate to={path('close')} replace />;
 
   const steps = status.data?.steps ?? [];
@@ -157,6 +170,21 @@ export function Close() {
             : 'Nothing is closed yet. Closing a month makes it final: nothing in it changes, and the assistant stops working on it.'
         }
       />
+
+      {readyThrough && canPost && (
+        <Notice
+          tone="pos"
+          icon="check"
+          title={`Everything through ${monthLabel(readyThrough.month)} is ready to close`}
+          action={
+            <Button size="sm" variant="primary" onClick={() => navigate(path(`close/${readyThrough.month}`))}>
+              Go to {monthLabel(readyThrough.month)}
+            </Button>
+          }
+        >
+          Closing {monthLabel(readyThrough.month)} closes every open month before it in one step.
+        </Notice>
+      )}
 
       {periods.loading ? (
         <Card flush>

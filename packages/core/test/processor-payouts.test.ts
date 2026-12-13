@@ -21,8 +21,12 @@ import {
   signUp,
   syncConnection,
   categorizeTransactions,
+  categorizeGroup,
   createRule,
   healAutomaticPostings,
+  knownMerchant,
+  listRules,
+  reviewGroups,
   ruleOfferFor,
   ruleText,
   ingestTransactions,
@@ -333,6 +337,58 @@ describe('a rule offered after a decision', () => {
     // a rule already decides it: not offered again
     await createRule(owner, { name: 'Acme', conditions: { textContains: 'acme' }, actions: { accountId: acct('6100') } });
     expect(await ruleOfferFor(owner, a1.id)).toBeNull();
+  });
+});
+
+describe('closing faster', () => {
+  it('knows what a processor line is from its own words, without a guess', () => {
+    const k = (merchantName: string | null, description: string, amount: number) => {
+      const r = knownMerchant({ merchantName, description, amount });
+      return r ? `${r.code}@${r.confidence}` : null;
+    };
+    expect(k(null, 'Stripe charge ch_3US', 100)).toBe('4000@0.95');
+    // "fee" in what was sold does not make a sale a fee, nor a refund of one
+    expect(k(null, 'Stripe charge: Subscription fee', 100)).toBe('4000@0.95');
+    expect(k(null, 'Stripe refund: refund of setup fee', -100)).toBe('4900@0.95');
+    expect(k('Stripe', 'Stripe processing fees on charge ch_1', -3)).toBe('5200@0.95');
+    expect(k('Stripe', 'Stripe processing fees on refund re_1', 3)).toBe('5200@0.95');
+    expect(k(null, 'Stripe dispute: chargeback', -100)).toBe('4900@0.95');
+    expect(k(null, 'Stripe dispute won', 100)).toBe('4900@0.95');
+    expect(k(null, 'Shopify Payments charge order 1', 100)).toBe('4000@0.95');
+    expect(k('Shopify', 'Shopify Payments fee on charge order 1', -2)).toBe('5200@0.95');
+    // a bank deposit from Stripe is still only a guess: it is usually a payout, matched as a transfer
+    expect(k('Stripe', 'STRIPE; TRANSFER; ACCRUE', 500)).toBe('4000@0.7');
+    expect(k(null, 'Stripe currency conversion: Currency conversion from AUD to USD', -91)).toBeNull();
+  });
+
+  it('groups what is waiting, and one decision posts the group and makes the rule', async () => {
+    const { owner, acct } = await newCompany('review_all');
+    bank(
+      [
+        ['a1', '2026-11-03', -2_000, 'ACME WIDGETS 1182'],
+        ['a2', '2026-11-04', -2_500, 'ACME WIDGETS 1183'],
+        ['a3', '2026-11-06', -1_500, 'ACME WIDGETS 1190'],
+        ['r1', '2026-11-07', 700, 'ACME WIDGETS 1191'],
+        ['z1', '2026-11-05', -900, 'ZEBRA ONE-OFF 77'],
+      ],
+      -6_200,
+    );
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const groups = await reviewGroups(owner);
+    // money in from the same name is not in the group, and one of a kind is no group
+    expect(groups).toHaveLength(1);
+    expect(groups[0]).toMatchObject({ text: 'ACME WIDGETS', direction: 'out', count: 3, total: -6_000 });
+
+    const done = await categorizeGroup(owner, { text: 'ACME WIDGETS', direction: 'out', accountId: acct('6100'), makeRule: true });
+    expect(done).toMatchObject({ posted: 3, remaining: 0, skipped: [] });
+    for (const id of ['a1', 'a2', 'a3']) expect((await byExternal(owner, id)).category.map((c) => c.accountId)).toEqual([acct('6100')]);
+    expect((await byExternal(owner, 'r1')).status).toBe('needs_review');
+    expect((await listRules(owner)).map((r) => r.conditions)).toEqual([{ textContains: 'ACME WIDGETS', direction: 'out' }]);
+    expect(await reviewGroups(owner)).toEqual([]);
+    // asked twice, the rule is not made twice
+    await categorizeGroup(owner, { text: 'ACME WIDGETS', direction: 'out', accountId: acct('6100'), makeRule: true });
+    expect(await listRules(owner)).toHaveLength(1);
   });
 });
 
