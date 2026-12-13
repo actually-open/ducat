@@ -259,4 +259,25 @@ describe('links the assistant sends', () => {
     expect(svg).toContain('>TRANSACTIONS</text>');
     expect(svg).toContain('>ducat.tax</text>');
   });
+
+  it('puts a report\'s headline figures on its card', () => {
+    const svg = renderCardSvg({
+      title: 'P&L, Dec 6-12, 2026',
+      label: 'Profit and loss',
+      currency: 'USD',
+      stats: [
+        { label: 'Income', value: 48210.5 },
+        { label: 'Expenses', value: 51900 },
+        { label: 'Net income', value: -3689.5, tone: 'neg' },
+      ],
+    });
+    expect(svg).toContain('>P&amp;L, Dec 6-12, 2026</text>');
+    expect(svg).toContain('>INCOME</text>');
+    expect(svg).toContain('>$48,211</text>');
+    expect(svg).toContain('>$51,900</text>');
+    expect(svg).toContain('>−$3,690</text>');
+    expect(svg).toContain('fill="#f9e5de"');
+    // past a million the figure goes compact, so it fits its tile
+    expect(renderCardSvg({ title: 'Balance sheet', stats: [{ label: 'Assets', value: 2_345_678 }] })).toContain('>$2.35M</text>');
+  });
 });
