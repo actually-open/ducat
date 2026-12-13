@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
-import { type Ctx, fail, requireRead } from './ctx';
+import { type Ctx, fail, requireRead, systemCtx } from './ctx';
 import type { Db } from './db';
-import { assertDate } from './money';
+import { assertDate, isoDate, startOfMonth } from './money';
+import { balanceSheet, cashSummary, profitAndLoss } from './reports';
 import type { ChartSpec } from './charts';
 
 /**
@@ -233,14 +234,17 @@ export interface PublicPageLink extends PageLink {
   /** False once the preview is no longer served: the link still opens the page. */
   previewable: boolean;
   chart: ChartSpec | null;
+  companyId: string;
   companyName: string;
+  /** The company's currency, for figures drawn on the preview. */
+  currency: string;
 }
 
 /** A link by its token, for anyone holding it. Null when there is no such link. */
 export async function findPageLink(db: Db, token: string): Promise<PublicPageLink | null> {
   if (!/^[A-Za-z0-9_-]{22}$/.test(token)) return null;
   const [row] = await db.query<Record<string, any>>(
-    `select l.*, c.spec, co.name as company_name,
+    `select l.*, c.spec, co.name as company_name, co.base_currency,
             l.created_at > now() - ($2::int * interval '1 day') as previewable
        from page_links l
        join companies co on co.id = l.company_id
@@ -257,6 +261,66 @@ export async function findPageLink(db: Db, token: string): Promise<PublicPageLin
     chartId: row.chart_id ?? null,
     previewable: !!row.previewable,
     chart: row.spec ?? null,
+    companyId: row.company_id,
     companyName: row.company_name,
+    currency: row.base_currency ?? 'USD',
   };
+}
+
+/** A figure drawn on a report link's preview: money in the company's currency, coloured when it is a result. */
+export interface LinkStat {
+  label: string;
+  value: number;
+  tone?: 'pos' | 'neg';
+}
+
+const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
+const toneOf = (v: number): LinkStat['tone'] => (v > 0 ? 'pos' : v < 0 ? 'neg' : undefined);
+
+/**
+ * The headline figures of the report a link opens, for its preview picture: income, expenses and net
+ * income for a profit and loss, and the like for the balance sheet and cash. Read as the books stand
+ * now, for the period the link names. Null for any other page.
+ */
+export async function pageLinkStats(db: Db, link: Pick<PublicPageLink, 'companyId' | 'path'>): Promise<LinkStat[] | null> {
+  const prefix = `/c/${link.companyId}/`;
+  if (!link.path.startsWith(prefix)) return null;
+  const [sub, query = ''] = link.path.slice(prefix.length).split('?', 2) as [string, string?];
+  const q = new URLSearchParams(query);
+  const day = (key: string) => (DAY_RE.test(q.get(key) ?? '') ? q.get(key)! : undefined);
+  const ctx = systemCtx(db, link.companyId, 'Link preview');
+  const today = isoDate();
+  switch (sub.replace(/\/$/, '')) {
+    case 'reports/profit-and-loss': {
+      const to = day('to') ?? today;
+      const from = day('from') ?? startOfMonth(to);
+      if (from > to) return null;
+      const pl = await profitAndLoss(ctx, { from, to });
+      const total = (key: string) => pl.sections.find((s) => s.key === key)?.total ?? 0;
+      const income = total('income') + total('other_income');
+      return [
+        { label: 'Income', value: income },
+        { label: 'Expenses', value: income - pl.netIncome },
+        { label: 'Net income', value: pl.netIncome, tone: toneOf(pl.netIncome) },
+      ];
+    }
+    case 'reports/balance-sheet': {
+      const bs = await balanceSheet(ctx, { asOf: day('asOf') ?? today });
+      return [
+        { label: 'Assets', value: bs.totalAssets },
+        { label: 'Liabilities', value: bs.totalLiabilities },
+        { label: 'Equity', value: bs.totalEquity },
+      ];
+    }
+    case 'reports/cash': {
+      const cash = await cashSummary(ctx, { asOf: day('asOf') ?? today });
+      return [
+        { label: 'Cash', value: cash.totalCash },
+        { label: 'Cards owed', value: cash.creditCardsOwed },
+        { label: 'Net this month', value: cash.thisMonth.net, tone: toneOf(cash.thisMonth.net) },
+      ];
+    }
+    default:
+      return null;
+  }
 }

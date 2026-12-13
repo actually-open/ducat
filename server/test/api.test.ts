@@ -737,6 +737,16 @@ describe('API tokens and the MCP server', () => {
     const card = await tool('link_to_page', { page: 'transactions', tab: 'review', title: 'Waiting for review' });
     expect(card.preview).toBe('a title card');
     expect((await call('GET', `${new URL(card.url).pathname}/image.png`)).status).toBe(200);
+
+    // a report's card carries its figures, read from the books for the link's period
+    const pl = await tool('link_to_page', { page: 'profit_and_loss', title: 'P&L this year', from: '2026-01-01', to: '2026-12-31' });
+    const plImage = await call('GET', `${new URL(pl.url).pathname}/image.png`);
+    expect(plImage.status).toBe(200);
+    expect(plImage.headers.get('content-type')).toBe('image/png');
+    const stats = await core.pageLinkStats(db, { companyId: a.companyId, path: pl.opens });
+    expect(stats!.map((s) => s.label)).toEqual(['Income', 'Expenses', 'Net income']);
+    expect(stats![0]!.value - stats![1]!.value).toBeCloseTo(stats![2]!.value, 2);
+    expect(await core.pageLinkStats(db, { companyId: a.companyId, path: card.opens })).toBeNull();
     expect((await call('GET', '/l/AAAAAAAAAAAAAAAAAAAAAA')).status).toBe(404);
     expect((await call('GET', '/l/short')).status).toBe(404);
 
