@@ -1,15 +1,16 @@
-import { formatDate, formatMoney, type Account, type AccountType, type SourceTransaction } from '@florin/shared';
+import { formatDate, formatMoney, type Account, type SourceTransaction } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { useEffect, useState } from 'react';
+import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { CloseIcon, SearchIcon } from '@/components/icons';
-import { Button, Card, Hairline, Loading, Note, Screen, SectionLabel, SelectedMark } from '@/components/ui';
+import { CategorySheet } from '@/components/CategorySheet';
+import { ChevronRight, CloseIcon } from '@/components/icons';
+import { Button, Card, Hairline, Loading, Note, Screen, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useReview, type Resolution } from '@/lib/review';
 import { describeError, useApi } from '@/lib/session';
-import { font, hairlineWidth, noFocusRing, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
+import { font, hairlineWidth, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
   bar: {
@@ -89,45 +90,21 @@ const useStyles = themed((t) => ({
   },
   suggestionName: { ...type.title, color: t.text },
   suggestionWhy: { ...type.small, color: t.textSecondary, marginTop: 4 },
-  search: {
-    minHeight: touch,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingHorizontal: space.md,
-    borderRadius: radius.md,
-    borderWidth: hairlineWidth,
-    borderColor: t.hairline,
-    backgroundColor: t.surface,
-    marginBottom: space.md,
-  },
-  searchFocused: { borderColor: t.text },
-  searchInput: {
-    flex: 1,
-    ...font('body', 16),
-    color: t.text,
-    paddingVertical: space.md,
-    ...noFocusRing,
-  },
-  group: {
-    ...type.caption,
-    color: t.textSecondary,
-    marginTop: space.md,
-    marginBottom: 6,
-    marginLeft: space.xs,
-  },
-  account: {
-    minHeight: touch,
+  // the category in force, or the prompt to choose one; opens the sheet
+  picker: {
+    minHeight: 60,
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.md,
     paddingHorizontal: space.lg,
-    paddingVertical: 10,
+    paddingVertical: space.md,
   },
-  accountSelected: { backgroundColor: t.goldSoft },
-  accountPressed: { backgroundColor: t.pressed },
-  accountCode: { ...type.small, ...tabular, color: t.textTertiary, width: 40 },
-  accountName: { ...type.body, color: t.text, flex: 1 },
+  pickerPressed: { backgroundColor: t.pressed },
+  pickerText: { flex: 1, gap: 2 },
+  pickerLabel: { ...type.small, color: t.textSecondary },
+  pickerValue: { ...type.bodyStrong, color: t.text },
+  pickerPlaceholder: { ...type.body, color: t.textTertiary },
+  pickerAction: { ...type.smallMedium, color: t.textSecondary },
   footer: {
     paddingHorizontal: space.lg,
     paddingTop: space.md,
@@ -144,20 +121,6 @@ const useStyles = themed((t) => ({
   },
   confirmRow: { flexDirection: 'row', gap: space.md },
 }));
-
-const groupLabels: Record<AccountType, string> = {
-  expense: 'Expenses',
-  cogs: 'Cost of goods sold',
-  other_expense: 'Other expenses',
-  income: 'Income',
-  other_income: 'Other income',
-  asset: 'Assets',
-  liability: 'Liabilities',
-  equity: 'Equity',
-};
-/** The likely categories come first: spending for money out, income for money in. */
-const orderOut: AccountType[] = ['expense', 'cogs', 'other_expense', 'asset', 'liability', 'equity', 'income', 'other_income'];
-const orderIn: AccountType[] = ['income', 'other_income', 'asset', 'liability', 'equity', 'expense', 'cogs', 'other_expense'];
 
 /** Up to two letters for the merchant's badge: 'Pacific Design' is PD, 'Loop' is L. */
 function initials(name: string): string {
@@ -199,10 +162,11 @@ export default function TransactionScreen() {
   // a snapshot, so the screen keeps its content while it closes after the row is removed
   const [txn, setTxn] = useState<SourceTransaction | null>(listed ?? null);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Account | null>(null);
   const [confirmingExclude, setConfirmingExclude] = useState(false);
-  const [searching, setSearching] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     if (listed) {
@@ -243,28 +207,37 @@ export default function TransactionScreen() {
     review.resolve(txn, resolution);
   };
 
-  const groups = useMemo(() => {
-    if (!accounts || !txn) return [];
-    const needle = query.trim().toLowerCase();
-    const usable = accounts.filter(
-      (a) =>
-        a.isActive && a.id !== txn.ledgerAccountId && (!needle || a.name.toLowerCase().includes(needle) || a.code.toLowerCase().includes(needle)),
-    );
-    return (txn.amount > 0 ? orderIn : orderOut)
-      .map((kind) => ({
-        kind,
-        label: groupLabels[kind],
-        accounts: usable.filter((a) => a.type === kind),
-      }))
-      .filter((g) => g.accounts.length > 0);
-  }, [accounts, txn, query]);
+  /** A posted transaction booked to one category can be moved to another: the entry is reversed and booked again. */
+  const changeCategory = async (account: Account) => {
+    if (!txn) return;
+    const current = txn.category[0];
+    setPicking(false);
+    if (current?.accountId === account.id) return;
+    setSaving(true);
+    setSaveError(null);
+    try {
+      const updated = await api.recategorize(txn.id, {
+        accountId: account.id,
+        classId: current?.classId ?? null,
+        departmentId: current?.departmentId ?? null,
+      });
+      setTxn(updated);
+    } catch (err) {
+      setSaveError(describeError(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const actionable = txn?.status === 'needs_review' && live.canPost;
   const suggestion = txn?.suggestion ?? null;
+  // splits are changed on the web, where each line has room for its amount
+  const changeable = txn?.status === 'posted' && live.canPost && txn.category.length === 1;
+  const pickerOpen = picking && (actionable || changeable);
 
   return (
     <Screen>
-      <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <View style={{ flex: 1 }}>
         <View style={[s.bar, { marginTop: Platform.OS === 'ios' ? 0 : insets.top }]}>
           <Text style={s.barTitle} accessibilityRole="header">
             Transaction
@@ -324,7 +297,7 @@ export default function TransactionScreen() {
                   ...(txn.merchantName && txn.description && txn.description.toLowerCase() !== txn.merchantName.toLowerCase()
                     ? [['Bank description', txn.description]]
                     : []),
-                  ...(txn.category.length > 0 ? [['Category', txn.category.map((c) => c.accountName).join(', ')]] : []),
+                  ...(txn.category.length > 0 && !changeable ? [['Category', txn.category.map((c) => c.accountName).join(', ')]] : []),
                 ].map(([label, value], i) => (
                   <View key={label}>
                     {i > 0 ? <Hairline /> : null}
@@ -372,74 +345,65 @@ export default function TransactionScreen() {
                 </Card>
               ) : null}
 
-              {actionable ? (
+              {actionable || changeable ? (
                 <View>
-                  <SectionLabel>{suggestion ? 'Or choose a category' : 'Choose a category'}</SectionLabel>
-                  <View style={[s.search, searching && s.searchFocused]}>
-                    <SearchIcon size={18} color={t.textTertiary} />
-                    <TextInput
-                      value={query}
-                      onChangeText={setQuery}
-                      placeholder="Search accounts"
-                      placeholderTextColor={t.textTertiary}
-                      selectionColor={t.text}
-                      autoCapitalize="none"
-                      autoCorrect={false}
-                      returnKeyType="search"
-                      clearButtonMode="while-editing"
-                      accessibilityLabel="Search accounts"
-                      onFocus={() => setSearching(true)}
-                      onBlur={() => setSearching(false)}
-                      style={s.searchInput}
-                    />
-                  </View>
-
-                  {review.accountsError ? (
-                    <View style={{ gap: space.md }}>
-                      <Note tone="error" title="Couldn't load the chart of accounts">
-                        {review.accountsError}
-                      </Note>
-                      <Button label="Try again" variant="secondary" onPress={loadAccounts} />
-                    </View>
-                  ) : !accounts ? (
-                    <View style={{ height: 120 }}>
-                      <Loading />
-                    </View>
-                  ) : groups.length === 0 ? (
-                    <Note>No account matches "{query.trim()}".</Note>
-                  ) : (
-                    groups.map((group, index) => (
-                      <View key={group.kind}>
-                        <Text style={[s.group, index === 0 && { marginTop: 0 }]}>{group.label}</Text>
-                        <Card>
-                          {group.accounts.map((account, i) => {
-                            const isSelected = selected?.id === account.id;
-                            return (
-                              <View key={account.id}>
-                                {i > 0 ? <Hairline inset={16} /> : null}
-                                <Pressable
-                                  onPress={() => {
-                                    setSelected(isSelected ? null : account);
-                                    setConfirmingExclude(false);
-                                  }}
-                                  accessibilityRole="radio"
-                                  accessibilityState={{ selected: isSelected }}
-                                  accessibilityLabel={`${account.name}, account ${account.code}`}
-                                  style={({ pressed }) => [s.account, isSelected ? s.accountSelected : pressed && s.accountPressed]}
-                                >
-                                  <Text style={s.accountCode}>{account.code}</Text>
-                                  <Text style={s.accountName} numberOfLines={1}>
-                                    {account.name}
-                                  </Text>
-                                  {isSelected ? <SelectedMark size={20} /> : null}
-                                </Pressable>
-                              </View>
-                            );
-                          })}
-                        </Card>
+                  <SectionLabel>{actionable ? (suggestion ? 'Or choose a category' : 'Choose a category') : 'Category'}</SectionLabel>
+                  <Card>
+                    <Pressable
+                      onPress={() => {
+                        setPicking(true);
+                        setConfirmingExclude(false);
+                      }}
+                      disabled={saving}
+                      accessibilityRole="button"
+                      accessibilityLabel={
+                        actionable
+                          ? selected
+                            ? `Category: ${selected.name}. Change`
+                            : 'Choose a category'
+                          : `Category: ${txn.category[0]?.accountName}. Change`
+                      }
+                      accessibilityHint="Opens the list of categories"
+                      style={({ pressed }) => [s.picker, pressed && s.pickerPressed]}
+                    >
+                      <View style={s.pickerText}>
+                        {actionable ? (
+                          selected ? (
+                            <>
+                              <Text style={s.pickerLabel}>Category</Text>
+                              <Text style={s.pickerValue} numberOfLines={1}>
+                                {selected.name}
+                              </Text>
+                            </>
+                          ) : (
+                            <Text style={s.pickerPlaceholder}>Choose from the chart of accounts</Text>
+                          )
+                        ) : (
+                          <>
+                            <Text style={s.pickerLabel}>{txn.category[0]?.accountCode}</Text>
+                            <Text style={s.pickerValue} numberOfLines={1}>
+                              {txn.category[0]?.accountName}
+                            </Text>
+                          </>
+                        )}
                       </View>
-                    ))
-                  )}
+                      {saving ? (
+                        <Text style={s.pickerAction}>Saving…</Text>
+                      ) : (
+                        <>
+                          {selected || changeable ? <Text style={s.pickerAction}>Change</Text> : null}
+                          <ChevronRight size={18} color={t.textTertiary} />
+                        </>
+                      )}
+                    </Pressable>
+                  </Card>
+                  {saveError ? (
+                    <View style={{ marginTop: space.md }}>
+                      <Note tone="error" title="Couldn't change the category">
+                        {saveError}
+                      </Note>
+                    </View>
+                  ) : null}
                 </View>
               ) : null}
             </ScrollView>
@@ -457,9 +421,8 @@ export default function TransactionScreen() {
                 ) : (
                   <>
                     <Button
-                      label={selected ? `Categorize as ${selected.name}` : 'Choose a category above'}
-                      disabled={!selected}
-                      onPress={() => selected && act({ kind: 'categorize', account: selected })}
+                      label={selected ? `Categorize as ${selected.name}` : 'Choose a category'}
+                      onPress={() => (selected ? act({ kind: 'categorize', account: selected }) : setPicking(true))}
                     />
                     <Button
                       label="Exclude from the books"
@@ -473,7 +436,26 @@ export default function TransactionScreen() {
             ) : null}
           </>
         )}
-      </KeyboardAvoidingView>
+      </View>
+      {txn ? (
+        <CategorySheet
+          visible={pickerOpen}
+          accounts={accounts}
+          accountsError={review.accountsError}
+          onRetry={loadAccounts}
+          moneyIn={txn.amount > 0}
+          sourceAccountId={txn.ledgerAccountId}
+          selectedId={actionable ? selected?.id : txn.category[0]?.accountId}
+          title={changeable ? 'Change category' : 'Choose a category'}
+          onSelect={(account) => {
+            if (actionable) {
+              setSelected(account);
+              setPicking(false);
+            } else void changeCategory(account);
+          }}
+          onClose={() => setPicking(false)}
+        />
+      ) : null}
     </Screen>
   );
 }
