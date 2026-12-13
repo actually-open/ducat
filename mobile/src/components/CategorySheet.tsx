@@ -147,11 +147,12 @@ export function CategorySheet({
         Animated.spring(slide, { toValue: 0, damping: 26, stiffness: 260, mass: 0.9, useNativeDriver: true }),
         Animated.timing(fade, { toValue: 1, duration: 220, useNativeDriver: true }),
       ]).start();
-    } else {
+    } else if (mounted) {
       Animated.parallel([
         Animated.timing(slide, { toValue: sheetHeight, duration: 220, easing: Easing.in(Easing.cubic), useNativeDriver: true }),
         Animated.timing(fade, { toValue: 0, duration: 220, useNativeDriver: true }),
-      ]).start(() => setMounted(false));
+        // cut short by opening again, it must not take the sheet away
+      ]).start(({ finished }) => finished && setMounted(false));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible]);
