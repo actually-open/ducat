@@ -270,12 +270,15 @@ export async function findPageLink(db: Db, token: string): Promise<PublicPageLin
 /** A figure drawn on a report link's preview: money in the company's currency, coloured when it is a result. */
 export interface LinkStat {
   label: string;
+  /** In whole units of the currency, such as 1234.56 dollars, as a chart's figures are; the ledger keeps cents. */
   value: number;
   tone?: 'pos' | 'neg';
 }
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 const toneOf = (v: number): LinkStat['tone'] => (v > 0 ? 'pos' : v < 0 ? 'neg' : undefined);
+/** The reports give cents; the picture is drawn in whole units. */
+const whole = (stats: LinkStat[]): LinkStat[] => stats.map((st) => ({ ...st, value: st.value / 100 }));
 
 /**
  * The headline figures of the report a link opens, for its preview picture: income, expenses and net
@@ -298,27 +301,27 @@ export async function pageLinkStats(db: Db, link: Pick<PublicPageLink, 'companyI
       const pl = await profitAndLoss(ctx, { from, to });
       const total = (key: string) => pl.sections.find((s) => s.key === key)?.total ?? 0;
       const income = total('income') + total('other_income');
-      return [
+      return whole([
         { label: 'Income', value: income },
         { label: 'Expenses', value: income - pl.netIncome },
         { label: 'Net income', value: pl.netIncome, tone: toneOf(pl.netIncome) },
-      ];
+      ]);
     }
     case 'reports/balance-sheet': {
       const bs = await balanceSheet(ctx, { asOf: day('asOf') ?? today });
-      return [
+      return whole([
         { label: 'Assets', value: bs.totalAssets },
         { label: 'Liabilities', value: bs.totalLiabilities },
         { label: 'Equity', value: bs.totalEquity },
-      ];
+      ]);
     }
     case 'reports/cash': {
       const cash = await cashSummary(ctx, { asOf: day('asOf') ?? today });
-      return [
+      return whole([
         { label: 'Cash', value: cash.totalCash },
         { label: 'Cards owed', value: cash.creditCardsOwed },
         { label: 'Net this month', value: cash.thisMonth.net, tone: toneOf(cash.thisMonth.net) },
-      ];
+      ]);
     }
     default:
       return null;
