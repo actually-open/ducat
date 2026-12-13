@@ -18,18 +18,30 @@
       })();
     </script>
     <script>
-      // A deploy can serve the new page a moment before its scripts are everywhere: a script that will not load
-      // leaves a blank page. Try again a few seconds later, at most once every half minute.
+      // A deploy can serve the new page a moment before its scripts reach every server: a script that will not load
+      // leaves a blank page, and a browser may even have kept the failure. Ask again at a fresh address, which no
+      // cache holds; if that fails too, reload the page a few seconds later, at most once every half minute.
       window.addEventListener(
         'error',
         function (e) {
           var el = e.target;
           if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK')) return;
-          if (!/\/assets\//.test(el.src || el.href || '')) return;
-          var last = 0;
+          var url = el.src || el.href || '';
+          if (!/\/assets\//.test(url)) return;
+          if (!/[?&]retry=/.test(url)) {
+            var again = document.createElement(el.tagName === 'SCRIPT' ? 'script' : 'link');
+            if (el.tagName === 'SCRIPT') {
+              again.type = 'module'; // the app's entry is always a module, whatever a CDN made of the tag
+              again.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'retry=' + Date.now();
+            } else {
+              again.rel = 'stylesheet';
+              again.href = url + (url.indexOf('?') < 0 ? '?' : '&') + 'retry=' + Date.now();
+            }
+            document.head.appendChild(again);
+            return;
+          }
           try {
-            last = Number(sessionStorage.getItem('ducat.reloadedAt')) || 0;
-            if (Date.now() - last < 30000) return;
+            if (Date.now() - (Number(sessionStorage.getItem('ducat.reloadedAt')) || 0) < 30000) return;
             sessionStorage.setItem('ducat.reloadedAt', String(Date.now()));
           } catch (err) {}
           setTimeout(function () {
