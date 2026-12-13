@@ -750,6 +750,39 @@ describe('API tokens and the MCP server', () => {
     expect(borrowed.json.result.isError).toBe(true);
   });
 
+  it('shortens Ducat addresses in a text to /go/<slug>, which keeps a page link\'s preview and sends anything else on', async () => {
+    const a = await newOwner();
+    const token = (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes: ['ledger:read'] } })).json.token as string;
+    const res = await mcp(token, 'tools/call', { name: 'link_to_page', arguments: { page: 'profit_and_loss', title: 'P&L, Dec', from: '2026-12-01', to: '2026-12-12' } });
+    const pageUrl = JSON.parse(res.json.result.content[0].text).url as string;
+    const appUrl = `http://web.test/c/${a.companyId}/transactions?tab=all&q=stripe`;
+
+    // only Ducat's own addresses are shortened; the same address keeps its slug; punctuation after it stays
+    const text = `Here it is: ${pageUrl}. And the list (${appUrl}), not https://example.com/x.`;
+    const short = await core.shortenLinksIn(db, text, ['http://web.test'], 'https://ducat.tax');
+    const slugs = [...short.matchAll(/https:\/\/ducat\.tax\/go\/([A-Za-z0-9]{7})/g)].map((m) => m[1]!);
+    expect(slugs).toHaveLength(2);
+    expect(short).toBe(`Here it is: https://ducat.tax/go/${slugs[0]}. And the list (https://ducat.tax/go/${slugs[1]}), not https://example.com/x.`);
+    expect(await core.shortenLinksIn(db, short, ['http://web.test'], 'https://ducat.tax')).toBe(short);
+    expect(await core.shortenUrl(db, pageUrl)).toBe(slugs[0]);
+
+    // the web app asks what a slug stands for, without signing in
+    expect((await call('GET', `/api/go/${slugs[1]}`)).json).toEqual({ url: appUrl });
+    expect((await call('GET', '/api/go/zzzzzzz')).status).toBe(404);
+    expect((await call('GET', '/api/go/not-a-slug')).status).toBe(404);
+
+    // a page link answers with its own preview, then goes on to the page
+    const preview = await call('GET', `/go/${slugs[0]}`);
+    expect(preview.status).toBe(200);
+    expect(preview.json).toContain('<meta property="og:title" content="P&amp;L, Dec">');
+    expect(preview.json).toContain(`url=http://web.test/c/${a.companyId}/reports/profit-and-loss?from=2026-12-01&amp;to=2026-12-12`);
+    // any other address is a page that sends the browser on
+    const hop = await call('GET', `/go/${slugs[1]}`);
+    expect(hop.status).toBe(200);
+    expect(hop.json).toContain(`<meta http-equiv="refresh" content="0; url=${appUrl.replace(/&/g, '&amp;')}">`);
+    expect((await call('GET', '/go/zzzzzzz')).status).toBe(404);
+  });
+
   it('checks the books, and a fix run corrects them for the person who asked', async () => {
     const a = await newOwner();
     await withDemoData(a);

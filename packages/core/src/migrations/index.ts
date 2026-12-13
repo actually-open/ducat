@@ -27,6 +27,7 @@ import { ReconciliationsAndClasses1799000000000 } from './1799000000000-Reconcil
 import { AddSessionConfirmation1799100000000 } from './1799100000000-AddSessionConfirmation';
 import { AddEncryptionKeys1799200000000 } from './1799200000000-AddEncryptionKeys';
 import { AddPasswordResets1799300000000 } from './1799300000000-AddPasswordResets';
+import { AddShortLinks1799400000000 } from './1799400000000-AddShortLinks';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -61,4 +62,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddSessionConfirmation1799100000000,
   AddEncryptionKeys1799200000000,
   AddPasswordResets1799300000000,
+  AddShortLinks1799400000000,
 ];

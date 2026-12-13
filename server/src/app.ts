@@ -17,6 +17,7 @@ import {
 import { sendPasswordReset, sendVerification } from './email';
 import { iconSoon } from './favicon';
 import { pageLinkRouter } from './page-links';
+import { shortLinkRouter } from './short-links';
 import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
@@ -84,7 +85,8 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   if (jobs.handler) app.use('/api/inngest', jobs.handler);
 
   for (const router of mounts.root ?? []) app.use(router);
-  // links the assistant sends: a preview for anyone holding one, then the app
+  // links the assistant sends: a preview for anyone holding one, then the app; short ones first, as they hand on to page links
+  app.use(shortLinkRouter(deps));
   app.use(pageLinkRouter(deps));
 
   const api = Router();

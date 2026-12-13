@@ -107,6 +107,11 @@ services:
           type: web
           envVarKey: RENDER_EXTERNAL_URL
 
+      # Links in texts go out short, as https://ducat.tax/go/<slug>. That host must serve ducat-web, which
+      # passes /go on to this service.
+      - key: PUBLIC_SHORT_URL
+        value: https://ducat.tax
+
       # PUBLIC_API_URL defaults to this service's onrender.com address. Set it to your own domain
       # once this service has one.
       #
