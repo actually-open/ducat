@@ -1,5 +1,6 @@
 import { audit, emit } from './audit';
 import { type Actor, type Ctx, FlorinError, requirePost } from './ctx';
+import type { Db } from './db';
 import { knownMerchant } from './merchants';
 import { closedThrough } from './periods';
 import { listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
@@ -73,6 +74,15 @@ export function merchantKey(t: { merchantName: string | null; description: strin
     .join(' ');
 }
 
+/**
+ * What history is kept by: the merchant, and which way the money went. Money in from a business is not money out
+ * to it: Stripe's deposits were revenue, and its fees are not; a refund from a vendor is not what was bought.
+ */
+function historyKey(t: { merchantName: string | null; description: string; amount: number }): string {
+  const key = merchantKey(t);
+  return key ? `${t.amount < 0 ? 'out' : 'in'}:${key}` : '';
+}
+
 interface History {
   accountId: string;
   accountName: string;
@@ -80,7 +90,7 @@ interface History {
 
 async function loadHistory(ctx: Ctx): Promise<Map<string, History[]>> {
   const rows = await ctx.db.query<Record<string, any>>(
-    `select t.merchant_name, t.description, a.id as account_id, a.name as account_name
+    `select t.merchant_name, t.description, t.amount, a.id as account_id, a.name as account_name
        from source_transactions t
        join source_accounts sa on sa.id = t.source_account_id
        join entry_lines l on l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id
@@ -95,7 +105,7 @@ async function loadHistory(ctx: Ctx): Promise<Map<string, History[]>> {
   );
   const map = new Map<string, History[]>();
   for (const r of rows) {
-    const key = merchantKey({ merchantName: r.merchant_name, description: r.description });
+    const key = historyKey({ merchantName: r.merchant_name, description: r.description, amount: Number(r.amount) });
     if (!key) continue;
     const list = map.get(key) ?? [];
     if (list.length < 5) list.push({ accountId: r.account_id, accountName: r.account_name });
@@ -162,6 +172,22 @@ export async function categorizeTransactions(
 ): Promise<CategorizeResult> {
   const result: CategorizeResult = { posted: [], queued: [], needsInput: [] };
   if (txnIds.length === 0) return result;
+  try {
+    return await categorizeAll(ctx, txnIds, opts, result);
+  } finally {
+    // looked at, whatever came of it: the sweep for missed lines (uncategorizedIds) leaves these alone. Only on the
+    // way out, so a run that stops part way leaves the rest for the sweep.
+    const done = [...result.posted, ...result.queued];
+    if (done.length) await ctx.db.query(`update source_transactions set categorized_at = now() where company_id = $1 and id = any($2::uuid[])`, [ctx.companyId, done]);
+  }
+}
+
+async function categorizeAll(
+  ctx: Ctx,
+  txnIds: string[],
+  opts: { model?: ModelSuggester | null; quiet?: boolean; holdForReview?: boolean },
+  result: CategorizeResult,
+): Promise<CategorizeResult> {
 
   const [company] = await ctx.db.query<{ name: string; posting_policy: string; about: string | null }>(
     `select name, posting_policy, settings->'about'->>'text' as about from companies where id = $1`,
@@ -266,7 +292,7 @@ export async function categorizeTransactions(
       continue;
     }
     // 3. History: the same merchant, categorized the same way before.
-    const past = fromHistory(history.get(merchantKey(txn)));
+    const past = fromHistory(history.get(historyKey(txn)));
     if (past) {
       suggestions.set(id, past);
       continue;
@@ -400,6 +426,32 @@ export async function categorizeTransactions(
   return result;
 }
 
+/**
+ * Transactions waiting in review that the categorizer has never looked at: a sync that stopped part way through a
+ * long history, say. Newest first, a batch at a time; each sync takes the next batch, so a backlog clears on its own
+ * and a line nobody can place is not asked about again.
+ */
+export async function uncategorizedIds(ctx: Ctx, limit = 400): Promise<string[]> {
+  const rows = await ctx.db.query<{ id: string }>(
+    // an hour old at least: a sync still categorizing what it just brought in is left to finish
+    `select id from source_transactions
+      where company_id = $1 and status = 'needs_review' and categorized_at is null and created_at < now() - interval '1 hour'
+      order by posted_date desc, created_at desc
+      limit $2`,
+    [ctx.companyId, limit],
+  );
+  return rows.map((r) => r.id);
+}
+
+/** Companies with transactions the categorizer has never looked at, for the sweep. */
+export async function companiesWithUncategorized(db: Db): Promise<string[]> {
+  const rows = await db.query<{ company_id: string }>(
+    `select distinct company_id from source_transactions
+      where status = 'needs_review' and categorized_at is null and created_at < now() - interval '1 hour'`,
+  );
+  return rows.map((r) => r.company_id);
+}
+
 /** Every transaction still waiting for a category, oldest page last. */
 async function waitingIds(ctx: Ctx, matching?: RuleConditions): Promise<string[]> {
   const rows = await ctx.db.query<Record<string, any>>(
@@ -455,7 +507,8 @@ export async function suggestForSimilar(ctx: Ctx, txnId: string): Promise<Simila
   if (txn.status !== 'posted' || txn.category.length !== 1) return null;
   const key = merchantKey(txn);
   if (!key) return null;
-  const past = fromHistory((await loadHistory(ctx)).get(key));
+  // history goes by which way the money went too; the waiting ones below are already the same way
+  const past = fromHistory((await loadHistory(ctx)).get(historyKey(txn)));
   if (!past?.accountId) return null;
   const waiting = await ctx.db.query<Record<string, any>>(
     `select id, merchant_name, description, suggestion from source_transactions

@@ -92,7 +92,7 @@ describe('background jobs', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as { function_count?: number };
       // the failure handler for answering texts is a function of its own
-      expect(body.function_count).toBe(8);
+      expect(body.function_count).toBe(10);
     } finally {
       server.close();
     }

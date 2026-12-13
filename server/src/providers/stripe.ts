@@ -38,6 +38,7 @@ import { credential, currencyCode, ProviderError, readCursor, requestJson } from
  *   - Only the payments balance is covered: transactions whose balance_type is
  *     issuing, risk_reserved or refund_and_dispute_prefunding are skipped,
  *     because /v1/balance reports those elsewhere.
+ *   - A payout's minimum balance hold and its release cancel out inside the balance: neither is imported.
  *   - Payouts, their cancellations and failures, and top-ups are money moving
  *     between the Stripe balance and the company's bank: marked ownTransfer, so
  *     they are matched to the bank side instead of being given a category, and
@@ -69,7 +70,12 @@ interface Cursor {
 }
 
 /** Balance transaction types that move money between the Stripe balance and the company's own bank. */
-const OWN_TRANSFER_TYPES = new Set(['payout', 'payout_cancel', 'payout_failure', 'payout_minimum_balance_hold', 'payout_minimum_balance_release', 'topup', 'topup_reversal']);
+const OWN_TRANSFER_TYPES = new Set(['payout', 'payout_cancel', 'payout_failure', 'topup', 'topup_reversal']);
+/**
+ * Part of a payout Stripe keeps back to leave a minimum in the balance, and lets go again: both within the Stripe
+ * balance, a pair that cancels out. Not money the company made, spent or moved, so not imported.
+ */
+const SKIPPED_TYPES = new Set(['payout_minimum_balance_hold', 'payout_minimum_balance_release']);
 
 interface BalanceTransaction {
   id: string;
@@ -254,6 +260,7 @@ export const stripeProvider: Provider = {
     for (const bt of seen.values()) {
       if (newest == null || bt.created > newest) newest = bt.created;
       if (bt.balance_type && bt.balance_type !== 'payments') continue;
+      if (SKIPPED_TYPES.has(bt.type)) continue;
       const currency = currencyCode(bt.currency);
       if (!currency) continue;
       // a currency with activity but no balance entry still needs its account
