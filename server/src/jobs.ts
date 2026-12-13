@@ -74,6 +74,8 @@ export const REPLY_RETRIES = 3;
 export const DAILY_DAYS = 30;
 /** Transactions categorized per step: one model call's worth. */
 const BATCH = 40;
+/** Missed transactions a company's sweep takes at once; the next sweep, five minutes on, takes the next. */
+const SWEEP = 400;
 
 const daysAgo = (days: number, now = new Date()): string => new Date(now.getTime() - days * 86_400_000).toISOString().slice(0, 10);
 
@@ -328,6 +330,49 @@ export function inngestJobs(
     },
   );
 
+  /**
+   * Transactions the categorizer never reached (a sync that stopped part way through a long history) are picked up
+   * here, a few hundred a company every few minutes, until none are left. One run a company at a time, so two never
+   * categorize the same line.
+   */
+  const backlog = inngest.createFunction(
+    { id: 'categorize-backlog', name: 'Categorize transactions a sync missed', triggers: [{ cron: '*/5 * * * *' }] },
+    async ({ step }) => {
+      const companies = await step.run('find companies with a backlog', () => core.companiesWithUncategorized(deps.db));
+      if (companies.length) {
+        await step.sendEvent(
+          'sweep each',
+          companies.map((companyId) => ({ name: 'ducat/categorize.backlog', data: { companyId } })),
+        );
+      }
+      return { companies: companies.length };
+    },
+  );
+  const sweep = inngest.createFunction(
+    {
+      id: 'categorize-backlog-company',
+      name: "Categorize a company's missed transactions",
+      triggers: [{ event: 'ducat/categorize.backlog' }],
+      concurrency: { key: 'event.data.companyId', limit: 1 },
+      retries: 2,
+    },
+    async ({ event, step }) => {
+      const { companyId } = event.data as { companyId: string };
+      const ctx = core.systemCtx(deps.db, companyId, 'Categorizing transactions a sync missed');
+      const ids = await step.run('find missed transactions', () => core.uncategorizedIds(ctx, SWEEP));
+      let posted = 0;
+      for (let i = 0; i < ids.length; i += BATCH) {
+        const batch = ids.slice(i, i + BATCH);
+        const done = await step.run(`categorize ${i + 1}-${i + batch.length}`, async () => {
+          const r = await core.categorizeTransactions(ctx, batch, { model: deps.model, quiet: true });
+          return r.posted.length;
+        });
+        posted += done;
+      }
+      return { looked: ids.length, posted };
+    },
+  );
+
   const daily = inngest.createFunction(
     { id: 'daily-sync', name: `Read the last ${DAILY_DAYS} days of every connection again`, triggers: [{ cron: '0 7 * * *' }] },
     async ({ step }) => {
@@ -446,7 +491,7 @@ export function inngestJobs(
     reply: (request) => send('ducat/imessage.reply', { ...request }, `reply-${request.messageId}`),
     vendorSites: ({ companyId }) => send('ducat/vendor-sites.find', { companyId }),
     start: () => () => undefined,
-    handler: serve({ client: inngest, functions: [syncFn, scheduled, daily, research, reply, vendorSites, dailyVendorSites] }),
+    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, research, reply, vendorSites, dailyVendorSites] }),
     functions: {
       'sync-connection': syncFn,
       'scheduled-sync': scheduled,

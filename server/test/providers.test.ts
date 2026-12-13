@@ -557,6 +557,24 @@ describe('stripe', () => {
 
 // ---------------------------------------------------------------- Plaid
 
+describe('stripe minimum balance', () => {
+  it('leaves out a payout\'s minimum balance hold and its release, which cancel out inside the balance', async () => {
+    const T = NOW_SECONDS - 3600;
+    const bt = (id: string, type: string, amount: number) => ({ id, amount, fee: 0, net: amount, currency: 'usd', created: T, type, reporting_category: type, balance_type: 'payments' });
+    stubFetch((call) => {
+      if (call.path === '/v1/balance') return { body: { available: [{ amount: 0, currency: 'usd' }], pending: [] } };
+      return {
+        body: {
+          has_more: false,
+          data: [bt('txn_hold', 'payout_minimum_balance_hold', -50000), bt('txn_release', 'payout_minimum_balance_release', 50000), bt('txn_ch', 'charge', 1000)],
+        },
+      };
+    });
+    const result = await stripeProvider.sync({ apiKey: 'rk_live_x' }, null);
+    expect(result.transactions.map((t) => t.transaction.externalId)).toEqual(['txn_ch']);
+  });
+});
+
 describe('shopify', () => {
   const money = (amount: string) => ({ amount, currencyCode: 'USD' });
   const node = (id: string, type: string, amount: string, fee: string, net: string, date: string, extra: Record<string, unknown> = {}) => ({

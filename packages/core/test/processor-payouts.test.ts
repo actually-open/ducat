@@ -20,6 +20,9 @@ import {
   registerProvider,
   signUp,
   syncConnection,
+  categorizeTransactions,
+  ingestTransactions,
+  uncategorizedIds,
 } from '../src';
 
 /**
@@ -209,6 +212,50 @@ describe('processor payouts', () => {
     await matchTransfer(owner, payout.id, deposit.id, { rebookPosted: true });
     expect((await getTransaction(owner, deposit.id)).entryId).toBe((await getTransaction(owner, payout.id)).entryId);
     expect(await credited(owner, acct('4000'))).toBe(0);
+  });
+});
+
+describe('categorizing what came in', () => {
+  it('books Stripe fees as fees even when Stripe deposits were booked as revenue before', async () => {
+    const { owner, acct } = await newCompany('auto_all');
+    // three deposits from Stripe, booked as revenue: history now says "Stripe, money in, is revenue"
+    bank(
+      [
+        ['d1', '2026-09-12', 40_000, 'STRIPE TRANSFER'],
+        ['d2', '2026-10-12', 41_000, 'STRIPE TRANSFER'],
+        ['d3', '2026-11-12', 42_000, 'STRIPE TRANSFER'],
+      ],
+      123_000,
+    );
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    for (const id of ['d1', 'd2', 'd3']) expect((await byExternal(owner, id)).category.map((c) => c.accountId)).toEqual([acct('4000')]);
+
+    // a fee from Stripe is money out: what the deposits were is no guide to it
+    stripe([['ch:fee', '2026-12-01', -310, 'Stripe processing fees on charge ch_1']], -310);
+    feed.stripe.lines[0]!.transaction.merchantName = 'Stripe';
+    const processor = await createConnection(owner, { provider: 'stripe' });
+    await syncConnection(owner, processor.id);
+    expect((await byExternal(owner, 'ch:fee')).category.map((c) => c.accountId)).toEqual([acct('5200')]);
+  });
+
+  it('finds what the categorizer never reached, and leaves it alone once it has', async () => {
+    const { owner, acct } = await newCompany('auto_all');
+    bank([], 9_900);
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    // stored but never categorized, as a sync that stopped part way leaves it, over an hour ago
+    const [account] = await db.query<{ id: string }>(`select id from source_accounts where connection_id = $1`, [mercury.id]);
+    await ingestTransactions(owner, account!.id, [{ externalId: 'c1', postedDate: '2026-11-03', amount: 9_900, description: 'Stripe charge ch_9' }]);
+    const charge = await byExternal(owner, 'c1');
+    expect(await uncategorizedIds(owner)).toEqual([]);
+    await db.query(`update source_transactions set created_at = now() - interval '2 hours' where id = $1`, [charge.id]);
+    expect(await uncategorizedIds(owner)).toEqual([charge.id]);
+
+    const r = await categorizeTransactions(owner, await uncategorizedIds(owner));
+    expect(r.posted).toEqual([charge.id]);
+    expect((await getTransaction(owner, charge.id)).category.map((c) => c.accountId)).toEqual([acct('4000')]);
+    expect(await uncategorizedIds(owner)).toEqual([]);
   });
 });
 
