@@ -1,7 +1,7 @@
 import Constants from 'expo-constants';
 import * as WebBrowser from 'expo-web-browser';
 import { Fragment, useState } from 'react';
-import { Alert, Image, Platform, RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Alert, Image, Platform, RefreshControl, ScrollView, Switch, Text, View } from 'react-native';
 import type { AccountDeletionCompany, AccountSecurity, Session } from '@florin/shared';
 
 import { CompanyList } from '@/components/CompanyList';
@@ -9,6 +9,7 @@ import { Field } from '@/components/Field';
 import { useTabBarSpace } from '@/components/TabBar';
 import { Button, Card, Hairline, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
+import { useLock } from '@/lib/lock';
 import { describeError, useSession, WEB_URL } from '@/lib/session';
 import { font, readable, space, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
@@ -107,7 +108,8 @@ export default function Settings() {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
-  const [busy, setBusy] = useState<'name' | 'confirm' | 'password' | 'signOut' | 'delete' | null>(null);
+  const [busy, setBusy] = useState<'name' | 'confirm' | 'password' | 'lock' | 'signOut' | 'delete' | null>(null);
+  const lock = useLock();
 
   const user = session.user;
   const editing = name !== null;
@@ -277,6 +279,23 @@ export default function Settings() {
             ) : (
               <Row title={security.error ? 'Could not load your sign-in methods' : 'Loading…'} subtitle={security.error} />
             )}
+            {lock.supported ? (
+              <>
+                <Hairline />
+                <Row
+                  title={`Require ${lock.method}`}
+                  subtitle={`Ask for ${lock.method} each time Ducat opens on this phone.`}
+                  right={
+                    <Switch
+                      value={lock.enabled}
+                      disabled={busy === 'lock'}
+                      onValueChange={(on) => void run('lock', async () => void (await lock.setEnabled(on)))}
+                      accessibilityLabel={`Require ${lock.method}`}
+                    />
+                  }
+                />
+              </>
+            ) : null}
             <Hairline />
             <Row
               title={security.data && !security.data.hasPassword ? 'Set a password' : 'Reset password'}

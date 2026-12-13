@@ -10,7 +10,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "tax.ducat.app",
       "appleTeamId": "XXTY7Q3LDQ",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "config": {
         "usesNonExemptEncryption": false
       }
@@ -34,6 +34,12 @@
       "expo-router",
       "expo-secure-store",
       "expo-web-browser",
+      [
+        "expo-local-authentication",
+        {
+          "faceIDPermission": "Ducat uses Face ID to keep your books locked when you are not using the app."
+        }
+      ],
       [
         "expo-splash-screen",
         {
