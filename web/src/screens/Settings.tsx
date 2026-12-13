@@ -62,7 +62,7 @@ const SECTIONS = [
   { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
   { key: 'profile', label: 'Profile' },
-  { key: 'signin', label: 'Sign-in' },
+  { key: 'signin', label: 'Account Security' },
 ] as const;
 type SectionKey = (typeof SECTIONS)[number]['key'];
 const ALIASES: Record<string, SectionKey> = {
@@ -72,6 +72,9 @@ const ALIASES: Record<string, SectionKey> = {
   imessage: 'channels',
   telegram: 'channels',
   security: 'signin',
+  'account-security': 'signin',
+  password: 'signin',
+  delete: 'signin',
   passkeys: 'signin',
   passkey: 'signin',
   keys: 'signin',
@@ -2034,13 +2037,12 @@ function ProfileSection() {
           </div>
         </form>
       </SettingsBlock>
-      <DeleteAccountBlock />
     </div>
   );
 }
 
-/** Delete your own account, after saying which books go with it. */
-function DeleteAccountBlock() {
+/** Delete your own account, after saying which books go with it. The last thing in Settings. */
+export function DeleteAccountBlock() {
   const { signOut } = useSession();
   const confirm = useConfirm();
   const action = useAction();
@@ -2051,9 +2053,13 @@ function DeleteAccountBlock() {
       const erased = companies.filter((c) => c.erased);
       const left = companies.filter((c) => !c.erased);
       const ok = await confirm({
-        title: 'Delete your Ducat account?',
+        title: 'Delete your account permanently?',
         body: (
           <>
+            <p>
+              <strong>This cannot be undone, and your account cannot be recovered.</strong> You will be signed out everywhere, and Ducat will not be
+              able to restore anything.
+            </p>
             {erased.length > 0 && (
               <p>
                 This also deletes {erased.map((c) => c.name).join(', ')}: all of the books, bank connections, receipts and settings, for everyone who has
@@ -2061,10 +2067,9 @@ function DeleteAccountBlock() {
               </p>
             )}
             {left.length > 0 && <p>You will be removed from {left.map((c) => c.name).join(', ')}, which other owners keep.</p>}
-            <p>This cannot be undone.</p>
           </>
         ),
-        confirmLabel: 'Delete account',
+        confirmLabel: 'Delete my account forever',
         danger: true,
       });
       if (!ok) return;
@@ -2073,7 +2078,7 @@ function DeleteAccountBlock() {
     });
 
   return (
-    <SettingsBlock title="Delete account" description="Deletes your account and every company only you own. Companies you share with another owner stay with them.">
+    <SettingsBlock title="Delete account" description="Permanently deletes your account and every company only you own. It cannot be recovered. Companies you share with another owner stay with them.">
       <FormError message={action.error} />
       <div>
         <Button variant="danger" busy={action.busy} onClick={() => void start()}>

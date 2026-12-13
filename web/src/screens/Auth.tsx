@@ -163,7 +163,7 @@ export function Login() {
   const { session, setSession } = useSession();
   const { next, query } = useAfterAuth();
   const [params, setParams] = useSearchParams();
-  const [email, setEmail] = useState('');
+  const [email, setEmail] = useState(() => new URLSearchParams(window.location.search).get('email') ?? '');
   const [password, setPassword] = useState('');
   const action = useAction();
   /** The password was right and the account has a security key: this sign-in now waits for the key. */
@@ -229,6 +229,9 @@ export function Login() {
           Sign in with email
         </Button>
       </form>
+      <p className="auth-switch">
+        <Link to={`/forgot-password${email.trim() ? `?email=${encodeURIComponent(email.trim())}` : ''}`}>Forgot your password?</Link>
+      </p>
       <p className="auth-switch">
         New to Ducat? <Link to={`/signup${query}`}>Create an account</Link>
       </p>

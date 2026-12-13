@@ -137,3 +137,42 @@ describe('the email itself', () => {
     expect(String(err)).not.toContain('re_secret');
   });
 });
+
+describe('resetting a forgotten password', () => {
+  const waitForMail = async (email: string, subject: string): Promise<Mail> => {
+    for (let i = 0; i < 50; i++) {
+      const mail = sent.filter((m) => m.to === email && m.subject === subject).at(-1);
+      if (mail) return mail;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+    throw new Error(`no "${subject}" email for ${email}`);
+  };
+
+  it('emails a link that sets a new password once, and signs out every session', async () => {
+    const { email, cookie } = await signUp();
+    const asked = await call('POST', '/auth/password/forgot', { email: email.toUpperCase() });
+    expect(asked.status).toBe(200);
+    const mail = await waitForMail(email, 'Reset your Ducat password');
+    expect(mail.text).toContain('http://web.test/reset-password#token=');
+
+    expect((await call('POST', '/auth/password/reset', { token: tokenIn(mail), password: 'short' })).status).toBe(400);
+    const reset = await call('POST', '/auth/password/reset', { token: tokenIn(mail), password: 'a brand new password' });
+    expect(reset.status).toBe(200);
+    expect((await json(reset)).email).toBe(email);
+
+    // the old session is over, the old password is gone, the new one works, and the link was for one use
+    expect((await call('GET', '/me', undefined, cookie)).status).toBe(401);
+    expect((await call('POST', '/auth/login', { email, password: 'correct-horse-battery' })).status).toBe(401);
+    expect((await call('POST', '/auth/login', { email, password: 'a brand new password' })).status).toBe(201);
+    expect((await call('POST', '/auth/password/reset', { token: tokenIn(mail), password: 'another new password' })).status).toBe(404);
+  });
+
+  it('answers the same for an address with no account, and sends nothing', async () => {
+    const before = sent.length;
+    const res = await call('POST', '/auth/password/forgot', { email: 'nobody-here@example.test' });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ sent: true });
+    await new Promise((r) => setTimeout(r, 100));
+    expect(sent.length).toBe(before);
+  });
+});

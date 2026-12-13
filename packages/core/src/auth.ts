@@ -15,7 +15,7 @@ export const sha256 = (value: string): string => createHash('sha256').update(val
  */
 const COST = { N: 2 ** 14, r: 8, p: 5 } as const;
 
-async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const key = await scrypt(password, salt, 64, { ...COST, maxmem: 64 * 1024 * 1024 });
   return ['scrypt2', COST.N, COST.r, COST.p, salt.toString('base64'), key.toString('base64')].join('$');

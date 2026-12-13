@@ -14,7 +14,7 @@ import {
   requireSession,
   SESSION_COOKIE,
 } from './http';
-import { sendVerification } from './email';
+import { sendPasswordReset, sendVerification } from './email';
 import { iconSoon } from './favicon';
 import { pageLinkRouter } from './page-links';
 import { inlineJobs } from './jobs';
@@ -130,6 +130,19 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     if (!deps.sendMail) throw new core.FlorinError('conflict', 'This server cannot send email yet.');
     const sent = await sendVerification(deps.db, deps.sendMail, deps.webUrl, req.auth!.user.id);
     res.json({ sent, email: req.auth!.user.email });
+  });
+  // ---------------------------------------------------------------- forgotten passwords
+  // the same answer for every address, sent before the mail goes out, so neither words nor timing say who has an account
+  api.post('/auth/password/forgot', attempts, perAccount, async (req, res) => {
+    const input = body(req, z.object({ email: z.string().email() }));
+    if (!deps.sendMail) throw new core.FlorinError('conflict', 'This server cannot send email yet.');
+    res.json({ sent: true });
+    void sendPasswordReset(deps.db, deps.sendMail, deps.webUrl, input.email).catch((err) => console.error('password reset email failed', err));
+  });
+  api.post('/auth/password/reset', attempts, async (req, res) => {
+    const input = body(req, z.object({ token: z.string().min(20).max(200), password: z.string().min(10).max(200) }));
+    const user = await core.resetPassword(deps.db, input.token, input.password);
+    res.json({ email: user.email });
   });
   api.post('/auth/login', attempts, perAccount, async (req, res) => {
     const input = body(req, z.object({ email: z.string().email(), password: z.string().min(1) }));
