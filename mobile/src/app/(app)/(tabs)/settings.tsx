@@ -112,6 +112,8 @@ export default function Settings() {
   const lock = useLock();
 
   const user = session.user;
+  // a fresh sign-in's user has no picture on it; /me does
+  const avatarUrl = me.data?.user.avatarUrl ?? user?.avatarUrl ?? null;
   const editing = name !== null;
   const unconfirmed = me.data?.confirmEmail;
 
@@ -198,8 +200,8 @@ export default function Settings() {
         <Card>
           <View style={s.me}>
             <View style={s.avatar}>
-              {user?.avatarUrl ? (
-                <Image source={{ uri: user.avatarUrl }} style={{ width: 56, height: 56 }} accessibilityIgnoresInvertColors />
+              {avatarUrl ? (
+                <Image source={session.imageSource(avatarUrl)} style={{ width: 56, height: 56 }} accessibilityIgnoresInvertColors />
               ) : (
                 <Text style={s.initials}>{initialsOf(user?.name ?? '')}</Text>
               )}
