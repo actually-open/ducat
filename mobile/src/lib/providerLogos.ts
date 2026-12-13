@@ -11,7 +11,8 @@ export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
   stripe_treasury: require('../../assets/providers/stripe.png'),
   shopify: require('../../assets/providers/shopify.png'),
   whop: require('../../assets/providers/whop.png'),
-  plaid: require('../../assets/providers/plaid.png'),
+  // any bank through Plaid: a bank, not Plaid's own mark
+  plaid: require('../../assets/providers/bank.png'),
   chase: require('../../assets/providers/chase.png'),
   bankofamerica: require('../../assets/providers/bankofamerica.png'),
   citi: require('../../assets/providers/citi.png'),

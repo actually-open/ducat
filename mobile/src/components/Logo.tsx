@@ -44,7 +44,8 @@ export function Logo({ name, logo, local, size = 36, fill = false }: LogoProps) 
       : null;
   const source = local ?? remote;
   const key = local ? 'local' : (remote?.uri ?? null);
-  const radius = Math.round(size * 0.28);
+  // an account's logo is a circle; a vendor's is a rounded square
+  const radius = fill ? size / 2 : Math.round(size * 0.28);
   const tile = { width: size, height: size, borderRadius: radius, borderCurve: 'continuous' as const, alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const };
 
   if (source && failed !== key) {

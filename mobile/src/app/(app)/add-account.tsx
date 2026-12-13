@@ -53,7 +53,7 @@ const useStyles = themed((t) => ({
   logo: {
     width: 40,
     height: 40,
-    borderRadius: 10,
+    borderRadius: 20,
     borderCurve: 'continuous',
     backgroundColor: '#FFFFFF',
     borderWidth: hairlineWidth,
