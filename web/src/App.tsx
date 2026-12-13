@@ -128,7 +128,8 @@ export function App() {
   const { loading, error, session, refresh } = useSession();
   const { pathname } = useLocation();
   if (loading && !PUBLIC_PAGE.test(pathname)) return <FullscreenSpinner />;
-  if (error !== undefined && !session) {
+  // Visitors can still read the landing page if the session service is unavailable.
+  if (error !== undefined && !session && pathname !== '/') {
     return (
       <div className="fullscreen-state">
         <ErrorState title="Ducat could not start" error={error} onRetry={() => void refresh()} />
