@@ -2,7 +2,7 @@ import type React from 'react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
-import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, SourceTransaction, TransferCandidate } from '@florin/shared';
+import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, RuleOffer, SimilarWaiting, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
 import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
@@ -294,22 +294,38 @@ export function Transactions() {
     });
   };
 
+  /** Make the rule offered after a decision by hand: it goes to work on what is waiting straight away. */
+  const makeRule = (offer: RuleOffer) =>
+    void act([], async () => {
+      const rule = await api.createRule({ name: offer.name, conditions: offer.conditions, actions: { accountId: offer.accountId } });
+      const { posted, suggested } = rule.applied;
+      const did = posted ? `, and posted ${plural(posted, 'waiting transaction')}` : suggested ? `, and suggested it for ${plural(suggested, 'waiting transaction')}` : '';
+      return `Rule made: ${offer.conditions.textContains} goes to ${offer.accountName} from now on${did}`;
+    });
+
+  /** Said after one decision by hand: what else waits from that merchant, the rule that would do it every time, and Undo. */
+  const postedToast = (heading: string, entryId: string, more: SimilarWaiting | null, rule: RuleOffer | null) => {
+    const undoIt = { label: 'Undo', onClick: () => undo(entryId) };
+    const always = rule ? { label: 'Always do this', onClick: () => makeRule(rule) } : undefined;
+    const waiting = more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : '';
+    const ruleSays = rule ? `Make a rule to put ${rule.conditions.textContains} in ${rule.accountName} every time?` : '';
+    toast({
+      tone: 'success',
+      key: 'txn',
+      title: heading,
+      body: [waiting, ruleSays].filter(Boolean).join(' ') || undefined,
+      action: more ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) } : (always ?? undoIt),
+      secondary: more ? (always ?? undoIt) : always ? undoIt : undefined,
+      tertiary: more && always ? undoIt : undefined,
+    });
+  };
+
   const categorize = (t: SourceTransaction, accountId: string, accountName: string) =>
     act([t.id], async () => {
       // a transaction in a closed month is posted on the first open day
       const postOn = company.closedThrough && t.date <= company.closedThrough ? dayAfter(company.closedThrough) : null;
       const posted = await api.categorize(t.id, { accountId, ...(postOn ? { postOn } : {}) });
-      const more = posted.similar;
-      toast({
-        tone: 'success',
-        key: 'txn',
-        title: `${title(t)} posted to ${accountName}`,
-        body: more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : undefined,
-        action: more
-          ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) }
-          : { label: 'Undo', onClick: () => undo(posted.entryId) },
-        secondary: more ? { label: 'Undo', onClick: () => undo(posted.entryId) } : undefined,
-      });
+      postedToast(`${title(t)} posted to ${accountName}`, posted.entryId!, posted.similar, posted.rule);
     }, 'posted');
 
   /** Every transaction matching the search and filters, across all pages, that a category can be given to. */
@@ -386,19 +402,10 @@ export function Transactions() {
       }
       setSelected(new Set());
       if (result.accepted.length === 0) return undefined;
-      const { entryId, similar: more } = result;
+      const { entryId, similar: more, rule } = result;
       if (!entryId) return `Posted ${plural(result.accepted.length, 'transaction')}`;
-      // one suggestion accepted by hand gets the same offer and the same way back as picking a category
-      toast({
-        tone: 'success',
-        key: 'txn',
-        title: more ? `Posted to ${more.accountName}` : 'Posted 1 transaction',
-        body: more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : undefined,
-        action: more
-          ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) }
-          : { label: 'Undo', onClick: () => undo(entryId) },
-        secondary: more ? { label: 'Undo', onClick: () => undo(entryId) } : undefined,
-      });
+      // one suggestion accepted by hand gets the same offers and the same way back as picking a category
+      postedToast(more ? `Posted to ${more.accountName}` : rule ? `Posted to ${rule.accountName}` : 'Posted 1 transaction', entryId, more, rule);
       return undefined;
     }, 'posted');
 

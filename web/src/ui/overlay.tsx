@@ -212,6 +212,8 @@ export interface ToastOptions {
   action?: ToastAction;
   /** A quieter second choice, shown after the first (for example Undo). */
   secondary?: ToastAction;
+  /** A third, as quiet as the second. */
+  tertiary?: ToastAction;
   /** A later toast with the same key replaces this one instead of stacking. */
   key?: string;
 }
@@ -262,14 +264,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
   const actionOf = (id: number, a: ToastAction | undefined, i: number) =>
     !a ? null : 'to' in a ? (
-      <Link key={i} to={a.to} className={cx('toast-action', i === 1 && 'is-secondary')} onClick={() => dismiss(id)}>
+      <Link key={i} to={a.to} className={cx('toast-action', i >= 1 && 'is-secondary')} onClick={() => dismiss(id)}>
         {a.label}
       </Link>
     ) : (
       <button
         key={i}
         type="button"
-        className={cx('toast-action', i === 1 && 'is-secondary')}
+        className={cx('toast-action', i >= 1 && 'is-secondary')}
         onClick={() => {
           dismiss(id);
           a.onClick();
@@ -293,7 +295,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                 <p className="toast-title">{t.title}</p>
                 {t.body && <p className="toast-body">{t.body}</p>}
                 {/* two choices sit under the text, where there is room for both */}
-                {t.secondary && <div className="toast-actions">{[t.action, t.secondary].map((a, i) => actionOf(t.id, a, i))}</div>}
+                {t.secondary && <div className="toast-actions">{[t.action, t.secondary, t.tertiary].map((a, i) => actionOf(t.id, a, i))}</div>}
               </div>
               {!t.secondary && actionOf(t.id, t.action, 0)}
               <IconButton icon="x" label="Dismiss" size={14} onClick={() => dismiss(t.id)} />

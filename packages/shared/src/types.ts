@@ -571,6 +571,15 @@ export interface CategorizeResult {
   modelError?: string;
 }
 
+/** After a transaction is categorized by hand: the rule that would do it every time, for the person to make or not. */
+export interface RuleOffer {
+  name: string;
+  conditions: RuleConditions;
+  accountId: string;
+  accountName: string;
+  others: number;
+}
+
 export interface SimilarWaiting {
   /** Waiting transactions from the same merchant that now carry this suggestion. */
   ids: string[];

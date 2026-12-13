@@ -323,7 +323,7 @@ export function companyRoutes(deps: Deps): Router {
       explanation: `Categorized by ${ctx.actor.label}`,
     });
     // the same merchant is probably waiting elsewhere in the inbox: offer the same answer there
-    res.json({ ...txn, similar: await core.suggestForSimilar(ctx, txn.id) });
+    res.json({ ...txn, similar: await core.suggestForSimilar(ctx, txn.id), rule: await core.ruleOfferFor(ctx, txn.id) });
   });
   /**
    * Put many transactions in one category: a waiting one is posted, a posted one is recategorized (its entry
@@ -462,6 +462,7 @@ export function companyRoutes(deps: Deps): Router {
       skipped,
       entryId: single ? entryId : null,
       similar: single ? await core.suggestForSimilar(ctx, ids[0]!) : null,
+      rule: single ? await core.ruleOfferFor(ctx, ids[0]!) : null,
     });
   });
   r.get('/transfers/candidates', async (req, res) => {

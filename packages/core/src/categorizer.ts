@@ -653,3 +653,58 @@ export async function companiesToHeal(db: Db): Promise<string[]> {
   );
   return rows.map((r) => r.company_id);
 }
+
+export interface RuleOffer {
+  /** What the rule would be called, and when it applies: the merchant's name, and which way the money went. */
+  name: string;
+  conditions: RuleConditions;
+  accountId: string;
+  accountName: string;
+  /** Other transactions it would match: waiting ones it would categorize, posted ones it would correct if Ducat booked them. */
+  others: number;
+}
+
+/**
+ * The words a rule can go by: the merchant's name, or the start of the description up to the first token that
+ * changes from one transaction to the next (a charge id, a card number, a date). Null when there are none worth it.
+ */
+export function ruleText(t: { merchantName: string | null; description: string }): string | null {
+  const name = t.merchantName?.trim();
+  if (name && name.length >= 3) return name;
+  const words: string[] = [];
+  for (const w of t.description.trim().split(/\s+/)) {
+    if (!/^[A-Za-z][A-Za-z&.'-]*[;:,]?$/.test(w) || words.length === 4) break;
+    words.push(w);
+  }
+  const text = words.join(' ').replace(/[;:,]+$/, '');
+  return text.length >= 4 ? text : null;
+}
+
+/**
+ * After someone categorizes a transaction by hand, the rule that would do it for them every time: offered, never
+ * made. Only when it would matter (something else matches) and no rule already decides this merchant.
+ */
+export async function ruleOfferFor(ctx: Ctx, txnId: string): Promise<RuleOffer | null> {
+  const txn = await getTransaction(ctx, txnId);
+  if (txn.status !== 'posted' || txn.category.length !== 1) return null;
+  const text = ruleText(txn);
+  if (!text) return null;
+  if (matchingRules(await listRules(ctx), txn).length > 0) return null;
+  const conditions: RuleConditions = { textContains: text, direction: txn.amount < 0 ? 'out' : 'in' };
+  const [row] = await ctx.db.query<{ n: string }>(
+    `select count(*) as n from source_transactions
+      where company_id = $1 and id <> $2 and status in ('needs_review', 'posted') and (amount < 0) = $3
+        and (strpos(lower(coalesce(merchant_name, '')), lower($4)) > 0 or strpos(lower(description), lower($4)) > 0)`,
+    [ctx.companyId, txn.id, txn.amount < 0, text],
+  );
+  const others = Number(row?.n ?? 0);
+  if (others === 0) return null;
+  const category = txn.category[0]!;
+  return {
+    name: `${text} ${conditions.direction === 'out' ? 'payments' : 'deposits'} are ${category.accountName}`,
+    conditions,
+    accountId: category.accountId,
+    accountName: category.accountName,
+    others,
+  };
+}
