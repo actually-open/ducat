@@ -792,6 +792,11 @@ describe('feeds, categorization and reports', () => {
     expect(site('SQ *BLUE BOTTLE COFFEE')).toBeNull();
     expect(site('Zelle payment to John')).toBe('zellepay.com');
     expect(site('Fee posted: Mercury Treasury')).toBe('mercury.com');
+    // xAI and Slack always show the logo kept in the repository, even over one the bank sent; ngrok is not Grok
+    expect(merchantLogo({ merchantName: 'xAI', description: 'GROK XAI', raw: { logo_url: 'https://cdn.example.com/xai-old.png' } })).toEqual({ url: null, domain: 'x.ai' });
+    expect(site('X.AI LLC')).toBe('x.ai');
+    expect(site('NGROK FC3HAJYCZSD-0008')).toBeNull();
+    expect(merchantLogo({ merchantName: 'Slack', description: 'SLACK T0123', raw: { logo_url: 'https://cdn.example.com/slack-white.png' } })).toEqual({ url: null, domain: 'slack.com' });
     expect(
       merchantLogo({
         merchantName: 'Corner Hardware',

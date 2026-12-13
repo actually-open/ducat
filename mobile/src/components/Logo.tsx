@@ -9,7 +9,7 @@ import { font, hairlineWidth, useTheme } from '@/lib/theme';
  * Raised when the logos kept on the server change, so a cached miss is asked again. Ahead of the web's: 4 is
  * when the app began asking for PNGs, which a cached SVG or .ico from before would not be.
  */
-const LOGO_VERSION = 4;
+const LOGO_VERSION = 5;
 
 /** Initials and a colour of their own for a name, the same on every screen. */
 function initialsOf(name: string): { letters: string; hue: number } {
@@ -27,15 +27,13 @@ interface LogoProps {
   /** A logo kept in the app, shown before anything from the server. */
   local?: ImageSourcePropType;
   size?: number;
-  /** Let the logo fill the whole tile, as account icons do, instead of sitting inside it with a margin. */
-  fill?: boolean;
 }
 
 /**
- * Whoever a transaction was with, or the bank an account is at: their logo on a white tile (most are drawn for a
+ * Whoever a transaction was with, or the bank an account is at: their logo filling a white circle (most are drawn for a
  * light page), or their initials when there is none or it will not load.
  */
-export function Logo({ name, logo, local, size = 36, fill = false }: LogoProps) {
+export function Logo({ name, logo, local, size = 36 }: LogoProps) {
   const t = useTheme();
   const { company, serverImage } = useSession();
   const [failed, setFailed] = useState<string[]>([]);
@@ -50,15 +48,15 @@ export function Logo({ name, logo, local, size = 36, fill = false }: LogoProps) 
     if (site?.uri) sources.push({ key: site.uri, source: site });
   }
   const next = sources.find((s) => !failed.includes(s.key));
-  // an account's logo is a circle; a vendor's is a rounded square
-  const radius = fill ? size / 2 : Math.round(size * 0.28);
+  // every logo is a circle it fills, a vendor's as much as an account's, as on the web
+  const radius = size / 2;
   const tile = { width: size, height: size, borderRadius: radius, borderCurve: 'continuous' as const, alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const };
 
   if (next) {
-    const inner = fill ? size : Math.round(size * 0.72);
+    const inner = size;
     return (
       <View style={[tile, { backgroundColor: '#FFFFFF', borderWidth: hairlineWidth, borderColor: t.hairline }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Image key={next.key} source={next.source} style={{ width: inner, height: inner }} resizeMode={fill ? 'cover' : 'contain'} onError={() => setFailed((f) => [...f, next.key])} />
+        <Image key={next.key} source={next.source} style={{ width: inner, height: inner }} resizeMode="cover" onError={() => setFailed((f) => [...f, next.key])} />
       </View>
     );
   }

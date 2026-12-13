@@ -782,7 +782,7 @@ a.activity-item:hover {
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 50%;
   background: hsl(var(--hue) 42% 92%);
   color: hsl(var(--hue) 38% 30%);
   font-size: 9.5px;
@@ -801,10 +801,11 @@ a.activity-item:hover {
   background: #fff;
   box-shadow: inset 0 0 0 1px var(--line);
 }
+/* a vendor's logo fills its circle, as an account's does */
 .txn-avatar img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
 }
 .txn-table .col-logo,
 .vendors-table .col-logo {
