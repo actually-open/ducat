@@ -31,7 +31,9 @@ export function serveWeb(app: Express, webDir: string): void {
   const index = join(webDir, 'index.html');
   // Vite names built assets by their content, so they never change; the page that names them must stay fresh
   app.use('/assets', express.static(join(webDir, 'assets'), { immutable: true, maxAge: '1y' }), (_req, res) => {
-    // an asset from an older build: say so, rather than answer with the page
+    // an asset from an older build, or from a newer one still rolling out to this instance: say so, rather than
+    // answer with the page. Never to be kept: otherwise a browser that asked mid-deploy stays blank for a year.
+    res.setHeader('Cache-Control', 'no-store');
     res.status(404).end();
   });
   app.use(express.static(webDir, { index: false }));
