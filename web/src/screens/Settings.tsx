@@ -49,7 +49,9 @@ import meowLogo from '../assets/providers/meow.svg';
 import mercuryLogo from '../assets/providers/mercury.svg';
 import plaidLogo from '../assets/providers/plaid.svg';
 import rampLogo from '../assets/providers/ramp.svg';
+import shopifyLogo from '../assets/providers/shopify.svg';
 import stripeLogo from '../assets/providers/stripe.svg';
+import whopLogo from '../assets/providers/whop.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
 import ethereumLogo from '../assets/providers/ethereum.svg';
@@ -557,6 +559,8 @@ const PROVIDER_LOGO: Record<string, string> = {
   ramp: rampLogo,
   stripe: stripeLogo,
   stripe_treasury: stripeLogo,
+  shopify: shopifyLogo,
+  whop: whopLogo,
   plaid: plaidLogo,
   chase: chaseLogo,
   bankofamerica: bankOfAmericaLogo,

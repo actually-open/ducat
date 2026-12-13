@@ -2123,14 +2123,16 @@ fieldset:disabled .choice {
 .provider-card.is-unavailable {
   background: none;
 }
+/* a logo fills its whole tile, on white in either theme; the border is drawn inside so it does not shrink it */
 .provider-icon.has-logo {
-  border: 1px solid var(--line);
+  overflow: hidden;
   background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .provider-logo {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .provider-card.is-unavailable .provider-head {
   opacity: 0.6;

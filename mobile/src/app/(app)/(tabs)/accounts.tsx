@@ -137,7 +137,7 @@ export default function Accounts() {
             return (
               <View key={c.id}>
                 <View style={s.bank} accessibilityRole="header">
-                  <Logo name={bankName} logo={c.logo} local={connectionLogo(c)} size={28} />
+                  <Logo name={bankName} logo={c.logo} local={connectionLogo(c)} size={28} fill />
                   <Text style={s.bankName} numberOfLines={1}>
                     {bankName}
                   </Text>

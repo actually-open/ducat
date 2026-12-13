@@ -9,6 +9,8 @@ export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
   ramp: require('../../assets/providers/ramp.png'),
   stripe: require('../../assets/providers/stripe.png'),
   stripe_treasury: require('../../assets/providers/stripe.png'),
+  shopify: require('../../assets/providers/shopify.png'),
+  whop: require('../../assets/providers/whop.png'),
   plaid: require('../../assets/providers/plaid.png'),
   chase: require('../../assets/providers/chase.png'),
   bankofamerica: require('../../assets/providers/bankofamerica.png'),
