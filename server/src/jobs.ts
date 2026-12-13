@@ -336,9 +336,11 @@ export function inngestJobs(
    * categorize the same line.
    */
   const backlog = inngest.createFunction(
-    { id: 'categorize-backlog', name: 'Categorize transactions a sync missed', triggers: [{ cron: '*/5 * * * *' }] },
+    { id: 'categorize-backlog', name: 'Categorize what a sync missed, and correct what Ducat got wrong', triggers: [{ cron: '*/5 * * * *' }] },
     async ({ step }) => {
-      const companies = await step.run('find companies with a backlog', () => core.companiesWithUncategorized(deps.db));
+      const companies = await step.run('find companies with a backlog', async () => [
+        ...new Set([...(await core.companiesWithUncategorized(deps.db)), ...(await core.companiesToHeal(deps.db))]),
+      ]);
       if (companies.length) {
         await step.sendEvent(
           'sweep each',
@@ -369,7 +371,9 @@ export function inngestJobs(
         });
         posted += done;
       }
-      return { looked: ids.length, posted };
+      // then what Ducat posted on its own and something surer now disagrees with: rebooked
+      const healed = await step.run('correct automatic postings', async () => (await core.healAutomaticPostings(ctx, SWEEP)).corrected.length);
+      return { looked: ids.length, posted, healed };
     },
   );
 
