@@ -50,6 +50,8 @@ const TAB_STATUS: Record<Tab, string | undefined> = {
   all: undefined,
 };
 const PAGE = 50;
+/** A transaction one category can be given to at once: waiting, proposed, or posted (recategorized). */
+const categorizable = (t: SourceTransaction) => t.status === 'needs_review' || t.status === 'proposed' || t.status === 'posted';
 /** How many suggested transfers show before "Show all". */
 const TRANSFERS_SHOWN = 3;
 const isTab = (value: string | null): value is Tab => !!value && value in TAB_STATUS;
@@ -208,6 +210,8 @@ export function Transactions() {
 
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // every transaction matching the search and filters is chosen, not only the ones on this page
+  const [allMatching, setAllMatching] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [categorizing, setCategorizing] = useState(false);
@@ -218,6 +222,7 @@ export function Transactions() {
   useEffect(() => {
     setCursor(0);
     setSelected(new Set());
+    setAllMatching(false);
   }, [viewKey]);
   useEffect(() => {
     if (cursor > rows.length - 1) setCursor(Math.max(0, rows.length - 1));
@@ -307,26 +312,67 @@ export function Transactions() {
       });
     }, 'posted');
 
-  const categorizeMany = (targets: SourceTransaction[], accountId: string, accountName: string) =>
-    act(
+  /** Every transaction matching the search and filters, across all pages, that a category can be given to. */
+  const fetchAllMatching = async (): Promise<SourceTransaction[]> => {
+    const found: SourceTransaction[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const batch = await api.transactions({
+        status: TAB_STATUS[tab] as never,
+        text: q || undefined,
+        from: from || undefined,
+        to: to || undefined,
+        sourceAccountId: account || undefined,
+        minAmount: min ? Math.round(min * 100) : undefined,
+        limit: 1000,
+        offset,
+      });
+      found.push(...batch.transactions);
+      if (batch.transactions.length < 1000 || found.length >= batch.total) break;
+    }
+    return found.filter(categorizable);
+  };
+
+  /** Put the chosen transactions in one category: waiting ones are posted, posted ones recategorized. */
+  const categorizeMany = async (targets: SourceTransaction[], accountId: string, accountName: string, everyMatch = false) => {
+    if (everyMatch) {
+      const ok = await confirm({
+        title: `Put all ${plural(total, 'transaction')} in ${accountName}?`,
+        body: `Every transaction ${q ? `matching “${q}”` : 'in this view'}${total > rows.length ? ', on every page,' : ''} is booked to ${accountName}. Posted ones are reversed and booked again; one in a closed month is corrected in the first open month.`,
+        confirmLabel: 'Recategorize all',
+      });
+      if (!ok) return;
+    }
+    await act(
       targets.map((t) => t.id),
       async () => {
-        const result = await api.categorizeMany(
-          targets.map((t) => t.id),
-          accountId,
-        );
-        if (result.skipped.length > 0) {
+        const chosen = everyMatch ? await fetchAllMatching() : targets;
+        const ids = chosen.map((t) => t.id);
+        const done = { posted: 0, recategorized: 0, skipped: [] as { id: string; reason: string }[] };
+        for (let i = 0; i < ids.length; i += 1000) {
+          const result = await api.categorizeMany(ids.slice(i, i + 1000), accountId);
+          done.posted += result.posted.length;
+          done.recategorized += result.recategorized?.length ?? 0;
+          done.skipped.push(...result.skipped);
+        }
+        const changed = done.posted + done.recategorized;
+        if (done.skipped.length > 0) {
+          const already = done.skipped.every((x) => x.reason === 'Already in that category.');
           toast({
-            tone: result.posted.length ? 'neutral' : 'error',
-            title: `${plural(result.skipped.length, 'transaction')} skipped`,
-            body: result.skipped[0]?.reason,
+            tone: changed ? 'neutral' : already ? 'success' : 'error',
+            title: already ? `${plural(done.skipped.length, 'transaction')} already in ${accountName}` : `${plural(done.skipped.length, 'transaction')} skipped`,
+            body: already ? undefined : done.skipped.find((x) => x.reason !== 'Already in that category.')?.reason,
           });
         }
         setSelected(new Set());
-        return result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')} to ${accountName}` : undefined;
+        setAllMatching(false);
+        if (!changed) return undefined;
+        const parts = [done.posted ? `posted ${plural(done.posted, 'transaction')}` : '', done.recategorized ? `recategorized ${plural(done.recategorized, 'transaction')}` : ''];
+        const said = parts.filter(Boolean).join(' and ');
+        return `${said.charAt(0).toUpperCase()}${said.slice(1)} to ${accountName}`;
       },
       'posted',
     );
+  };
 
   const accept = (ids: string[]) =>
     act(ids, async () => {
@@ -440,7 +486,10 @@ export function Transactions() {
   const selectedRows = rows.filter((r) => selected.has(r.id));
   const acceptable = selectedRows.filter(withSuggestion);
   const excludable = selectedRows.filter((r) => r.status === 'needs_review');
-  const selectable = tab === 'review' && canPost;
+  const recategorizable = selectedRows.filter(categorizable);
+  const selectable = tab !== 'excluded' && canPost;
+  const pageSelected = rows.length > 0 && selected.size === rows.length;
+  const everyMatch = allMatching && pageSelected;
 
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -565,25 +614,43 @@ export function Transactions() {
         </div>
         {selected.size > 0 && (
           <div className="bulk-bar">
-            <span className="bulk-count">{plural(selected.size, 'transaction')} selected</span>
-            <Button size="sm" variant="primary" icon="check" disabled={acceptable.length === 0} onClick={() => void accept(acceptable.map((r) => r.id))}>
-              Accept {acceptable.length > 0 ? plural(acceptable.length, 'suggestion') : 'suggestions'}
-            </Button>
+            <span className="bulk-count">
+              {everyMatch ? `All ${plural(total, 'transaction')} selected` : `${plural(selected.size, 'transaction')} selected`}
+              {pageSelected && total > rows.length && (
+                <button type="button" className="link bulk-all" onClick={() => setAllMatching((v) => !v)}>
+                  {everyMatch ? 'Select only this page' : `Select all ${total}${q ? ` matching “${q}”` : ''}`}
+                </button>
+              )}
+            </span>
+            {(tab === 'review' || acceptable.length > 0) && !everyMatch && (
+              <Button size="sm" variant="primary" icon="check" disabled={acceptable.length === 0} onClick={() => void accept(acceptable.map((r) => r.id))}>
+                Accept {acceptable.length > 0 ? plural(acceptable.length, 'suggestion') : 'suggestions'}
+              </Button>
+            )}
             <AccountPicker
               accounts={accounts}
               value={null}
               variant="inline"
-              placeholder="Categorize as…"
-              label={`Choose one category for the ${plural(excludable.length, 'selected transaction')}`}
-              disabled={excludable.length === 0}
-              filter={(a) => !excludable.some((r) => r.ledgerAccountId === a.id)}
-              lead={leadTypes(excludable.some((r) => r.amount > 0) && !excludable.some((r) => r.amount < 0) ? 1 : -1)}
-              onChange={(id, a) => void categorizeMany(excludable, id, a.name)}
+              placeholder={recategorizable.some((r) => r.status === 'posted') || everyMatch ? 'Recategorize as…' : 'Categorize as…'}
+              label={everyMatch ? `Choose one category for all ${plural(total, 'transaction')}` : `Choose one category for the ${plural(recategorizable.length, 'selected transaction')}`}
+              disabled={recategorizable.length === 0}
+              filter={(a) => !recategorizable.some((r) => r.ledgerAccountId === a.id)}
+              lead={leadTypes(recategorizable.some((r) => r.amount > 0) && !recategorizable.some((r) => r.amount < 0) ? 1 : -1)}
+              onChange={(id, a) => void categorizeMany(recategorizable, id, a.name, everyMatch)}
             />
-            <Button size="sm" icon="eyeOff" disabled={excludable.length === 0} onClick={() => void exclude(excludable)}>
-              Exclude
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            {(tab === 'review' || excludable.length > 0) && !everyMatch && (
+              <Button size="sm" icon="eyeOff" disabled={excludable.length === 0} onClick={() => void exclude(excludable)}>
+                Exclude
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setSelected(new Set());
+                setAllMatching(false);
+              }}
+            >
               Clear
             </Button>
           </div>
@@ -604,9 +671,12 @@ export function Transactions() {
                     <th className="col-check">
                       <Checkbox
                         label="Select all on this page"
-                        checked={rows.length > 0 && selected.size === rows.length}
+                        checked={pageSelected}
                         indeterminate={selected.size > 0}
-                        onChange={(on) => setSelected(on ? new Set(rows.map((r) => r.id)) : new Set())}
+                        onChange={(on) => {
+                          setSelected(on ? new Set(rows.map((r) => r.id)) : new Set());
+                          if (!on) setAllMatching(false);
+                        }}
                       />
                     </th>
                   )}
@@ -718,9 +788,11 @@ export function Transactions() {
               <span>
                 <Kbd>x</Kbd> select
               </span>
-              <span>
-                <Kbd>a</Kbd> accept suggestion
-              </span>
+              {tab === 'review' && (
+                <span>
+                  <Kbd>a</Kbd> accept suggestion
+                </span>
+              )}
             </>
           )}
         </p>

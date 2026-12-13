@@ -566,7 +566,19 @@ describe('books over HTTP', () => {
       body: { ids: [...coffee.map((t) => t.id), orders[0].id], accountId: code('6410') },
     });
     expect(many.json.posted).toHaveLength(coffee.length);
-    expect(many.json.skipped).toHaveLength(1); // the one already posted
+    expect(many.json.skipped).toHaveLength(1); // the one already posted there
+    expect(many.json.skipped[0].reason).toBe('Already in that category.');
+
+    // every posted order from one vendor moves to another category in one call
+    const moved = await call('POST', `${a.c}/transactions/categorize-many`, {
+      cookie: a.cookie,
+      body: { ids: orders.map((t) => t.id), accountId: code('6300') },
+    });
+    expect(moved.json.recategorized).toHaveLength(orders.length);
+    expect(moved.json.skipped).toHaveLength(0);
+    const after = await call('GET', `${a.c}/transactions/${orders[1].id}`, { cookie: a.cookie });
+    expect(after.json.status).toBe('posted');
+    expect(after.json.category.map((c: any) => c.accountId)).toEqual([code('6300')]);
 
     // a new rule says what it did to the inbox
     const rule = await call('POST', `${a.c}/rules`, {

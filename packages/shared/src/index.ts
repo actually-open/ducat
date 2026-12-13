@@ -495,9 +495,9 @@ export function createClient(options: ClientOptions = {}) {
         /** `similar` lists other waiting transactions from the same merchant that now suggest this category. */
         categorize: (id: string, body: CategorizeBody) =>
           post<SourceTransaction & { similar: SimilarWaiting | null }>(`${c}/transactions/${id}/categorize`, body),
-        /** Put many waiting transactions in one category. */
+        /** Put many transactions in one category: waiting ones are posted, posted ones recategorized. */
         categorizeMany: (ids: string[], accountId: string) =>
-          post<{ posted: string[]; skipped: { id: string; reason: string }[] }>(
+          post<{ posted: string[]; recategorized: string[]; skipped: { id: string; reason: string }[] }>(
             `${c}/transactions/categorize-many`,
             { ids, accountId },
           ),
@@ -608,7 +608,7 @@ export function createClient(options: ClientOptions = {}) {
         /** Reopen a closed month and every closed month after it. */
         reopenPeriod: (month: string, reason: string) => post<Period[]>(`${c}/periods/${month}/reopen`, { reason }),
         closeStatus: (month: string) =>
-          get<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[] }>(`${c}/close/${month}`),
+          get<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[]; reconcileNeeded: string[] }>(`${c}/close/${month}`),
 
         /** Each bank and card account with its latest statement sign-off. */
         reconcileAccounts: () => get<ReconcileAccount[]>(`${c}/reconciliations/accounts`),
