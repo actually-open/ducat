@@ -33,6 +33,11 @@ export interface SyncResult {
   transactions: { accountExternalId: string; transaction: IncomingTransaction }[];
   /** Opaque position to resume from next time. */
   cursor?: string | null;
+  /**
+   * Older history is still being read, a bounded amount per sync. While it is, each sync is treated as part of
+   * the history import: quiet, and moving the opening balance back as older lines arrive.
+   */
+  historyPending?: boolean;
 }
 
 /**
@@ -617,9 +622,11 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
     fresh.push(...created, ...settled);
     if (fullHistory && created.length) older.set(sourceId, created);
   }
+  // the history import is done once the provider has nothing older left to read
+  const historyDone = history && !result.historyPending;
   await ctx.db.query(
     `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2${
-      history ? ', history_synced_at = now()' : ''
+      historyDone ? ', history_synced_at = now()' : ''
     } where id = $1`,
     [connectionId, result.cursor ?? conn!.sync_cursor ?? null],
   );
@@ -721,7 +728,12 @@ async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Prom
   for (const [sourceId, ids] of older) {
     const [r] = await ctx.db.query<Record<string, any>>(
       `select sa.name, sa.ledger_account_id,
-              (select sum(t.amount) from source_transactions t where t.id = any($3::uuid[])) as added,
+              -- only lines dated on or before the earliest one known before them: older history that the opening
+              -- balance was standing in for. A new transaction made today is in the bank's balance already.
+              (select sum(t.amount) from source_transactions t
+                where t.id = any($3::uuid[])
+                  and t.posted_date <= coalesce((select min(k.posted_date) from source_transactions k
+                                                  where k.source_account_id = sa.id and not (k.id = any($3::uuid[]))), t.posted_date)) as added,
               to_char((select min(t.posted_date) from source_transactions t where t.source_account_id = sa.id) - 1, 'YYYY-MM-DD') as opening_date,
               (select e.id from journal_entries e
                 where e.company_id = sa.company_id and e.source_type = 'opening' and e.source_id = sa.id
@@ -732,7 +744,8 @@ async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Prom
         where sa.company_id = $1 and sa.id = $2 and sa.reported_balance is not null`,
       [ctx.companyId, sourceId, ids],
     );
-    if (!r || !r.has_lines) continue;
+    // nothing older arrived for this account (new activity only, during a history import spread over syncs)
+    if (!r || !r.has_lines || r.added == null) continue;
     let before = 0;
     if (r.opening_id) {
       const [line] = await ctx.db.query<{ net: number }>(
@@ -1000,4 +1013,25 @@ export async function importCsv(
   await audit(ctx, 'import.csv', 'source_account', sourceAccountId, { rows: txns.length, imported: created.length });
   const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow });
   return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, ...categorized };
+}
+
+/**
+ * Before a processor is connected: how many of its payouts the bank feed already booked as income, and for how
+ * much. Once connected, the processor's charges are the revenue, and each of those deposits that matches a
+ * payout is rebooked as a transfer, so the person is told first.
+ */
+export async function depositsBookedAsIncome(ctx: Ctx, provider: 'stripe'): Promise<{ count: number; total: number }> {
+  requireRead(ctx);
+  const name = { stripe: 'stripe' }[provider];
+  const [r] = await ctx.db.query<{ count: string; total: string | null }>(
+    `select count(*) as count, sum(t.amount) as total
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+      where t.company_id = $1 and t.status = 'posted' and t.amount > 0 and sa.kind <> 'processor'
+        and (t.merchant_name ilike $2 or t.description ilike $2)
+        and exists (select 1 from entry_lines l join accounts a on a.id = l.account_id
+                     where l.company_id = t.company_id and l.entry_id = t.entry_id and a.type in ('income', 'other_income'))`,
+    [ctx.companyId, `%${name}%`],
+  );
+  return { count: Number(r?.count ?? 0), total: Number(r?.total ?? 0) };
 }

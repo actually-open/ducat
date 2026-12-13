@@ -655,6 +655,8 @@ export function createClient(options: ClientOptions = {}) {
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
+        /** Stripe payouts the bank feed already booked as income: connecting Stripe rebooks each that matches as a transfer. */
+        stripeBookedDeposits: () => get<{ count: number; total: number }>(`${c}/connections/stripe/booked-deposits`),
         renameConnection: (connectionId: string, displayName: string) =>
           patch<Connection>(`${c}/connections/${connectionId}`, { displayName }),
         /** Renames the ledger account it posts to as well. */
