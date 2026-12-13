@@ -324,22 +324,52 @@ export function companyRoutes(deps: Deps): Router {
     // the same merchant is probably waiting elsewhere in the inbox: offer the same answer there
     res.json({ ...txn, similar: await core.suggestForSimilar(ctx, txn.id) });
   });
-  /** Put many waiting transactions in one category. */
+  /**
+   * Put many transactions in one category: a waiting one is posted, a posted one is recategorized (its entry
+   * reversed and booked again). One in a closed month is corrected on the first open day.
+   */
   r.post('/transactions/categorize-many', async (req, res) => {
     const ctx = ctxOf(req);
-    const { ids, accountId } = body(req, z.object({ ids: z.array(uuid).min(1).max(500), accountId: uuid }));
+    const { ids, accountId } = body(req, z.object({ ids: z.array(uuid).min(1).max(1000), accountId: uuid }));
     const posted: string[] = [];
+    const recategorized: string[] = [];
     const skipped: { id: string; reason: string }[] = [];
+    const [txns, through] = await Promise.all([core.getTransactions(ctx, ids), core.closedThrough(ctx)]);
+    const byId = new Map(txns.map((t) => [t.id, t]));
+    const openDay = await core.firstOpenDay(ctx);
     for (const txnId of ids) {
+      const txn = byId.get(txnId);
+      if (!txn) {
+        skipped.push({ id: txnId, reason: `No transaction ${txnId} in this company.` });
+        continue;
+      }
+      const postOn = through && openDay && txn.date <= through ? openDay : undefined;
       try {
-        await core.postCategorization(ctx, txnId, { accountId, explanation: `Categorized by ${ctx.actor.label}` });
-        posted.push(txnId);
+        if (txn.status === 'posted') {
+          if (txn.category.length > 0 && txn.category.every((c) => c.accountId === accountId)) {
+            skipped.push({ id: txnId, reason: 'Already in that category.' });
+            continue;
+          }
+          // one category line keeps its class and department; a split becomes one line without them
+          const only = txn.category.length === 1 ? txn.category[0] : undefined;
+          await core.recategorizeTransaction(ctx, txnId, {
+            accountId,
+            postOn,
+            classId: only?.classId ?? null,
+            departmentId: only?.departmentId ?? null,
+            explanation: `Recategorized by ${ctx.actor.label}`,
+          });
+          recategorized.push(txnId);
+        } else {
+          await core.postCategorization(ctx, txnId, { accountId, postOn, explanation: `Categorized by ${ctx.actor.label}` });
+          posted.push(txnId);
+        }
       } catch (err) {
         if (!(err instanceof core.FlorinError)) throw err;
         skipped.push({ id: txnId, reason: err.message });
       }
     }
-    res.json({ posted, skipped });
+    res.json({ posted, recategorized, skipped });
   });
   r.post('/transactions/:id/recategorize', async (req, res) => {
     const ctx = ctxOf(req);
@@ -407,7 +437,8 @@ export function companyRoutes(deps: Deps): Router {
         if (txn.status !== 'needs_review' || !s) {
           skipped.push({ id: txnId, reason: 'No suggestion to accept.' });
         } else if (s.method === 'transfer' && s.counterpartTransactionId) {
-          await core.matchTransfer(ctx, txnId, s.counterpartTransactionId);
+          // a payout whose deposit was booked to revenue: matching rebooks the deposit, as the suggestion said
+          await core.matchTransfer(ctx, txnId, s.counterpartTransactionId, { rebookPosted: !!s.rebooksCounterpart });
           accepted.push(txnId, s.counterpartTransactionId);
         } else if (s.accountId) {
           entryId = await core.postCategorization(ctx, txnId, {
@@ -761,6 +792,10 @@ export function companyRoutes(deps: Deps): Router {
   });
 
   // ------------------------------------------------------------ connections
+  /** Before connecting Stripe: payouts the bank feed already booked as income, which connecting rebooks. */
+  r.get('/connections/stripe/booked-deposits', async (req, res) => {
+    res.json(await core.depositsBookedAsIncome(ctxOf(req), 'stripe'));
+  });
   r.get('/connections', async (req, res) => {
     const ctx = ctxOf(req);
     const [connections, balances] = await Promise.all([core.listConnections(ctx), core.balanceCheck(ctx)]);

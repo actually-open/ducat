@@ -241,6 +241,17 @@ export async function setPeriodStatus(
   );
 }
 
+/** One account a checklist step is about: what is left in it, or that it needs a statement. */
+export interface CloseItem {
+  accountId: string;
+  code: string;
+  name: string;
+  /** What the account holds from the month, in minor units, debit positive. */
+  amount?: number;
+  /** How many lines make up that amount. */
+  lines?: number;
+}
+
 export interface CloseStep {
   key: string;
   title: string;
@@ -248,6 +259,10 @@ export interface CloseStep {
   detail: string;
   /** Whether an agent may do this step as proposals, or it needs a person. */
   owner: 'agent' | 'person';
+  /** How many things are left, where counting them makes sense. */
+  count?: number;
+  /** The accounts that are left, for a step about accounts. */
+  items?: CloseItem[];
 }
 
 /**
@@ -257,7 +272,7 @@ export interface CloseStep {
 export async function closeStatus(
   ctx: Ctx,
   month: string,
-): Promise<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[] }> {
+): Promise<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[]; reconcileNeeded: string[] }> {
   requireRead(ctx);
   if (!/^\d{4}-\d{2}$/.test(month)) fail('validation', 'month must be in YYYY-MM form.');
   const start = `${month}-01`;
@@ -265,7 +280,7 @@ export async function closeStatus(
   const through = await closedThrough(ctx);
   const after = through ?? '0001-01-01';
   // six independent reads at once: in turn they cost six round trips
-  const [[queue], [broken], [stale], [proposals], [suspense], recon] = await Promise.all([
+  const [[queue], [broken], [stale], [proposals], suspense, recon] = await Promise.all([
     ctx.db.query<{ n: string }>(
       `select count(*) as n from source_transactions
         where company_id = $1 and posted_date > $2::date and posted_date <= $3::date
@@ -286,13 +301,17 @@ export async function closeStatus(
       `select count(*) as n from proposals p where p.company_id = $1 and p.status = 'open' and ${DATED_THROUGH}`,
       [ctx.companyId, end],
     ),
-    ctx.db.query<{ n: string }>(
-      `select coalesce(sum(l.debit) - sum(l.credit), 0) as n
+    // each holding account on its own: Uncategorized income and expense could otherwise cancel out
+    ctx.db.query<{ id: string; code: string; name: string; amount: string; lines: string }>(
+      `select a.id, a.code, a.name, sum(l.debit) - sum(l.credit) as amount, count(*) as lines
          from entry_lines l
          join journal_entries e on e.id = l.entry_id
          join accounts a on a.id = l.account_id
         where l.company_id = $1 and e.entry_date > $2::date and e.entry_date <= $3::date
-          and a.code in ('1290', '4990', '6990')`,
+          and a.code in ('1290', '4990', '6990')
+        group by a.id, a.code, a.name
+       having sum(l.debit) - sum(l.credit) <> 0
+        order by a.code`,
       [ctx.companyId, after, end],
     ),    reconcileGaps(ctx, month),
   ]);
@@ -317,6 +336,7 @@ export async function closeStatus(
       done: n(queue) === 0,
       detail: n(queue) === 0 ? 'Nothing waiting.' : `${n(queue)} ${n(queue) === 1 ? 'transaction still needs' : 'transactions still need'} a category.`,
       owner: 'agent',
+      count: n(queue),
     },
     {
       key: 'proposals',
@@ -327,16 +347,18 @@ export async function closeStatus(
           ? 'Nothing waiting.'
           : `${n(proposals)} ${n(proposals) === 1 ? 'proposal awaits' : 'proposals await'} a decision. Closing withdraws ${n(proposals) === 1 ? 'it' : 'them'}.`,
       owner: 'person',
+      count: n(proposals),
     },
     {
       key: 'suspense',
       title: 'Uncategorized and Transfers in Transit at zero',
-      done: n(suspense) === 0,
+      done: suspense.length === 0,
       detail:
-        n(suspense) === 0
+        suspense.length === 0
           ? 'Transfers in transit and uncategorized accounts are clear for the month.'
-          : 'Transfers in transit or uncategorized accounts still hold a balance from the month.',
+          : 'Money was booked here to sort out later. Give each line its real category, or match the other side of the transfer.',
       owner: 'agent',
+      items: suspense.map((r) => ({ accountId: r.id, code: r.code, name: r.name, amount: Number(r.amount), lines: Number(r.lines) })),
     },
     {
       key: 'reconcile',
@@ -346,23 +368,27 @@ export async function closeStatus(
         recon.accounts === 0
           ? 'No bank or card account has activity yet.'
           : recon.missing.length > 0
-            ? `No statement signed off for ${listNames(recon.missing)}.`
+            ? `Enter the ending balance from the ${monthName(start)} statement for ${listNames(recon.missing.map((a) => a.name))}.`
             : recon.drifted.length > 0
-              ? `${listNames(recon.drifted)} changed after ${recon.drifted.length === 1 ? 'its' : 'their'} sign-off. Reconcile again.`
+              ? `${listNames(recon.drifted.map((a) => a.name))} changed after ${recon.drifted.length === 1 ? 'its' : 'their'} sign-off. Reconcile again.`
               : recon.apart.length > 0
-                ? `Signed off, with a difference noted for ${listNames(recon.apart)}.`
+                ? `Signed off, with a difference noted for ${listNames(recon.apart.map((a) => a.name))}.`
                 : 'Every account agrees with its statement.',
       owner: 'person',
+      items: [...recon.missing, ...recon.drifted].map((a) => ({ accountId: a.id, code: a.code, name: a.name })),
     },
     {
       key: 'lock',
       title: 'Close the month',
       done: status === 'locked',
-      detail: status === 'locked' ? 'Closed.' : 'Close once the steps above are done, or with a note saying why not.',
+      detail:
+        status === 'locked'
+          ? 'Closed.'
+          : 'Makes the month final. You can close with steps left: write a note above saying why.',
       owner: 'person',
     },
   ];
-  return { month, status, closedThrough: through, steps };
+  return { month, status, closedThrough: through, steps, reconcileNeeded: recon.needed };
 }
 
 /** "Checking", "Checking and Amex", "Checking, Savings and Amex"; past four, a count. */

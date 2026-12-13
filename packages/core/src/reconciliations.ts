@@ -255,19 +255,27 @@ async function assertReplaceable(ctx: Ctx, date: string, db: Db): Promise<void> 
   }
 }
 
+/** A bank or card account a month's close looks at. */
+interface GapAccount {
+  id: string;
+  code: string;
+  name: string;
+}
+
 /**
- * For the close checklist: the bank and card accounts with activity through a month's end that have no sign-off
- * dated in that month or later, and those whose sign-off has since drifted.
+ * For the close checklist: the bank and card accounts with activity through a month's end (`needed`), those
+ * with no sign-off dated in that month or later, and those whose sign-off has since drifted.
  */
+
 export async function reconcileGaps(
   ctx: Ctx,
   month: string,
-): Promise<{ accounts: number; missing: string[]; drifted: string[]; apart: string[] }> {
+): Promise<{ accounts: number; needed: string[]; missing: GapAccount[]; drifted: GapAccount[]; apart: GapAccount[] }> {
   const start = `${month}-01`;
   const end = endOfMonth(start);
   const [accounts, all] = await Promise.all([
-    ctx.db.query<{ id: string; name: string }>(
-      `select a.id, a.name from accounts a
+    ctx.db.query<GapAccount>(
+      `select a.id, a.code, a.name from accounts a
         where a.company_id = $1 and a.is_active and ${RECONCILABLE}
           and exists (select 1 from entry_lines l join journal_entries e on e.id = l.entry_id
                        where l.company_id = a.company_id and l.account_id = a.id and e.entry_date <= $2::date)
@@ -276,14 +284,14 @@ export async function reconcileGaps(
     ),
     listReconciliations(ctx),
   ]);
-  const missing: string[] = [];
-  const drifted: string[] = [];
-  const apart: string[] = [];
+  const missing: GapAccount[] = [];
+  const drifted: GapAccount[] = [];
+  const apart: GapAccount[] = [];
   for (const a of accounts) {
     const covering = all.filter((r) => r.accountId === a.id && r.statementDate >= start).at(-1);
-    if (!covering) missing.push(a.name);
-    else if (covering.changedSince !== 0) drifted.push(a.name);
-    else if (covering.difference !== 0) apart.push(a.name);
+    if (!covering) missing.push(a);
+    else if (covering.changedSince !== 0) drifted.push(a);
+    else if (covering.difference !== 0) apart.push(a);
   }
-  return { accounts: accounts.length, missing, drifted, apart };
+  return { accounts: accounts.length, needed: accounts.map((a) => a.id), missing, drifted, apart };
 }

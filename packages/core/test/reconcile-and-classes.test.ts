@@ -98,6 +98,9 @@ describe('reconciliations', () => {
 
     let status = await closeStatus(owner, '2026-01');
     expect(status.steps.find((s) => s.key === 'reconcile')!.done).toBe(false);
+    // the step names the account to reconcile, and the month's statements know it is needed
+    expect(status.steps.find((s) => s.key === 'reconcile')!.items!.map((i) => i.accountId)).toContain(bank.accountId);
+    expect(status.reconcileNeeded).toContain(bank.accountId);
 
     const saved = await saveReconciliation(owner, { accountId: bank.accountId, statementDate: '2026-01-31', statementBalance: 95500 });
     expect(saved.difference).toBe(0);
@@ -112,6 +115,14 @@ describe('reconciliations', () => {
     expect(drifted!.changedSince).toBe(-500);
     status = await closeStatus(owner, '2026-01');
     expect(status.steps.find((s) => s.key === 'reconcile')!.detail).toMatch(/changed after/);
+
+    // money parked in Uncategorized shows as its own line with the amount and how many lines make it up
+    expect(status.steps.find((s) => s.key === 'suspense')!.done).toBe(true);
+    await postEntry(owner, { date: '2026-01-20', lines: [{ accountId: acct('6990'), debit: 1200 }, { accountId: acct('3000'), credit: 1200 }] });
+    status = await closeStatus(owner, '2026-01');
+    const suspense = status.steps.find((s) => s.key === 'suspense')!;
+    expect(suspense.done).toBe(false);
+    expect(suspense.items).toEqual([expect.objectContaining({ accountId: acct('6990'), amount: 1200, lines: 1 })]);
 
     // signing off again on the same date replaces it, with a note for the gap
     const again = await saveReconciliation(owner, { accountId: bank.accountId, statementDate: '2026-01-31', statementBalance: 95500, note: 'Fee posted twice; fixing in February' });

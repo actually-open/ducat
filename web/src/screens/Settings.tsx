@@ -1894,12 +1894,31 @@ function ProviderCard({
               if (complete) void connect(Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
             }}
           >
+            {provider.id === 'stripe' && !mark && <StripeBookedDeposits />}
             <CredentialSteps provider={provider} guide={guide} values={values} onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))} />
             <FormError message={action.error} />
           </form>
         </Modal>
       )}
     </div>
+  );
+}
+
+/**
+ * Before Stripe is connected: the payouts the bank already booked as revenue, which connecting rebooks as transfers
+ * so revenue is not counted twice. Says nothing when there are none.
+ */
+function StripeBookedDeposits() {
+  const { api, money } = useCompany();
+  const booked = useQuery(() => api.stripeBookedDeposits(), [api]);
+  const n = booked.data?.count ?? 0;
+  if (n === 0) return null;
+  return (
+    <Notice tone="warn" icon="info" title={`${plural(n, 'Stripe deposit')} in your bank ${n === 1 ? 'is' : 'are'} booked as revenue`}>
+      {money(booked.data!.total)} so far. Once Stripe is connected, revenue comes from each charge, with Stripe's fees as an expense. Each of those deposits
+      that matches a Stripe payout is moved off revenue and booked as a transfer from Stripe to your bank, so nothing is counted twice. Closed months are
+      left as they are.
+    </Notice>
   );
 }
 

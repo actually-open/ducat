@@ -20,6 +20,11 @@ export interface Suggestion {
   reason: string;
   ruleId?: string;
   counterpartTransactionId?: string;
+  /**
+   * For a transfer: the counterpart is already posted to a category (a payout deposit booked as revenue), and
+   * matching reverses that entry first.
+   */
+  rebooksCounterpart?: boolean;
 }
 
 export interface SourceTransaction {
@@ -63,6 +68,22 @@ export interface IncomingTransaction {
   network?: string | null;
   /** The transaction's hash, signature or txid on that chain. */
   txHash?: string | null;
+  /**
+   * The provider knows this is money moving between the company's own accounts, such as a Stripe payout to
+   * the bank. It is never given a category on its own: it waits for the other side and is matched as a transfer.
+   */
+  ownTransfer?: boolean;
+}
+
+/** Where `ownTransfer` is kept: inside the provider's raw payload, like the on-chain reference. */
+export const OWN_TRANSFER_KEY = '_ownTransfer';
+
+/** The payload to store for an incoming line: the provider's own, with the on-chain reference and the transfer mark. */
+function storedRaw(t: IncomingTransaction, onchain: StoredOnchain | null | undefined): unknown {
+  const raw = rawWith(t.raw, onchain);
+  if (!t.ownTransfer) return raw;
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { ...(raw as Record<string, unknown>), [OWN_TRANSFER_KEY]: true };
+  return raw == null ? { [OWN_TRANSFER_KEY]: true } : { [OWN_TRANSFER_KEY]: true, value: raw };
 }
 
 /**
@@ -272,7 +293,7 @@ export async function ingestTransactions(
             t.postedDate,
             t.description,
             t.merchantName ?? null,
-            JSON.stringify(rawWith(t.raw, kept)),
+            JSON.stringify(storedRaw(t, kept)),
           ],
         );
         settled.push(existing.id);
@@ -297,7 +318,7 @@ export async function ingestTransactions(
           t.merchantName ?? null,
           pending,
           pending ? 'pending' : 'needs_review',
-          JSON.stringify(rawWith(t.raw, storedOnchain(t.network, t.txHash) ?? undefined)),
+          JSON.stringify(storedRaw(t, storedOnchain(t.network, t.txHash) ?? undefined)),
         );
         const n = (k: number) => `$${at + k}`;
         return `($1, $2, ${n(1)}, ${n(2)}::date, ${n(3)}::timestamptz, ${n(4)}::bigint, ${n(5)}, ${n(6)}, ${n(7)}, ${n(8)}::boolean, ${n(9)}, ${n(10)}::jsonb)`;
@@ -617,6 +638,66 @@ export async function findTransferCandidates(ctx: Ctx, db: Db = ctx.db): Promise
 }
 
 /**
+ * Lines a provider marked as moves between the company's own accounts (a Stripe payout), each paired with the
+ * other side when that side was already posted to a category: a bank deposit booked as revenue before the
+ * processor was connected. Equal and opposite, at most 5 days apart, in open months, each side used once.
+ * Matching such a pair reverses the deposit's entry and books the two as one transfer.
+ */
+export async function findPostedCounterparts(
+  ctx: Ctx,
+  ids: string[],
+  db: Db = ctx.db,
+): Promise<{ ownId: string; counterpartId: string; counterpartAccountName: string; categoryName: string; daysApart: number }[]> {
+  if (ids.length === 0) return [];
+  const rows = await db.query<{ own_id: string; other_id: string; account_name: string; category_name: string; days: number }>(
+    `select o.id as own_id, d.id as other_id, sa.name as account_name, a.name as category_name,
+            abs(d.posted_date - o.posted_date) as days
+       from source_transactions o
+       join source_transactions d
+         on d.company_id = o.company_id
+        and d.source_account_id <> o.source_account_id
+        and d.amount = -o.amount
+        and abs(d.posted_date - o.posted_date) <= 5
+       join source_accounts sa on sa.id = d.source_account_id
+       join entry_lines l on l.company_id = d.company_id and l.entry_id = d.entry_id and l.account_id <> sa.ledger_account_id
+       join accounts a on a.id = l.account_id
+      where o.company_id = $1 and o.id = any($2::uuid[])
+        and o.status in ('needs_review', 'proposed')
+        and o.raw->>'${OWN_TRANSFER_KEY}' = 'true'
+        and d.status = 'posted' and d.entry_id is not null
+        -- a plain categorization: two lines, booked for this one bank line alone, not reversed
+        and (select count(*) from entry_lines x where x.company_id = d.company_id and x.entry_id = d.entry_id) = 2
+        and not exists (select 1 from source_transactions s where s.company_id = d.company_id and s.entry_id = d.entry_id and s.id <> d.id)
+        and not exists (select 1 from journal_entries r where r.company_id = d.company_id and r.reverses_entry_id = d.entry_id)
+        -- the other side of a move between own accounts is a bank or card, not another processor line
+        and coalesce(a.subtype, '') not in ('bank', 'credit_card', 'processor', 'clearing')
+        and least(o.posted_date, d.posted_date) > coalesce(
+          (select max(end_date) from periods p where p.company_id = $1 and p.status = 'locked'), '0001-01-01'::date)
+      order by days, o.posted_date desc`,
+    [ctx.companyId, ids],
+  );
+  const used = new Set<string>();
+  const pairs: { ownId: string; counterpartId: string; counterpartAccountName: string; categoryName: string; daysApart: number }[] = [];
+  for (const r of rows) {
+    if (used.has(r.own_id) || used.has(r.other_id)) continue;
+    used.add(r.own_id);
+    used.add(r.other_id);
+    pairs.push({ ownId: r.own_id, counterpartId: r.other_id, counterpartAccountName: r.account_name, categoryName: r.category_name, daysApart: Number(r.days) });
+  }
+  return pairs;
+}
+
+/** Of these ids, the lines a provider marked as moves between the company's own accounts. */
+export async function ownTransferIds(ctx: Ctx, ids: string[], db: Db = ctx.db): Promise<Set<string>> {
+  if (ids.length === 0) return new Set();
+  const rows = await db.query<{ id: string }>(
+    `select id from source_transactions where company_id = $1 and id = any($2::uuid[]) and raw->>'${OWN_TRANSFER_KEY}' = 'true'`,
+    [ctx.companyId, ids],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
+/**
  * Record two transactions as the two sides of one transfer between own accounts.
  *
  * Idempotent for the pair: matched again (a second click, a retry, two requests at once) it gives back the
@@ -625,7 +706,15 @@ export async function findTransferCandidates(ctx: Ctx, db: Db = ctx.db): Promise
  * was lost, is linked again rather than posted a second time; any other entry still booking one of the lines
  * stops the match until it is reversed.
  */
-export async function matchTransferIn(ctx: Ctx, tx: Db, idA: string, idB: string, explanation?: string): Promise<string> {
+export async function matchTransferIn(
+  ctx: Ctx,
+  tx: Db,
+  idA: string,
+  idB: string,
+  explanation?: string,
+  /** rebookPosted: a side already posted to a category on its own is reversed first, then matched. */
+  opts: { rebookPosted?: boolean } = {},
+): Promise<string> {
   if (idA === idB) fail('validation', 'A transfer needs two different transactions.');
   const locked = await tx.query<Record<string, any>>(
     `${TXN_SELECT} where t.company_id = $1 and t.id = any($2::uuid[]) order by t.id for update of t`,
@@ -638,6 +727,23 @@ export async function matchTransferIn(ctx: Ctx, tx: Db, idA: string, idB: string
   if (!b) fail('not_found', `No transaction ${idB} in this company.`);
   // this pair is already matched: the same answer again, not a second entry
   if (a!.status === 'posted' && b!.status === 'posted' && a!.entryId && a!.entryId === b!.entryId) return a!.entryId;
+  if (opts.rebookPosted) {
+    for (const t of [a!, b!]) {
+      if (t.status !== 'posted' || !t.entryId) continue;
+      // only an entry that books this one line and nothing else: anything bigger is for a person to undo
+      const [shape] = await tx.query<{ lines: number; others: number }>(
+        `select (select count(*) from entry_lines l where l.company_id = $1 and l.entry_id = $2)::int as lines,
+                (select count(*) from source_transactions s where s.company_id = $1 and s.entry_id = $2 and s.id <> $3)::int as others`,
+        [ctx.companyId, t.entryId, t.id],
+      );
+      if (Number(shape?.lines) !== 2 || Number(shape?.others) !== 0) {
+        fail('conflict', `Transaction "${t.description}" is booked in an entry with other lines. Reverse it before matching.`);
+      }
+      await reverseEntryIn(ctx, tx, t.entryId, { memo: `Rebooked as a transfer: ${t.merchantName ?? t.description}` });
+      t.status = 'needs_review';
+      t.entryId = null;
+    }
+  }
   for (const t of [a!, b!]) {
     if (t.status === 'posted' || t.status === 'pending' || t.status === 'excluded') {
       fail('conflict', `Transaction "${t.description}" is ${t.status} and cannot be matched as a transfer.`);
@@ -692,9 +798,9 @@ export async function matchTransferIn(ctx: Ctx, tx: Db, idA: string, idB: string
   return entryId;
 }
 
-export async function matchTransfer(ctx: Ctx, idA: string, idB: string): Promise<{ entryId: string }> {
+export async function matchTransfer(ctx: Ctx, idA: string, idB: string, opts: { rebookPosted?: boolean } = {}): Promise<{ entryId: string }> {
   requirePost(ctx);
-  const entryId = await ctx.db.tx((tx) => matchTransferIn(ctx, tx, idA, idB));
+  const entryId = await ctx.db.tx((tx) => matchTransferIn(ctx, tx, idA, idB, undefined, opts));
   return { entryId };
 }
 
