@@ -422,23 +422,77 @@ function wrap(textIn: string, max: number, lines: number): string[] {
   return out;
 }
 
+/** A headline figure on a report link's card. */
+export interface CardStat {
+  label: string;
+  value: number;
+  tone?: 'pos' | 'neg';
+}
+
+export interface Card {
+  title: string;
+  description?: string;
+  label?: string;
+  /** Up to three figures, drawn as tiles under the title. */
+  stats?: CardStat[];
+  /** The currency of the figures; USD when not given. */
+  currency?: string;
+}
+
+/** A figure for a tile: whole units up to a million, compact past it, so it fits a third of the card. */
+function tileMoney(v: number, currency: string): string {
+  const abs = Math.abs(v);
+  const opts: Intl.NumberFormatOptions =
+    abs >= 1_000_000
+      ? { notation: 'compact', maximumFractionDigits: 2 }
+      : { minimumFractionDigits: abs >= 1000 ? 0 : 2, maximumFractionDigits: abs >= 1000 ? 0 : 2 };
+  return new Intl.NumberFormat('en-US', { ...opts, style: 'currency', currency }).format(v).replace('-', '−');
+}
+
 /**
  * A link's preview when it has no chart: the same warm beige editorial frame as a chart, with the title
  * large and the line under it, so every link the assistant sends looks like it came from the same place.
+ * A report's card also carries its headline figures, so the preview says what the report says.
  */
-export function renderCardSvg(card: { title: string; description?: string; label?: string }): string {
+export function renderCardSvg(card: Card): string {
   const out: string[] = [];
   out.push(`<rect width="${W}" height="${H}" rx="18" fill="${C.bg}"/>`);
   out.push(`<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="17.5" fill="none" stroke="${C.border}"/>`);
   out.push(`<rect x="20" y="20" width="${W - 40}" height="${H - 60}" rx="12" fill="${C.surface}" stroke="${C.surfaceBorder}"/>`);
   if (card.label) out.push(text(40, 52, card.label.toUpperCase(), `font-size="11" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
-  const title = wrap(card.title, 26, 3);
-  const top = 175 - (title.length - 1) * 19;
-  title.forEach((line, i) => out.push(text(40, top + i * 38, line, `font-size="30" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`)));
-  if (card.description) {
-    wrap(card.description, 58, 2).forEach((line, i) =>
-      out.push(text(40, top + (title.length - 1) * 38 + 34 + i * 20, line, `font-size="14.5" fill="${C.muted}"`)),
-    );
+  const stats = (card.stats ?? []).slice(0, 3);
+  if (stats.length) {
+    // title and line under it at the top, the figures in a row of tiles along the bottom
+    const title = wrap(card.title, 32, 2);
+    title.forEach((line, i) => out.push(text(40, 96 + i * 32, line, `font-size="26" font-weight="600" letter-spacing="-0.5" fill="${C.ink}"`)));
+    if (card.description) {
+      out.push(text(40, 96 + (title.length - 1) * 32 + 28, clipText(card.description, 66), `font-size="13.5" fill="${C.muted}"`));
+    }
+    const gap = 12;
+    const left = 40;
+    const tileW = (W - 2 * left - gap * (stats.length - 1)) / stats.length;
+    const top = 212;
+    const tileH = 104;
+    const currency = card.currency ?? 'USD';
+    stats.forEach((stat, i) => {
+      const x = left + i * (tileW + gap);
+      const fill = stat.tone === 'pos' ? C.posSoft : stat.tone === 'neg' ? C.negSoft : C.bg;
+      const ink = stat.tone === 'pos' ? C.pos : stat.tone === 'neg' ? C.neg : C.ink;
+      out.push(`<rect x="${r1(x)}" y="${top}" width="${r1(tileW)}" height="${tileH}" rx="10" fill="${fill}"/>`);
+      out.push(text(x + 16, top + 30, stat.label.toUpperCase(), `font-size="10.5" font-weight="600" letter-spacing="0.7" fill="${C.muted}"`));
+      const figure = tileMoney(stat.value, currency);
+      const size = figure.length > 10 ? 21 : 25;
+      out.push(text(x + 16, top + 74, figure, `font-size="${size}" font-weight="600" letter-spacing="-0.6" fill="${ink}"`));
+    });
+  } else {
+    const title = wrap(card.title, 26, 3);
+    const top = 175 - (title.length - 1) * 19;
+    title.forEach((line, i) => out.push(text(40, top + i * 38, line, `font-size="30" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`)));
+    if (card.description) {
+      wrap(card.description, 58, 2).forEach((line, i) =>
+        out.push(text(40, top + (title.length - 1) * 38 + 34 + i * 20, line, `font-size="14.5" fill="${C.muted}"`)),
+      );
+    }
   }
   out.push(logo(24, H - 29, 18));
   out.push(text(48, H - 16, 'ducat.tax', `font-size="11.5" font-weight="600" letter-spacing="-0.2" fill="${C.ink2}"`));
@@ -474,7 +528,7 @@ const toPng = (svg: string): Buffer => {
 };
 
 /** A link card as a PNG, at the same size as a chart. */
-export function renderCardPng(card: { title: string; description?: string; label?: string }): Buffer {
+export function renderCardPng(card: Card): Buffer {
   return toPng(renderCardSvg(card));
 }
 
