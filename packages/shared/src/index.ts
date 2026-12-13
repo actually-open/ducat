@@ -15,6 +15,7 @@ import type {
   CashSummary,
   CategorizeResult,
   SimilarWaiting,
+  RuleOffer,
   CloseStep,
   CompanyAbout,
   Invite,
@@ -494,7 +495,7 @@ export function createClient(options: ClientOptions = {}) {
         deleteView: (id: string) => del(`${c}/views/${id}`),
         /** `similar` lists other waiting transactions from the same merchant that now suggest this category. */
         categorize: (id: string, body: CategorizeBody) =>
-          post<SourceTransaction & { similar: SimilarWaiting | null }>(`${c}/transactions/${id}/categorize`, body),
+          post<SourceTransaction & { similar: SimilarWaiting | null; rule: RuleOffer | null }>(`${c}/transactions/${id}/categorize`, body),
         /** Put many transactions in one category: waiting ones are posted, posted ones recategorized. */
         categorizeMany: (ids: string[], accountId: string) =>
           post<{ posted: string[]; recategorized: string[]; skipped: { id: string; reason: string }[] }>(
@@ -523,6 +524,7 @@ export function createClient(options: ClientOptions = {}) {
             /** When one category suggestion was accepted: the entry it posted, and what else waits from that merchant. */
             entryId: string | null;
             similar: SimilarWaiting | null;
+            rule: RuleOffer | null;
           }>(
             `${c}/transactions/accept-suggestions`,
             { ids },

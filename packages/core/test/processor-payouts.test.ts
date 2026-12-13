@@ -23,6 +23,8 @@ import {
   categorizeTransactions,
   createRule,
   healAutomaticPostings,
+  ruleOfferFor,
+  ruleText,
   ingestTransactions,
   systemCtx,
   uncategorizedIds,
@@ -296,6 +298,41 @@ describe('books that heal themselves', () => {
     expect(r.corrected).toEqual([auto.id]);
     expect((await getTransaction(owner, auto.id)).category.map((c) => c.accountId)).toEqual([acct('6100')]);
     expect((await getTransaction(owner, mine.id)).category.map((c) => c.accountId)).toEqual([acct('6900')]);
+  });
+});
+
+describe('a rule offered after a decision', () => {
+  it('goes by the steady words and which way the money went, and is offered only when it would matter', async () => {
+    expect(ruleText({ merchantName: null, description: 'Stripe charge ch_3USV0BFnjnDlXiOC17adDffr' })).toBe('Stripe charge');
+    expect(ruleText({ merchantName: null, description: 'STRIPE; TRANSFER; ACCRUE FINANCE INC' })).toBe('STRIPE; TRANSFER; ACCRUE FINANCE');
+    expect(ruleText({ merchantName: 'Figma', description: 'FIGMA 8823' })).toBe('Figma');
+    expect(ruleText({ merchantName: null, description: '4471 POS' })).toBeNull();
+
+    const { owner, acct } = await newCompany('review_all');
+    bank(
+      [
+        ['a1', '2026-11-03', -2_000, 'ACME WIDGETS 1182'],
+        ['a2', '2026-11-04', -2_500, 'ACME WIDGETS 1183'],
+        ['z1', '2026-11-05', -900, 'ZEBRA ONE-OFF 77'],
+      ],
+      -5_400,
+    );
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const a1 = await byExternal(owner, 'a1');
+    await categorizeTransaction(owner, a1.id, { accountId: acct('6100') });
+    expect(await ruleOfferFor(owner, a1.id)).toMatchObject({
+      conditions: { textContains: 'ACME WIDGETS', direction: 'out' },
+      accountId: acct('6100'),
+      others: 1,
+    });
+    // nothing else like it: no rule worth offering
+    const z1 = await byExternal(owner, 'z1');
+    await categorizeTransaction(owner, z1.id, { accountId: acct('6100') });
+    expect(await ruleOfferFor(owner, z1.id)).toBeNull();
+    // a rule already decides it: not offered again
+    await createRule(owner, { name: 'Acme', conditions: { textContains: 'acme' }, actions: { accountId: acct('6100') } });
+    expect(await ruleOfferFor(owner, a1.id)).toBeNull();
   });
 });
 
