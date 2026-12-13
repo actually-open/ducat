@@ -78,6 +78,11 @@ interface SessionValue {
   refresh: () => Promise<void>;
   /** Try again after the server could not be reached at launch. */
   retry: () => void;
+  /**
+   * An image the API serves only to a signed-in person, such as a profile picture (/api/users/<id>/avatar), as an
+   * <Image> source: the server's full address with the session token, which a bare relative path has neither of.
+   */
+  imageSource: (path: string) => { uri: string; headers?: Record<string, string> };
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -278,6 +283,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // stable while the company stays the same, so effects can depend on it
   const api = useMemo(() => (selectedId ? client.company(selectedId) : null), [client, selectedId]);
 
+  const imageSource = useCallback((path: string) => {
+    const uri = /^https?:\/\//.test(path) ? path : `${SERVER_URL.replace(/\/$/, '')}${path.startsWith('/') ? '' : '/'}${path}`;
+    // only our own server gets the token
+    const ours = uri.startsWith(SERVER_URL.replace(/\/$/, ''));
+    return token.current && ours ? { uri, headers: { authorization: `Bearer ${token.current}` } } : { uri };
+  }, []);
+
   const value = useMemo<SessionValue>(
     () => ({
       status,
@@ -295,8 +307,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       selectCompany,
       refresh,
       retry,
+      imageSource,
     }),
-    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, deleteAccount, selectCompany, refresh, retry],
+    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, deleteAccount, selectCompany, refresh, retry, imageSource],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
