@@ -347,8 +347,8 @@ export function TabBar() {
     </Animated.View>
   );
 
-  // held: a drop of the system's clear glass laid over the icons, bending them as it is dragged along, as the
-  // system's own bar does. Glass is never faded with opacity (it renders wrongly): its style animates in and out.
+  // held: a drop of the system's clear glass under the icons, following the finger. It sits beneath them, not
+  // over them: glass laid on top blurred the icons. Glass is never faded with opacity (it renders wrongly): its style animates in and out.
   const drop = glass && slot > 0 && (
     <Animated.View pointerEvents="none" style={lensBox}>
       <GlassView
@@ -361,6 +361,7 @@ export function TabBar() {
   const body = (
     <View style={vertical ? s.column : s.row} onLayout={(e) => setLength(e.nativeEvent.layout.width)} {...pan.responder.panHandlers}>
       {lens}
+      {drop}
       {tabs.map((tab, i) => (
         <Tab
           key={tab.name}
@@ -372,7 +373,6 @@ export function TabBar() {
           onActivate={() => switchTab(tab.name, {})}
         />
       ))}
-      {drop}
     </View>
   );
 

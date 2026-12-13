@@ -1,6 +1,6 @@
 import type { Account, AccountType } from '@florin/shared';
 import { useEffect, useMemo, useState } from 'react';
-import { Animated, Easing, Modal, PanResponder, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { Animated, BackHandler, Easing, PanResponder, Pressable, ScrollView, Text, TextInput, View, useWindowDimensions } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { hairlineWidth, font, noFocusRing, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
@@ -9,7 +9,9 @@ import { CloseIcon, SearchIcon } from './icons';
 import { Button, Card, Hairline, Loading, Note, SelectedMark } from './ui';
 
 const useStyles = themed((t) => ({
-  root: { flex: 1, justifyContent: 'flex-end' },
+  // over the screen it belongs to, not a modal of its own: a modal opened from a screen that is itself a
+  // native modal (the transaction) never appeared on iOS
+  root: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, justifyContent: 'flex-end', zIndex: 10, elevation: 10 },
   backdrop: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0, backgroundColor: t.overlay },
   sheet: {
     backgroundColor: t.bg,
@@ -180,108 +182,109 @@ export function CategorySheet({
       .filter((g) => g.accounts.length > 0);
   }, [accounts, query, moneyIn, sourceAccountId]);
 
+  // Android's back button closes the sheet before it closes the screen
+  useEffect(() => {
+    if (!visible) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      onClose();
+      return true;
+    });
+    return () => sub.remove();
+  }, [visible, onClose]);
+
   if (!mounted) return null;
 
   return (
-    <Modal
-      visible
-      transparent
-      animationType="none"
-      statusBarTranslucent
-      supportedOrientations={['portrait', 'portrait-upside-down', 'landscape-left', 'landscape-right']}
-      onRequestClose={onClose}
-    >
-      <View style={s.root}>
-        <Animated.View style={[s.backdrop, { opacity: fade }]}>
-          <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
-        </Animated.View>
-        <Animated.View style={[s.sheet, { height: sheetHeight, transform: [{ translateY: slide }] }]} accessibilityViewIsModal>
-          <View {...pan.panHandlers} style={s.handleArea}>
-            <View style={s.grabber} />
-            <View style={s.head}>
-              <Text style={s.title} accessibilityRole="header">
-                {title}
-              </Text>
-              <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={s.close}>
-                <CloseIcon size={22} color={t.textSecondary} />
-              </Pressable>
-            </View>
+    <View style={s.root}>
+      <Animated.View style={[s.backdrop, { opacity: fade }]}>
+        <Pressable style={{ flex: 1 }} onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" />
+      </Animated.View>
+      <Animated.View style={[s.sheet, { height: sheetHeight, transform: [{ translateY: slide }] }]} accessibilityViewIsModal>
+        <View {...pan.panHandlers} style={s.handleArea}>
+          <View style={s.grabber} />
+          <View style={s.head}>
+            <Text style={s.title} accessibilityRole="header">
+              {title}
+            </Text>
+            <Pressable onPress={onClose} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={s.close}>
+              <CloseIcon size={22} color={t.textSecondary} />
+            </Pressable>
           </View>
+        </View>
 
-          <View style={[s.search, searching && s.searchFocused]}>
-            <SearchIcon size={18} color={t.textTertiary} />
-            <TextInput
-              value={query}
-              onChangeText={setQuery}
-              placeholder="Search categories"
-              placeholderTextColor={t.textTertiary}
-              selectionColor={t.text}
-              autoCapitalize="none"
-              autoCorrect={false}
-              returnKeyType="search"
-              clearButtonMode="while-editing"
-              accessibilityLabel="Search categories"
-              onFocus={() => setSearching(true)}
-              onBlur={() => setSearching(false)}
-              style={s.searchInput}
-            />
+        <View style={[s.search, searching && s.searchFocused]}>
+          <SearchIcon size={18} color={t.textTertiary} />
+          <TextInput
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search categories"
+            placeholderTextColor={t.textTertiary}
+            selectionColor={t.text}
+            autoCapitalize="none"
+            autoCorrect={false}
+            returnKeyType="search"
+            clearButtonMode="while-editing"
+            accessibilityLabel="Search categories"
+            onFocus={() => setSearching(true)}
+            onBlur={() => setSearching(false)}
+            style={s.searchInput}
+          />
+        </View>
+
+        {accountsError ? (
+          <View style={{ padding: space.lg, gap: space.md }}>
+            <Note tone="error" title="Couldn't load the chart of accounts">
+              {accountsError}
+            </Note>
+            {onRetry ? <Button label="Try again" variant="secondary" onPress={onRetry} /> : null}
           </View>
-
-          {accountsError ? (
-            <View style={{ padding: space.lg, gap: space.md }}>
-              <Note tone="error" title="Couldn't load the chart of accounts">
-                {accountsError}
-              </Note>
-              {onRetry ? <Button label="Try again" variant="secondary" onPress={onRetry} /> : null}
-            </View>
-          ) : !accounts ? (
-            <Loading />
-          ) : (
-            <ScrollView
-              style={{ flex: 1 }}
-              contentContainerStyle={[s.list, { paddingBottom: Math.max(insets.bottom, space.lg) + space.lg }]}
-              keyboardShouldPersistTaps="handled"
-              keyboardDismissMode="on-drag"
-              automaticallyAdjustKeyboardInsets
-            >
-              {groups.length === 0 ? (
-                <View style={{ paddingTop: space.md }}>
-                  <Note>{`No category matches “${query.trim()}”.`}</Note>
+        ) : !accounts ? (
+          <Loading />
+        ) : (
+          <ScrollView
+            style={{ flex: 1 }}
+            contentContainerStyle={[s.list, { paddingBottom: Math.max(insets.bottom, space.lg) + space.lg }]}
+            keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            automaticallyAdjustKeyboardInsets
+          >
+            {groups.length === 0 ? (
+              <View style={{ paddingTop: space.md }}>
+                <Note>{`No category matches “${query.trim()}”.`}</Note>
+              </View>
+            ) : (
+              groups.map((group, index) => (
+                <View key={group.kind}>
+                  <Text style={[s.group, index === 0 && { marginTop: space.xs }]}>{group.label}</Text>
+                  <Card>
+                    {group.accounts.map((account, i) => {
+                      const isSelected = selectedId === account.id;
+                      return (
+                        <View key={account.id}>
+                          {i > 0 ? <Hairline inset={16} /> : null}
+                          <Pressable
+                            onPress={() => onSelect(account)}
+                            accessibilityRole="radio"
+                            accessibilityState={{ selected: isSelected }}
+                            accessibilityLabel={`${account.name}, account ${account.code}`}
+                            style={({ pressed }) => [s.account, isSelected ? s.accountSelected : pressed && s.accountPressed]}
+                          >
+                            <Text style={s.accountCode}>{account.code}</Text>
+                            <Text style={s.accountName} numberOfLines={1}>
+                              {account.name}
+                            </Text>
+                            {isSelected ? <SelectedMark size={20} /> : null}
+                          </Pressable>
+                        </View>
+                      );
+                    })}
+                  </Card>
                 </View>
-              ) : (
-                groups.map((group, index) => (
-                  <View key={group.kind}>
-                    <Text style={[s.group, index === 0 && { marginTop: space.xs }]}>{group.label}</Text>
-                    <Card>
-                      {group.accounts.map((account, i) => {
-                        const isSelected = selectedId === account.id;
-                        return (
-                          <View key={account.id}>
-                            {i > 0 ? <Hairline inset={16} /> : null}
-                            <Pressable
-                              onPress={() => onSelect(account)}
-                              accessibilityRole="radio"
-                              accessibilityState={{ selected: isSelected }}
-                              accessibilityLabel={`${account.name}, account ${account.code}`}
-                              style={({ pressed }) => [s.account, isSelected ? s.accountSelected : pressed && s.accountPressed]}
-                            >
-                              <Text style={s.accountCode}>{account.code}</Text>
-                              <Text style={s.accountName} numberOfLines={1}>
-                                {account.name}
-                              </Text>
-                              {isSelected ? <SelectedMark size={20} /> : null}
-                            </Pressable>
-                          </View>
-                        );
-                      })}
-                    </Card>
-                  </View>
-                ))
-              )}
-            </ScrollView>
-          )}
-        </Animated.View>
-      </View>
-    </Modal>
+              ))
+            )}
+          </ScrollView>
+        )}
+      </Animated.View>
+    </View>
   );
 }
