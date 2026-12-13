@@ -87,6 +87,20 @@ function FlorentineLily() {
   );
 }
 
+function Panorama() {
+  const [loaded, setLoaded] = useState(false);
+
+  return (
+    <div className="lp-panorama" aria-hidden="true">
+      <img src={florence} fetchPriority="high" alt="" onLoad={() => setLoaded(true)} />
+      <div className="lp-sky">
+        <img src={florence} alt="" />
+      </div>
+      <img className="lp-motion" src={motion} alt="" hidden={!loaded} />
+    </div>
+  );
+}
+
 function ProductTour() {
   const [step, setStep] = useState<(typeof STEPS)[number]>(STEPS[0]);
 
@@ -102,16 +116,10 @@ function ProductTour() {
         ))}
       </div>
       <p aria-live="polite">{step.text}</p>
-      <div className="lp-devices">
-        <a href={step.portal} target="_blank" rel="noopener" aria-label="Enlarge web portal preview">
-          <img className="lp-portal" src={step.portal} width="2448" height="1560" loading="lazy" alt={step.description + ' in the Ducat web portal'} />
-          <span>Web portal <Icon name="arrowUpRight" size={15} /></span>
-        </a>
-        <a href={step.phone} target="_blank" rel="noopener" aria-label="Enlarge mobile app preview">
-          <img className="lp-phone" src={step.phone} width="780" height="1580" loading="lazy" alt={step.description + ' in the Ducat mobile app'} />
-          <span>Mobile app <Icon name="arrowUpRight" size={15} /></span>
-        </a>
-      </div>
+      <picture>
+        <source media="(max-width: 800px)" srcSet={step.phone} width="780" height="1580" />
+        <img className="lp-preview" src={step.portal} width="2448" height="1560" loading="lazy" alt={step.description} />
+      </picture>
     </section>
   );
 }
@@ -121,16 +129,17 @@ export function LandingPage() {
 
   return (
     <div className="lp" id="top">
-      <header className="lp-nav lp-wrap">
-        <Brand />
-        <nav aria-label="Main">
-          <a href="#how">How it works</a>
-          <a href="#faq">FAQ</a>
-          <Link className="lp-sign-in" to="/login">
-            Sign in <Icon name="arrowUpRight" size={17} strokeWidth={1.9} />
-          </Link>
-        </nav>
-        <FlorentineLily />
+      <header className="lp-header">
+        <div className="lp-nav lp-wrap">
+          <Brand />
+          <nav aria-label="Main">
+            <a href="#how">How it works</a>
+            <a href="#faq">FAQ</a>
+            <Link className="lp-sign-in" to="/login">
+              Sign in <Icon name="arrowUpRight" size={17} strokeWidth={1.9} />
+            </Link>
+          </nav>
+        </div>
       </header>
 
       <main>
@@ -153,10 +162,7 @@ export function LandingPage() {
                 Get started <Icon name="arrowRight" size={19} strokeWidth={1.9} />
               </Link>
             </div>
-            <div className="lp-panorama" aria-hidden="true">
-              <img src={florence} fetchPriority="high" alt="" />
-              <img className="lp-motion" src={motion} alt="" />
-            </div>
+            <Panorama />
             <LandingChat />
           </div>
         </section>
