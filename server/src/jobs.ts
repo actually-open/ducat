@@ -372,8 +372,16 @@ export function inngestJobs(
         posted += done;
       }
       // then what Ducat posted on its own and something surer now disagrees with: rebooked
-      const healed = await step.run('correct automatic postings', async () => (await core.healAutomaticPostings(ctx, SWEEP)).corrected.length);
-      return { looked: ids.length, posted, healed };
+      const healed = await step.run('correct automatic postings', async () => {
+        const r = await core.healAutomaticPostings(ctx, SWEEP);
+        return { checked: r.checked, corrected: r.corrected.length };
+      });
+      // a full batch means there is more: go straight on rather than wait five minutes for the next pass, so a
+      // history of thousands clears in minutes
+      if (ids.length === SWEEP || healed.checked === SWEEP) {
+        await step.sendEvent('carry on', { name: 'ducat/categorize.backlog', data: { companyId } });
+      }
+      return { looked: ids.length, posted, healed: healed.corrected };
     },
   );
 

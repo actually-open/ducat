@@ -580,6 +580,18 @@ export interface RuleOffer {
   others: number;
 }
 
+/** Waiting transactions with the same steady words, going the same way: decided together. */
+export interface ReviewGroup {
+  text: string;
+  direction: 'in' | 'out';
+  count: number;
+  total: number;
+  example: string;
+  firstDate: string;
+  lastDate: string;
+  suggestion: { accountId: string; accountName: string } | null;
+}
+
 export interface SimilarWaiting {
   /** Waiting transactions from the same merchant that now carry this suggestion. */
   ids: string[];

@@ -711,6 +711,20 @@ a.activity-item:hover {
   font-size: 13px;
   white-space: nowrap;
 }
+.group-row {
+  grid-template-columns: 132px minmax(0, 1fr) minmax(180px, 260px) auto;
+}
+.group-row-pick {
+  min-width: 0;
+}
+.group-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
 @media (max-width: 900px) {
   .transfers-sub {
     display: none;

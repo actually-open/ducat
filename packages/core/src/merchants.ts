@@ -49,6 +49,9 @@ const KNOWN: Known[] = [
     'cogs',
     /\b(amazon web services|aws|vercel|datadog|heroku|digitalocean|digital ocean|cloudflare|google cloud|gcp|netlify|render\.com|fly\.io|mongodb|supabase|snowflake|planetscale|linode|azure|twilio|sendgrid|algolia|fastly|neon\.tech)\b/,
   ),
+  // what a connected processor says each line is, in its own words (see the providers): nothing to guess.
+  // Before fees: a refund "of the setup fee" is a refund
+  out('4900', 'income', /^(stripe|shopify payments|whop) (refund|dispute|chargeback)\b(?! won)/, 0.95, 'A refund or chargeback takes back a sale.'),
   out('5200', 'cogs', /\b(stripe|paypal|square|braintree|shopify|whop)\b.*\bfees?\b/, 0.95, 'A payment processor\'s fee is a cost of the sale, not revenue.'),
   // advertising, before the software names it shares a company with
   out('6300', 'expense', /\b(meta ads|facebook ads|facebk|fb ads|google ads|adwords|linkedin ads|twitter ads|x ads|tiktok ads|reddit ads|bing ads|mailchimp|klaviyo)\b/),
@@ -89,6 +92,10 @@ const KNOWN: Known[] = [
     why: 'Looks like money raised, which is equity rather than income.',
   },
   inn('7000', 'other_income', /\binterest\b/),
+  // a fee the processor gave back, a sale it took, a chargeback the company won
+  { ...inn('5200', 'cogs', /^(stripe|shopify) (?!charge|payment).*\bfees? on\b/, 0.95), why: 'A processing fee given back.' },
+  { ...inn('4900', 'income', /^(stripe dispute|shopify payments chargeback) won\b|^(stripe|shopify payments) refund failed\b/, 0.95), why: 'A refund or chargeback that came back.' },
+  { ...inn('4000', 'income', /^(stripe (charge|payment)|shopify payments charge|whop sale)\b/, 0.95), why: 'A sale taken through the payment processor.' },
   inn('4000', 'income', /\b(stripe|paypal|square|shopify|braintree)\b/, 0.7),
   // only Whop's own sale lines: a refund of something bought on Whop is money in too, and is not revenue
   inn('4000', 'income', /\bwhop sale\b/, 0.7),
@@ -103,7 +110,7 @@ export interface KnownMerchant {
 
 /** The usual account for a well-known vendor, or null when Ducat does not recognize it. */
 export function knownMerchant(t: { merchantName: string | null; description: string; amount: number }): KnownMerchant | null {
-  const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
+  const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase().trim();
   const direction = t.amount < 0 ? 'out' : 'in';
   for (const k of KNOWN) {
     if (k.direction === direction && k.pattern.test(text)) {

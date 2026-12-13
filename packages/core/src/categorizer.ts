@@ -1,11 +1,12 @@
 import { audit, emit } from './audit';
-import { type Actor, type Ctx, FlorinError, requirePost } from './ctx';
+import { type Actor, type Ctx, FlorinError, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { knownMerchant } from './merchants';
 import { closedThrough } from './periods';
-import { listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
+import { createRuleIn, listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
 import {
   categorizeIn,
+  postCategorization,
   recategorizeIn,
   findPostedCounterparts,
   findTransferCandidates,
@@ -707,4 +708,139 @@ export async function ruleOfferFor(ctx: Ctx, txnId: string): Promise<RuleOffer |
     accountName: category.accountName,
     others,
   };
+}
+
+export interface ReviewGroup {
+  /** The steady words these transactions share, as ruleText finds them, and which way the money went. */
+  text: string;
+  direction: 'in' | 'out';
+  count: number;
+  /** Their amounts added up, in cents, signed from the account. */
+  total: number;
+  /** One of them, as the bank wrote it. */
+  example: string;
+  firstDate: string;
+  lastDate: string;
+  /** The category most of them are already suggested, when any are. */
+  suggestion: { accountId: string; accountName: string } | null;
+}
+
+/** Waiting rows a group decision may post: a payout waiting for its deposit is a transfer, not a category. */
+const GROUPABLE = `status = 'needs_review' and coalesce(raw->>'_ownTransfer', '') <> 'true'`;
+
+/**
+ * What is waiting for review, by what the transactions have in common, the biggest groups first: one decision can
+ * then clear hundreds. A transaction with nothing steady to go by is in no group.
+ */
+export async function reviewGroups(ctx: Ctx, limit = 40): Promise<ReviewGroup[]> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select merchant_name, description, amount, posted_date::text as date,
+            suggestion->>'accountId' as account_id, suggestion->>'accountName' as account_name
+       from source_transactions where company_id = $1 and ${GROUPABLE}
+      order by posted_date desc limit 50000`,
+    [ctx.companyId],
+  );
+  const groups = new Map<string, ReviewGroup & { votes: Map<string, { name: string; n: number }> }>();
+  for (const r of rows) {
+    const text = ruleText({ merchantName: r.merchant_name, description: r.description });
+    if (!text) continue;
+    const amount = Number(r.amount);
+    const direction = amount < 0 ? 'out' : 'in';
+    const key = `${direction}:${text.toLowerCase()}`;
+    let g = groups.get(key);
+    if (!g) {
+      g = { text, direction, count: 0, total: 0, example: r.description, firstDate: r.date, lastDate: r.date, suggestion: null, votes: new Map() };
+      groups.set(key, g);
+    }
+    g.count += 1;
+    g.total += amount;
+    if (r.date < g.firstDate) g.firstDate = r.date;
+    if (r.date > g.lastDate) g.lastDate = r.date;
+    if (r.account_id) {
+      const v = g.votes.get(r.account_id) ?? { name: r.account_name ?? '', n: 0 };
+      v.n += 1;
+      g.votes.set(r.account_id, v);
+    }
+  }
+  const byCode = await loadChart(ctx);
+  const out: ReviewGroup[] = [];
+  for (const g of [...groups.values()].filter((x) => x.count >= 2).sort((a, b) => b.count - a.count).slice(0, limit)) {
+    const { votes, ...group } = g;
+    const top = [...votes.entries()].sort((a, b) => b[1].n - a[1].n)[0];
+    if (top) group.suggestion = { accountId: top[0], accountName: top[1].name };
+    else {
+      // nothing suggested yet (never categorized): what a well-known vendor is usually booked to
+      const known = knownMerchant({ merchantName: null, description: g.example, amount: g.total < 0 ? -1 : 1 });
+      const account = known ? byCode.get(known.code) : undefined;
+      if (known && account && account.type === known.type) group.suggestion = { accountId: account.id, accountName: account.name };
+    }
+    out.push(group);
+  }
+  return out;
+}
+
+/**
+ * One decision for a whole group: every waiting transaction with these words, going this way, is posted to the
+ * category, up to `limit` a call (the caller asks again while `remaining` is not zero), and, when asked, a rule is
+ * made so the next ones never wait. A transaction in a closed month is posted on the first open day.
+ */
+export async function categorizeGroup(
+  ctx: Ctx,
+  input: { text: string; direction: 'in' | 'out'; accountId: string; makeRule?: boolean; postOn?: string | null },
+  limit = 300,
+): Promise<{ posted: number; skipped: { id: string; reason: string }[]; remaining: number; ruleId: string | null }> {
+  requirePost(ctx);
+  const text = input.text.trim();
+  if (text.length < 3) fail('validation', 'A group needs at least three letters to go by.');
+  const conditions: RuleConditions = { textContains: text, direction: input.direction };
+  let ruleId: string | null = null;
+  if (input.makeRule) {
+    const [account] = await ctx.db.query<{ name: string }>(`select name from accounts where company_id = $1 and id = $2`, [ctx.companyId, input.accountId]);
+    if (!account) fail('validation', `Unknown account id ${input.accountId}.`);
+    const same = (await listRules(ctx)).find(
+      (r) => r.conditions.textContains?.toLowerCase() === text.toLowerCase() && (r.conditions.direction ?? input.direction) === input.direction,
+    );
+    ruleId =
+      same?.id ??
+      (
+        await createRuleIn(ctx, ctx.db, {
+          name: `${text} ${input.direction === 'out' ? 'payments' : 'deposits'} are ${account!.name}`,
+          conditions,
+          actions: { accountId: input.accountId },
+        })
+      ).id;
+  }
+  const rows = await ctx.db.query<Record<string, any>>(
+    `select id, merchant_name, description, amount, source_account_id, posted_date::text as date
+       from source_transactions
+      where company_id = $1 and ${GROUPABLE} and (amount < 0) = $2
+        and (strpos(lower(coalesce(merchant_name, '')), lower($3)) > 0 or strpos(lower(description), lower($3)) > 0)
+      order by posted_date desc`,
+    [ctx.companyId, input.direction === 'out', text],
+  );
+  const through = await closedThrough(ctx);
+  const skipped: { id: string; reason: string }[] = [];
+  let posted = 0;
+  for (const r of rows.slice(0, limit)) {
+    try {
+      await postCategorization(ctx, r.id, {
+        accountId: input.accountId,
+        postOn: through && r.date <= through ? (input.postOn ?? undefined) : undefined,
+        explanation: `Categorized by ${ctx.actor.label}, with everything from ${text}`,
+      });
+      posted += 1;
+    } catch (err) {
+      if (!(err instanceof FlorinError)) throw err;
+      skipped.push({ id: r.id, reason: err.message });
+    }
+  }
+  if (posted) {
+    await ctx.db.query(`update source_transactions set categorized_at = now() where company_id = $1 and id = any($2::uuid[])`, [
+      ctx.companyId,
+      rows.slice(0, limit).map((r) => r.id),
+    ]);
+  }
+  // what was skipped stays waiting, and is not asked about again by the caller's next call
+  return { posted, skipped, remaining: Math.max(0, rows.length - limit), ruleId };
 }

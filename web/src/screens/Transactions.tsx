@@ -10,6 +10,7 @@ import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } fro
 import { q as queries, warmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
+import { ReviewGroups } from './ReviewGroups';
 import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
 import { Drawer, useConfirm, useToast } from '../ui/overlay';
@@ -595,6 +596,8 @@ export function Transactions() {
           </ul>
         </section>
       )}
+
+      {tab === 'review' && !filtered && <ReviewGroups />}
 
       <Card flush className="table-card">
         <div className="txn-filters">

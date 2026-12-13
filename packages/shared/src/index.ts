@@ -16,6 +16,7 @@ import type {
   CategorizeResult,
   SimilarWaiting,
   RuleOffer,
+  ReviewGroup,
   CloseStep,
   CompanyAbout,
   Invite,
@@ -497,6 +498,13 @@ export function createClient(options: ClientOptions = {}) {
         categorize: (id: string, body: CategorizeBody) =>
           post<SourceTransaction & { similar: SimilarWaiting | null; rule: RuleOffer | null }>(`${c}/transactions/${id}/categorize`, body),
         /** Put many transactions in one category: waiting ones are posted, posted ones recategorized. */
+        reviewGroups: () => get<ReviewGroup[]>(`${c}/transactions/groups`),
+        /** Post up to a few hundred of a group; call again while `remaining` is not zero and something was posted. */
+        categorizeGroup: (body: { text: string; direction: 'in' | 'out'; accountId: string; makeRule?: boolean }) =>
+          post<{ posted: number; skipped: { id: string; reason: string }[]; remaining: number; ruleId: string | null }>(
+            `${c}/transactions/groups/categorize`,
+            body,
+          ),
         categorizeMany: (ids: string[], accountId: string) =>
           post<{ posted: string[]; recategorized: string[]; skipped: { id: string; reason: string }[]; rule?: RuleOffer | null }>(
             `${c}/transactions/categorize-many`,
