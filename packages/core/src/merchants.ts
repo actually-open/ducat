@@ -48,7 +48,7 @@ const KNOWN: Known[] = [
     'cogs',
     /\b(amazon web services|aws|vercel|datadog|heroku|digitalocean|digital ocean|cloudflare|google cloud|gcp|netlify|render\.com|fly\.io|mongodb|supabase|snowflake|planetscale|linode|azure|twilio|sendgrid|algolia|fastly|neon\.tech)\b/,
   ),
-  out('5200', 'cogs', /\b(stripe|paypal|square|braintree)\b.*\bfees?\b/),
+  out('5200', 'cogs', /\b(stripe|paypal|square|braintree|shopify|whop)\b.*\bfees?\b/),
   // advertising, before the software names it shares a company with
   out('6300', 'expense', /\b(meta ads|facebook ads|facebk|fb ads|google ads|adwords|linkedin ads|twitter ads|x ads|tiktok ads|reddit ads|bing ads|mailchimp|klaviyo)\b/),
   // meals, before travel so "uber eats" is not a ride
@@ -89,6 +89,8 @@ const KNOWN: Known[] = [
   },
   inn('7000', 'other_income', /\binterest\b/),
   inn('4000', 'income', /\b(stripe|paypal|square|shopify|braintree)\b/, 0.7),
+  // only Whop's own sale lines: a refund of something bought on Whop is money in too, and is not revenue
+  inn('4000', 'income', /\bwhop sale\b/, 0.7),
 ];
 
 export interface KnownMerchant {

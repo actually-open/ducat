@@ -539,6 +539,8 @@ const PROVIDER_ICON: Record<string, IconName> = {
   brex: 'card',
   stripe: 'swap',
   stripe_treasury: 'bank',
+  shopify: 'swap',
+  whop: 'swap',
   meow: 'bank',
   ramp: 'card',
   plaid: 'bank',
@@ -593,7 +595,7 @@ type ProviderGroup = (typeof PROVIDER_GROUPS)[number]['id'];
 function groupOf(key: string): ProviderGroup {
   if (key.startsWith('chain-')) return 'chains';
   if (key === 'brex' || key === 'ramp' || key === 'amex') return 'cards';
-  if (key === 'stripe') return 'processors';
+  if (key === 'stripe' || key === 'shopify' || key === 'whop') return 'processors';
   if (key === 'mercury' || key === 'meow' || key === 'stripe_treasury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
   return 'other';
 }
@@ -730,6 +732,38 @@ const GUIDES: Record<string, Guide> = {
       <>
         Copy the key. It starts with <code>rk_live_</code> and is shown only once.
       </>,
+    ],
+  },
+  shopify: {
+    open: { label: 'Open the Dev Dashboard', href: 'https://dev.shopify.com/dashboard/' },
+    steps: [
+      <>
+        In the Shopify admin, open <b>Settings</b>, then <b>Apps</b>, then <b>Develop apps</b> (it opens the Dev Dashboard). Click <b>Create app</b>, choose{' '}
+        <b>Start from Dev Dashboard</b> and name it Ducat.
+      </>,
+      <>
+        On the app's <b>Versions</b> page, set the scopes to <code>read_shopify_payments_payouts</code> and <code>read_shopify_payments_accounts</code>, leave
+        the redirect URLs empty and click <b>Release</b>. Ducat can then read your Shopify Payments balance and never change anything.
+      </>,
+      <>
+        Click <b>Install app</b> and install it on your store.
+      </>,
+      <>
+        Open the app's <b>Settings</b> and copy the <b>Client ID</b> and <b>Client secret</b>, and your store's <b>myshopify.com</b> address.
+      </>,
+    ],
+  },
+  whop: {
+    open: { label: 'Open Whop', href: 'https://whop.com/dashboard/developer' },
+    steps: [
+      <>
+        In your Whop dashboard, open <b>Developer</b> and, under <b>Account API Keys</b>, click <b>Create</b>. Name it Ducat.
+      </>,
+      <>
+        Give it only the read permissions <code>company:balance:read</code> and <code>company:basic:read</code>. Ducat can then see your sales, fees and
+        withdrawals and never move money.
+      </>,
+      <>Copy the key.</>,
     ],
   },
   stripe_treasury: {
@@ -1894,7 +1928,7 @@ function ProviderCard({
               if (complete) void connect(Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
             }}
           >
-            {provider.id === 'stripe' && !mark && <StripeBookedDeposits />}
+            {(provider.id === 'stripe' || provider.id === 'shopify' || provider.id === 'whop') && !mark && <BookedDeposits provider={provider.id} />}
             <CredentialSteps provider={provider} guide={guide} values={values} onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))} />
             <FormError message={action.error} />
           </form>
@@ -1908,16 +1942,24 @@ function ProviderCard({
  * Before Stripe is connected: the payouts the bank already booked as revenue, which connecting rebooks as transfers
  * so revenue is not counted twice. Says nothing when there are none.
  */
-function StripeBookedDeposits() {
+const PAYOUT_PROVIDER = {
+  stripe: { name: 'Stripe', sale: 'charge', payout: 'Stripe payout' },
+  shopify: { name: 'Shopify', sale: 'order', payout: 'Shopify Payments payout' },
+  whop: { name: 'Whop', sale: 'sale', payout: 'Whop withdrawal' },
+} as const;
+
+/** Before connecting a processor: how many of its payouts the bank feed already booked as revenue, which connecting rebooks. */
+function BookedDeposits({ provider }: { provider: keyof typeof PAYOUT_PROVIDER }) {
   const { api, money } = useCompany();
-  const booked = useQuery(() => api.stripeBookedDeposits(), [api]);
+  const booked = useQuery(() => api.bookedDeposits(provider), [api, provider]);
   const n = booked.data?.count ?? 0;
   if (n === 0) return null;
+  const p = PAYOUT_PROVIDER[provider];
   return (
-    <Notice tone="warn" icon="info" title={`${plural(n, 'Stripe deposit')} in your bank ${n === 1 ? 'is' : 'are'} booked as revenue`}>
-      {money(booked.data!.total)} so far. Once Stripe is connected, revenue comes from each charge, with Stripe's fees as an expense. Each of those deposits
-      that matches a Stripe payout is moved off revenue and booked as a transfer from Stripe to your bank, so nothing is counted twice. Closed months are
-      left as they are.
+    <Notice tone="warn" icon="info" title={`${plural(n, `${p.name} deposit`)} in your bank ${n === 1 ? 'is' : 'are'} booked as revenue`}>
+      {money(booked.data!.total)} so far. Once {p.name} is connected, revenue comes from each {p.sale}, with {p.name}'s fees as an expense. Each of those
+      deposits that matches a {p.payout} is moved off revenue and booked as a transfer from {p.name} to your bank, so nothing is counted twice. Closed months
+      are left as they are.
     </Notice>
   );
 }

@@ -10,9 +10,11 @@ import { meowProvider } from '../src/providers/meow';
 import { mercuryProvider } from '../src/providers/mercury';
 import { createLinkToken, plaidProvider } from '../src/providers/plaid';
 import { rampProvider } from '../src/providers/ramp';
+import { shopHost, shopifyProvider } from '../src/providers/shopify';
 import { stripeProvider } from '../src/providers/stripe';
 import { stripeTreasuryProvider } from '../src/providers/stripe-treasury';
 import { providerWebhooks, verifyPlaidWebhook, verifySignatureHeader } from '../src/providers/webhooks';
+import { whopProvider } from '../src/providers/whop';
 
 /**
  * No network: every adapter is driven by fixtures shaped like the provider's
@@ -554,6 +556,172 @@ describe('stripe', () => {
 });
 
 // ---------------------------------------------------------------- Plaid
+
+describe('shopify', () => {
+  const money = (amount: string) => ({ amount, currencyCode: 'USD' });
+  const node = (id: string, type: string, amount: string, fee: string, net: string, date: string, extra: Record<string, unknown> = {}) => ({
+    id: `gid://shopify/ShopifyPaymentsBalanceTransaction/${id}`,
+    type,
+    test: false,
+    transactionDate: date,
+    sourceType: type === 'TRANSFER' ? 'TRANSFER' : 'CHARGE',
+    sourceId: 9000 + Number(id),
+    adjustmentReason: null,
+    amount: money(amount),
+    fee: money(fee),
+    net: money(net),
+    ...extra,
+  });
+  const nodes = [
+    node('1', 'CHARGE', '120.00', '3.78', '116.22', '2026-12-05T10:00:00Z'),
+    node('2', 'REFUND', '-20.00', '0.00', '-20.00', '2026-12-06T10:00:00Z'),
+    node('3', 'TRANSFER', '-96.22', '0.00', '-96.22', '2026-12-07T10:00:00Z'),
+    node('4', 'CHARGE', '50.00', '1.75', '48.25', '2026-12-07T11:00:00Z', { test: true }),
+  ];
+
+  function stubShopify(opts: { payments?: boolean; pages?: number } = {}): Call[] {
+    return stubFetch((call) => {
+      if (call.path === '/admin/oauth/access_token') return { body: { access_token: 'tok_shop', scope: 'read_shopify_payments_payouts', expires_in: 86399 } };
+      const q: string = call.body.query;
+      if (q.includes('balanceTransactions')) {
+        const after = call.body.variables.after as string | null;
+        const index = after ? Number(after.slice(1)) : 0;
+        // only a read from far back is long; the recent window is one page
+        const start = /processed_at:>='([^']+)'/.exec(call.body.variables.query)![1]!;
+        const long = opts.pages && Date.parse(start) < NOW.getTime() - 30 * 86_400_000;
+        const last = long ? index + 1 >= opts.pages! : true;
+        return {
+          body: {
+            data: {
+              shopifyPaymentsAccount: {
+                balanceTransactions: { pageInfo: { hasNextPage: !last, endCursor: `c${index + 1}` }, nodes: index === 0 ? nodes : [] },
+              },
+            },
+          },
+        };
+      }
+      return { body: { data: { shop: { name: 'Acme Goods' }, shopifyPaymentsAccount: opts.payments === false ? null : { balance: [money('0.00')] } } } };
+    });
+  }
+
+  it('reads the store address however it is pasted, and refuses anything else', () => {
+    expect(shopHost('acme')).toBe('acme.myshopify.com');
+    expect(shopHost('https://Acme.myshopify.com/admin/orders')).toBe('acme.myshopify.com');
+    expect(() => shopHost('evil.example.com')).toThrow(/myshopify\.com/);
+  });
+
+  it('trades the client ID and secret for a token and names the store', async () => {
+    const calls = stubShopify();
+    const out = await shopifyProvider.connect({ shop: 'acme', clientId: 'cid', clientSecret: 'secret' });
+    expect(out).toEqual({ displayName: 'Shopify (Acme Goods)', externalId: 'acme.myshopify.com' });
+    expect(calls[0]!.url.host).toBe('acme.myshopify.com');
+    expect(calls[0]!.body).toEqual({ grant_type: 'client_credentials', client_id: 'cid', client_secret: 'secret' });
+    expect(calls[1]!.path).toBe('/admin/api/2026-10/graphql.json');
+    expect(calls[1]!.headers.get('x-shopify-access-token')).toBe('tok_shop');
+  });
+
+  it('refuses a store without Shopify Payments', async () => {
+    stubShopify({ payments: false });
+    await expect(shopifyProvider.connect({ shop: 'acme', clientId: 'cid', clientSecret: 'secret' })).rejects.toThrow(/does not use Shopify Payments/);
+  });
+
+  it('splits each charge from its fee, marks payouts as own transfers and skips test orders', async () => {
+    stubShopify();
+    const result = await shopifyProvider.sync({ shop: 'acme', clientId: 'cid', clientSecret: 'secret' }, null);
+    const lines = byId(result);
+    const charge = lines.get('gid://shopify/ShopifyPaymentsBalanceTransaction/1')!;
+    expect(charge.amount).toBe(12000);
+    expect(charge.account).toBe('balance:usd');
+    expect(lines.get('gid://shopify/ShopifyPaymentsBalanceTransaction/1:fee')!.amount).toBe(-378);
+    expect(lines.get('gid://shopify/ShopifyPaymentsBalanceTransaction/1:fee')!.merchantName).toBe('Shopify');
+    expect(lines.get('gid://shopify/ShopifyPaymentsBalanceTransaction/2')!.amount).toBe(-2000);
+    const payout = lines.get('gid://shopify/ShopifyPaymentsBalanceTransaction/3')!;
+    expect(payout.ownTransfer).toBe(true);
+    expect(payout.amount).toBe(-9622);
+    expect(charge.ownTransfer).toBeUndefined();
+    expect(lines.has('gid://shopify/ShopifyPaymentsBalanceTransaction/4')).toBe(false);
+    // the lines add up to the change in the balance: 120 - 3.78 - 20 - 96.22 = 0
+    expect(result.transactions.reduce((sum, t) => sum + t.transaction.amount, 0)).toBe(0);
+    expect(result.accounts).toEqual([
+      { externalId: 'balance:usd', name: 'Shopify Payments balance (USD)', mask: null, kind: 'processor', currency: 'USD', balance: 0 },
+    ]);
+    expect(result.historyPending).toBe(false);
+  });
+
+  it('carries a long history read over to the next sync', async () => {
+    const calls = stubShopify({ pages: 250 });
+    const first = await shopifyProvider.sync({ shop: 'acme', clientId: 'cid', clientSecret: 'secret' }, null);
+    expect(first.historyPending).toBe(true);
+    const cursor = JSON.parse(first.cursor!);
+    expect(cursor.run.after).toBe('c200');
+    calls.length = 0;
+    const second = await shopifyProvider.sync({ shop: 'acme', clientId: 'cid', clientSecret: 'secret' }, first.cursor ?? null);
+    expect(second.historyPending).toBe(false);
+    const reads = calls.filter((c) => c.body?.query?.includes('balanceTransactions'));
+    // the recent read starts from the first page; the run carries on from where it stopped
+    expect(reads.some((c) => c.body.variables.after === 'c200')).toBe(true);
+    expect(JSON.parse(second.cursor!).run).toBeUndefined();
+  });
+});
+
+describe('whop', () => {
+  const row = (id: string, line_type: string, dollars: number, posted_at: string, extra: Record<string, unknown> = {}) => ({
+    object: 'ledger_activity',
+    id,
+    line_type,
+    amount: String(Math.round(dollars * 100_000_000)),
+    currency: { code: 'usd', precision: '100000000' },
+    usd_amount: String(dollars),
+    posted_at,
+    available_at: null,
+    resource: null,
+    source: null,
+    ...extra,
+  });
+  const rows = [
+    row('line_1', 'payment_gross', 48, '2026-12-05T10:00:00Z', { product_name: 'Pro Trading Group', user_name: 'sam' }),
+    row('line_2', 'payment_processing_percentage_fee', -1.39, '2026-12-05T10:00:00Z'),
+    row('line_3', 'payment_processing_fixed_fee', -0.3, '2026-12-05T10:00:00Z'),
+    row('line_4', 'withdrawal', -46.31, '2026-12-07T10:00:00Z'),
+  ];
+
+  function stubWhop(): Call[] {
+    return stubFetch((call) => {
+      if (call.path === '/api/v1/accounts/me') return { body: { id: 'biz_abc', title: 'Mythical Trading' } };
+      if (call.path === '/api/v1/financial_activity') {
+        const limit = Number(call.url.searchParams.get('limit'));
+        return { body: { data: rows.slice(0, limit), page_info: { has_next_page: false, end_cursor: null, has_previous_page: false, start_cursor: null } } };
+      }
+      return { status: 404, body: { error: { type: 'not_found', message: 'Not found' } } };
+    });
+  }
+
+  it('finds the company the key belongs to and keeps its ID', async () => {
+    const calls = stubWhop();
+    const out = await whopProvider.connect({ apiKey: 'whop_key' });
+    expect(out).toEqual({ displayName: 'Whop (Mythical Trading)', externalId: 'biz_abc', credentials: { apiKey: 'whop_key', accountId: 'biz_abc' } });
+    expect(calls[0]!.headers.get('authorization')).toBe('Bearer whop_key');
+    expect(calls[1]!.url.searchParams.get('account_id')).toBe('biz_abc');
+  });
+
+  it('reads each sale, fee and withdrawal as its own line, in cents', async () => {
+    stubWhop();
+    const result = await whopProvider.sync({ apiKey: 'whop_key', accountId: 'biz_abc' }, null);
+    const lines = byId(result);
+    expect(lines.get('line_1')).toMatchObject({ amount: 4800, description: 'Whop sale: Pro Trading Group, sam', merchantName: null, account: 'balance:usd' });
+    expect(lines.get('line_2')).toMatchObject({ amount: -139, merchantName: 'Whop' });
+    expect(lines.get('line_3')!.amount).toBe(-30);
+    expect(lines.get('line_4')).toMatchObject({ amount: -4631, ownTransfer: true });
+    expect(lines.get('line_1')!.ownTransfer).toBeUndefined();
+    expect(result.accounts).toEqual([{ externalId: 'balance:usd', name: 'Whop balance (USD)', mask: null, kind: 'processor', currency: 'USD', balance: null }]);
+    expect(JSON.parse(result.cursor!)).toMatchObject({ account: 'biz_abc', newest: '2026-12-07T10:00:00Z' });
+  });
+
+  it('refuses a company ID that is not one', async () => {
+    stubWhop();
+    await expect(whopProvider.connect({ apiKey: 'whop_key', accountId: 'acme' })).rejects.toThrow(/starts with biz_/);
+  });
+});
 
 describe('stripe treasury', () => {
   const T0 = NOW_SECONDS - 86400;

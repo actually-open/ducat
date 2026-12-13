@@ -12,7 +12,7 @@ import { ingestTransactions, type IncomingTransaction } from './transactions';
 import { vendorLogo, vendorSites } from './vendors';
 import { currentSecretsKey, secretsKey } from './secretkeys';
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
 export interface ProviderAccount {
@@ -189,6 +189,8 @@ const PROVIDER_SITES: Partial<Record<ProviderId, string>> = {
   brex: 'brex.com',
   stripe: 'stripe.com',
   stripe_treasury: 'stripe.com',
+  shopify: 'shopify.com',
+  whop: 'whop.com',
   meow: 'meow.com',
   ramp: 'ramp.com',
 };
@@ -1020,9 +1022,12 @@ export async function importCsv(
  * much. Once connected, the processor's charges are the revenue, and each of those deposits that matches a
  * payout is rebooked as a transfer, so the person is told first.
  */
-export async function depositsBookedAsIncome(ctx: Ctx, provider: 'stripe'): Promise<{ count: number; total: number }> {
+export type PayoutProvider = 'stripe' | 'shopify' | 'whop';
+
+export async function depositsBookedAsIncome(ctx: Ctx, provider: PayoutProvider): Promise<{ count: number; total: number }> {
   requireRead(ctx);
-  const name = { stripe: 'stripe' }[provider];
+  // how the payout reads on the bank statement: "STRIPE; TRANSFER", "SHOPIFY TRANSFER", "WHOP …"
+  const name = { stripe: 'stripe', shopify: 'shopify', whop: 'whop' }[provider];
   const [r] = await ctx.db.query<{ count: string; total: string | null }>(
     `select count(*) as count, sum(t.amount) as total
        from source_transactions t
