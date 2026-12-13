@@ -492,6 +492,10 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/contacts', async (req, res) => {
     res.json(await core.listContacts(ctxOf(req)));
   });
+  /** The businesses this company pays, each with its logo and what was spent with it. */
+  r.get('/vendors', async (req, res) => {
+    res.json({ vendors: await core.listVendors(ctxOf(req)) });
+  });
   r.get('/audit', async (req, res) => {
     res.json(
       await core.listAudit(ctxOf(req), {

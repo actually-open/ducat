@@ -16,7 +16,7 @@ import { diskStore, r2Missing as storageMissing, r2Store } from './storage';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
-import { createExaLookup } from './exa';
+import { createExaLookup, createExaSiteFinder } from './exa';
 import { consoleMailer, resendMailer } from './email';
 
 // What only a developer's machine may do (unsigned Inngest calls, the demo bank, a fixed key for credentials)
@@ -70,7 +70,14 @@ const deps: Deps = {
   sendMail: env.email.resendApiKey ? resendMailer(env.email.resendApiKey, env.email.from) : env.production ? undefined : consoleMailer(),
 };
 deps.jobs = createJobs(
-  { db, model, research: deps.research, replier: photon.replier, syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) },
+  {
+    db,
+    model,
+    research: deps.research,
+    replier: photon.replier,
+    syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000),
+    findVendorSite: process.env.EXA_API_KEY ? createExaSiteFinder(process.env.EXA_API_KEY) : undefined,
+  },
   env.inngest,
 );
 // under Inngest an answer survives a deploy; inline, texts are answered as they arrive, as before
@@ -99,7 +106,7 @@ const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
   console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own AI integration)'}`);
-  console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
+  console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search, and vendor logos' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   console.log(`  files:    ${r2Missing.length === 0 ? 'Cloudflare R2' : files ? `this machine's disk (R2 needs ${r2Missing.join(', ')})` : `off (R2 needs ${r2Missing.join(', ')})`}`);
   if (files) {

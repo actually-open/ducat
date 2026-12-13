@@ -3,6 +3,7 @@ import type { RequestHandler } from 'express';
 import { Inngest, type InngestFunction, NonRetriableError } from 'inngest';
 import { serve } from 'inngest/express';
 import { describeError, runNow, type Step, worthRetrying } from './model';
+import type { VendorSiteFinder } from './exa';
 import type { Researcher } from './research';
 
 /**
@@ -43,6 +44,8 @@ export interface Jobs {
   research(input: { companyId: string; name: string; website: string }): Promise<void>;
   /** Answer a text: one at a time for each phone, in the order they arrive. */
   reply(request: ReplyRequest): Promise<void>;
+  /** Search for the websites of vendors a company has that have none kept yet, for their logos. */
+  vendorSites(input: { companyId: string }): Promise<void>;
   /** Start any schedules this process runs itself; returns a stop. */
   start(): () => void;
   /** Mounted at /api/inngest when Inngest runs the jobs. */
@@ -59,6 +62,8 @@ export interface JobDeps {
   syncEveryMs?: number;
   /** Set once Photon exists. */
   replier?: Replier;
+  /** Finds a vendor's website by its name (Exa). Without it no vendor is searched for. */
+  findVendorSite?: VendorSiteFinder;
   log?: (message: string) => void;
 }
 
@@ -79,6 +84,45 @@ export function nextDailyRun(now = new Date()): Date {
   return next;
 }
 
+/** Vendors searched for in one go: a first sync's worth. The rest wait for the next pass. */
+export const VENDORS_PER_PASS = 50;
+const VENDOR_CONCURRENCY = 4;
+
+/**
+ * Search once for the website of each vendor with none kept yet: a company's, or every company's without companyId.
+ * What a search finds, a site or nothing, is kept and never asked again; a search that failed is not kept, so the
+ * next pass tries it again. That is what makes this heal itself: a missed run, a crash or Exa being down only
+ * delays a logo to the next pass.
+ */
+export async function findVendorSites(
+  deps: Pick<JobDeps, 'db' | 'findVendorSite' | 'log'>,
+  opts: { companyId?: string; limit?: number } = {},
+): Promise<{ searched: number; found: number; failed: number }> {
+  const find = deps.findVendorSite;
+  const done = { searched: 0, found: 0, failed: 0 };
+  if (!find) return done;
+  const todo = await core.vendorsToFind(deps.db, { companyId: opts.companyId, limit: opts.limit ?? VENDORS_PER_PASS });
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    while (next < todo.length) {
+      // a search that keeps failing is down: leave the rest for the next pass
+      if (done.failed >= 5 && done.found === 0 && done.searched === 0) return;
+      const vendor = todo[next++]!;
+      try {
+        const domain = await find(vendor.name);
+        await core.saveVendorSite(deps.db, vendor.key, domain);
+        done.searched++;
+        if (domain) done.found++;
+      } catch (err) {
+        done.failed++;
+        if (done.failed === 1) deps.log?.(`vendor website search failed: ${(err as Error).message}`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(VENDOR_CONCURRENCY, todo.length) }, worker));
+  return done;
+}
+
 async function saveResearch(deps: JobDeps, input: { companyId: string; name: string; website: string }): Promise<void> {
   const about = await deps.research?.({ companyId: input.companyId, name: input.name, website: input.website });
   if (about) await core.setCompanyAboutFromWebsite(deps.db, input.companyId, input.website, about);
@@ -89,10 +133,32 @@ export function inlineJobs(deps: JobDeps): Jobs {
   const log = deps.log ?? ((m: string) => console.log(`[jobs] ${m}`));
   const running = new Map<string, { again: { reason: string; from?: string } | null }>();
 
+  // one vendor search at a time in this process; a company asked for again while it runs goes once more after
+  let vendorChain: Promise<void> = Promise.resolve();
+  const vendorsWaiting = new Set<string>();
+  const searchVendors = (companyId: string | null): Promise<void> => {
+    const key = companyId ?? '*';
+    if (vendorsWaiting.has(key)) return vendorChain;
+    vendorsWaiting.add(key);
+    vendorChain = vendorChain.then(async () => {
+      vendorsWaiting.delete(key);
+      try {
+        // every company's at once on the daily pass, a few searches' worth each
+        const r = await findVendorSites({ ...deps, log }, { companyId: companyId ?? undefined, limit: companyId ? VENDORS_PER_PASS : VENDORS_PER_PASS * 10 });
+        if (r.searched > 0) log(`vendor websites: ${r.found} found of ${r.searched} searched${companyId ? ` for ${companyId}` : ''}`);
+      } catch (err) {
+        log(`vendor websites failed: ${(err as Error).message}`);
+      }
+    });
+    return vendorChain;
+  };
+
   const runSync = async (companyId: string, connectionId: string, reason: string, from?: string): Promise<void> => {
     try {
       const outcome = await core.syncConnection(core.systemCtx(deps.db, companyId, reason), connectionId, { model: deps.model, from });
       if (outcome.newTransactions > 0) log(`${reason}: ${outcome.newTransactions} new for connection ${connectionId}`);
+      // a vendor seen for the first time gets its website looked for now, not tomorrow
+      if (outcome.newTransactions > 0) void searchVendors(companyId);
     } catch (err) {
       // syncConnection has already recorded the error on the connection
       log(`${reason}: connection ${connectionId} failed: ${(err as Error).message}`);
@@ -151,6 +217,9 @@ export function inlineJobs(deps: JobDeps): Jobs {
     research: async (input) => {
       void saveResearch(deps, input).catch(() => undefined);
     },
+    vendorSites: async ({ companyId }) => {
+      void searchVendors(companyId);
+    },
     reply: (request) => {
       // after the text before it from the same phone, so answers go out in order
       const next = (threads.get(request.linkId) ?? Promise.resolve()).then(() => answer(request));
@@ -169,6 +238,8 @@ export function inlineJobs(deps: JobDeps): Jobs {
       const scheduleDaily = (): void => {
         daily = setTimeout(() => {
           void sweep('Daily sync', { from: daysAgo(DAILY_DAYS) });
+          // and any vendor still without a website, from whatever was missed
+          void searchVendors(null);
           scheduleDaily();
         }, nextDailyRun().getTime() - Date.now());
         daily.unref?.();
@@ -232,6 +303,10 @@ export function inngestJobs(
         posted += done.posted;
       }
       await step.run('finish', () => core.finishSync(ctx, fetched, posted));
+      // a vendor seen for the first time gets its website looked for now, not tomorrow
+      if (fetched.fresh.length > 0) {
+        await step.sendEvent('find vendor websites', { name: 'ducat/vendor-sites.find', data: { companyId } });
+      }
       return { newTransactions: fetched.fresh.length, posted };
     },
   );
@@ -291,6 +366,40 @@ export function inngestJobs(
     },
   );
 
+  /** Search a company's vendors, or every company's (companyId ''), a batch a step until none is left or the day's share is done. */
+  const searchVendors = async (step: { run: (id: string, fn: () => Promise<unknown>) => Promise<unknown> }, companyId: string | undefined, batches: number) => {
+    let searched = 0;
+    let found = 0;
+    for (let i = 0; i < batches; i++) {
+      const r = (await step.run(`search vendors ${i + 1}`, () => findVendorSites({ ...deps, log }, { companyId }))) as Awaited<
+        ReturnType<typeof findVendorSites>
+      >;
+      searched += r.searched;
+      found += r.found;
+      // fewer than a full batch left, or the search is down: stop until the next pass
+      if (r.searched + r.failed < VENDORS_PER_PASS || r.searched === 0) break;
+    }
+    return { searched, found };
+  };
+
+  const vendorSites = inngest.createFunction(
+    {
+      id: 'vendor-sites',
+      name: "Find new vendors' websites",
+      triggers: [{ event: 'ducat/vendor-sites.find' }],
+      // one search pass at a time, so a burst of syncs does not ask Exa for the same vendor twice
+      concurrency: { limit: 1 },
+      debounce: { key: 'event.data.companyId', period: '30s', timeout: '5m' },
+      retries: 2,
+    },
+    async ({ event, step }) => searchVendors(step, (event.data as { companyId: string }).companyId || undefined, 4),
+  );
+
+  const dailyVendorSites = inngest.createFunction(
+    { id: 'daily-vendor-sites', name: "Find every vendor's website still missing", triggers: [{ cron: '30 7 * * *' }], concurrency: { limit: 1 } },
+    async ({ step }) => searchVendors(step, undefined, 20),
+  );
+
   const reply = inngest.createFunction(
     {
       id: 'imessage-reply',
@@ -335,9 +444,18 @@ export function inngestJobs(
     research: (input) => send('ducat/company.research', input),
     // the event id makes a text Photon hands over twice one answer
     reply: (request) => send('ducat/imessage.reply', { ...request }, `reply-${request.messageId}`),
+    vendorSites: ({ companyId }) => send('ducat/vendor-sites.find', { companyId }),
     start: () => () => undefined,
-    handler: serve({ client: inngest, functions: [syncFn, scheduled, daily, research, reply] }),
-    functions: { 'sync-connection': syncFn, 'scheduled-sync': scheduled, 'daily-sync': daily, 'research-company': research, 'imessage-reply': reply },
+    handler: serve({ client: inngest, functions: [syncFn, scheduled, daily, research, reply, vendorSites, dailyVendorSites] }),
+    functions: {
+      'sync-connection': syncFn,
+      'scheduled-sync': scheduled,
+      'daily-sync': daily,
+      'research-company': research,
+      'imessage-reply': reply,
+      'vendor-sites': vendorSites,
+      'daily-vendor-sites': dailyVendorSites,
+    },
   };
 }
 

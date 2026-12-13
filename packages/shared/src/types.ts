@@ -101,6 +101,21 @@ export interface MerchantLogo {
   domain: string | null;
 }
 
+// ---- from core/vendors.ts
+
+export interface Vendor {
+  id: string;
+  name: string;
+  kind: 'vendor' | 'both';
+  /** Entries that name it. */
+  entryCount: number;
+  /** What was spent with it: expense lines that name it, net of refunds, in minor units. */
+  spent: number;
+  /** The date of the latest entry that names it, or null. */
+  lastDate: string | null;
+  logo: MerchantLogo | null;
+}
+
 // ---- from core/transactions.ts
 
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
@@ -495,6 +510,8 @@ export interface Connection {
   lastSyncedAt: string | null;
   lastError: string | null;
   accounts: SourceAccount[];
+  /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
+  logo: MerchantLogo | null;
 }
 
 export interface BalanceCheck {

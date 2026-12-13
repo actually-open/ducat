@@ -39,6 +39,7 @@ const BuildOwn = lazy(() => import('./screens/BuildOwn').then((m) => ({ default:
 const Changelog = lazy(() => import('./screens/Changelog').then((m) => ({ default: m.Changelog })));
 const ViewsScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewsScreen })));
 const ViewScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewScreen })));
+const Vendors = lazy(() => import('./screens/Vendors').then((m) => ({ default: m.Vendors })));
 const FixScreen = lazy(() => import('./screens/Fix').then((m) => ({ default: m.FixScreen })));
 
 /** Pages anyone may read, shown without waiting to learn who is signed in. */
@@ -179,6 +180,7 @@ export function App() {
             <Route path="proposals" element={<Proposals />} />
             <Route path="proposals/:proposalId" element={<ProposalDetail />} />
             <Route path="rules" element={<Rules />} />
+            <Route path="vendors" element={<Vendors />} />
             <Route path="close" element={<Close />} />
             <Route path="close/:month" element={<Close />} />
             <Route path="api-keys" element={<ApiKeys />} />
