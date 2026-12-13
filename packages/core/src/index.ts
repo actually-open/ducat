@@ -29,6 +29,7 @@ export * from './demo';
 export * from './tools';
 export * from './messaging';
 export * from './email-verification';
+export * from './password-reset';
 export * from './model-settings';
 export * from './files';
 export * from './filecrypt';

@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { Accounts, AccountLedger } from './screens/Accounts';
 import { AppSignIn } from './screens/AppSignIn';
+import { ForgotPassword, ResetPassword } from './screens/ResetPassword';
 import { VerifyEmail } from './screens/VerifyEmail';
 import { BankAccounts } from './screens/BankAccounts';
 import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
@@ -145,6 +146,8 @@ export function App() {
         <Route path="/app/sign-in" element={<AppSignIn />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/oauth/consent" element={<OAuthConsent />} />
         {/* an invitation link: open to anyone holding it, signed in or not */}
         <Route path="/invite/:token" element={<AcceptInvite />} />

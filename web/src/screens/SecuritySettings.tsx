@@ -8,7 +8,8 @@ import { createKey, KeyCancelled, keysSupported } from '../lib/keys';
 import { Icon, type IconName } from '../ui/Icon';
 import { Modal, useConfirm, useToast } from '../ui/overlay';
 import { Badge, Button, Card, CopyButton, cx, EmptyState, ErrorState, Field, FormError, Input, Notice, SkeletonRows } from '../ui/primitives';
-import { SettingsBlock } from './Settings';
+import { useSession } from '../state/session';
+import { DeleteAccountBlock, SettingsBlock } from './Settings';
 
 /** The three kinds of sign-in method, in the order they are offered. */
 type MethodKind = 'passkey' | 'authenticator' | 'security_key';
@@ -217,6 +218,9 @@ export function SecuritySection() {
           </Card>
         )}
       </SettingsBlock>
+
+      <PasswordBlock hasPassword={data.hasPassword} />
+      <DeleteAccountBlock />
 
       {choosing && (
         <ChooseMethod
@@ -648,5 +652,44 @@ function RecoveryCodes({ codes, first, onClose }: { codes: string[]; first: Meth
       </ol>
       <FormError message={nudge && !saved ? 'Copy or download the codes first. There is no way to see them again.' : null} />
     </Modal>
+  );
+}
+
+/** Change the password by email: a link to the account's address, the same one "Forgot your password?" sends. */
+function PasswordBlock({ hasPassword }: { hasPassword: boolean }) {
+  const { session } = useSession();
+  const toast = useToast();
+  const confirm = useConfirm();
+  const action = useAction();
+  const email = session?.user.email ?? '';
+
+  const send = () =>
+    action.run(async () => {
+      const ok = await confirm({
+        title: hasPassword ? 'Reset your password?' : 'Set a password?',
+        body: `We will email ${email} a link to choose a ${hasPassword ? 'new ' : ''}password. It works for one hour. Setting it signs you out everywhere, this browser included.`,
+        confirmLabel: 'Send link',
+      });
+      if (!ok) return;
+      await client.forgotPassword(email);
+      toast({ tone: 'success', title: `Check ${email}`, body: 'The link works for one hour.' });
+    });
+
+  return (
+    <SettingsBlock
+      title="Password"
+      description={
+        hasPassword
+          ? 'To change your password, we email you a link to choose a new one.'
+          : 'You sign in with Google or Apple. To also sign in with your email, we email you a link to set a password.'
+      }
+    >
+      <FormError message={action.error} />
+      <div>
+        <Button busy={action.busy} onClick={() => void send()} disabled={!email}>
+          {hasPassword ? 'Reset password' : 'Set a password'}
+        </Button>
+      </div>
+    </SettingsBlock>
   );
 }

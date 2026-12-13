@@ -375,6 +375,10 @@ export function createClient(options: ClientOptions = {}) {
     me: () => get<Session>('/me'),
     /** Open a confirmation link: the token after #token= in the email. Needs no session. */
     confirmEmail: (token: string) => post<{ email: string }>('/auth/email/confirm', { token }),
+    /** Email a link to set a new password. Answers the same whether or not the address has an account. */
+    forgotPassword: (email: string) => post<{ sent: boolean }>('/auth/password/forgot', { email }),
+    /** Open a reset link with the new password: the token after #token= in the email. Ends every session. */
+    resetPassword: (token: string, password: string) => post<{ email: string }>('/auth/password/reset', { token, password }),
     /** Send the signed-in person a fresh confirmation link. */
     sendConfirmation: () => post<{ sent: boolean; email: string }>('/account/email/send'),
     /** Change the name shown for the signed-in person. */
