@@ -1,6 +1,7 @@
 import { formatDate, formatMoney, isoToday, type SourceTransaction } from '@florin/shared';
 import { Pressable, Text, View } from 'react-native';
 
+import { Logo } from '@/components/Logo';
 import { hairlineWidth, radius, space, tabular, themed, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
@@ -19,7 +20,8 @@ const useStyles = themed((t) => ({
   pressed: { backgroundColor: t.surfacePressed },
 
   // a phone: the name and the amount, then where it stands and which account
-  stacked: { minHeight: 64, paddingVertical: space.md, justifyContent: 'center', gap: 2 },
+  stacked: { minHeight: 64, paddingVertical: space.md, flexDirection: 'row', alignItems: 'center', gap: space.md },
+  stackedText: { flex: 1, minWidth: 0, justifyContent: 'center', gap: 2 },
   line: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   // a wide screen: one line a row, in columns
   columns: { minHeight: 52, paddingVertical: space.sm, flexDirection: 'row', alignItems: 'center', gap: space.lg },
@@ -145,6 +147,7 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
     >
       {wide ? (
         <>
+          <Logo name={name} logo={txn.logo} size={28} />
           <View style={s.nameCell}>
             <Text style={s.name} numberOfLines={1}>
               {name}
@@ -160,17 +163,20 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
         </>
       ) : (
         <>
-          <View style={s.line}>
-            <Text style={[s.name, s.nameStacked]} numberOfLines={1}>
-              {name}
-            </Text>
-            <Text style={[s.amount, amountColor]}>{amount}</Text>
-          </View>
-          <View style={s.line}>
-            {noteLine}
-            <Text style={[s.account, note ? s.accountEnd : null]} numberOfLines={1}>
-              {account}
-            </Text>
+          <Logo name={name} logo={txn.logo} size={36} />
+          <View style={s.stackedText}>
+            <View style={s.line}>
+              <Text style={[s.name, s.nameStacked]} numberOfLines={1}>
+                {name}
+              </Text>
+              <Text style={[s.amount, amountColor]}>{amount}</Text>
+            </View>
+            <View style={s.line}>
+              {noteLine}
+              <Text style={[s.account, note ? s.accountEnd : null]} numberOfLines={1}>
+                {account}
+              </Text>
+            </View>
           </View>
         </>
       )}

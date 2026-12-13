@@ -3,9 +3,11 @@ import { useRouter } from 'expo-router';
 import { Fragment } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
+import { Logo } from '@/components/Logo';
 import { useTabBarSpace } from '@/components/TabBar';
-import { Button, Card, Empty, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
+import { Button, Card, Empty, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader } from '@/components/ui';
 import { useLive } from '@/lib/live';
+import { connectionLogo } from '@/lib/providerLogos';
 import { useApi } from '@/lib/session';
 import { font, hairlineWidth, readable, space, tabular, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
@@ -39,6 +41,9 @@ const useStyles = themed((t) => ({
   status: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   statusText: { ...type.caption, color: t.textSecondary },
+  // the bank or provider an account is at: its logo and its name, above its accounts
+  bank: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.sm, marginLeft: space.xs },
+  bankName: { ...type.bodyStrong, color: t.text, flexShrink: 1 },
   add: { ...type.bodyStrong, color: t.text, paddingVertical: space.sm, paddingLeft: space.md },
 }));
 
@@ -128,9 +133,15 @@ export default function Accounts() {
           {connections.map((c) => {
             const info = conns.data?.providerInfo.find((p) => p.id === c.provider);
             const broken = c.status !== 'active';
+            const bankName = c.displayName || info?.name || c.provider;
             return (
               <View key={c.id}>
-                <SectionLabel>{c.displayName || info?.name || c.provider}</SectionLabel>
+                <View style={s.bank} accessibilityRole="header">
+                  <Logo name={bankName} logo={c.logo} local={connectionLogo(c)} size={28} />
+                  <Text style={s.bankName} numberOfLines={1}>
+                    {bankName}
+                  </Text>
+                </View>
                 <Card>
                   {c.accounts.map((a, i) => {
                     const balance = held.get(a.ledgerAccountId) ?? a.reportedBalance ?? 0;

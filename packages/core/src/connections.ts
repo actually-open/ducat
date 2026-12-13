@@ -7,7 +7,9 @@ import type { Db } from './db';
 import { postEntryIn, reverseEntryIn } from './entries';
 import { assertDate } from './money';
 import { addressExplorer } from './onchain';
+import type { MerchantLogo } from './merchants';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
+import { vendorLogo, vendorSites } from './vendors';
 import { currentSecretsKey, secretsKey } from './secretkeys';
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -172,7 +174,19 @@ export interface Connection {
   lastSyncedAt: string | null;
   lastError: string | null;
   accounts: SourceAccount[];
+  /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
+  logo: MerchantLogo | null;
 }
+
+/** The website of each provider Ducat connects to directly, for its logo. */
+const PROVIDER_SITES: Partial<Record<ProviderId, string>> = {
+  mercury: 'mercury.com',
+  brex: 'brex.com',
+  stripe: 'stripe.com',
+  stripe_treasury: 'stripe.com',
+  meow: 'meow.com',
+  ramp: 'ramp.com',
+};
 
 export interface SourceAccount {
   id: string;
@@ -209,10 +223,20 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
       [ctx.companyId],
     ),
   ]);
+  // a bank through Plaid is named for itself: its website was searched for like any vendor's
+  const sites = await vendorSites(
+    ctx.db,
+    rows.filter((r) => r.provider === 'plaid').map((r) => r.display_name),
+  );
   return rows.map((r) => ({
     id: r.id,
     provider: r.provider,
     displayName: r.display_name,
+    logo: PROVIDER_SITES[r.provider as ProviderId]
+      ? { url: null, domain: PROVIDER_SITES[r.provider as ProviderId]! }
+      : r.provider === 'plaid'
+        ? vendorLogo(r.display_name, sites)
+        : null,
     status: r.status,
     lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
     lastError: r.last_error,

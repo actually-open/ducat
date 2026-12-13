@@ -78,6 +78,8 @@ interface SessionValue {
   refresh: () => Promise<void>;
   /** Try again after the server could not be reached at launch. */
   retry: () => void;
+  /** An image the server keeps behind sign-in, such as a vendor's logo: its address under /api, and the token to fetch it. */
+  serverImage: (path: string) => { uri: string; headers: Record<string, string> };
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -278,6 +280,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // stable while the company stays the same, so effects can depend on it
   const api = useMemo(() => (selectedId ? client.company(selectedId) : null), [client, selectedId]);
 
+  const serverImage = useCallback((path: string) => {
+    const headers: Record<string, string> = { 'x-florin-client': 'mobile' };
+    if (token.current) headers.authorization = `Bearer ${token.current}`;
+    return { uri: `${SERVER_URL}/api${path}`, headers };
+  }, []);
+
   const value = useMemo<SessionValue>(
     () => ({
       status,
@@ -295,8 +303,9 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       selectCompany,
       refresh,
       retry,
+      serverImage,
     }),
-    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, deleteAccount, selectCompany, refresh, retry],
+    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, deleteAccount, selectCompany, refresh, retry, serverImage],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;
