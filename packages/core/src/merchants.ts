@@ -126,7 +126,24 @@ export function knownMerchant(t: { merchantName: string | null; description: str
  * name and description: the specific before the general ("united health" before "united").
  */
 const SITES: [RegExp, string][] = [
-  [/\bunited ?health|\buhc\b/, 'uhc.com'],
+  // health, dental and vision insurers: the specific before the general ("anthem blue cross" before "blue cross")
+  [/\bunited ?health|\buhc\b|\boptum\b/, 'uhc.com'],
+  [/\banthem\b|\belevance\b/, 'anthem.com'],
+  [/\bblue shield of ca|\bblueshieldca\b|\bblue shield ca\b/, 'blueshieldca.com'],
+  [/\bblue ?cross\b|\bblue ?shield\b|\bbcbs\b/, 'bcbs.com'],
+  [/\baetna\b/, 'aetna.com'],
+  [/\bcigna\b/, 'cigna.com'],
+  [/\bhumana\b/, 'humana.com'],
+  [/\bkaiser\b/, 'kaiserpermanente.org'],
+  [/\boscar (health|insurance)\b|\bhioscar\b/, 'hioscar.com'],
+  [/\bambetter\b/, 'ambetterhealth.com'],
+  [/\bmolina\b/, 'molinahealthcare.com'],
+  [/\bhealth ?net\b/, 'healthnet.com'],
+  [/\bmetlife\b|\bmetropolitan life\b/, 'metlife.com'],
+  [/\bprincipal (life|financial)\b/, 'principal.com'],
+  [/\bdelta dental\b/, 'deltadental.com'],
+  [/\bvsp\b|\bvision service plan\b/, 'vsp.com'],
+  [/\bunum\b/, 'unum.com'],
   [/\bunited airlines\b/, 'united.com'],
   [/\bstripe\b/, 'stripe.com'],
   [/\bbrex\b/, 'brex.com'],
@@ -159,7 +176,7 @@ const SITES: [RegExp, string][] = [
   [/\bremote (technology|europe)\b|\bremote\.com\b/, 'remote.com'],
   [/\bguideline\b/, 'guideline.com'],
   [/\bhuman interest\b/, 'humaninterest.com'],
-  [/\bguardian life\b|\bthe guardian\b.*\bins\b/, 'guardianlife.com'],
+  [/\bguardian life\b|\bguardian (dental|vision|ins)|\bthe guardian\b.*\bins\b/, 'guardianlife.com'],
   // payments and transfers: their logos are kept in the repository (server/assets/logos)
   [/\bvenmo\b/, 'venmo.com'],
   [/\bpaypal\b/, 'paypal.com'],
@@ -291,6 +308,8 @@ export interface MerchantLogo {
 const PINNED: [RegExp, string][] = [
   [/\bx\.?ai\b|\bgrok\b/, 'x.ai'],
   [/\bslack\b/, 'slack.com'],
+  // the site's own icon is an SVG that phones drew badly: the mark is kept as a PNG
+  [/\bopen ?ai\b|\bchatgpt\b/, 'openai.com'],
 ];
 
 /**

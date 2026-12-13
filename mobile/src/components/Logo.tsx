@@ -9,7 +9,7 @@ import { font, hairlineWidth, useTheme } from '@/lib/theme';
  * Raised when the logos kept on the server change, so a cached miss is asked again. Ahead of the web's: 4 is
  * when the app began asking for PNGs, which a cached SVG or .ico from before would not be.
  */
-const LOGO_VERSION = 5;
+const LOGO_VERSION = 6;
 
 /** Initials and a colour of their own for a name, the same on every screen. */
 function initialsOf(name: string): { letters: string; hue: number } {
