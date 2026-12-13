@@ -276,17 +276,27 @@ export interface MerchantLogo {
 }
 
 /**
- * Where to find the logo of whoever a transaction was with: one the bank sent (Plaid sends a logo and
- * a website for many), else the website of a business Ducat recognizes. Null when there is neither.
+ * Businesses whose logo is always the one kept in the repository (server/assets/logos), whatever the bank sends:
+ * the bank's is out of date (xAI is part of SpaceX now; x.ai leads to spacexsi.com) or not the mark people know
+ * (Slack's in colour, not white on a tile). Whole words only: "ngrok" is not Grok.
+ */
+const PINNED: [RegExp, string][] = [
+  [/\bx\.?ai\b|\bgrok\b/, 'x.ai'],
+  [/\bslack\b/, 'slack.com'],
+];
+
+/**
+ * Where to find the logo of whoever a transaction was with: a pinned one, else one the bank sent (Plaid sends a
+ * logo and a website for many), else the website of a business Ducat recognizes. Null when there is none.
  */
 export function merchantLogo(t: { merchantName: string | null; description: string; raw?: unknown }): MerchantLogo | null {
+  const named = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
+  const pinned = PINNED.find(([pattern]) => pattern.test(named))?.[1];
+  if (pinned) return { url: null, domain: pinned };
   const raw = t.raw && typeof t.raw === 'object' && !Array.isArray(t.raw) ? (t.raw as Record<string, any>) : {};
   const counterparty = Array.isArray(raw.counterparties) ? raw.counterparties.find((c: any) => c && typeof c === 'object') : null;
   const url = httpsUrl(raw.logo_url) ?? httpsUrl(counterparty?.logo_url);
   let domain = siteHost(raw.website) ?? siteHost(counterparty?.website);
-  if (!domain) {
-    const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
-    domain = SITES.find(([pattern]) => pattern.test(text))?.[1] ?? null;
-  }
+  if (!domain) domain = SITES.find(([pattern]) => pattern.test(named))?.[1] ?? null;
   return url || domain ? { url, domain } : null;
 }

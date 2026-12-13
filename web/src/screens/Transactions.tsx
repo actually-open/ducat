@@ -77,7 +77,7 @@ function avatarOf(name: string): { letters: string; hue: number } {
  * initials otherwise, and the initials again if the logo will not load.
  */
 /** Raised when the logos kept in the repository change, so a browser asks again for one it was told was missing. */
-const LOGO_VERSION = 3;
+const LOGO_VERSION = 4;
 
 /**
  * True for a logo with nothing to see on the white tile it sits on: white artwork, or an empty
