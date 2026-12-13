@@ -20,13 +20,30 @@ function standing(r: Reconciliation | null, period: Period): { label: string; to
 
 /**
  * The bank and card accounts for a month's close: when each was last signed off against its statement, and a way
- * to do it. Sits on the Close screen under the checklist.
+ * to do it. Sits on the Close screen under the checklist. `needed` names the accounts the month's close looks at
+ * (those with activity by its end); the rest are shown as having nothing to reconcile yet. The open account can
+ * be held by the caller, so a checklist step can open it.
  */
-export function ReconcileCard({ period }: { period: Period }) {
+export function ReconcileCard({
+  period,
+  needed,
+  openId,
+  onOpen,
+}: {
+  period: Period;
+  needed?: string[];
+  openId?: string | null;
+  onOpen?: (accountId: string | null) => void;
+}) {
   const { api, versions, canPost } = useCompany();
-  const [open, setOpen] = useState<ReconcileAccount | null>(null);
+  const [ownOpen, setOwnOpen] = useState<string | null>(null);
+  const openAccount = onOpen ? (openId ?? null) : ownOpen;
+  const setOpen = (id: string | null) => (onOpen ? onOpen(id) : setOwnOpen(id));
   const accounts = useQuery(() => api.reconcileAccounts(), [api, versions.entries, versions.transactions, versions.periods, versions.accounts]);
-  const list = accounts.data ?? [];
+  const isNeeded = (id: string) => !needed || needed.includes(id);
+  // the ones this month needs first
+  const list = [...(accounts.data ?? [])].sort((a, b) => Number(isNeeded(b.accountId)) - Number(isNeeded(a.accountId)));
+  const open = list.find((a) => a.accountId === openAccount) ?? null;
   if (!accounts.loading && accounts.error === undefined && list.length === 0) return null;
 
   return (
@@ -49,9 +66,10 @@ export function ReconcileCard({ period }: { period: Period }) {
             </thead>
             <tbody>
               {list.map((a) => {
-                const s = standing(a.last, period);
+                const quiet = !isNeeded(a.accountId) && !a.last;
+                const s = quiet ? { label: 'No activity yet', tone: 'neutral' as Tone, title: `Nothing was booked to it by ${fullDay(period.end)}, so this month does not need its statement` } : standing(a.last, period);
                 return (
-                  <tr key={a.accountId}>
+                  <tr key={a.accountId} className={quiet ? 'faint' : undefined}>
                     <td>
                       <span className="picker-code">{a.code}</span>
                       {a.name}
@@ -65,7 +83,7 @@ export function ReconcileCard({ period }: { period: Period }) {
                       </Badge>
                     </td>
                     <td className="num">
-                      <Button size="sm" onClick={() => setOpen(a)} disabled={!canPost && !a.last}>
+                      <Button size="sm" variant={quiet ? 'ghost' : undefined} onClick={() => setOpen(a.accountId)} disabled={!canPost && !a.last}>
                         {canPost ? 'Reconcile' : 'History'}
                       </Button>
                     </td>

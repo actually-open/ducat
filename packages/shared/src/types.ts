@@ -401,6 +401,17 @@ export interface Period {
   reopenReason: string | null;
 }
 
+/** One account a checklist step is about: what is left in it, or that it needs a statement. */
+export interface CloseItem {
+  accountId: string;
+  code: string;
+  name: string;
+  /** What the account holds from the month, in minor units, debit positive. */
+  amount?: number;
+  /** How many lines make up that amount. */
+  lines?: number;
+}
+
 export interface CloseStep {
   key: string;
   title: string;
@@ -408,6 +419,10 @@ export interface CloseStep {
   detail: string;
   /** Whether an agent may do this step as proposals, or it needs a person. */
   owner: 'agent' | 'person';
+  /** How many things are left, where counting them makes sense. */
+  count?: number;
+  /** The accounts that are left, for a step about accounts. */
+  items?: CloseItem[];
 }
 
 // ---- from core/reconciliations.ts
