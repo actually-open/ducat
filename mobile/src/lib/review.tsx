@@ -1,4 +1,4 @@
-import { formatMoney, type Account, type SimilarWaiting, type SourceTransaction } from '@florin/shared';
+import { formatMoney, type Account, type RuleOffer, type SimilarWaiting, type SourceTransaction } from '@florin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { useLive } from './live';
@@ -164,6 +164,25 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
     [api, adjustCounts, notify, refresh],
   );
 
+  /** Make the rule offered after a decision: it goes to work on what is waiting straight away. */
+  const makeRule = useCallback(
+    (offer: RuleOffer) => {
+      api
+        .createRule({ name: offer.name, conditions: offer.conditions, actions: { accountId: offer.accountId } })
+        .then((made) => {
+          const { posted, suggested } = made.applied;
+          notify({
+            tone: 'success',
+            title: `Rule made: ${offer.conditions.textContains} goes to ${offer.accountName}`,
+            body: posted ? `Posted ${posted} waiting` : suggested ? `Suggested for ${suggested} waiting` : 'From now on',
+          });
+          if (posted || suggested) void refresh();
+        })
+        .catch((err) => notify({ tone: 'error', title: 'The rule was not made', body: describeError(err) }));
+    },
+    [api, notify, refresh],
+  );
+
   const resolve = useCallback<ReviewValue['resolve']>(
     (txn, resolution) => {
       if (inFlight.current.has(txn.id)) return;
@@ -175,13 +194,13 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
       const name = txn.merchantName ?? txn.description;
       const what = `${name} · ${formatMoney(txn.amount, txn.currency, { sign: true })}`;
 
-      const request: Promise<{ done: string; similar?: SimilarWaiting | null }> =
+      const request: Promise<{ done: string; similar?: SimilarWaiting | null; rule?: RuleOffer | null }> =
         resolution.kind === 'exclude'
           ? api.exclude(txn.id).then(() => ({ done: 'Excluded from the books' }))
           : resolution.kind === 'categorize'
             ? api
                 .categorize(txn.id, { accountId: resolution.account.id })
-                .then((posted) => ({ done: `Categorized as ${resolution.account.name}`, similar: posted.similar }))
+                .then((posted) => ({ done: `Categorized as ${resolution.account.name}`, similar: posted.similar, rule: posted.rule }))
             : api.acceptSuggestions([txn.id]).then((result) => {
                 if (!result.accepted.includes(txn.id)) {
                   throw new Error(result.skipped.find((s) => s.id === txn.id)?.reason ?? 'The suggestion could not be accepted.');
@@ -189,19 +208,27 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
                 return {
                   done: txn.suggestion?.accountName ? `Categorized as ${txn.suggestion.accountName}` : 'Suggestion accepted',
                   similar: result.similar,
+                  rule: result.rule,
                 };
               });
 
       request
-        .then(({ done, similar }) => {
+        .then(({ done, similar, rule }) => {
           inFlight.current.delete(txn.id);
           const more = similar?.ids.length ?? 0;
+          const postAll = similar ? { label: more === 1 ? 'Post it too' : `Post all ${more}`, onPress: () => postRest(similar) } : undefined;
+          // the rule that would make this decision every time, offered, never made unasked
+          const always = rule ? { label: 'Always do this', onPress: () => makeRule(rule) } : undefined;
           notify({
             tone: 'success',
             title: done,
             // one decision can clear the rest from that merchant
-            body: similar ? `${more} more from ${similar.merchant} ${more === 1 ? 'is' : 'are'} waiting` : what,
-            action: similar ? { label: more === 1 ? 'Post it too' : `Post all ${more}`, onPress: () => postRest(similar) } : undefined,
+            body:
+              [similar ? `${more} more from ${similar.merchant} ${more === 1 ? 'is' : 'are'} waiting.` : '', rule ? `Put ${rule.conditions.textContains} in ${rule.accountName} every time?` : '']
+                .filter(Boolean)
+                .join(' ') || what,
+            action: postAll ?? always,
+            secondAction: postAll ? always : undefined,
           });
         })
         .catch((err) => {
@@ -213,7 +240,7 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
           notify({ tone: 'error', title: `Not saved: ${name}`, body: describeError(err), href: `/transaction/${txn.id}` });
         });
     },
-    [api, adjustCounts, notify, postRest],
+    [api, adjustCounts, notify, postRest, makeRule],
   );
 
   const loadAccounts = useCallback(() => {

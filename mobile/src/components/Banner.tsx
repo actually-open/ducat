@@ -82,19 +82,25 @@ export function Banner() {
           ) : null}
         </View>
         {notice.action ? (
-          <Pressable
-            onPress={() => {
-              const run = notice.action!.onPress;
-              dismiss();
-              run();
-            }}
-            accessibilityRole="button"
-            accessibilityLabel={notice.action.label}
-            hitSlop={8}
-            style={({ pressed }) => [s.action, pressed && { opacity: 0.8 }]}
-          >
-            <Text style={s.actionLabel}>{notice.action.label}</Text>
-          </Pressable>
+          <View style={{ gap: space.xs }}>
+            {[notice.action, notice.secondAction].map((a, i) =>
+              a ? (
+                <Pressable
+                  key={i}
+                  onPress={() => {
+                    dismiss();
+                    a.onPress();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={a.label}
+                  hitSlop={4}
+                  style={({ pressed }) => [s.action, pressed && { opacity: 0.8 }]}
+                >
+                  <Text style={s.actionLabel}>{a.label}</Text>
+                </Pressable>
+              ) : null,
+            )}
+          </View>
         ) : notice.href ? (
           <ChevronRight size={18} color={t.onPrimary} />
         ) : null}

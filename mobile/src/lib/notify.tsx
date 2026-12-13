@@ -10,6 +10,8 @@ export interface Notice {
   href?: Href;
   /** One thing to do about it, shown as a button on the banner. */
   action?: { label: string; onPress: () => void };
+  /** A second, under the first. */
+  secondAction?: { label: string; onPress: () => void };
 }
 
 interface NotifyValue {
