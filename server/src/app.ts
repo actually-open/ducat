@@ -14,6 +14,7 @@ import {
   requireSession,
   SESSION_COOKIE,
 } from './http';
+import { humanCheck } from './turnstile';
 import { sendPasswordReset, sendVerification } from './email';
 import { iconSoon } from './favicon';
 import { pageLinkRouter } from './page-links';
@@ -101,7 +102,12 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   const perAccount = rateLimit(10, 15 * 60_000, (req) =>
     typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : null,
   );
-  api.post('/auth/signup', attempts, async (req, res) => {
+  // browsers prove a person is there before a password is looked at; see turnstile.ts
+  const human = humanCheck(deps.turnstile);
+  api.get('/auth/settings', (_req, res) => {
+    res.json({ turnstileSiteKey: deps.turnstile?.siteKey ?? null });
+  });
+  api.post('/auth/signup', attempts, human, async (req, res) => {
     const input = body(
       req,
       z.object({
@@ -146,7 +152,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const user = await core.resetPassword(deps.db, input.token, input.password);
     res.json({ email: user.email });
   });
-  api.post('/auth/login', attempts, perAccount, async (req, res) => {
+  api.post('/auth/login', attempts, perAccount, human, async (req, res) => {
     const input = body(req, z.object({ email: z.string().email(), password: z.string().min(1) }));
     const user = await core.logIn(deps.db, input.email, input.password);
     // an account with a security key is not signed in by its password alone

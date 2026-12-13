@@ -21,6 +21,7 @@ import {
 import { ZodError, type ZodType } from 'zod';
 import type { Ask } from './model';
 import type { SendMail } from './email';
+import type { Turnstile } from './turnstile';
 
 /** What every route can reach. Built once at startup, replaced freely in tests. */
 export interface Deps {
@@ -32,6 +33,8 @@ export interface Deps {
   production: boolean;
   /** Sign-in and sign-up attempts allowed per address per minute. Default 20. */
   authAttemptsPerMinute?: number;
+  /** Cloudflare Turnstile, asked of browsers that sign in or sign up with a password. Unset, nothing is asked. */
+  turnstile?: Turnstile;
   /**
    * The domain passkeys and security keys are bound to. Default: the web app's host. A key made for one
    * domain does not work on another, so set this to the registrable domain before moving the app to a subdomain of it.

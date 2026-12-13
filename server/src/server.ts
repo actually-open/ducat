@@ -5,6 +5,7 @@ import { createApp } from './app';
 import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
 import type { Deps } from './http';
+import { TURNSTILE_TEST, turnstile } from './turnstile';
 import { mcpRouter } from './mcp';
 import { createIconFetcher, createPageFetcher } from './favicon';
 import { checkModelKey, createModels, DEFAULT_MODEL, DEFAULT_MODELS } from './model';
@@ -51,6 +52,17 @@ const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, shortU
 const r2Missing = storageMissing(env.r2);
 const files = r2Missing.length === 0 ? r2Store(env.r2) : env.production ? undefined : diskStore(join(dirname(env.dataDir), 'files'));
 
+// Turnstile on sign-in and sign-up: the real keys when both are set, Cloudflare's test keys on a laptop
+const humanChecks =
+  env.turnstile.siteKey && env.turnstile.secretKey
+    ? turnstile(env.turnstile.siteKey, env.turnstile.secretKey, { lenientWhenUnreachable: !env.production })
+    : env.production || env.turnstile.off
+      ? undefined
+      : turnstile(TURNSTILE_TEST.siteKey, TURNSTILE_TEST.secretKey, { lenientWhenUnreachable: true });
+if (env.production && !humanChecks && (env.turnstile.siteKey || env.turnstile.secretKey)) {
+  console.warn('Turnstile is off: TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be set.');
+}
+
 const deps: Deps = {
   db,
   files,
@@ -59,6 +71,7 @@ const deps: Deps = {
   mcpUrl: env.mcpUrl,
   production: env.production,
   passkeyRpId: env.passkeyRpId,
+  turnstile: humanChecks,
   fetchIcon: createIconFetcher(),
   research: createResearcher(createPageFetcher(), models.describe),
   model,

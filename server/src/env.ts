@@ -66,6 +66,16 @@ export const env = {
     resendApiKey: process.env.RESEND_API_KEY || undefined,
     from: process.env.EMAIL_FROM || 'Ducat <hello@ducat.tax>',
   },
+  /**
+   * Cloudflare Turnstile on the sign-in and sign-up pages. Both keys or neither: without them a development
+   * server uses Cloudflare's always-passing test keys and a production server asks nothing. TURNSTILE=off
+   * turns it off while developing.
+   */
+  turnstile: {
+    siteKey: process.env.TURNSTILE_SITE_KEY || undefined,
+    secretKey: process.env.TURNSTILE_SECRET_KEY || undefined,
+    off: process.env.TURNSTILE === 'off',
+  },
   /** iMessage through Photon Stable (Spectrum). The names are the ones Photon's SDK and dashboard use. */
   photon: {
     projectId: process.env.SPECTRUM_PROJECT_ID || undefined,

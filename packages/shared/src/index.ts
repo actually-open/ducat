@@ -326,10 +326,13 @@ export function createClient(options: ClientOptions = {}) {
 
   return {
     baseUrl: base,
-    signUp: (input: { email: string; name: string; password: string; companyName?: string }) =>
+    /** `turnstile` is the token the web pages get from Cloudflare Turnstile; the phone app sends none. */
+    signUp: (input: { email: string; name: string; password: string; companyName?: string; turnstile?: string }) =>
       post<Session>('/auth/signup', input),
+    /** What the sign-in pages need before anyone is signed in: Turnstile's public key, or null when it is not used. */
+    authSettings: () => get<{ turnstileSiteKey: string | null }>('/auth/settings'),
     /** A session, or `secondStep` when the account has a security key or an authenticator app. */
-    logIn: (email: string, password: string) => post<Session | SecondStep>('/auth/login', { email, password }),
+    logIn: (email: string, password: string, turnstile?: string) => post<Session | SecondStep>('/auth/login', { email, password, turnstile }),
     /** Begin signing in with a passkey. The phone app's sign-in comes with a ticket; the web app's is given one. */
     secondStepOptions: (ticket: string) =>
       post<{ options: KeyOptions; securityKey: boolean; authenticator: boolean; recoveryCodes: boolean; toApp: boolean }>(
