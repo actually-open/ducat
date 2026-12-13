@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="2021" height="778" viewBox="0 0 2021 778">
+  <!-- Feather the sky into the panorama above the cypresses, Duomo and hills. -->
+  <filter id="feather">
+    <feGaussianBlur stdDeviation="16" />
+  </filter>
+  <path filter="url(#feather)" d="M200 -60H1860V350H700L610 306L510 272H205Z" />
+</svg>
