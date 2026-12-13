@@ -90,7 +90,7 @@ type GroupId = (typeof GROUPS)[number]['id'];
 function groupOf(mark: string): GroupId {
   if (mark.startsWith('chain-')) return 'chains';
   if (mark === 'brex' || mark === 'ramp' || mark === 'amex') return 'cards';
-  if (mark === 'stripe') return 'processors';
+  if (mark === 'stripe' || mark === 'shopify' || mark === 'whop') return 'processors';
   if (mark === 'mercury' || mark === 'meow' || mark === 'stripe_treasury' || mark === 'plaid' || BANKS.some((b) => b.mark === mark)) return 'banks';
   return 'other';
 }

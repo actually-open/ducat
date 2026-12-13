@@ -87,6 +87,12 @@ beforeAll(async () => {
       sync: async () => ({ accounts: feed[id].accounts, transactions: feed[id].lines, cursor: 'c' }),
     });
   }
+  // Shopify Payments is a processor like Stripe: it reads the same fake processor feed
+  registerProvider({
+    id: 'shopify',
+    connect: async () => ({ displayName: 'shopify' }),
+    sync: async () => ({ accounts: feed.stripe.accounts, transactions: feed.stripe.lines, cursor: 'c' }),
+  });
 });
 
 afterAll(async () => {
@@ -126,6 +132,33 @@ describe('processor payouts', () => {
     expect(await credited(owner, acct('4000'))).toBe(52_000);
     expect(await depositsBookedAsIncome(owner, 'stripe')).toEqual({ count: 0, total: 0 });
     // and the books still agree with the bank and with Stripe
+    expect((await balanceCheck(owner)).map((b) => b.difference)).toEqual([0, 0]);
+  });
+
+  it('does the same for Shopify Payments: the store\'s orders are the revenue and its payout deposit becomes a transfer', async () => {
+    const { owner, acct } = await newCompany('auto_all');
+    bank([['d1', '2026-11-12', 50_000, 'SHOPIFY TRANSFER ST-A1B2']], 50_000);
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const deposit = await byExternal(owner, 'd1');
+    expect(deposit.category.map((c) => c.accountId)).toEqual([acct('4000')]);
+    expect(await depositsBookedAsIncome(owner, 'shopify')).toEqual({ count: 1, total: 50_000 });
+    expect(await depositsBookedAsIncome(owner, 'stripe')).toEqual({ count: 0, total: 0 });
+
+    stripe(
+      [
+        ['ch', '2026-11-09', 52_000, 'Shopify Payments charge 9001'],
+        ['ch:fee', '2026-11-09', -2_000, 'Shopify Payments fee on charge 9001'],
+        ['po', '2026-11-10', -50_000, 'Shopify Payments payout', true],
+      ],
+      0,
+    );
+    const processor = await createConnection(owner, { provider: 'shopify' });
+    await syncConnection(owner, processor.id);
+
+    expect((await getTransaction(owner, deposit.id)).entryId).toBe((await byExternal(owner, 'po')).entryId);
+    expect(await credited(owner, acct('4000'))).toBe(52_000);
+    expect(await depositsBookedAsIncome(owner, 'shopify')).toEqual({ count: 0, total: 0 });
     expect((await balanceCheck(owner)).map((b) => b.difference)).toEqual([0, 0]);
   });
 

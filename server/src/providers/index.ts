@@ -7,8 +7,10 @@ import { mercuryProvider } from './mercury';
 import { createHostedLink, createLinkToken, hostedLinkResult, plaidConfig, plaidProvider } from './plaid';
 import { rampProvider } from './ramp';
 import { stripeProvider } from './stripe';
+import { shopifyProvider } from './shopify';
 import { stripeTreasuryProvider } from './stripe-treasury';
 import { chainReadiness, WALLET_CHAINS, walletProvider } from './wallet';
+import { whopProvider } from './whop';
 import { providerWebhooks as webhookRouter } from './webhooks';
 
 /**
@@ -140,6 +142,34 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
     ],
   },
   {
+    id: 'shopify',
+    name: 'Shopify',
+    description: 'Orders, fees, refunds, chargebacks and payouts from your Shopify Payments balance.',
+    flow: 'credentials',
+    fields: [
+      { key: 'shop', label: 'Store address', secret: false, placeholder: 'acme.myshopify.com' },
+      { key: 'clientId', label: 'Client ID', secret: false },
+      { key: 'clientSecret', label: 'Client secret', secret: true },
+    ],
+  },
+  {
+    id: 'whop',
+    name: 'Whop',
+    description: 'Sales, Whop fees, refunds, disputes and withdrawals from your Whop balance.',
+    flow: 'credentials',
+    fields: [
+      { key: 'apiKey', label: 'Company API key', secret: true },
+      {
+        key: 'accountId',
+        label: 'Company ID (optional)',
+        secret: false,
+        optional: true,
+        placeholder: 'biz_...',
+        help: 'Only if Ducat cannot tell which company the key belongs to.',
+      },
+    ],
+  },
+  {
     id: 'plaid',
     name: 'Other banks',
     description: 'Thousands of banks and cards through Plaid.',
@@ -184,7 +214,7 @@ export function providerInfo(): ProviderInfo[] {
 
 /**
  * Register the adapters whose requirements are met. Mercury, Meow, Brex, Ramp,
- * Stripe and Stripe Treasury need nothing from the server (each connection
+ * Stripe, Stripe Treasury, Shopify and Whop need nothing from the server (each connection
  * brings its own key); Plaid
  * needs PLAID_CLIENT_ID and PLAID_SECRET.
  */
@@ -195,6 +225,8 @@ export function registerProviders(): void {
   core.registerProvider(brexProvider);
   core.registerProvider(rampProvider);
   core.registerProvider(stripeProvider);
+  core.registerProvider(shopifyProvider);
+  core.registerProvider(whopProvider);
   // always there: each chain says for itself whether its explorer key is set
   core.registerProvider(walletProvider);
   if (plaidConfig()) core.registerProvider(plaidProvider);

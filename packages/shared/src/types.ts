@@ -504,7 +504,7 @@ export interface TrackingCategory {
 
 // ---- from core/connections.ts
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 

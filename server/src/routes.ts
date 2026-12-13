@@ -792,9 +792,10 @@ export function companyRoutes(deps: Deps): Router {
   });
 
   // ------------------------------------------------------------ connections
-  /** Before connecting Stripe: payouts the bank feed already booked as income, which connecting rebooks. */
-  r.get('/connections/stripe/booked-deposits', async (req, res) => {
-    res.json(await core.depositsBookedAsIncome(ctxOf(req), 'stripe'));
+  /** Before connecting Stripe, Shopify or Whop: its payouts the bank feed already booked as income, which connecting rebooks. */
+  r.get('/connections/:provider/booked-deposits', async (req, res) => {
+    const provider = z.enum(['stripe', 'shopify', 'whop']).parse(req.params.provider);
+    res.json(await core.depositsBookedAsIncome(ctxOf(req), provider));
   });
   r.get('/connections', async (req, res) => {
     const ctx = ctxOf(req);
@@ -806,7 +807,7 @@ export function companyRoutes(deps: Deps): Router {
     const input = body(
       req,
       z.object({
-        provider: z.enum(['mercury', 'brex', 'stripe', 'stripe_treasury', 'meow', 'ramp', 'plaid', 'demo', 'wallet']),
+        provider: z.enum(['mercury', 'brex', 'stripe', 'stripe_treasury', 'shopify', 'whop', 'meow', 'ramp', 'plaid', 'demo', 'wallet']),
         credentials: z.record(z.string(), z.string()).default({}),
         displayName: z.string().optional(),
       }),
