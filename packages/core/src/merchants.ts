@@ -21,12 +21,13 @@ interface Known {
   why?: string;
 }
 
-const out = (code: string, type: AccountType, pattern: RegExp, confidence?: number): Known => ({
+const out = (code: string, type: AccountType, pattern: RegExp, confidence?: number, why?: string): Known => ({
   pattern,
   code,
   type,
   direction: 'out',
   confidence,
+  why,
 });
 const inn = (code: string, type: AccountType, pattern: RegExp, confidence?: number): Known => ({
   pattern,
@@ -48,7 +49,7 @@ const KNOWN: Known[] = [
     'cogs',
     /\b(amazon web services|aws|vercel|datadog|heroku|digitalocean|digital ocean|cloudflare|google cloud|gcp|netlify|render\.com|fly\.io|mongodb|supabase|snowflake|planetscale|linode|azure|twilio|sendgrid|algolia|fastly|neon\.tech)\b/,
   ),
-  out('5200', 'cogs', /\b(stripe|paypal|square|braintree|shopify|whop)\b.*\bfees?\b/),
+  out('5200', 'cogs', /\b(stripe|paypal|square|braintree|shopify|whop)\b.*\bfees?\b/, 0.95, 'A payment processor\'s fee is a cost of the sale, not revenue.'),
   // advertising, before the software names it shares a company with
   out('6300', 'expense', /\b(meta ads|facebook ads|facebk|fb ads|google ads|adwords|linkedin ads|twitter ads|x ads|tiktok ads|reddit ads|bing ads|mailchimp|klaviyo)\b/),
   // meals, before travel so "uber eats" is not a ride

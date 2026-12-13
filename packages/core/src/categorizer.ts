@@ -6,6 +6,7 @@ import { closedThrough } from './periods';
 import { listRules, matchingRules, bumpRuleMatch, ruleMatches, type RuleConditions } from './rules';
 import {
   categorizeIn,
+  recategorizeIn,
   findPostedCounterparts,
   findTransferCandidates,
   getTransaction,
@@ -88,20 +89,21 @@ interface History {
   accountName: string;
 }
 
-async function loadHistory(ctx: Ctx): Promise<Map<string, History[]>> {
+async function loadHistory(ctx: Ctx, opts: { peopleOnly?: boolean } = {}): Promise<Map<string, History[]>> {
   const rows = await ctx.db.query<Record<string, any>>(
     `select t.merchant_name, t.description, t.amount, a.id as account_id, a.name as account_name
        from source_transactions t
        join source_accounts sa on sa.id = t.source_account_id
        join entry_lines l on l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id
        join accounts a on a.id = l.account_id
-      where t.company_id = $1 and t.status = 'posted'
+       join journal_entries e on e.id = t.entry_id
+      where t.company_id = $1 and t.status = 'posted' and ($2::boolean is not true or e.actor_kind = 'user')
         -- a movement between our own accounts is a transfer, not a category to learn
         and coalesce(a.subtype, '') not in ('bank', 'credit_card', 'clearing', 'processor')
         and (select count(*) from entry_lines x where x.entry_id = t.entry_id) = 2
       order by t.posted_date desc, t.created_at desc
       limit 3000`,
-    [ctx.companyId],
+    [ctx.companyId, opts.peopleOnly ?? false],
   );
   const map = new Map<string, History[]>();
   for (const r of rows) {
@@ -132,6 +134,31 @@ function fromHistory(history: History[] | undefined): Suggestion | null {
       history.length === 1
         ? `Categorized as ${first.accountName} last time.`
         : `Categorized as ${first.accountName} the last ${history.length} times.`,
+  };
+}
+
+type Chart = Map<string, { id: string; name: string; type: string }>;
+
+async function loadChart(ctx: Ctx): Promise<Chart> {
+  const chart = await ctx.db.query<{ id: string; code: string; name: string; type: string }>(
+    `select id, code, name, type from accounts where company_id = $1 and is_active`,
+    [ctx.companyId],
+  );
+  return new Map(chart.map((a) => [a.code, a]));
+}
+
+/** What the list of well-known vendors says, in this company's chart; null when it says nothing usable. */
+function fromKnown(txn: SourceTransaction, byCode: Chart): Suggestion | null {
+  const known = knownMerchant(txn);
+  const account = known ? byCode.get(known.code) : undefined;
+  // a chart that has repurposed the code is not the chart this list was written for
+  if (!known || !account || account.type !== known.type || account.id === txn.ledgerAccountId) return null;
+  return {
+    method: 'merchant',
+    accountId: account.id,
+    accountName: account.name,
+    confidence: known.confidence,
+    reason: known.why ?? `${txn.merchantName?.trim() || 'This vendor'} is usually ${account.name}.`,
   };
 }
 
@@ -257,6 +284,7 @@ async function categorizeAll(
 
   const rules = await listRules(ctx);
   const history = await loadHistory(ctx);
+  const byCode = await loadChart(ctx);
   const suggestions = new Map<string, Suggestion>();
   const forModel: SourceTransaction[] = [];
   const txns: SourceTransaction[] = [];
@@ -295,6 +323,12 @@ async function categorizeAll(
     const past = fromHistory(history.get(historyKey(txn)));
     if (past) {
       suggestions.set(id, past);
+      continue;
+    }
+    // a vendor that is almost always booked one way (a processor's fees) needs no guess
+    const sure = fromKnown(txn, byCode);
+    if (sure && sure.confidence >= AUTO_POST_CONFIDENCE) {
+      suggestions.set(id, sure);
       continue;
     }
     forModel.push(txn);
@@ -356,25 +390,9 @@ async function categorizeAll(
 
   // 5. Vendors nearly every company books the same way, for whatever still has no suggestion.
   const leftover = txns.filter((t) => !suggestions.has(t.id));
-  if (leftover.length > 0) {
-    const chart = await ctx.db.query<{ id: string; code: string; name: string; type: string }>(
-      `select id, code, name, type from accounts where company_id = $1 and is_active`,
-      [ctx.companyId],
-    );
-    const byCode = new Map(chart.map((a) => [a.code, a]));
-    for (const txn of leftover) {
-      const known = knownMerchant(txn);
-      const account = known ? byCode.get(known.code) : undefined;
-      // a chart that has repurposed the code is not the chart this list was written for
-      if (!known || !account || account.type !== known.type || account.id === txn.ledgerAccountId) continue;
-      suggestions.set(txn.id, {
-        method: 'merchant',
-        accountId: account.id,
-        accountName: account.name,
-        confidence: known.confidence,
-        reason: known.why ?? `${txn.merchantName?.trim() || 'This vendor'} is usually ${account.name}.`,
-      });
-    }
+  for (const txn of leftover) {
+    const known = fromKnown(txn, byCode);
+    if (known) suggestions.set(txn.id, known);
   }
 
   for (const txn of txns) {
@@ -536,4 +554,102 @@ export async function suggestForSimilar(ctx: Ctx, txnId: string): Promise<Simila
     accountId: past.accountId,
     accountName: past.accountName ?? txn.category[0]!.accountName,
   };
+}
+
+/** Who posts on Ducat's own behalf: what self-correction may change. A person's decision it never touches. */
+const AUTOMATIC = `e.channel = 'system' and (e.actor_kind in ('system', 'rule') or e.actor_label = 'Claude categorizer')
+  and e.actor_label <> 'Ducat transfer detection'`;
+
+/**
+ * Books that heal themselves: lines Ducat posted on its own are checked again against what is surest, a rule, three
+ * decisions a person made the same way, or a vendor nearly everyone books one way, and rebooked when that disagrees.
+ * A rule added or a decision made today corrects last month's guesses; a guess never overrides a person.
+ *
+ * Each line is checked once, and again only after something new has been learned (a rule, a person's decision), a
+ * batch at a time. Closed months, transfers, split entries and amortized lines are left as they are.
+ */
+export async function healAutomaticPostings(ctx: Ctx, limit = 400): Promise<{ checked: number; corrected: string[] }> {
+  const [learned] = await ctx.db.query<{ at: string | null }>(
+    `select greatest(
+       (select max(created_at) from rules where company_id = $1),
+       (select max(created_at) from journal_entries where company_id = $1 and actor_kind = 'user' and source_type = 'bank')
+     ) as at`,
+    [ctx.companyId],
+  );
+  const closedTo = await closedThrough(ctx);
+  const rows = await ctx.db.query<{ id: string }>(
+    `select t.id from source_transactions t
+       join journal_entries e on e.id = t.entry_id
+      where t.company_id = $1 and t.status = 'posted' and e.source_type = 'bank' and ${AUTOMATIC}
+        and (t.heal_checked_at is null or t.heal_checked_at < $2::timestamptz)
+        and ($3::date is null or t.posted_date > $3::date)
+        and (select count(*) from entry_lines x where x.entry_id = e.id) = 2
+      order by t.posted_date desc, t.created_at desc
+      limit $4`,
+    [ctx.companyId, learned?.at ?? null, closedTo ?? null, limit],
+  );
+  const corrected: string[] = [];
+  if (rows.length === 0) return { checked: 0, corrected };
+
+  const rules = await listRules(ctx);
+  const people = await loadHistory(ctx, { peopleOnly: true });
+  const byCode = await loadChart(ctx);
+  const healer = { ...ctx, actor: { kind: 'system' as const, label: 'Ducat (self-correction)', channel: 'system' as const } };
+  for (const { id } of rows) {
+    const txn = await getTransaction(ctx, id);
+    const current = txn.category.length === 1 ? txn.category[0]!.accountId : null;
+    if (!current) continue;
+    let surest: Suggestion | null = null;
+    const matches = matchingRules(rules, txn);
+    if (matches.length > 0) {
+      const top = matches[0]!;
+      // rules that disagree settle nothing
+      if (!matches.some((m) => m.actions.accountId !== top.actions.accountId)) {
+        surest = { method: 'rule', ruleId: top.id, accountId: top.actions.accountId, confidence: 1, reason: top.name };
+      }
+    } else {
+      const past = fromHistory(people.get(historyKey(txn)));
+      if (past && past.confidence >= AUTO_POST_CONFIDENCE) surest = past;
+      else {
+        const known = fromKnown(txn, byCode);
+        if (known && known.confidence >= AUTO_POST_CONFIDENCE) surest = known;
+      }
+    }
+    if (!surest?.accountId || surest.accountId === current) continue;
+    const why =
+      surest.method === 'rule' ? `the rule ${surest.reason}` : surest.method === 'history' ? `your own decisions: ${surest.reason}` : surest.reason;
+    try {
+      await ctx.db.tx(async (tx) => {
+        await recategorizeIn(healer, tx, id, {
+          accountId: surest!.accountId!,
+          contactName: surest!.contactName ?? null,
+          explanation: `Corrected by Ducat, going by ${why}`,
+        });
+        if (surest!.ruleId) await bumpRuleMatch(tx, surest!.ruleId);
+      });
+      corrected.push(id);
+    } catch (err) {
+      // amortized, or changed under us: left as it is
+      if (!(err instanceof FlorinError)) throw err;
+    }
+  }
+  await ctx.db.query(`update source_transactions set heal_checked_at = now() where company_id = $1 and id = any($2::uuid[])`, [
+    ctx.companyId,
+    rows.map((r) => r.id),
+  ]);
+  if (corrected.length) await audit(ctx, 'categorizer.self_corrected', 'company', ctx.companyId, { transactions: corrected.length });
+  return { checked: rows.length, corrected };
+}
+
+/** Companies with automatic postings not yet checked since the last thing learned. */
+export async function companiesToHeal(db: Db): Promise<string[]> {
+  const rows = await db.query<{ company_id: string }>(
+    `select distinct t.company_id from source_transactions t
+       join journal_entries e on e.id = t.entry_id
+      where t.status = 'posted' and e.source_type = 'bank' and ${AUTOMATIC}
+        and (t.heal_checked_at is null or t.heal_checked_at < greatest(
+          (select max(created_at) from rules r where r.company_id = t.company_id),
+          (select max(j.created_at) from journal_entries j where j.company_id = t.company_id and j.actor_kind = 'user' and j.source_type = 'bank')))`,
+  );
+  return rows.map((r) => r.company_id);
 }

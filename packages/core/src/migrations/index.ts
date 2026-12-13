@@ -31,6 +31,7 @@ import { AddShortLinks1799400000000 } from './1799400000000-AddShortLinks';
 import { AddVendorSites1799500000000 } from './1799500000000-AddVendorSites';
 import { AddShopifyWhop1799600000000 } from './1799600000000-AddShopifyWhop';
 import { CategorizedAt1799700000000 } from './1799700000000-CategorizedAt';
+import { HealCheckedAt1799800000000 } from './1799800000000-HealCheckedAt';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -69,4 +70,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddVendorSites1799500000000,
   AddShopifyWhop1799600000000,
   CategorizedAt1799700000000,
+  HealCheckedAt1799800000000,
 ];

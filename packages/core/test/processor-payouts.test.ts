@@ -21,7 +21,10 @@ import {
   signUp,
   syncConnection,
   categorizeTransactions,
+  createRule,
+  healAutomaticPostings,
   ingestTransactions,
+  systemCtx,
   uncategorizedIds,
 } from '../src';
 
@@ -256,6 +259,43 @@ describe('categorizing what came in', () => {
     expect(r.posted).toEqual([charge.id]);
     expect((await getTransaction(owner, charge.id)).category.map((c) => c.accountId)).toEqual([acct('4000')]);
     expect(await uncategorizedIds(owner)).toEqual([]);
+  });
+});
+
+describe('books that heal themselves', () => {
+  it('rebooks a fee Ducat put on revenue, and what a new rule says, but never what a person decided', async () => {
+    const { owner, acct } = await newCompany('review_all');
+    bank(
+      [
+        ['f1', '2026-11-03', -310, 'Stripe processing fees on charge ch_1'],
+        ['u1', '2026-11-04', -2_000, 'ACME WIDGETS'],
+        ['u2', '2026-11-05', -2_500, 'ACME WIDGETS'],
+      ],
+      -4_810,
+    );
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const fee = await byExternal(owner, 'f1');
+    const ducat = { ...systemCtx(db, owner.companyId), actor: { kind: 'system' as const, label: 'Ducat', channel: 'system' as const } };
+    // posted by Ducat to the wrong place, as before history went by direction
+    await categorizeTransaction(ducat, fee.id, { accountId: acct('4000') });
+    const auto = await byExternal(owner, 'u1');
+    await categorizeTransaction(ducat, auto.id, { accountId: acct('6900') });
+    const mine = await byExternal(owner, 'u2');
+    await categorizeTransaction(owner, mine.id, { accountId: acct('6900') });
+
+    let r = await healAutomaticPostings(owner);
+    expect(r.corrected).toEqual([fee.id]);
+    expect((await getTransaction(owner, fee.id)).category.map((c) => c.accountId)).toEqual([acct('5200')]);
+    // checked once: nothing to do again until something new is learned
+    expect((await healAutomaticPostings(owner)).checked).toBe(0);
+
+    // a rule made today corrects what Ducat guessed last month, and leaves the person's own choice alone
+    await createRule(owner, { name: 'Acme is supplies', conditions: { textContains: 'acme' }, actions: { accountId: acct('6100') } });
+    r = await healAutomaticPostings(owner);
+    expect(r.corrected).toEqual([auto.id]);
+    expect((await getTransaction(owner, auto.id)).category.map((c) => c.accountId)).toEqual([acct('6100')]);
+    expect((await getTransaction(owner, mine.id)).category.map((c) => c.accountId)).toEqual([acct('6900')]);
   });
 });
 
