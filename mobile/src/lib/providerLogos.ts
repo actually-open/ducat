@@ -24,6 +24,14 @@ export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
   'chain-solana': require('../../assets/providers/solana.png'),
 };
 
+/** Each chain a wallet can be on, and the name a wallet connection starts with, as on the web. */
+const CHAINS: [string, string][] = [
+  ['ethereum', 'Ethereum'],
+  ['base', 'Base'],
+  ['hyperevm', 'Hyperliquid'],
+  ['solana', 'Solana'],
+];
+
 /** Banks reached through Plaid whose mark the app keeps, by how Plaid names them. */
 const BANKS: [RegExp, string][] = [
   [/\bchase\b|\bjp ?morgan\b/i, 'chase'],
@@ -41,6 +49,11 @@ const BANKS: [RegExp, string][] = [
  * when the app keeps none, and the server's logo for it (its website's icon) is shown instead.
  */
 export function connectionLogo(c: Pick<Connection, 'provider' | 'displayName'>): ImageSourcePropType | undefined {
+  // a wallet is named for its chain: "Base wallet 0x12…34"
+  if (c.provider === 'wallet') {
+    const chain = CHAINS.find(([, name]) => c.displayName.startsWith(`${name} `))?.[0];
+    return chain ? PROVIDER_LOGOS[`chain-${chain}`] : undefined;
+  }
   if (c.provider === 'plaid') {
     const bank = BANKS.find(([pattern]) => pattern.test(c.displayName))?.[1];
     return bank ? PROVIDER_LOGOS[bank] : undefined;
