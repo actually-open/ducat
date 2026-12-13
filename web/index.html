@@ -17,6 +17,28 @@
         if (dark) document.querySelector('meta[name="theme-color"]').setAttribute('content', '#121210');
       })();
     </script>
+    <script>
+      // A deploy can serve the new page a moment before its scripts are everywhere: a script that will not load
+      // leaves a blank page. Try again a few seconds later, at most once every half minute.
+      window.addEventListener(
+        'error',
+        function (e) {
+          var el = e.target;
+          if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK')) return;
+          if (!/\/assets\//.test(el.src || el.href || '')) return;
+          var last = 0;
+          try {
+            last = Number(sessionStorage.getItem('ducat.reloadedAt')) || 0;
+            if (Date.now() - last < 30000) return;
+            sessionStorage.setItem('ducat.reloadedAt', String(Date.now()));
+          } catch (err) {}
+          setTimeout(function () {
+            location.reload();
+          }, 3000);
+        },
+        true,
+      );
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta
       name="description"
