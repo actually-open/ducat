@@ -14,6 +14,7 @@ import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
 import { ProposalDetail, Proposals } from './screens/Proposals';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
+import { ShortLink } from './screens/ShortLink';
 import { Setup } from './screens/Setup';
 import { Transactions } from './screens/Transactions';
 import { Shell } from './shell/Shell';
@@ -152,6 +153,7 @@ export function App() {
         {/* an invitation link: open to anyone holding it, signed in or not */}
         <Route path="/invite/:token" element={<AcceptInvite />} />
         {/* the legal pages, for anyone; Awaken's addresses lead to them too */}
+        <Route path="/go/:slug" element={<ShortLink />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />
         <Route path="/legal/privacy" element={<Navigate to="/privacy" replace />} />

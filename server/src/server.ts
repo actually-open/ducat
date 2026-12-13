@@ -45,7 +45,7 @@ const models = createModels(db, { key: serverKey, model: config.model, webUrl: e
 const model = models.suggester;
 const ask = models.ask;
 const telegram = env.telegram.botToken ? telegramLine({ token: env.telegram.botToken, username: env.telegram.username }, (m) => console.log(`[telegram] ${m}`)) : undefined;
-const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask, telegram });
+const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, shortUrl: env.shortUrl, ask, telegram });
 
 // files go to R2; a laptop without it keeps them on its own disk, and a production server without it takes none
 const r2Missing = storageMissing(env.r2);

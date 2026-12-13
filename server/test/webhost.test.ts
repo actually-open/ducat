@@ -92,7 +92,9 @@ describe('web host', () => {
   it('forwards the assistant’s links, so a messaging app gets their preview and not the app', async () => {
     const res = await fetch(`${base}/l/AbCdEfGhIjKlMnOpQrStUv/image.png`);
     expect(res.status).toBe(200);
-    expect(seen.at(-1)!.url).toBe('/l/AbCdEfGhIjKlMnOpQrStUv/image.png');
+    expect(seen.at(-1)!.url).toBe('/l/AbCdEfGhIjKlMnOpQrStUv/image.png');    // and their short form
+    expect((await fetch(`${base}/go/abc2345`)).status).toBe(200);
+    expect(seen.at(-1)!.url).toBe('/go/abc2345');
   });
 
   it('passes the API’s own errors through', async () => {

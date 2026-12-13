@@ -12,6 +12,7 @@ export * from './proposals';
 export * from './categorizer';
 export * from './merchants';
 export * from './links';
+export * from './short-links';
 export * from './views';
 export * from './fixes';
 export * from './reports';
