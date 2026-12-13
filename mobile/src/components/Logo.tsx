@@ -24,13 +24,15 @@ interface LogoProps {
   /** A logo kept in the app, shown before anything from the server. */
   local?: ImageSourcePropType;
   size?: number;
+  /** Let the logo fill the whole tile, as account icons do, instead of sitting inside it with a margin. */
+  fill?: boolean;
 }
 
 /**
  * Whoever a transaction was with, or the bank an account is at: their logo on a white tile (most are drawn for a
  * light page), or their initials when there is none or it will not load.
  */
-export function Logo({ name, logo, local, size = 36 }: LogoProps) {
+export function Logo({ name, logo, local, size = 36, fill = false }: LogoProps) {
   const t = useTheme();
   const { company, serverImage } = useSession();
   const [failed, setFailed] = useState<string | null>(null);
@@ -46,10 +48,10 @@ export function Logo({ name, logo, local, size = 36 }: LogoProps) {
   const tile = { width: size, height: size, borderRadius: radius, borderCurve: 'continuous' as const, alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const };
 
   if (source && failed !== key) {
-    const inner = Math.round(size * 0.72);
+    const inner = fill ? size : Math.round(size * 0.72);
     return (
       <View style={[tile, { backgroundColor: '#FFFFFF', borderWidth: hairlineWidth, borderColor: t.hairline }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Image source={source} style={{ width: inner, height: inner }} resizeMode="contain" onError={() => setFailed(key)} />
+        <Image source={source} style={{ width: inner, height: inner }} resizeMode={fill ? 'cover' : 'contain'} onError={() => setFailed(key)} />
       </View>
     );
   }

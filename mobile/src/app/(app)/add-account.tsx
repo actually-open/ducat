@@ -62,7 +62,7 @@ const useStyles = themed((t) => ({
     justifyContent: 'center',
     overflow: 'hidden',
   },
-  logoImage: { width: 26, height: 26 },
+  logoImage: { width: '100%', height: '100%' },
   logoBlank: { backgroundColor: t.goldSoft, borderColor: t.goldSoft },
   logoLetter: { ...font('semibold', 16, 20), color: t.text },
 }));
@@ -109,7 +109,7 @@ function ProviderLogo({ mark, name }: { mark: string; name: string }) {
   const logo = LOGOS[mark];
   return (
     <View style={[s.logo, !logo && s.logoBlank]}>
-      {logo ? <Image source={logo} style={s.logoImage} resizeMode="contain" /> : <Text style={s.logoLetter}>{name.slice(0, 1).toUpperCase()}</Text>}
+      {logo ? <Image source={logo} style={s.logoImage} resizeMode="cover" /> : <Text style={s.logoLetter}>{name.slice(0, 1).toUpperCase()}</Text>}
     </View>
   );
 }
