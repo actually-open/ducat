@@ -47,7 +47,7 @@ import { AiIntegrationsSection } from './AiIntegrations';
 import citiLogo from '../assets/providers/citi.svg';
 import meowLogo from '../assets/providers/meow.svg';
 import mercuryLogo from '../assets/providers/mercury.svg';
-import plaidLogo from '../assets/providers/plaid.svg';
+import bankLogo from '../assets/providers/bank.svg';
 import rampLogo from '../assets/providers/ramp.svg';
 import shopifyLogo from '../assets/providers/shopify.svg';
 import stripeLogo from '../assets/providers/stripe.svg';
@@ -561,7 +561,8 @@ const PROVIDER_LOGO: Record<string, string> = {
   stripe_treasury: stripeLogo,
   shopify: shopifyLogo,
   whop: whopLogo,
-  plaid: plaidLogo,
+  // any bank through Plaid: a bank, not Plaid's own mark
+  plaid: bankLogo,
   chase: chaseLogo,
   bankofamerica: bankOfAmericaLogo,
   citi: citiLogo,
