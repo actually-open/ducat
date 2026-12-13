@@ -498,12 +498,12 @@ export function createClient(options: ClientOptions = {}) {
           post<SourceTransaction & { similar: SimilarWaiting | null; rule: RuleOffer | null }>(`${c}/transactions/${id}/categorize`, body),
         /** Put many transactions in one category: waiting ones are posted, posted ones recategorized. */
         categorizeMany: (ids: string[], accountId: string) =>
-          post<{ posted: string[]; recategorized: string[]; skipped: { id: string; reason: string }[] }>(
+          post<{ posted: string[]; recategorized: string[]; skipped: { id: string; reason: string }[]; rule?: RuleOffer | null }>(
             `${c}/transactions/categorize-many`,
             { ids, accountId },
           ),
         recategorize: (id: string, body: CategorizeBody) =>
-          post<SourceTransaction>(`${c}/transactions/${id}/recategorize`, body),
+          post<SourceTransaction & { rule?: RuleOffer | null }>(`${c}/transactions/${id}/recategorize`, body),
         /** Spread a payment over months: it waits in a prepaid asset and moves into the expense a month at a time. */
         amortize: (id: string, body: AmortizeBody) => post<AmortizationSchedule>(`${c}/transactions/${id}/amortize`, body),
         /** The schedule spreading a transaction, or null. */
