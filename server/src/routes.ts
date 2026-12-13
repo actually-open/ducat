@@ -437,7 +437,8 @@ export function companyRoutes(deps: Deps): Router {
         if (txn.status !== 'needs_review' || !s) {
           skipped.push({ id: txnId, reason: 'No suggestion to accept.' });
         } else if (s.method === 'transfer' && s.counterpartTransactionId) {
-          await core.matchTransfer(ctx, txnId, s.counterpartTransactionId);
+          // a payout whose deposit was booked to revenue: matching rebooks the deposit, as the suggestion said
+          await core.matchTransfer(ctx, txnId, s.counterpartTransactionId, { rebookPosted: !!s.rebooksCounterpart });
           accepted.push(txnId, s.counterpartTransactionId);
         } else if (s.accountId) {
           entryId = await core.postCategorization(ctx, txnId, {
@@ -791,6 +792,10 @@ export function companyRoutes(deps: Deps): Router {
   });
 
   // ------------------------------------------------------------ connections
+  /** Before connecting Stripe: payouts the bank feed already booked as income, which connecting rebooks. */
+  r.get('/connections/stripe/booked-deposits', async (req, res) => {
+    res.json(await core.depositsBookedAsIncome(ctxOf(req), 'stripe'));
+  });
   r.get('/connections', async (req, res) => {
     const ctx = ctxOf(req);
     const [connections, balances] = await Promise.all([core.listConnections(ctx), core.balanceCheck(ctx)]);

@@ -130,6 +130,11 @@ export interface Suggestion {
   reason: string;
   ruleId?: string;
   counterpartTransactionId?: string;
+  /**
+   * For a transfer: the counterpart is already posted to a category (a payout deposit booked as revenue), and
+   * matching reverses that entry first.
+   */
+  rebooksCounterpart?: boolean;
 }
 
 export interface SourceTransaction {
