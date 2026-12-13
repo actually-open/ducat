@@ -10,7 +10,7 @@ import { iconSoon } from './favicon';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
 import { attachToTransaction, incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored } from './files';
 import { canAsk, describeError, ownerActionTools } from './model';
-import { plaidLinkToken, providerInfo } from './providers';
+import { plaidHostedLink, plaidHostedResult, plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
 
 const uuid = z.string().uuid();
@@ -808,6 +808,29 @@ export function companyRoutes(deps: Deps): Router {
     const { connectionId } = body(req, z.object({ connectionId: uuid.optional() }));
     const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
     res.json({ linkToken: await plaidLinkToken(ctx.userId!, accessToken) });
+  });
+  /**
+   * Plaid Link for the phone app, hosted by Plaid and opened in an in-app browser. It returns to the app's own
+   * address when done; the app then asks for the result, which carries the public token to connect with.
+   */
+  r.post('/plaid/hosted-link', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    core.requireHumanAdmin(ctx);
+    const { connectionId, redirectUri } = body(
+      req,
+      z.object({
+        connectionId: uuid.optional(),
+        // only back into the app: its own scheme, or Expo's while developing
+        redirectUri: z.string().max(300).regex(/^(florin|ducat|exp|exps):\/\/[^\s]*$/, 'Not an address in the app.'),
+      }),
+    );
+    const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
+    res.json(await plaidHostedLink(ctx.userId!, redirectUri, accessToken));
+  });
+  r.post('/plaid/hosted-link/result', requireSession, async (req, res) => {
+    core.requireHumanAdmin(ctxOf(req));
+    const { linkToken } = body(req, z.object({ linkToken: z.string().min(10).max(300) }));
+    res.json(await plaidHostedResult(linkToken));
   });
   /**
    * Connect a connection again without losing anything it brought in: a new key, checked with the provider

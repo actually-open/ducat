@@ -636,6 +636,14 @@ export function createClient(options: ClientOptions = {}) {
         plaidLinkToken: (connectionId?: string) =>
           post<{ linkToken: string }>(`${c}/plaid/link-token`, connectionId ? { connectionId } : undefined),
         /**
+         * Plaid Link hosted by Plaid, for an app without Plaid's SDK: open `url` in a browser that returns to
+         * redirectUri, then ask plaidHostedResult(linkToken) and connect('plaid', { publicToken }).
+         */
+        plaidHostedLink: (redirectUri: string, connectionId?: string) =>
+          post<{ linkToken: string; url: string }>(`${c}/plaid/hosted-link`, { redirectUri, ...(connectionId ? { connectionId } : {}) }),
+        plaidHostedResult: (linkToken: string) =>
+          post<{ publicToken: string | null; finished: boolean }>(`${c}/plaid/hosted-link/result`, { linkToken }),
+        /**
          * Connect a connection again, keeping its accounts and transactions: with the new key for a provider
          * that takes one, or with none after Plaid Link's update mode (plaidLinkToken(connectionId)).
          */

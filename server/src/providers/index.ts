@@ -4,7 +4,7 @@ import type { Deps } from '../http';
 import { BREX_PERMISSIONS, brexProvider } from './brex';
 import { meowProvider } from './meow';
 import { mercuryProvider } from './mercury';
-import { createLinkToken, plaidConfig, plaidProvider } from './plaid';
+import { createHostedLink, createLinkToken, hostedLinkResult, plaidConfig, plaidProvider } from './plaid';
 import { rampProvider } from './ramp';
 import { stripeProvider } from './stripe';
 import { stripeTreasuryProvider } from './stripe-treasury';
@@ -198,6 +198,18 @@ export function registerProviders(): void {
   // always there: each chain says for itself whether its explorer key is set
   core.registerProvider(walletProvider);
   if (plaidConfig()) core.registerProvider(plaidProvider);
+}
+
+/** Plaid Link hosted by Plaid, for the phone app: the address to open, and the token to ask about afterwards. */
+export async function plaidHostedLink(userId: string, completionRedirect: string, accessToken?: string): Promise<{ linkToken: string; url: string }> {
+  if (!plaidConfig()) return core.fail('validation', 'Plaid is not set up on this server.');
+  return createHostedLink(userId, completionRedirect, accessToken);
+}
+
+/** The public token a hosted Link session produced, or null when the person left without adding a bank. */
+export async function plaidHostedResult(linkToken: string): Promise<{ publicToken: string | null; finished: boolean }> {
+  if (!plaidConfig()) return core.fail('validation', 'Plaid is not set up on this server.');
+  return hostedLinkResult(linkToken);
 }
 
 /** A token that opens Plaid Link in the browser for this person. */

@@ -1,9 +1,10 @@
 import { formatMoney, type BalanceCheck, type CashSummary, type Connection, type ProviderInfo, type SourceKind } from '@florin/shared';
+import { useRouter } from 'expo-router';
 import { Fragment } from 'react';
-import { RefreshControl, ScrollView, Text, View } from 'react-native';
+import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { useTabBarSpace } from '@/components/TabBar';
-import { Card, Empty, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
+import { Button, Card, Empty, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useApi } from '@/lib/session';
 import { font, hairlineWidth, readable, space, tabular, themed, type, useTheme } from '@/lib/theme';
@@ -38,6 +39,7 @@ const useStyles = themed((t) => ({
   status: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   dot: { width: 7, height: 7, borderRadius: 4 },
   statusText: { ...type.caption, color: t.textSecondary },
+  add: { ...type.bodyStrong, color: t.text, paddingVertical: space.sm, paddingLeft: space.md },
 }));
 
 const KIND: Record<SourceKind, string> = {
@@ -62,6 +64,7 @@ export default function Accounts() {
   const api = useApi();
   const live = useLive();
   const bottom = useTabBarSpace();
+  const router = useRouter();
   const cash = useLoad<CashSummary>(() => api.reports.cash(), live.ledgerVersion);
   const conns = useLoad<ConnectionsData>(() => api.connections(), live.ledgerVersion);
   const currency = live.currency;
@@ -77,7 +80,14 @@ export default function Accounts() {
 
   return (
     <Screen>
-      <ScreenHeader title="Accounts" />
+      <ScreenHeader
+        title="Accounts"
+        right={
+          <Pressable accessibilityRole="button" accessibilityLabel="Add an account" hitSlop={8} onPress={() => router.push('/add-account')}>
+            <Text style={s.add}>Add</Text>
+          </Pressable>
+        }
+      />
       {(cash.loading && !cash.data) || (conns.loading && !conns.data) ? (
         <Loading />
       ) : (
@@ -108,7 +118,11 @@ export default function Accounts() {
           ) : null}
 
           {connections.length === 0 && !conns.error ? (
-            <Empty title="No accounts yet" body="Connect a bank or card in Ducat on the web and its accounts show here." />
+            <Empty
+              title="No accounts yet"
+              body="Connect a bank, card, payment processor or wallet, and its accounts show here."
+              action={<Button label="Add an account" onPress={() => router.push('/add-account')} />}
+            />
           ) : null}
 
           {connections.map((c) => {
@@ -164,6 +178,8 @@ export default function Accounts() {
               </View>
             );
           })}
+
+          {connections.length > 0 ? <Button label="Add another account" variant="secondary" onPress={() => router.push('/add-account')} /> : null}
         </ScrollView>
       )}
     </Screen>
