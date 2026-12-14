@@ -251,21 +251,19 @@ export type ChartFigures = {
   source: string;
 };
 
-/** The same colours as the chart pictures sent in messages: stone vs ink for two-series comparisons, editorial tones for 3-4. */
-const SERIES_COLORS = ['var(--text)', '#c5a667', '#5e7c6e', '#b56345'];
+/** The same colours as the chart pictures sent in messages: blue, amber, violet, teal, each with its own step for dark. */
+const SERIES_COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 'var(--series-4)'];
+const IN_OUT = new Set(['income_and_expenses_by_month', 'merchant_both_by_month']);
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 const seriesColor = (spec: ChartFigures, i: number): string =>
-  spec.source === 'income_and_expenses_by_month' || spec.source === 'merchant_both_by_month'
-    ? i === 0
-      ? 'var(--pos)'
-      : 'var(--neg)'
-    : spec.series.length === 1
-      ? 'var(--tone)'
-      : spec.series.length === 2
-        ? i === 0
-          ? 'var(--line-strong)'
-          : 'var(--text)'
-        : SERIES_COLORS[i] ?? 'var(--text)';
+  IN_OUT.has(spec.source) ? (i === 0 ? 'var(--pos)' : 'var(--neg)') : spec.series.length === 1 ? 'var(--tone)' : SERIES_COLORS[i] ?? 'var(--text)';
+
+/** Two columns side by side that compare one thing with another, such as this year with last: shown with the change between them. */
+const isComparison = (spec: ChartFigures): boolean => spec.kind === 'column' && spec.series.length === 2 && !IN_OUT.has(spec.source);
+const total = (points: { y: number }[]): number => points.reduce((sum, p) => sum + p.y, 0);
+/** The change from one figure to another as a percent, or null when there is nothing to compare with. */
+const changePct = (from: number, to: number): number | null => (from === 0 ? null : Math.round(((to - from) / Math.abs(from)) * 1000) / 10);
+const signed = (pct: number): string => `${pct >= 0 ? '+' : '−'}${Math.abs(pct)}%`;
 
 /** A label for the x axis: a month as "Jan", a day as "Dec 3", anything else as it is. */
 function xLabel(x: string, short = true): string {
@@ -319,16 +317,22 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
   const innerH = height - pad.top - pad.bottom;
   const all = spec.series.flatMap((s) => s.points.map((p) => p.y));
   const columns = spec.kind === 'column';
-  const { lo, hi, step } = niceScale(Math.min(columns ? 0 : Math.min(...all), ...all), Math.max(columns ? 0 : Math.max(...all), ...all));
-  const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
   const slot = innerW / Math.max(n, 1);
+  // a comparison says its figures and the change between them above the columns, while there is room for them
+  const compare = isComparison(spec);
+  const showValues = !single && columns && n <= 6 && slot >= 110;
+  const showChange = compare && n <= 6 && slot >= 110;
+  const headroom = showChange ? 1.3 : showValues ? 1.16 : 1;
+  const top = Math.max(columns ? 0 : Math.max(...all), ...all);
+  const { lo, hi, step } = niceScale(Math.min(columns ? 0 : Math.min(...all), ...all), top > 0 ? top * headroom : top);
+  const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
   const x = (i: number) => (columns ? pad.left + slot * i + slot / 2 : pad.left + (n === 1 ? innerW / 2 : (i / (n - 1)) * innerW));
   const grid: number[] = [];
   for (let v = lo; v <= hi + step / 2; v += step) grid.push(v);
   // as many x labels as fit, always the last
   const every = Math.max(1, Math.ceil((n * 46) / Math.max(innerW, 1)));
   const shown = first.points.flatMap((p, i) => (i % every === 0 || i === n - 1 ? [i] : [])).filter((i, k, list) => i === n - 1 || list[k + 1] == null || list[k + 1]! - i >= every / 2);
-  const groupW = Math.min(slot * 0.72, spec.series.length * 28);
+  const groupW = Math.min(slot * 0.72, spec.series.length * (showValues ? 52 : 28));
   const barW = (groupW - 2 * (spec.series.length - 1)) / spec.series.length;
   const zero = y(Math.max(lo, Math.min(hi, 0)));
   const active = hover != null ? hover : null;
@@ -379,7 +383,16 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
                     const h = Math.max(1, Math.abs(y(p.y) - zero));
                     const bx = pad.left + slot * i + (slot - groupW) / 2 + si * (barW + 2);
                     const fill = single ? (p.y < 0 || OUTGOING.has(spec.source) ? 'var(--neg)' : 'var(--pos)') : color;
-                    return <rect key={p.x} x={bx} y={p.y >= 0 ? zero - h : zero} width={Math.max(1, barW)} height={h} rx={Math.min(4, barW / 2)} fill={fill} opacity={active == null || active === i ? 1 : 0.45} />;
+                    return (
+                      <g key={p.x} opacity={active == null || active === i ? 1 : 0.45}>
+                        <rect x={bx} y={p.y >= 0 ? zero - h : zero} width={Math.max(1, barW)} height={h} rx={Math.min(4, barW / 2)} fill={fill} />
+                        {showValues && (
+                          <text x={bx + barW / 2} y={p.y >= 0 ? zero - h - 6 : zero + h + 13} textAnchor="middle" className="chart-label chart-label-strong figures-value">
+                            {valueText(spec, p.y, true)}
+                          </text>
+                        )}
+                      </g>
+                    );
                   })}
                 </g>
               );
@@ -393,6 +406,23 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
               </g>
             );
           })}
+          {showChange &&
+            first.points.map((p, i) => {
+              const now = spec.series[1]!.points[i]!.y;
+              const pct = changePct(p.y, now);
+              if (pct == null) return null;
+              const label = signed(pct);
+              const w = Math.max(44, label.length * 6.4 + 16);
+              const cy = Math.max(pad.top - 6, Math.min(y(Math.max(0, p.y)), y(Math.max(0, now))) - 40);
+              return (
+                <g key={p.x} className={pct >= 0 ? 'figures-change is-up' : 'figures-change is-down'}>
+                  <rect x={x(i) - w / 2} y={cy} width={w} height={18} rx={9} />
+                  <text x={x(i)} y={cy + 9} textAnchor="middle" dominantBaseline="central">
+                    {label}
+                  </text>
+                </g>
+              );
+            })}
           {columns && lo < 0 && <line x1={pad.left} x2={width - pad.right} y1={zero} y2={zero} className="chart-rule" />}
           {!columns && active != null && <line x1={x(active)} x2={x(active)} y1={pad.top} y2={pad.top + innerH} className="chart-rule" />}
         </svg>
@@ -407,23 +437,45 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
               <span className="chart-tip-value num">{valueText(spec, s.points[active]!.y)}</span>
             </span>
           ))}
+          {compare &&
+            (() => {
+              const pct = changePct(first.points[active]!.y, spec.series[1]!.points[active]!.y);
+              return pct == null ? null : (
+                <span className="figures-tip-row">
+                  <span className="muted">Change</span>
+                  <span className={`chart-tip-value num ${pct >= 0 ? 'pos' : 'neg'}`}>{signed(pct)}</span>
+                </span>
+              );
+            })()}
         </div>
       )}
     </div>
   );
 }
 
-/** The series' names beside their colours, for a chart of more than one. */
+/**
+ * The series' names beside their colours, for a chart of more than one. Columns say each series' total, and a
+ * comparison says how the second total stands against the first, as the chart's picture does.
+ */
 export function FiguresLegend({ spec }: { spec: ChartFigures }) {
   if (spec.series.length < 2) return null;
+  const totals = spec.kind === 'column' && spec.unit !== 'percent';
+  const sums = spec.series.map((s) => total(s.points));
+  const overall = isComparison(spec) && totals && sums[0]! > 0 && sums[1]! >= 0 ? changePct(sums[0]!, sums[1]!) : null;
   return (
     <div className="figures-legend">
       {spec.series.map((s, i) => (
         <span key={s.name}>
           <span className="figures-swatch" style={{ background: seriesColor(spec, i) }} />
           {s.name}
+          {totals && <span className="num figures-legend-total">{valueText(spec, sums[i]!, true)}</span>}
         </span>
       ))}
+      {overall != null && (
+        <span className={`figures-overall ${overall >= 0 ? 'is-up' : 'is-down'}`}>
+          {overall >= 0 ? '▲' : '▼'} {Math.abs(overall)}% vs {spec.series[0]!.name}
+        </span>
+      )}
     </div>
   );
 }
