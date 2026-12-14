@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ALL_SCOPES,
   AUTO_POST_CONFIDENCE,
+  approveChangeSet,
   approveProposal,
   balanceCheck,
   balanceSheet,
@@ -41,6 +42,7 @@ import {
   listRules,
   listTransactions,
   migrate,
+  openChangeSets,
   postEntry,
   profitAndLoss,
   recategorizeTransaction,
@@ -1045,6 +1047,26 @@ describe('closing the books', () => {
     { accountId: acct('1000'), debit: 100 },
     { accountId: acct('3000'), credit: 100 },
   ];
+
+  it('approves a whole change set at once and says how long each open one is', async () => {
+    const { owner, agent, acct } = await newCompany();
+    const rows = Array.from({ length: 6 }, (_, i) => `2026-03-${String(i + 1).padStart(2, '0')},STRIPE CHARGE ${i},3000.00`).join('\n');
+    await importCsv(owner, { accountName: 'Stripe', csv: `Date,Description,Amount\n${rows}` });
+    const txns = (await listTransactions(owner, {})).transactions;
+    for (const t of txns) await categorizeTransaction(owner, t.id, { accountId: acct('4000') });
+    for (const t of txns) {
+      await createProposal(agent, { kind: 'recategorize', payload: { transactionId: t.id, accountId: acct('4100') }, summary: 'Move to service revenue', changeSet: 'service-revenue' });
+    }
+    expect(await openChangeSets(owner)).toEqual([{ changeSet: 'service-revenue', open: 6 }]);
+
+    const done = await approveChangeSet(owner, 'service-revenue');
+    expect(done).toHaveLength(6);
+    expect(done.every((p) => p.status === 'approved' && p.resultingEntryId)).toBe(true);
+    expect(await openChangeSets(owner)).toEqual([]);
+    expect(await listProposals(owner, { status: 'open' })).toHaveLength(0);
+    for (const t of txns) expect((await getTransaction(owner, t.id)).status).toBe('posted');
+    await expectError(approveChangeSet(owner, 'service-revenue'), 'not_found');
+  });
 
   it('makes closed months final: nothing is posted or proposed in them, and open proposals are withdrawn', async () => {
     const { owner, agent, acct } = await newCompany();
