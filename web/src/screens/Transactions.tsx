@@ -33,6 +33,7 @@ import {
   IconButton,
   Input,
   Kbd,
+  LinkButton,
   Money,
   Notice,
   PageHeader,
@@ -58,7 +59,7 @@ const categorizable = (t: SourceTransaction) => t.status === 'needs_review' || t
 const TRANSFERS_SHOWN = 3;
 const isTab = (value: string | null): value is Tab => !!value && value in TAB_STATUS;
 
-const title = (t: SourceTransaction): string => t.merchantName?.trim() || t.description;
+const title = (t: SourceTransaction): string => t.quickBooksPayee?.trim() || t.merchantName?.trim() || t.description;
 /** Spending is usually an expense and money in is usually income, so the picker lists those first. */
 const SPENDING: AccountType[] = ['expense', 'cogs', 'other_expense'];
 const RECEIPTS: AccountType[] = ['income', 'other_income'];
@@ -529,7 +530,7 @@ export function Transactions() {
   const sourceAccounts = sources.data?.connections.flatMap((c) => c.accounts) ?? [];
   // the suggested transfers follow the search and filters like the rows below them
   const shows = (t: SourceTransaction): boolean =>
-    (!q || `${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(q.toLowerCase())) &&
+    (!q || `${t.quickBooksPayee ?? ''} ${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(q.toLowerCase())) &&
     (!account || t.sourceAccountId === account) &&
     (!from || t.date >= from) &&
     (!to || t.date <= to);
@@ -544,9 +545,12 @@ export function Transactions() {
         title="Transactions"
         actions={
           canPost && (
-            <Button icon="sparkle" onClick={() => void runCategorizer()} busy={categorizing} title="Re-run rules, history and the model over everything waiting for review">
-              Run categorizer
-            </Button>
+            <>
+              <LinkButton to={path('transactions/quickbooks')} icon="upload">Import from QuickBooks</LinkButton>
+              <Button icon="sparkle" onClick={() => void runCategorizer()} busy={categorizing} title="Re-run rules, history and the model over everything waiting for review">
+                Run categorizer
+              </Button>
+            </>
           )
         }
       />
@@ -744,7 +748,7 @@ export function Transactions() {
                             {t.pending && <Badge>Pending</Badge>}
                           </span>
                           {(() => {
-                            const described = !!t.merchantName && t.description.toLowerCase() !== t.merchantName.toLowerCase();
+                            const described = t.description.toLowerCase() !== title(t).toLowerCase();
                             if (!described && !t.onchain) return null;
                             return (
                               <span className="txn-sub">
@@ -1440,7 +1444,8 @@ function TransactionDrawer({
       setClassId(txn.category[0].classId ?? null);
       setDepartmentId(txn.category[0].departmentId ?? null);
     }
-    if (txn.suggestion?.contactName) setContact(txn.suggestion.contactName);
+    if (txn.quickBooksPayee) setContact(txn.quickBooksPayee);
+    else if (txn.suggestion?.contactName) setContact(txn.suggestion.contactName);
     else if (txn.merchantName) setContact(txn.merchantName);
     setStartMonth(txn.date.slice(0, 7));
     const prepaid =

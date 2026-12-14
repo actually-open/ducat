@@ -29,6 +29,7 @@ import type { Turnstile } from './turnstile';
 /** What every route can reach. Built once at startup, replaced freely in tests. */
 export interface Deps {
   db: Db;
+  quickBooks?: { clientId: string; secret: string; environment: 'sandbox' | 'production' };
   webUrl: string;
   apiUrl: string;
   /** The MCP server's address as clients are told it; defaults to apiUrl + /mcp. */

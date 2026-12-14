@@ -13,6 +13,7 @@ import { attachToTransaction, AVATAR_KINDS, incoming, MAX_ATTACHMENT, MAX_AVATAR
 import { canAsk, describeError, ownerActionTools } from './model';
 import { plaidHostedLink, plaidHostedResult, plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
+import { quickBooksRoutes } from './quickbooks';
 
 const uuid = z.string().uuid();
 const cents = z.number().int();
@@ -120,6 +121,7 @@ const statuses = ['pending', 'needs_review', 'proposed', 'posted', 'excluded'] a
 export function companyRoutes(deps: Deps): Router {
   const r = Router({ mergeParams: true });
   r.use(companyContext(deps));
+  r.use('/quickbooks', quickBooksRoutes(deps));
   const id = (req: Request, name = 'id'): string => String(req.params[name]);
   // What costs a model call, a bank's API or a fetch of someone's website is limited per person, so a
   // leaked key or a loop in a client cannot run up the bill or the banks' quotas.

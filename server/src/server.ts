@@ -79,6 +79,7 @@ const deps: Deps = {
   files,
   webUrl: env.webUrl,
   apiUrl: env.apiUrl,
+  quickBooks: env.quickBooks,
   mcpUrl: env.mcpUrl,
   production: env.production,
   passkeyRpId: env.passkeyRpId,

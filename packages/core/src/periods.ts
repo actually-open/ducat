@@ -156,6 +156,8 @@ export async function closeThrough(ctx: Ctx, month: string, opts: { note?: strin
   const label = from === start ? monthName(start) : `${monthName(from)} to ${monthName(start)}`;
 
   const withdrawn = await ctx.db.tx(async (tx) => {
+    // Serialize period changes with the final eligibility check for a QuickBooks import.
+    await tx.query('select id from companies where id=$1 for update', [ctx.companyId]);
     for (let m = from; m <= start; m = addMonths(m, 1)) {
       await tx.query(
         `insert into periods (company_id, start_date, end_date, status, locked_at, locked_by, close_note)

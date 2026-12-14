@@ -42,6 +42,8 @@ export interface SourceTransaction {
   currency: string;
   description: string;
   merchantName: string | null;
+  /** Explicitly approved QuickBooks payee. The original bank merchant stays intact. */
+  quickBooksPayee?: string | null;
   pending: boolean;
   status: TxnStatus;
   entryId: string | null;
@@ -128,9 +130,15 @@ function onchainOf(r: Record<string, any>): OnchainRef | null {
   return onchainRef(detectOnchain(`${r.description ?? ''} ${r.external_id ?? ''}`));
 }
 
+const QUICKBOOKS_PAYEE = `(select c.name from quickbooks_links q
+    join contacts p on p.id = q.payee_id and p.company_id = q.company_id
+    join contacts c on c.id = coalesce(p.merged_into, p.id) and c.company_id = q.company_id
+   where q.company_id = t.company_id and q.transaction_id = t.id and q.entry_id = t.entry_id)`;
+
 const TXN_SELECT = `
   select t.*, sa.name as source_account_name, sa.kind as source_account_kind,
          sa.ledger_account_id,
+         ${QUICKBOOKS_PAYEE} as quickbooks_payee,
          (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code, 'classId', l.class_id, 'departmentId', l.department_id)), '[]'::json)
             from entry_lines l join accounts a on a.id = l.account_id
            where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category,
@@ -158,6 +166,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   currency: r.currency,
   description: r.description,
   merchantName: r.merchant_name,
+  quickBooksPayee: r.quickbooks_payee ?? null,
   pending: r.pending,
   status: r.status,
   entryId: r.entry_id,
@@ -212,11 +221,12 @@ export async function listTransactions(
      and ($3::uuid is null or t.source_account_id = $3::uuid)
      and ($4::date is null or t.posted_date >= $4::date)
      and ($5::date is null or t.posted_date <= $5::date)
-     and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6)
+     and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6 or ${QUICKBOOKS_PAYEE} ilike $6)
      and ($7::bigint is null or abs(t.amount) >= $7::bigint)
      and ($8::bigint is null or abs(t.amount) <= $8::bigint)
      and ($9::text is null or ($9 = 'in' and t.amount > 0) or ($9 = 'out' and t.amount < 0))
-     and ($10::text[] is null or t.description ilike any($10::text[]) or coalesce(t.merchant_name, '') ilike any($10::text[]))`;
+     and ($10::text[] is null or t.description ilike any($10::text[]) or coalesce(t.merchant_name, '') ilike any($10::text[])
+          or ${QUICKBOOKS_PAYEE} ilike any($10::text[]))`;
   const params = [
     ctx.companyId,
     statuses,

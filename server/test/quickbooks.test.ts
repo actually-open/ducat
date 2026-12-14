@@ -1,0 +1,244 @@
+import type { Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as core from '@florin/core';
+import { createApp } from '../src/app';
+
+const local = fetch;
+let db: core.Db;
+let server: Server;
+let origin: string;
+let ctx: core.Ctx;
+let base: string;
+let cookie: string;
+let bank: string;
+let mapping: core.QbMapping;
+const csv = `Date,Transaction Type,Account,Name,Category,Amount,Transaction ID,Memo
+11/03/2026,Expense,Operating,Figma,Software,-450,201,
+11/04/2026,Expense,Operating,Slack,Software,-875,202,Team seats
+11/09/2026,Expense,Operating,Harbor Supply,Supplies,-180,203,
+11/09/2026,Expense,Operating,Harbor Supply,Software,-60,203,
+11/12/2026,Expense,Operating,Blue Bottle,Meals,-18.50,204,
+11/18/2026,Expense,Operating,Metro Hardware,Supplies,-125,205,`;
+
+async function call(path: string, body?: unknown, method = body ? 'POST' : 'GET') {
+  const response = await local(origin + path, {
+    method, redirect: 'manual', headers: { 'Content-Type': 'application/json', cookie: cookie ?? '' },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const json = await response.json().catch(() => null) as any;
+  return { status: response.status, headers: response.headers, json };
+}
+
+beforeEach(async () => {
+  cookie = '';
+  db = await core.connect({});
+  await core.migrate(db);
+  const app = createApp({
+    db, webUrl: 'http://web.test', apiUrl: 'http://api.test', production: false, model: null, ask: null,
+    messaging: { configured: false, lineNumber: null, assign: async () => null },
+    quickBooks: { clientId: 'fixture-id', secret: 'fixture-secret', environment: 'sandbox' },
+  });
+  server = app.listen(0, '127.0.0.1');
+  await new Promise(resolve => server.once('listening', resolve));
+  origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  const user = await call('/api/auth/signup', {
+    companyName: 'Northwind', email: 'imports@example.test', password: 'testing-long-password', name: 'Owner',
+  });
+  cookie = user.headers.get('set-cookie')!.split(';')[0]!;
+  const companyId = user.json.companies[0].id;
+  base = '/api/c/' + companyId + '/quickbooks';
+  ctx = { ...core.systemCtx(db, companyId), actor: { kind: 'user', label: 'Owner', channel: 'web', id: user.json.user.id }, userId: user.json.user.id };
+  const [connection] = await db.query<{ id: string }>(
+    "insert into connections(company_id,provider,display_name) values ($1,'csv','Fixture') returning id", [companyId],
+  );
+  bank = await core.ensureSourceAccount(db, companyId, connection!.id, { name: 'Checking', externalId: 'checking', kind: 'checking' });
+  const accounts = await core.listAccounts(ctx);
+  const account = (code: string) => accounts.find(a => a.code === code)!.id;
+  mapping = {
+    bank: 'Operating', sourceAccountId: bank, tracking: [],
+    categories: [{ name: 'Software', id: account('6200') }, { name: 'Supplies', id: account('6510') }, { name: 'Meals', id: account('6410') }],
+  };
+  const rows = await core.ingestTransactions(ctx, bank, [
+    ['03','Figma',-45000], ['04','Slack',-87500], ['09','Harbor Supply',-24000], ['12','Blue Bottle',-1850], ['12','Blue Bottle',-1850],
+  ].map(([day,name,amount],i) => ({
+    externalId: 'line-' + i, postedDate: '2026-11-' + day, description: String(name), merchantName: String(name), amount: Number(amount),
+  })));
+  await core.postCategorization(ctx, rows.created[0]!, { accountId: account('6200') });
+  await core.postCategorization(ctx, rows.created[1]!, { accountId: account('6300'), memo: 'Local memo', tags: ['retained'] });
+}, 30000);
+
+afterEach(async () => {
+  server?.close();
+  await db?.close();
+});
+
+async function scan(text = csv) {
+  const upload = await call(base + '/runs', { label: 'test.csv', csv: text });
+  expect(upload.status, JSON.stringify(upload.json?.error)).toBe(201);
+  const path = base + '/runs/' + upload.json.id;
+  const preview = await call(path + '/preview', mapping);
+  expect(preview.status, JSON.stringify(preview.json?.error)).toBe(200);
+  const review: core.QbReview = preview.json;
+  const decisions: core.QbDecision[] = review.rows.slice(0,3).map(({ row, candidates }) => ({
+    key: row.key, transactionId: candidates[0]!.id, action: 'apply', useMemo: false, usePayee: false,
+  }));
+  return { path, review, body: { decisions, revision: review.revision, mapping } };
+}
+
+describe('QuickBooks transaction updates', () => {
+  it('detects ambiguous, missing and human matches, corrects and splits without duplicating the feed, retries and undoes', async () => {
+    const { path, review, body } = await scan();
+    expect(review.rows).toHaveLength(5);
+    expect(review.rows[1]!.candidates[0]!.suggested).toBe(false);
+    expect(review.rows[3]!.candidates).toHaveLength(2);
+    expect(review.rows[3]!.candidates.every(t => !t.suggested)).toBe(true);
+    expect(review.rows[4]!.candidates).toHaveLength(0);
+    const result = await call(path + '/apply', body);
+    expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
+    expect(result.json.receipt.changes.map((c: any) => c.posted)).toEqual([false,true,true]);
+    expect(result.json.receipt.changes[1].reversalId).toBeTruthy();
+    const entry = await core.getEntry(ctx, result.json.receipt.changes[1].entryId);
+    expect(entry.lines[1]!.tags).toEqual(['retained']);
+    expect(entry.memo).toBe('Local memo');
+    const split = await core.getEntry(ctx, result.json.receipt.changes[2].entryId);
+    expect(split.lines.map(l => l.debit)).toEqual([0,18000,6000]);
+    expect((await call(path + '/apply', body)).status).toBe(200);
+    expect((await core.searchEntries(ctx)).total).toBe(5);
+    expect((await db.query('select id from source_transactions where company_id=$1',[ctx.companyId]))).toHaveLength(5);
+    const again = await scan();
+    expect(again.review.rows.slice(0,3).every(r => r.candidates[0]?.blocked === 'Already reviewed')).toBe(true);
+    expect((await call(again.path + '/apply', again.body)).status).toBe(409);
+    const undo = await call(path + '/undo', { confirm: true });
+    expect(undo.status, JSON.stringify(undo.json?.error)).toBe(200);
+    expect((await call(path + '/undo', { confirm: true })).status).toBe(200);
+    expect((await core.searchEntries(ctx)).total).toBe(8);
+    expect((await core.getTransaction(ctx, body.decisions[1]!.transactionId)).category[0]!.accountCode).toBe('6300');
+    expect((await core.getTransaction(ctx, body.decisions[2]!.transactionId)).status).toBe('needs_review');
+  });
+
+  it('defers unmapped categories, shows the approved payee, preserves bank data and restores the prior entry on undo', async () => {
+    const { path } = await scan(csv.replace('Slack,Software', 'Slack Technologies,Software'));
+    const partial = { ...mapping, categories: mapping.categories.slice(0,1) };
+    const review = (await call(path + '/preview', partial)).json as core.QbReview;
+    expect(review.rows[2]!.issue).toContain('Missing category');
+    const { row, candidates } = review.rows[1]!;
+    const transactionId = candidates[0]!.id;
+    const decision = { key: row.key, transactionId, action: 'apply', usePayee: true, useMemo: true };
+    const result = await call(path + '/apply', { mapping: partial, revision: review.revision, decisions: [decision] });
+    expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
+    expect(result.json.receipt.deferred).toBe(4);
+    const found = await core.listTransactions(ctx, { text: 'Technologies' });
+    expect(found.total).toBe(1);
+    expect(found.transactions[0]).toMatchObject({
+      id: transactionId, quickBooksPayee: 'Slack Technologies', merchantName: 'Slack', description: 'Slack', amount: -87500,
+    });
+    const entry = await core.getEntry(ctx, found.transactions[0]!.entryId!);
+    expect(entry.memo).toBe('Team seats');
+    expect(entry.lines[1]!.tags).toEqual(['retained']);
+    expect((await call(path + '/undo', { confirm: true })).status).toBe(200);
+    const restored = await core.getTransaction(ctx, transactionId);
+    expect(restored.quickBooksPayee).toBeNull();
+    expect((await core.getEntry(ctx, restored.entryId!)).memo).toBe('Local memo');
+  });
+
+  it('rejects other companies, viewers, fabricated selections, and a stale approval atomically', async () => {
+    const { path, body } = await scan();
+    const id = path.split('/').pop()!;
+    await expect(core.quickBooksRun({ ...ctx, role: 'viewer' }, id)).rejects.toMatchObject({ code: 'forbidden' });
+    await expect(core.quickBooksRun({ ...ctx, companyId: crypto.randomUUID() }, id)).rejects.toMatchObject({ code: 'not_found' });
+    const forged = structuredClone(body);
+    forged.decisions[2]!.key = 'invalid';
+    expect((await call(path + '/apply', forged)).status).toBe(409);
+    expect((await db.query('select * from quickbooks_links'))).toHaveLength(0);
+    await core.postCategorization(ctx, body.decisions[2]!.transactionId, { accountId: mapping.categories[0]!.id });
+    expect((await call(path + '/apply', body)).status).toBe(409);
+    expect((await core.getTransaction(ctx, body.decisions[1]!.transactionId)).category[0]!.accountCode).toBe('6300');
+  });
+
+  it('stops an entire undo at a signed statement and excludes closed months from subsequent updates', async () => {
+    const { path, body } = await scan();
+    const applied = await call(path + '/apply', body);
+    expect(applied.status).toBe(200);
+    const id = body.decisions[1]!.transactionId;
+    const txn = await core.getTransaction(ctx, id);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-02T00:00:00Z') });
+    try {
+      await core.saveReconciliation(ctx, {
+        accountId: txn.ledgerAccountId, statementDate: '2026-11-04', statementBalance: -132500,
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+    expect((await call(path + '/undo', { confirm: true })).status).toBe(409);
+    expect((await core.getTransaction(ctx, id)).entryId).toBe(txn.entryId);
+    expect(await db.query('select * from quickbooks_links')).toHaveLength(3);
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-02T00:00:00Z') });
+    try {
+      await core.closeThrough(ctx, '2026-11');
+    } finally {
+      vi.useRealTimers();
+    }
+    const closed = await scan(csv.replace('Team seats', 'Changed upstream'));
+    expect(closed.review.rows[1]!.candidates[0]!.blocked).toBe('Closed period');
+    expect((await call(closed.path + '/apply', { ...closed.body, decisions: [closed.body.decisions[1]] })).status).toBe(409);
+  });
+
+  it('reads section headings and exact cents and rejects invalid split rows', () => {
+    const rows = core.quickBooksExport('General Ledger\n,Date,Split,Debit,Credit\nChecking\n,11/03/2026,Meals,,18.50\nTotal for Checking,,,18.50', 'GL');
+    expect(rows.rows[0]).toMatchObject({ bank: 'Checking', amount: -1850, date: '2026-11-03' });
+    expect(() => core.quickBooksExport(csv.replace('-180','-180.001'), 'bad')).toThrow(/row 4/);
+    expect(() => core.quickBooksExport(csv.replace('11/03','11/31'), 'bad')).toThrow(/row 2/);
+  });
+
+  it('binds OAuth state to a session once, reads a sandbox company, rechecks upstream changes and disconnects', async () => {
+    let version = '1';
+    const remote = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const address = new URL(String(url));
+      const query = address.searchParams.get('query') ?? '';
+      if (address.hostname === 'oauth.platform.intuit.com') return Response.json({ access_token: 'private-value', refresh_token: 'private-refresh', expires_in: 3600 });
+      if (address.hostname === 'developer.api.intuit.com') return Response.json({});
+      expect(address.hostname).toBe('sandbox-quickbooks.api.intuit.com');
+      expect(init?.method ?? 'GET').toBe('GET');
+      if (address.pathname.includes('/companyinfo/')) return Response.json({ CompanyInfo: { CompanyName: 'Sandbox', Country: 'US' } });
+      if (address.pathname.includes('/preferences')) return Response.json({ Preferences: { CurrencyPrefs: { HomeCurrency: { value: 'USD' } } } });
+      if (query.includes('FROM Account')) return Response.json({ QueryResponse: { Account: [
+        { Id: '1', FullyQualifiedName:'Operating', AccountType:'Bank' }, { Id:'2', FullyQualifiedName:'Software', AccountType:'Expense' },
+      ] } });
+      if (query.includes('FROM Purchase')) return Response.json({ QueryResponse: { Purchase: [{
+        Id:'99', SyncToken: version, AccountRef:{value:'1'}, TxnDate:'2026-11-04', TotalAmt:875,
+        Line:[{ Amount:875, DetailType:'AccountBasedExpenseLineDetail', AccountBasedExpenseLineDetail:{AccountRef:{value:'2'}} }],
+      }] } });
+      return Response.json({ QueryResponse: {} });
+    });
+    try {
+      const start = await call(base + '/connect',{});
+      const state = new URL(start.json.url).searchParams.get('state');
+      const cb = '/api/quickbooks/callback?state=' + state + '&code=abc&realmId=1234';
+      expect((await call(cb)).headers.get('location')).toContain('connection=connected');
+      expect((await call(cb)).status).toBe(403);
+      const status = (await call(base)).json;
+      expect(JSON.stringify(status)).not.toContain('private-value');
+      const scan = await call(base + '/runs', { from:'2026-11-01', to:'2026-11-30', connectionId:status.connection.id });
+      expect(scan.status, JSON.stringify(scan.json?.error)).toBe(201);
+      const path = base + '/runs/' + scan.json.id;
+      const response = await call(path + '/preview', mapping);
+      expect(response.status, JSON.stringify(response.json?.error)).toBe(200);
+      const preview = response.json as core.QbReview;
+      const row = preview.rows[0]!;
+      expect(row.row.amount).toBe(-87500);
+      version = '2';
+      const decision = { key:row.row.key, transactionId:row.candidates[0]!.id, action:'apply', useMemo:false, usePayee:false };
+      expect((await call(path + '/apply', { revision:preview.revision, mapping, decisions:[decision] })).status).toBe(409);
+      version = '1';
+      const result = await call(path + '/apply', { revision:preview.revision, mapping, decisions:[decision] });
+      expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
+      expect(result.json.receipt.changes[0].posted).toBe(true);
+      expect((await call(path + '/undo', { confirm: true })).status).toBe(200);
+      expect((await call(base + '/connection',undefined,'DELETE')).status).toBe(204);
+      expect((await call(base)).json.connection).toBeNull();
+    } finally {
+      remote.mockRestore();
+    }
+  });
+});

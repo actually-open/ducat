@@ -5,6 +5,7 @@ import { initSecretsKeys } from './secretkeys';
 /** Every column that holds a sealed secret, by table, and the column of its key. */
 const SEALED: { table: string; column: string }[] = [
   { table: 'connections', column: 'credentials' },
+  { table: 'quickbooks_connections', column: 'credentials' },
   { table: 'companies', column: 'model_key' },
   { table: 'totp_authenticators', column: 'secret' },
 ];

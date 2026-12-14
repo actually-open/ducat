@@ -1,0 +1,97 @@
+import { isDeepStrictEqual } from 'node:util';
+import { Router, type RequestHandler } from 'express';
+import { z } from 'zod';
+import * as core from '@florin/core';
+import { body, ctxOf, rateLimit, requireSession, type Deps } from './http';
+import { connection, connectUrl, disconnectQuickBooks, finishConnection, scanOnline } from './providers/quickbooks';
+
+export function quickBooksCallback(deps: Deps): RequestHandler {
+  return async (req, res) => {
+    const state = z.string().regex(/^[a-f0-9]{64}$/).parse(req.query.state);
+    const [saved] = await deps.db.query<{ company_id: string }>(
+      `delete from quickbooks_oauth_states where state_hash=$1 and session_id=$2 and expires_at>now() returning company_id`,
+      [core.qbDigest(state), req.auth!.tokenId],
+    );
+    if (!saved) return core.fail('forbidden', 'Invalid or expired QuickBooks sign-in. Start again from Transactions.');
+    const ctx = await core.ctxFromToken(deps.db, req.auth!, saved.company_id, 'web');
+    core.requireQbUser(ctx);
+    const url = `${deps.webUrl}/c/${ctx.companyId}/transactions/quickbooks`;
+    res.set('Referrer-Policy', 'no-referrer');
+    if (req.query.error) return res.redirect(url + '?connection=cancelled');
+    const realm = z.string().regex(/^\d{1,32}$/).parse(req.query.realmId);
+    const code = z.string().min(1).max(4096).parse(req.query.code);
+    try {
+      await finishConnection(deps, ctx, realm, code);
+      res.redirect(url + '?connection=connected');
+    } catch {
+      res.redirect(url + '?connection=failed');
+    }
+  };
+}
+
+const uuid = z.string().uuid();
+const named = z.object({ name: z.string().min(1).max(1000), id: uuid });
+const mapping = z.object({
+  bank: z.string().min(1).max(1000), sourceAccountId: uuid, categories: z.array(named).max(1000),
+  tracking: z.array(named.extend({ kind: z.enum(['class', 'department']) })).max(1000),
+});
+const selection = z.object({
+  mapping, revision: z.string().length(64),
+  decisions: z.array(z.object({
+    key: z.string().min(1).max(300), transactionId: uuid, action: z.enum(['apply', 'keep']),
+    usePayee: z.boolean(), useMemo: z.boolean(),
+  })).min(1).max(100),
+});
+
+export function quickBooksRoutes(deps: Deps) {
+  const r = Router();
+  const limit = rateLimit(20, 60_000, req => req.auth!.user.id);
+  r.use(requireSession, (req, _res, next) => {
+    core.requireQbUser(ctxOf(req));
+    next();
+  });
+  r.get('/', async (req, res) => {
+    const ctx = ctxOf(req);
+    res.json({ configured: !!deps.quickBooks, connection: await connection(ctx), ...await core.quickBooksHistory(ctx) });
+  });
+  r.post('/connect', limit, async (req, res) => {
+    res.json({ url: await connectUrl(deps, ctxOf(req), req.auth!.tokenId) });
+  });
+  r.delete('/connection', limit, async (req, res) => {
+    await disconnectQuickBooks(deps, ctxOf(req));
+    res.sendStatus(204);
+  });
+  r.post('/runs', limit, async (req, res) => {
+    const input = body(req, z.union([
+      z.object({ label: z.string().trim().min(1).max(250), csv: z.string().min(1).max(2_000_000) }),
+      z.object({ connectionId: uuid, from: z.iso.date(), to: z.iso.date() }),
+    ]));
+    const ctx = ctxOf(req);
+    const source = 'csv' in input ? core.quickBooksExport(input.csv, input.label) : await scanOnline(deps, ctx, input);
+    res.status(201).json(await core.stageQuickBooks(ctx, source));
+  });
+  r.get('/runs/:id', async (req, res) => {
+    res.json(await core.quickBooksRun(ctxOf(req), uuid.parse(req.params.id)));
+  });
+  r.post('/runs/:id/preview', limit, async (req, res) => {
+    res.json(await core.previewQuickBooks(ctxOf(req), uuid.parse(req.params.id), body(req, mapping)));
+  });
+  r.post('/runs/:id/apply', limit, async (req, res) => {
+    const ctx = ctxOf(req);
+    const run = await core.quickBooksRun(ctx, uuid.parse(req.params.id));
+    const input = body(req, selection);
+    if (run.source.online && !run.receipt) {
+      const latest = await scanOnline(deps, ctx, run.source.online);
+      const order = (a: core.QbRow, b: core.QbRow) => a.key.localeCompare(b.key);
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(latest.rows.sort(order))), run.source.rows.sort(order))) {
+        core.fail('conflict', 'QuickBooks changed since this preview. Start a new scan.');
+      }
+    }
+    res.json(await core.applyQuickBooks(ctx, run.id, input.mapping, input.revision, input.decisions));
+  });
+  r.post('/runs/:id/undo', limit, async (req, res) => {
+    body(req, z.object({ confirm: z.literal(true) }));
+    res.json(await core.undoQuickBooks(ctxOf(req), uuid.parse(req.params.id)));
+  });
+  return r;
+}
