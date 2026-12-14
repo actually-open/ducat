@@ -49,6 +49,32 @@ describe('TypeORM migrations', () => {
     expect(await tables()).toContain('journal_entries');
   });
 
+  it('revokes only the old pairings and unclaimed codes without a matching company membership', async () => {
+    const [user] = await db.query<{ id: string }>(
+      `insert into users (email, name, password_hash) values ('member@example.test', 'Member', 'unused') returning id`,
+    );
+    const [current, former] = await db.query<{ id: string }>(
+      `insert into companies (name) values ('Current'), ('Former') returning id`,
+    );
+    await db.query(`insert into memberships (user_id, company_id, role) values ($1, $2, 'owner')`, [user!.id, current!.id]);
+    await db.query(
+      `insert into messaging_links (user_id, company_id, link_code, status) values
+       ($1, $2, 'active', 'linked'), ($1, $2, 'new', 'pending'),
+       ($1, $3, 'old', 'linked'), ($1, $3, 'unused', 'pending')`,
+      [user!.id, current!.id, former!.id],
+    );
+    const cleanup = 'RevokeOrphanedLinks1798700000000';
+    await db.query('delete from migrations where name = $1', [cleanup]);
+    expect(await migrate(db)).toEqual([cleanup]);
+    const links = await db.query('select link_code, status from messaging_links order by link_code');
+    expect(links).toEqual([
+      { link_code: 'active', status: 'linked' },
+      { link_code: 'new', status: 'pending' },
+      { link_code: 'old', status: 'revoked' },
+      { link_code: 'unused', status: 'revoked' },
+    ]);
+  });
+
   it('rolls a failed migration back completely', async () => {
     // Forget the passkeys migration and every one after it, so it is the next to run, and replay it
     // against a schema that already has its tables. Its first statement (dropping NOT NULL on the

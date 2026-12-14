@@ -210,13 +210,13 @@ type DemoMessage = {
 };
 
 const DEMO: DemoMessage[] = [
-  { id: 'q1', from: 'me', text: 'Hey, how much did we make today?' },
-  { id: 'a1', from: 'ducat', text: '$4,280 came in today from 12 payments. That is about 20% above a usual day.', tapback: 'heart' },
-  { id: 'q2', from: 'me', text: 'What were some unexpected expenses, any way we can extend runway?' },
-  { id: 'a2', from: 'ducat', text: 'Two stood out: AWS ran $1,900 over last month, and a $600 renewal for a tool nobody has opened since March. Trimming both adds about three weeks of runway.' },
-  { id: 'ask', from: 'ducat', text: 'One more thing: $1,240 went to Gusto this morning. Book it as Payroll?' },
-  { id: 'yes', from: 'me', text: 'Approve', tapback: 'like' },
-  { id: 'done', from: 'ducat', text: 'Done. It is in the books under Payroll.' },
+  { id: 'q1', from: 'me', text: 'How many Uber trips are left to review for November?' },
+  { id: 'a1', from: 'ducat', text: '12 trips totaling $438. Want to file them under Travel?', tapback: 'heart' },
+  { id: 'q2', from: 'me', text: 'Except the two on Thanksgiving' },
+  { id: 'a2', from: 'ducat', text: 'Those two add up to $62. I’ll leave them open.' },
+  { id: 'ask', from: 'ducat', text: 'File the other 10 trips ($376) under Travel?' },
+  { id: 'yes', from: 'me', text: 'Approve those 10', tapback: 'like' },
+  { id: 'done', from: 'ducat', text: 'Filed 10 trips under Travel. Reply “undo” to reopen them.' },
 ];
 
 /**

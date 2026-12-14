@@ -1,4 +1,4 @@
-import { attachment, richlink, Spectrum } from '@spectrum-ts/core';
+import { attachment, type Attachment, type Content, richlink, Spectrum, type Voice } from '@spectrum-ts/core';
 import { imessage, nativeContactCard } from '@spectrum-ts/imessage';
 
 /**
@@ -20,6 +20,9 @@ export interface Inbound {
   /** Photon's id for the message; the same across redeliveries. */
   id: string;
   text: string;
+  replyTo?: string;
+  media?: Attachment | Voice;
+  multipleFiles?: boolean;
   /** Who sent it: for iMessage their phone number (E.164) or email. */
   senderId: string;
   /** The conversation, to answer into now or later. */
@@ -48,15 +51,17 @@ export interface Status {
 export interface Conversation {
   spaceId: string;
   line?: string | null;
+  replyTo?: string;
 }
 
 export interface Line {
   /** Send one text into a conversation that has texted this project before. */
-  send(to: Conversation, text: string): Promise<void>;
+  send(to: Conversation, text: string): Promise<string | void>;
   /** Send a picture into such a conversation. */
-  sendImage(to: Conversation, png: Buffer, name: string): Promise<void>;
+  sendImage(to: Conversation, png: Buffer, name: string): Promise<string | void>;
   /** Send a link on its own, for the phone to unfurl into a preview. Without it a link goes as plain text. */
-  sendLink?(to: Conversation, url: string): Promise<void>;
+  sendLink?(to: Conversation, url: string): Promise<string | void>;
+  mediaFor?(to: Conversation, messageId: string): Promise<Inbound['media']>;
   /**
    * Share this line's own contact card, the project profile's name and photo, for the person to save. Only a
    * dedicated line shows that profile: on a shared line the card would be Photon's.
@@ -85,6 +90,23 @@ export interface SpectrumConfig {
 
 const E164 = /^\+[1-9]\d{6,14}$/;
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms).unref?.());
+
+/** A caption and its picture can be grouped parts of one message, even in a one-to-one chat. */
+export function partsOf(content: Content): Pick<Inbound, 'text' | 'replyTo' | 'media' | 'multipleFiles'> | undefined {
+  const inner: Content = content.type === 'reply' ? content.content : content;
+  const items = inner.type === 'group' ? inner.items.map((m) => m.content) : [inner];
+  const text: string[] = [];
+  const files: (Attachment | Voice)[] = [];
+  let replyTo = content.type === 'reply' ? content.target.id : undefined;
+  for (const item of items) {
+    if (item.type === 'reply') replyTo = item.target.id;
+    const part = item.type === 'reply' ? item.content : item;
+    if (part.type === 'text') text.push(part.text);
+    if (part.type === 'voice' || part.type === 'attachment') files.push(part);
+  }
+  if (!text.length && !files.length) return;
+  return { text: text.join('\n'), replyTo, media: files[0], multipleFiles: files.length > 1 };
+}
 
 export function spectrumLine(config: SpectrumConfig, log: (message: string) => void): Line {
   const open = () =>
@@ -121,17 +143,26 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
     return to.line && to.line !== 'shared' ? im.space.get(to.spaceId, { phone: to.line }) : im.space.get(to.spaceId);
   }
 
+  async function send(to: Conversation, content: string | ReturnType<typeof attachment>) {
+    const space = await spaceOf(to);
+    const target = to.replyTo ? await space.getMessage(to.replyTo).catch(() => undefined) : undefined;
+    const sent = target ? await target.reply(content) : await space.send(content);
+    return sent?.id;
+  }
+
   return {
-    async send(to, text) {
-      await (await spaceOf(to)).send(text);
+    send,
+    async mediaFor(to, messageId) {
+      const message = await (await spaceOf(to)).getMessage(messageId);
+      return message && partsOf(message.content)?.media;
     },
 
     async sendImage(to, png, name) {
-      await (await spaceOf(to)).send(attachment(png, { name, mimeType: 'image/png' }));
+      return send(to, attachment(png, { name, mimeType: 'image/png' }));
     },
 
     async sendLink(to, url) {
-      await (await spaceOf(to)).send(richlink(url));
+      return send(to, richlink(url));
     },
 
     async shareContact(to) {
@@ -171,11 +202,13 @@ export function spectrumLine(config: SpectrumConfig, log: (message: string) => v
             log(`listening for texts on Photon project "${connected.config.name}"`);
             wait = 2_000;
             for await (const [space, message] of connected.messages) {
-              if (!imessage.is(message) || message.direction !== 'inbound' || message.content.type !== 'text') continue;
+              if (!imessage.is(message) || message.direction !== 'inbound') continue;
+              const parts = partsOf(message.content);
+              if (!parts) continue;
               const conversation = imessage(space);
               const inbound: Inbound = {
                 id: message.id,
-                text: message.content.text,
+                ...parts,
                 senderId: message.sender?.id ?? '',
                 spaceId: conversation.id,
                 group: conversation.type === 'group',

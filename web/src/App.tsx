@@ -125,13 +125,17 @@ function NotFound({ inShell = false }: { inShell?: boolean }) {
 }
 
 export function App() {
-  const { loading, error, session, refresh } = useSession();
+  const { loading, error, session, refresh, signedOut, signOut } = useSession();
   const { pathname } = useLocation();
   if (loading && !PUBLIC_PAGE.test(pathname)) return <FullscreenSpinner />;
   if (error !== undefined && !session) {
     return (
       <div className="fullscreen-state">
-        <ErrorState title="Ducat could not start" error={error} onRetry={() => void refresh()} />
+        {signedOut ? (
+          <ErrorState title="Local data cleared. Try again to finish signing out." error={error} onRetry={() => void signOut()} />
+        ) : (
+          <ErrorState title="Ducat could not start" error={error} onRetry={() => void refresh()} />
+        )}
       </div>
     );
   }

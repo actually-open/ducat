@@ -58,7 +58,7 @@ export const env = {
   },
   /**
    * Email through Resend, for confirming addresses. Without a key a development server prints each email
-   * instead, and a production server sends none and asks nobody to confirm.
+   * instead. Production needs a key to verify email for password accounts.
    */
   email: {
     resendApiKey: process.env.RESEND_API_KEY || undefined,

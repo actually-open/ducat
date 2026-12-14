@@ -86,6 +86,11 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   app.use(pageLinkRouter(deps));
 
   const api = Router();
+  api.use((_req, res, next) => {
+    // Protected responses must not outlive the signed-in session in a browser's HTTP cache.
+    res.set('Cache-Control', 'private, no-store');
+    next();
+  });
   api.use(authenticate(deps));
 
   const startSession = async (req: Request, res: express.Response, user: core.User): Promise<void> => {
@@ -145,6 +150,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const token = bearer(req) ?? /(?:^|;\s*)florin_session=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
     if (token && req.auth?.kind === 'session') await core.revokeTokenValue(deps.db, decodeURIComponent(token));
     clearSessionCookie(res);
+    res.set('Clear-Site-Data', '"cache"');
     res.status(204).end();
   });
   api.get('/me', async (req, res) => {
@@ -183,7 +189,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   api.get('/users/:userId/avatar', requireSession, async (req, res) => {
     const found = await core.avatarForViewer(deps.db, req.auth!.user.id, String(req.params.userId));
     if (!found || !deps.files) core.fail('not_found', 'No picture.');
-    await sendStored(res, deps.files!, found!, { inline: true, cacheSeconds: 3600 });
+    await sendStored(res, deps.files!, found!, { inline: true });
   });
   api.post('/companies', requireSession, async (req, res) => {
     const input = body(req, z.object({ name: z.string().min(1).max(120), website: z.string().max(300).optional() }));
@@ -199,17 +205,12 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   api.get('/invites/:token', async (req, res) => {
     const preview = await core.previewInvite(deps.db, String(req.params.token));
     if (!preview) throw new core.FlorinError('not_found', 'This invitation has expired, been used or been revoked. Ask for a new one.');
-    // Ducat does not confirm the address an account signs up with, so a link that has leaked must not say
-    // which address to sign up as: only the invited person, once signed in, sees it whole.
+    // Keep the recipient's address private on previews.
     const forThem = req.auth?.user.email.trim().toLowerCase() === preview.email;
     res.json(forThem ? preview : { ...preview, email: core.maskEmail(preview.email) });
   });
   api.post('/invites/:token/accept', requireSession, async (req, res) => {
-    // An invitation is for an address. Anyone can sign up as any address, so only someone who has opened a
-    // link sent there has shown it is theirs.
-    if (deps.sendMail && !(await core.isEmailVerified(deps.db, req.auth!.user.id))) {
-      throw new core.FlorinError('forbidden', `Confirm your email first: open the link we sent to ${req.auth!.user.email}, then accept the invitation.`);
-    }
+    // The membership transaction checks the verified address even when mail delivery is unavailable.
     const { companyId } = await core.acceptInvite(deps.db, req.auth!.user, String(req.params.token));
     const company = (await core.listCompanies(deps.db, req.auth!.user.id)).find((c) => c.id === companyId);
     res.json(company);

@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { avatarUrl } from './files';
 import { audit } from './audit';
-import { sha256 } from './auth';
+import { membership, sha256 } from './auth';
 import { type Ctx, fail, type Role } from './ctx';
 import type { Db } from './db';
 
@@ -10,7 +10,7 @@ import type { Db } from './db';
  *
  * An invitation is a link with a secret in it, made by an owner for one email address. Only a hash of the
  * secret is kept, with the company's settings (so no table of its own), and the link works once, for a
- * person signed in with that address, until it expires. Ducat does not send email: the owner sends the link.
+ * person signed in with that verified address, until it expires. The owner shares the invitation link.
  */
 
 export interface Member {
@@ -53,9 +53,19 @@ const INVITE_DAYS = 14;
 const MAX_INVITES = 50;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
-const requireOwner = (ctx: Ctx): void => {
-  if (ctx.actor.kind !== 'user' || ctx.role !== 'owner') fail('forbidden', 'Only an owner can manage who has access.');
-};
+/** Lock the same row as invite acceptance. Read authority and mutable access state only after taking the lock. */
+async function changeAccess<T>(ctx: Ctx, change: (locked: Ctx) => Promise<T>, leaving = false): Promise<T> {
+  const { userId, companyId } = ctx;
+  if (ctx.actor.kind !== 'user' || !userId) fail('forbidden', 'Only a person can change who has access.');
+  return ctx.db.tx(async (db) => {
+    await db.query(`select id from companies where id = $1 for update`, [companyId]);
+    const role = await membership(db, userId, companyId);
+    if (!role || (!leaving && (ctx.role !== 'owner' || role !== 'owner'))) {
+      fail('forbidden', 'Only an owner can manage who has access.');
+    }
+    return change({ ...ctx, db, role });
+  });
+}
 
 const normalizeEmail = (email: string): string => email.trim().toLowerCase();
 
@@ -103,7 +113,10 @@ export async function listMembers(ctx: Ctx): Promise<{ members: Member[]; invite
  * its hash is kept. Inviting an address again replaces the earlier invitation and its link.
  */
 export async function createInvite(ctx: Ctx, input: { email: string; role: Role }): Promise<{ invite: Invite; token: string }> {
-  requireOwner(ctx);
+  return changeAccess(ctx, (locked) => issueInvite(locked, input));
+}
+
+async function issueInvite(ctx: Ctx, input: { email: string; role: Role }): Promise<{ invite: Invite; token: string }> {
   const email = normalizeEmail(input.email ?? '');
   if (!EMAIL.test(email) || email.length > 254) fail('validation', 'Enter an email address, like ada@example.com.');
   if (!ROLES.includes(input.role)) fail('validation', 'Choose owner, accountant or viewer.');
@@ -132,19 +145,20 @@ export async function createInvite(ctx: Ctx, input: { email: string; role: Role 
 }
 
 export async function revokeInvite(ctx: Ctx, inviteId: string): Promise<void> {
-  requireOwner(ctx);
-  const invites = await storedInvites(ctx.db, ctx.companyId);
-  const gone = invites.find((i) => i.id === inviteId);
-  if (!gone) fail('not_found', 'That invitation is no longer waiting.');
-  await saveInvites(ctx.db, ctx.companyId, live(invites.filter((i) => i.id !== inviteId)));
-  await audit(ctx, 'member.invite_revoked', 'invite', inviteId, { email: gone!.email });
+  await changeAccess(ctx, async (locked) => {
+    const invites = await storedInvites(locked.db, locked.companyId);
+    const gone = invites.find((i) => i.id === inviteId);
+    if (!gone) fail('not_found', 'That invitation is no longer waiting.');
+    await saveInvites(locked.db, locked.companyId, live(invites.filter((i) => i.id !== inviteId)));
+    await audit(locked, 'member.invite_revoked', 'invite', inviteId, { email: gone.email });
+  });
 }
 
-async function findInvite(db: Db, token: string): Promise<{ companyId: string; companyName: string; invite: StoredInvite } | null> {
+async function findInvite(db: Db, token: string, lock = false): Promise<{ companyId: string; companyName: string; invite: StoredInvite } | null> {
   if (!/^inv_[A-Za-z0-9_-]{20,64}$/.test(token)) return null;
   const tokenHash = sha256(token);
   const [row] = await db.query<{ id: string; name: string; invites: StoredInvite[] }>(
-    `select id, name, settings->'invites' as invites from companies where settings->'invites' @> $1::jsonb`,
+    `select id, name, settings->'invites' as invites from companies where settings->'invites' @> $1::jsonb${lock ? ' for update' : ''}`,
     [JSON.stringify([{ tokenHash }])],
   );
   const invite = row?.invites?.find((i) => i.tokenHash === tokenHash);
@@ -177,11 +191,18 @@ export async function acceptInvite(
   token: string,
 ): Promise<{ companyId: string; role: Role }> {
   return db.tx(async (tx) => {
-    const found = await findInvite(tx, token);
+    const found = await findInvite(tx, token, true);
     if (!found) fail('not_found', 'This invitation has expired, been used or been revoked. Ask for a new one.');
     const { companyId, invite } = found!;
-    if (normalizeEmail(user.email) !== invite.email) {
+    const [account] = await tx.query<{ email: string; verified: boolean }>(
+      `select email, email_verified_at is not null as verified from users where id = $1 for share`,
+      [user.id],
+    );
+    if (!account || normalizeEmail(account.email) !== invite.email) {
       fail('forbidden', `This invitation is for ${maskEmail(invite.email)}. Sign in with that address to accept it.`);
+    }
+    if (!account.verified) {
+      fail('forbidden', 'Confirm your email before accepting this invitation. If you cannot get a confirmation link, contact your administrator.');
     }
     const [existing] = await tx.query<{ role: Role }>(`select role from memberships where user_id = $1 and company_id = $2`, [user.id, companyId]);
     if (!existing) {
@@ -208,26 +229,29 @@ async function owners(db: Db, companyId: string): Promise<number> {
 }
 
 export async function setMemberRole(ctx: Ctx, userId: string, role: Role): Promise<void> {
-  requireOwner(ctx);
-  if (!ROLES.includes(role)) fail('validation', 'Choose owner, accountant or viewer.');
-  const [current] = await ctx.db.query<{ role: Role }>(`select role from memberships where company_id = $1 and user_id = $2`, [ctx.companyId, userId]);
-  if (!current) fail('not_found', 'That person does not have access to these books.');
-  if (current!.role === role) return;
-  if (current!.role === 'owner' && (await owners(ctx.db, ctx.companyId)) <= 1) fail('validation', 'The books need at least one owner. Make someone else an owner first.');
-  await ctx.db.query(`update memberships set role = $3 where company_id = $1 and user_id = $2`, [ctx.companyId, userId, role]);
-  await audit(ctx, 'member.role_changed', 'user', userId, { from: current!.role, to: role });
+  await changeAccess(ctx, async (locked) => {
+    if (!ROLES.includes(role)) fail('validation', 'Choose owner, accountant or viewer.');
+    const { db, companyId } = locked;
+    const current = await membership(db, userId, companyId);
+    if (!current) fail('not_found', 'That person does not have access to these books.');
+    if (current === role) return;
+    if (current === 'owner' && (await owners(db, companyId)) <= 1) fail('validation', 'The books need at least one owner. Make someone else an owner first.');
+    await db.query(`update memberships set role = $3 where company_id = $1 and user_id = $2`, [companyId, userId, role]);
+    await audit(locked, 'member.role_changed', 'user', userId, { from: current, to: role });
+  });
 }
 
 /** An owner removes someone, or anyone leaves. The last owner cannot go. */
 export async function removeMember(ctx: Ctx, userId: string): Promise<void> {
   const self = userId === ctx.userId;
-  if (!self) requireOwner(ctx);
-  if (ctx.actor.kind !== 'user') fail('forbidden', 'Only a person can change who has access.');
-  const [current] = await ctx.db.query<{ role: Role }>(`select role from memberships where company_id = $1 and user_id = $2`, [ctx.companyId, userId]);
-  if (!current) fail('not_found', 'That person does not have access to these books.');
-  if (current!.role === 'owner' && (await owners(ctx.db, ctx.companyId)) <= 1) fail('validation', 'The books need at least one owner. Make someone else an owner first.');
-  await ctx.db.query(`delete from memberships where company_id = $1 and user_id = $2`, [ctx.companyId, userId]);
-  // an agent's token made by that person for these books stops working with them
-  await ctx.db.query(`delete from access_tokens where user_id = $1 and company_id = $2`, [userId, ctx.companyId]);
-  await audit(ctx, self ? 'member.left' : 'member.removed', 'user', userId);
+  await changeAccess(ctx, async (locked) => {
+    const { db, companyId } = locked;
+    const current = await membership(db, userId, companyId);
+    if (!current) fail('not_found', 'That person does not have access to these books.');
+    if (current === 'owner' && (await owners(db, companyId)) <= 1) fail('validation', 'The books need at least one owner. Make someone else an owner first.');
+    await db.query(`delete from memberships where company_id = $1 and user_id = $2`, [companyId, userId]);
+    await db.query(`delete from access_tokens where user_id = $1 and company_id = $2`, [userId, companyId]);
+    await db.query(`update messaging_links set status = 'revoked' where user_id = $1 and company_id = $2 and status <> 'revoked'`, [userId, companyId]);
+    await audit(locked, self ? 'member.left' : 'member.removed', 'user', userId);
+  }, self);
 }

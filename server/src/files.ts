@@ -52,13 +52,12 @@ export async function sendStored(
   res: Response,
   store: FileStore,
   file: core.FileLocation & { name?: string },
-  opts: { inline: boolean; cacheSeconds: number },
+  opts: { inline: boolean },
 ): Promise<void> {
   const stored = await store.read(file.storageKey);
   if (!stored) core.fail('not_found', 'The file is missing from storage.');
   const bytes = file.wrappedKey ? core.openFile(file.id, stored!, file.wrappedKey) : stored!;
   res.setHeader('content-type', file.contentType);
-  res.setHeader('cache-control', `private, max-age=${opts.cacheSeconds}`);
   res.setHeader('x-content-type-options', 'nosniff');
   // shown on this origin, so nothing in it may run: a sandbox and no inline display of anything but pictures and PDFs
   res.setHeader('content-security-policy', "sandbox; default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'");

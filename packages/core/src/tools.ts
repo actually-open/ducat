@@ -45,6 +45,8 @@ export interface ToolEnv {
   /** Base URL of the web app, for links back to the same object. */
   webUrl: string;
   model?: ModelSuggester | null;
+  /** Stable through retries of one tool call. */
+  callId?: string;
 }
 
 export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {

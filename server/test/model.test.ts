@@ -83,6 +83,30 @@ describe('what the company does', () => {
 });
 
 describe('client', () => {
+  it('removes posting and proposal tools from voice questions, including attempted calls by name', async () => {
+    requests.length = 0;
+    replies = [
+      message([
+        { type: 'tool_use', id: 'read', name: 'get_cash_summary', input: {} },
+        { type: 'tool_use', id: 'write', name: 'categorize_transaction', input: {} },
+      ], 'tool_use'),
+      message([{ type: 'text', text: 'Please confirm by text.' }], 'end_turn'),
+    ];
+    const results: [string, boolean][] = [];
+    await createAsk(client, config, null)(ctx, '[voice note] categorize them', {
+      style: 'text',
+      replyLength: 'brief',
+      readOnly: true,
+      extraTools: ownerActionTools(ctx, 'categorize them'),
+      onToolResult: (name, _input, _result, ok) => results.push([name, ok]),
+    });
+    const { system, tools } = requests[0]!.body;
+    expect(system).toContain('One short sentence');
+    expect(system).toContain('This turn is read-only');
+    expect(tools.some((t: { name: string }) => t.name.startsWith('propose_') || t.name === 'categorize_transaction')).toBe(false);
+    expect(results).toEqual([['get_cash_summary', true], ['categorize_transaction', false]]);
+  });
+
   it('is absent without an OpenRouter key', () => {
     expect(createClient('')).toBeNull();
     expect(createClient(undefined)).toBeNull();

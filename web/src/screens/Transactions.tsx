@@ -7,7 +7,7 @@ import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
 import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
 import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } from '../lib/hooks';
-import { q as queries, warmQuery } from '../lib/queries';
+import { q as queries, useWarmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
 import { Icon } from '../ui/Icon';
@@ -171,6 +171,7 @@ function AccountName({ name }: { name: string }) {
 }
 
 export function Transactions() {
+  const warmQuery = useWarmQuery();
   useDocumentTitle('Transactions');
   const { api, accounts, company, versions, invalidate, canPost, currency, money, path, adjustCounts } = useCompany();
   const toast = useToast();
