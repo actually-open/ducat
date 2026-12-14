@@ -1,6 +1,7 @@
 import { createHash, randomBytes, scrypt as scryptCb, type ScryptOptions, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { seedChart } from './accounts';
+import { audit } from './audit';
 import { ALL_SCOPES, type Actor, type Channel, type Ctx, fail, type Role, type Scope } from './ctx';
 import type { Db } from './db';
 
@@ -49,6 +50,8 @@ export interface User {
   id: string;
   email: string;
   name: string;
+  /** One of Ducat's own staff, who may look at the books of companies that allow customer service to. */
+  superuser?: boolean;
 }
 
 export interface CompanySummary {
@@ -304,6 +307,8 @@ export interface ResolvedToken {
   issuedAt: Date;
   /** When the person last proved it was them: signing in, or their password again since (confirmSession). */
   confirmedAt: Date;
+  /** One of Ducat's own staff, who may look at the books of companies that allow customer service to. */
+  superuser: boolean;
   /**
    * The user's role in the company asked about with resolveToken's companyId, read in the same query so a
    * company request costs one round trip, not two. Null when they are not a member.
@@ -319,7 +324,7 @@ export async function resolveToken(db: Db, token: string, opts: { companyId?: st
   if (!token) return null;
   const companyId = opts.companyId && UUID.test(opts.companyId) ? opts.companyId : null;
   const [row] = await db.query<Record<string, any>>(
-    `select t.*, u.email, u.name as user_name, m.role as member_role
+    `select t.*, u.email, u.name as user_name, u.is_superuser, m.role as member_role
        from access_tokens t join users u on u.id = t.user_id
        left join memberships m on m.user_id = t.user_id and m.company_id = $2::uuid
       where t.token_hash = $1 and t.revoked_at is null
@@ -344,6 +349,7 @@ export async function resolveToken(db: Db, token: string, opts: { companyId?: st
     clientName: row.client_name,
     issuedAt: new Date(row.created_at),
     confirmedAt: new Date(row.confirmed_at ?? row.created_at),
+    superuser: row.is_superuser === true,
   };
 }
 
@@ -536,23 +542,55 @@ export async function membership(db: Db, userId: string, companyId: string): Pro
 }
 
 /**
+ * Whether customer service may look at a company's books right now: the person is a super user and the
+ * company's owner has left the setting on. Read from the database each time, so turning the setting off, or
+ * taking someone's super user status away, takes effect on the next request.
+ */
+export async function supportAccess(db: Db, userId: string, companyId: string): Promise<boolean> {
+  if (!UUID.test(companyId)) return false;
+  const [row] = await db.query(
+    `select 1 from users u, companies c where u.id = $1 and u.is_superuser and c.id = $2 and c.support_access`,
+    [userId, companyId],
+  );
+  return Boolean(row);
+}
+
+/**
  * Build the context for a request. A browser or mobile session acts with the
  * user's full role. An API or OAuth token is an agent acting for that user,
  * narrowed to the token's company and scopes.
+ *
+ * With `support`, a signed-in super user who is not a member is let in to read, and only to read, when the
+ * company allows customer service to see its books. Without that setting a super user is anyone else: the
+ * company is not found.
  */
 export async function ctxFromToken(
   db: Db,
   resolved: ResolvedToken,
   companyId: string,
   channel: Channel,
+  opts: { support?: boolean } = {},
 ): Promise<Ctx> {
   if (resolved.companyId && resolved.companyId !== companyId) {
     fail('forbidden', 'This token is for a different company.');
   }
+  const isSession = resolved.kind === 'session';
   const role =
     resolved.membership?.companyId === companyId ? resolved.membership.role : await membership(db, resolved.user.id, companyId);
-  if (!role) fail('not_found', 'Company not found.');
-  const isSession = resolved.kind === 'session';
+  if (!role) {
+    if (opts.support && isSession && resolved.superuser && (await supportAccess(db, resolved.user.id, companyId))) {
+      return {
+        db,
+        companyId,
+        actor: { kind: 'user', id: resolved.user.id, label: `${resolved.user.name} (Ducat support)`, channel },
+        userId: resolved.user.id,
+        role: 'viewer',
+        scopes: new Set<Scope>(['ledger:read']),
+        support: true,
+      };
+    }
+    fail('not_found', 'Company not found.');
+  }
   const actor: Actor = isSession
     ? { kind: 'user', id: resolved.user.id, label: resolved.user.name, channel }
     : {
@@ -601,6 +639,8 @@ export async function getCompany(ctx: Ctx): Promise<{
   settings: CompanySettings;
   /** The books are final through this date (the end of the last closed month); null when nothing is closed. */
   closedThrough: string | null;
+  /** Whether Ducat's customer service may look at these books. Off, nobody outside the company can, staff included. */
+  supportAccess: boolean;
 }> {
   const [r] = await ctx.db.query<Record<string, any>>(
     `select c.*, (select max(p.end_date)::text from periods p where p.company_id = c.id and p.status = 'locked') as closed_through
@@ -628,30 +668,88 @@ export async function getCompany(ctx: Ctx): Promise<{
     about: about && typeof about.text === 'string' && about.text.trim() ? about : null,
     settings,
     closedThrough: r!.closed_through ?? null,
+    supportAccess: r!.support_access === true,
   };
 }
 
 export async function updateCompany(
   ctx: Ctx,
-  patch: { name?: string; postingPolicy?: string; fiscalYearStartMonth?: number; settings?: CompanySettings },
+  patch: { name?: string; postingPolicy?: string; fiscalYearStartMonth?: number; settings?: CompanySettings; supportAccess?: boolean },
 ): Promise<void> {
   if (ctx.actor.kind !== 'user' || ctx.role !== 'owner') fail('forbidden', 'Only an owner can change company settings.');
   if (patch.postingPolicy && !['review_all', 'auto_confident', 'auto_all'].includes(patch.postingPolicy)) {
     fail('validation', 'Unknown posting policy.');
   }
-  await ctx.db.query(
-    `update companies
-        set name = coalesce($2, name),
-            posting_policy = coalesce($3, posting_policy),
-            fiscal_year_start_month = coalesce($4, fiscal_year_start_month),
-            settings = settings || coalesce($5::jsonb, '{}'::jsonb)
-      where id = $1`,
-    [
-      ctx.companyId,
-      patch.name?.trim() || null,
-      patch.postingPolicy ?? null,
-      patch.fiscalYearStartMonth ?? null,
-      patch.settings ? JSON.stringify(patch.settings) : null,
-    ],
+  await ctx.db.tx(async (db) => {
+    const [before] = await db.query<{ support_access: boolean }>(`select support_access from companies where id = $1 for update`, [ctx.companyId]);
+    await db.query(
+      `update companies
+          set name = coalesce($2, name),
+              posting_policy = coalesce($3, posting_policy),
+              fiscal_year_start_month = coalesce($4, fiscal_year_start_month),
+              settings = settings || coalesce($5::jsonb, '{}'::jsonb),
+              support_access = coalesce($6, support_access)
+        where id = $1`,
+      [
+        ctx.companyId,
+        patch.name?.trim() || null,
+        patch.postingPolicy ?? null,
+        patch.fiscalYearStartMonth ?? null,
+        patch.settings ? JSON.stringify(patch.settings) : null,
+        patch.supportAccess ?? null,
+      ],
+    );
+    if (patch.supportAccess !== undefined && before && before.support_access !== patch.supportAccess) {
+      await audit(ctx, patch.supportAccess ? 'support.access_allowed' : 'support.access_removed', 'company', ctx.companyId, undefined, db);
+    }
+  });
+}
+
+/** A company customer service may open, as a super user finds it. */
+export interface SupportCompany {
+  id: string;
+  name: string;
+  website: string | null;
+  icon: string | null;
+  /** Its owners' addresses, to tell one "Acme" from another. */
+  owners: string[];
+}
+
+/**
+ * The companies a super user may open: only those whose owners allow customer service to see their books, so
+ * the rest are not so much as named. Searched by company name or by a member's exact email address.
+ */
+export async function listSupportCompanies(db: Db, userId: string, search?: string): Promise<SupportCompany[]> {
+  const q = search?.trim().toLowerCase() || null;
+  const rows = await db.query<Record<string, any>>(
+    `select c.id, c.name, c.settings->>'website' as website, c.settings->>'icon' as icon,
+            coalesce((select array_agg(u.email order by m.created_at)
+                        from memberships m join users u on u.id = m.user_id
+                       where m.company_id = c.id and m.role = 'owner'), '{}') as owners
+       from companies c
+      where c.support_access
+        and exists (select 1 from users s where s.id = $1 and s.is_superuser)
+        and ($2::text is null
+             or position($2::text in lower(c.name)) > 0
+             or exists (select 1 from memberships m join users u on u.id = m.user_id
+                         where m.company_id = c.id and lower(u.email) = $2::text))
+      order by c.name, c.created_at
+      limit 50`,
+    [userId, q],
   );
+  return rows.map((r) => ({ id: r.id, name: r.name, website: r.website ?? null, icon: r.icon ?? null, owners: r.owners ?? [] }));
+}
+
+export async function isSuperuser(db: Db, userId: string): Promise<boolean> {
+  const [row] = await db.query(`select 1 from users where id = $1 and is_superuser`, [userId]);
+  return Boolean(row);
+}
+
+/**
+ * Make someone a super user, or stop them being one. Never reachable from the API: it is run by hand, by
+ * someone with the database (pnpm superuser). Returns false when no account has that address.
+ */
+export async function setSuperuser(db: Db, email: string, on: boolean): Promise<boolean> {
+  const rows = await db.query(`update users set is_superuser = $2 where lower(email) = $1 returning id`, [email.trim().toLowerCase(), on]);
+  return rows.length > 0;
 }

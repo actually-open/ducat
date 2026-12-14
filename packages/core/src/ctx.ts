@@ -28,6 +28,11 @@ export interface Ctx {
   userId?: string;
   role: Role;
   scopes: ReadonlySet<Scope>;
+  /**
+   * Set when this is one of Ducat's own staff looking at books they are not a member of, which the company's
+   * owner has allowed (see supportAccess). Such a context only reads.
+   */
+  support?: boolean;
   /** Capture precisely the entries this operation posts, including nested batch work. */
   onEntryPosted?: (id: string, source: string) => void;
 }

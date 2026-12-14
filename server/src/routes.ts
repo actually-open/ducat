@@ -140,6 +140,8 @@ export function companyRoutes(deps: Deps): Router {
     return {
       ...company,
       role: ctx.role,
+      // someone from customer service looking in, not a member: the apps say so
+      ...(ctx.support ? { support: true } : {}),
       counts: { ...counts, openProposals },
       // what this server is set up to do, so the apps can say so before someone tries
       features: { claude, ask, messaging: deps.messaging.configured, telegram: !!deps.messaging.telegram?.configured },
@@ -159,6 +161,8 @@ export function companyRoutes(deps: Deps): Router {
         about: z.string().max(core.ABOUT_MAX).nullable().optional(),
         postingPolicy: z.enum(['review_all', 'auto_confident', 'auto_all']).optional(),
         fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+        /** Whether Ducat's customer service may look at these books. */
+        supportAccess: z.boolean().optional(),
         settings: z
           .object({
             lowBalance: cents.nonnegative().optional(),
@@ -983,9 +987,14 @@ export function companyRoutes(deps: Deps): Router {
     const tokenId = req.auth!.tokenId;
     /** Whether the person still belongs here and still holds the key they connected with. */
     const stillAllowed = async (): Promise<boolean> => {
+      // customer service keeps the stream only while the company still allows it and they are still staff
       const [row] = await ctx.db.query(
-        `select 1 from access_tokens t join memberships m on m.user_id = t.user_id and m.company_id = $2
-          where t.id = $1 and t.revoked_at is null and (t.expires_at is null or t.expires_at > now())`,
+        ctx.support
+          ? `select 1 from access_tokens t join users u on u.id = t.user_id and u.is_superuser
+               join companies c on c.id = $2 and c.support_access
+              where t.id = $1 and t.revoked_at is null and (t.expires_at is null or t.expires_at > now())`
+          : `select 1 from access_tokens t join memberships m on m.user_id = t.user_id and m.company_id = $2
+              where t.id = $1 and t.revoked_at is null and (t.expires_at is null or t.expires_at > now())`,
         [tokenId, ctx.companyId],
       );
       return Boolean(row);

@@ -623,6 +623,18 @@ export interface User {
   name: string;
   /** Their profile picture's address, or null for initials. Sent with the session. */
   avatarUrl?: string | null;
+  /** One of Ducat's own staff, who may look at the books of companies that allow customer service to. */
+  superuser?: boolean;
+}
+
+/** A company customer service may open, as a super user finds it. */
+export interface SupportCompany {
+  id: string;
+  name: string;
+  website: string | null;
+  icon: string | null;
+  /** Its owners' addresses, to tell one "Acme" from another. */
+  owners: string[];
 }
 
 /** A file kept for a transaction, such as a receipt. */

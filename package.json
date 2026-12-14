@@ -11,6 +11,7 @@
     "dev:docker": "docker compose up --build",
     "sync-types": "node scripts/sync-types.mjs",
     "seed": "pnpm --filter @florin/server seed",
+    "superuser": "pnpm --filter @florin/server superuser",
     "migrate": "pnpm --filter @florin/core migration:run",
     "migrate:revert": "pnpm --filter @florin/core migration:revert",
     "migrate:status": "pnpm --filter @florin/core migration:show",
