@@ -14,7 +14,7 @@ import { CategoryPicker } from '../shell/AddAccount';
 import { ReviewGroups } from './ReviewGroups';
 import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
-import { Drawer, useConfirm, useToast } from '../ui/overlay';
+import { Drawer, Tip, useConfirm, useToast } from '../ui/overlay';
 import {
   Badge,
   BigMoney,
@@ -732,7 +732,7 @@ export function Transactions() {
                           <Icon name="close" size={11} />
                         </span>
                       )}
-                      <span title={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</span>
+                      <Tip text={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</Tip>
                     </td>
                     <td className="txn-desc">
                       <span className="txn-who">

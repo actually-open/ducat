@@ -307,3 +307,32 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     </ToastContext.Provider>
   );
 }
+
+// ------------------------------------------------------------------ tooltip
+
+/**
+ * Words shown above something the moment the pointer is on it or it takes focus. The browser's own
+ * `title` waits a second and is easy to miss; this does not, and tables and cards cannot clip it.
+ */
+export function Tip({ text, children, className }: { text: string; children: ReactNode; className?: string }) {
+  const [at, setAt] = useState<{ x: number; y: number; below: boolean } | null>(null);
+  const show = (el: HTMLElement) => {
+    const r = el.getBoundingClientRect();
+    // above, unless that would run off the top of the window
+    const below = r.top < 44;
+    setAt({ x: Math.max(8, Math.min(window.innerWidth - 8, r.left + r.width / 2)), y: below ? r.bottom + 6 : r.top - 6, below });
+  };
+  const hide = () => setAt(null);
+  return (
+    <span className={cx('tip-anchor', className)} aria-label={text} onMouseEnter={(e) => show(e.currentTarget)} onMouseLeave={hide} onFocus={(e) => show(e.currentTarget)} onBlur={hide}>
+      {children}
+      {at &&
+        createPortal(
+          <span className={cx('tip', at.below && 'is-below')} role="tooltip" style={{ left: at.x, top: at.y }}>
+            {text}
+          </span>,
+          document.body,
+        )}
+    </span>
+  );
+}
