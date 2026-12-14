@@ -35,6 +35,8 @@ export interface SourceTransaction {
   ledgerAccountId: string;
   externalId: string;
   date: string;
+  /** When it happened, to the second, where the bank says; null when it gives only the day. */
+  occurredAt: string | null;
   /** Signed minor units from the account's point of view; positive is money in. */
   amount: number;
   currency: string;
@@ -144,6 +146,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   ledgerAccountId: r.ledger_account_id,
   externalId: r.external_id,
   date: r.posted_date,
+  occurredAt: r.occurred_at ? new Date(r.occurred_at).toISOString() : null,
   amount: r.amount,
   currency: r.currency,
   description: r.description,

@@ -5,7 +5,7 @@ import { parseMoney } from '@florin/shared';
 import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, RuleOffer, SimilarWaiting, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
-import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
+import { day, decimal, exactWhen, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
 import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } from '../lib/hooks';
 import { q as queries, warmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
@@ -732,7 +732,7 @@ export function Transactions() {
                           <Icon name="close" size={11} />
                         </span>
                       )}
-                      {day(t.date)}
+                      <span title={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</span>
                     </td>
                     <td className="txn-desc">
                       <span className="txn-who">
@@ -769,6 +769,7 @@ export function Transactions() {
                         busy={busy.has(t.id)}
                         onAccept={() => void accept([t.id])}
                         onPick={(id, name) => void categorize(t, id, name)}
+                        onRecategorize={(id, name) => void categorizeMany([t], id, name)}
                         onRestore={() => void restore(t)}
                         onOpen={() => open(t.id)}
                         proposalsTo={path('proposals')}
@@ -874,6 +875,7 @@ function CategoryCell({
   busy,
   onAccept,
   onPick,
+  onRecategorize,
   onRestore,
   onOpen,
   proposalsTo,
@@ -883,6 +885,8 @@ function CategoryCell({
   busy: boolean;
   onAccept: () => void;
   onPick: (accountId: string, accountName: string) => void;
+  /** Move a posted transaction to another category. */
+  onRecategorize: (accountId: string, accountName: string) => void;
   onRestore: () => void;
   onOpen: () => void;
   proposalsTo: string;
@@ -892,6 +896,24 @@ function CategoryCell({
 
   if (txn.status === 'posted') {
     const cats = txn.category;
+    // one category is changed where it stands; a split is opened, since each part has its own account
+    if (canPost && cats.length <= 1) {
+      return (
+        <span className="category-cell category-posted-pick">
+          <CategoryPicker
+            accounts={accounts}
+            value={cats[0]?.accountId ?? null}
+            variant="inline"
+            placeholder={cats[0]?.accountName ?? 'Choose category'}
+            label={`Change the category for ${title(txn)}`}
+            disabled={busy}
+            filter={(a) => a.id !== txn.ledgerAccountId}
+            lead={leadTypes(txn.amount)}
+            onChange={(id, a) => id !== cats[0]?.accountId && onRecategorize(id, a.name)}
+          />
+        </span>
+      );
+    }
     return (
       <button type="button" className="category-posted" onClick={onOpen} title="Open to see the entry or recategorize">
         {cats.length === 0 ? '—' : cats.length === 1 ? cats[0]!.accountName : `Split across ${cats.length} accounts`}

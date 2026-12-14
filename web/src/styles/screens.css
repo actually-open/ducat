@@ -558,6 +558,10 @@ a.activity-item:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a posted row's category, changed in place: the name alone, as it read before it was a control */
+.category-posted-pick .picker-code {
+  display: none;
+}
 .category-posted:hover {
   color: var(--accent-text);
 }

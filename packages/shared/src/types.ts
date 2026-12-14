@@ -158,6 +158,8 @@ export interface SourceTransaction {
   ledgerAccountId: string;
   externalId: string;
   date: string;
+  /** When it happened, to the second, where the bank says; null when it gives only the day. */
+  occurredAt: string | null;
   /** Signed minor units from the account's point of view; positive is money in. */
   amount: number;
   currency: string;
