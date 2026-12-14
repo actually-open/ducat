@@ -4449,6 +4449,15 @@ a.setup-step-link:hover .setup-step-dot {
   gap: 2px;
   margin-bottom: 10px;
 }
+.linked-chart {
+  margin-bottom: 20px;
+}
+.linked-chart-title {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
 .view-chart-head p {
   margin: 0;
   font-size: 13px;

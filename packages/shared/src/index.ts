@@ -52,6 +52,7 @@ import type {
   Vendor,
   View,
   ViewSummary,
+  ChartData,
   Problem,
   FixRun,
   ModelProvider,
@@ -493,6 +494,7 @@ export function createClient(options: ClientOptions = {}) {
         transaction: (id: string) => get<SourceTransaction>(`${c}/transactions/${id}`),
         /** A view the assistant wrote for an answer. */
         view: (id: string) => get<View>(`${c}/views/${id}`),
+        chart: (id: string) => get<{ id: string; spec: ChartData }>(`${c}/charts/${id}`),
         /** What is wrong with the books now. */
         checks: () => get<{ problems: Problem[] }>(`${c}/checks`),
         /** Fix the books: returns at once with the run, which says when it is done. */

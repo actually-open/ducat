@@ -5,7 +5,7 @@ import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-do
 import { client } from '../lib/api';
 import { initials } from '../lib/format';
 import { Avatar } from '../ui/Avatar';
-import { useAction, useQuery } from '../lib/hooks';
+import { useAction, useQuery, useQueryParams } from '../lib/hooks';
 import { formatPhone } from '../lib/phone';
 import { readTheme, setTheme, type ThemeChoice } from '../lib/theme';
 import { useCompany } from '../state/company';
@@ -13,7 +13,8 @@ import { useSession } from '../state/session';
 import { Popover } from '../ui/AccountPicker';
 import { Icon, type IconName, Mark } from '../ui/Icon';
 import { Modal } from '../ui/overlay';
-import { Button, cx, Field, FormError, IconButton, Input, Kbd, Spinner } from '../ui/primitives';
+import { FiguresChart, FiguresLegend } from '../ui/charts';
+import { Button, Card, cx, Field, FormError, IconButton, Input, Kbd, Spinner } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
 import { ConfirmEmailNotice } from './ConfirmEmail';
@@ -426,6 +427,7 @@ export function Shell() {
           <main className="main" ref={mainRef} id="main">
             <div className="main-inner">
               <ConfirmEmailNotice />
+              <LinkedChart />
               {/* a screen loaded on first use waits here, inside the app's frame */}
               <Suspense
                 fallback={
@@ -608,5 +610,35 @@ export function NewCompanyModal({ onClose }: { onClose: () => void }) {
         <FormError message={action.error} />
       </form>
     </Modal>
+  );
+}
+
+const CHART_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * The chart a link was sent with, above the page the link opens: the same chart as the preview's picture,
+ * drawn live so its figures can be read under the pointer. Named in the address as ?chart=<id>; closing it
+ * takes it out of the address. A chart that is gone, or another company's, shows nothing.
+ */
+function LinkedChart() {
+  const { api } = useCompany();
+  const [params, setParams] = useQueryParams();
+  const raw = params.get('chart');
+  const chartId = raw && CHART_ID.test(raw) ? raw : null;
+  const chart = useQuery(() => api.chart(chartId!), [api, chartId], !!chartId);
+  if (!chartId || !chart.data) return null;
+  const spec = chart.data.spec;
+  return (
+    <Card className="view-chart linked-chart">
+      <div className="view-chart-head">
+        <div className="linked-chart-title">
+          <h2 className="card-title">{spec.title}</h2>
+          <IconButton icon="x" label="Hide chart" onClick={() => setParams({ chart: null })} />
+        </div>
+        {spec.subtitle && <p className="muted">{spec.subtitle}</p>}
+        <FiguresLegend spec={spec} />
+      </div>
+      <FiguresChart spec={spec} height={spec.kind === 'bar' ? undefined : 260} />
+    </Card>
   );
 }
