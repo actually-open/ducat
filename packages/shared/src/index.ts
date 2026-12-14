@@ -586,6 +586,7 @@ export function createClient(options: ClientOptions = {}) {
         approveProposal: (id: string, comment?: string) => post<Proposal>(`${c}/proposals/${id}/approve`, { comment }),
         rejectProposal: (id: string, comment?: string) => post<Proposal>(`${c}/proposals/${id}/reject`, { comment }),
         commentOnProposal: (id: string, body: string) => post<Proposal>(`${c}/proposals/${id}/comments`, { body }),
+        changeSets: () => get<{ changeSet: string; open: number }[]>(`${c}/change-sets`),
         approveChangeSet: (changeSet: string) => post<Proposal[]>(`${c}/change-sets/approve`, { changeSet }),
 
         rules: () => get<Rule[]>(`${c}/rules`),

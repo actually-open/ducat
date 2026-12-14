@@ -615,6 +615,9 @@ export function companyRoutes(deps: Deps): Router {
     const { body: text } = body(req, z.object({ body: z.string().min(1) }));
     res.status(201).json(await core.commentOnProposal(ctxOf(req), id(req), text));
   });
+  r.get('/change-sets', async (req, res) => {
+    res.json(await core.openChangeSets(ctxOf(req)));
+  });
   r.post('/change-sets/approve', async (req, res) => {
     const { changeSet } = body(req, z.object({ changeSet: z.string().min(1) }));
     res.json(await core.approveChangeSet(ctxOf(req), changeSet));

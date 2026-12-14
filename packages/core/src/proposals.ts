@@ -557,7 +557,15 @@ async function addComment(ctx: Ctx, db: Db, proposalId: string, body: string): P
 /** Apply a proposal to the books. The entry records both who proposed and who approved. */
 export async function approveProposal(ctx: Ctx, id: string, opts: { comment?: string } = {}): Promise<Proposal> {
   requirePost(ctx);
-  await ctx.db.tx(async (tx) => {
+  const rule = await ctx.db.tx((tx) => approveIn(ctx, tx, id, opts));
+  // a new rule goes to work on what is already waiting, not only on what arrives next
+  if (rule) await recategorizeWaiting(ctx, { matching: rule.conditions });
+  return getProposal(ctx, id);
+}
+
+/** Approve one proposal inside a transaction. Returns the rule it created, if it was a rule proposal. */
+async function approveIn(ctx: Ctx, tx: Db, id: string, opts: { comment?: string } = {}): Promise<ProposalPayloads['rule'] | null> {
+  {
     const p = await openProposal(ctx, tx, id);
     const explanation = [
       `Proposed by ${p.actorLabel} via ${p.channel}, approved by ${ctx.actor.label}.`,
@@ -647,13 +655,8 @@ export async function approveProposal(ctx: Ctx, id: string, opts: { comment?: st
       entryId,
       reviewer: ctx.actor.label,
     });
-  });
-  const approved = await getProposal(ctx, id);
-  // a new rule goes to work on what is already waiting, not only on what arrives next
-  if (approved.kind === 'rule') {
-    await recategorizeWaiting(ctx, { matching: (approved.payload as ProposalPayloads['rule']).conditions });
+    return p.kind === 'rule' ? (p.payload as ProposalPayloads['rule']) : null;
   }
-  return approved;
 }
 
 export async function rejectProposal(ctx: Ctx, id: string, opts: { comment?: string } = {}): Promise<Proposal> {
@@ -728,6 +731,18 @@ export async function commentOnProposal(ctx: Ctx, id: string, body: string): Pro
   return getProposal(ctx, id);
 }
 
+/** How many open proposals each change set holds: a list shows a page of them, and this is the whole of it. */
+export async function openChangeSets(ctx: Ctx): Promise<{ changeSet: string; open: number }[]> {
+  requireRead(ctx);
+  const rows = await ctx.db.query<{ change_set: string; n: number | string }>(
+    `select change_set, count(*) as n from proposals
+      where company_id = $1 and status = 'open' and change_set is not null
+      group by change_set`,
+    [ctx.companyId],
+  );
+  return rows.map((r) => ({ changeSet: r.change_set, open: Number(r.n) }));
+}
+
 /** Approve every open proposal in a change set, all or nothing. */
 export async function approveChangeSet(ctx: Ctx, changeSet: string): Promise<Proposal[]> {
   requirePost(ctx);
@@ -738,10 +753,16 @@ export async function approveChangeSet(ctx: Ctx, changeSet: string): Promise<Pro
     [ctx.companyId, changeSet],
   );
   if (open.length === 0) fail('not_found', `No open proposals in change set "${changeSet}".`);
-  return ctx.db.tx(async (tx) => {
+  await ctx.db.tx(async (tx) => {
     const inTx = { ...ctx, db: tx };
-    const done: Proposal[] = [];
-    for (const p of open) done.push(await approveProposal(inTx, p.id));
-    return done;
+    for (const p of open) {
+      const rule = await approveIn(ctx, tx, p.id);
+      if (rule) await recategorizeWaiting(inTx, { matching: rule.conditions });
+    }
   });
+  // built once the set is in, a few at a time: building each inside the transaction made a long set slow
+  return listProposalsById(
+    ctx,
+    open.map((p) => p.id),
+  );
 }
