@@ -57,6 +57,7 @@ import type {
   FixRun,
   ModelProvider,
   ModelSettings,
+  SupportCompany,
   SyncOutcome,
   TransferCandidate,
   TrialBalance,
@@ -169,7 +170,11 @@ export interface Company {
   settings: CompanySettings;
   /** The books are final through this date; null when nothing is closed. */
   closedThrough: string | null;
+  /** Whether Ducat's customer service may look at these books. Off, nobody outside the company can, staff included. */
+  supportAccess: boolean;
   role: 'owner' | 'accountant' | 'viewer';
+  /** Set when the person looking is from customer service, not a member: they can read and change nothing. */
+  support?: boolean;
   counts: Record<TxnStatus, number> & { openProposals: number };
   /** What this server is set up to do: Claude for categorizing, Ask Ducat, and iMessage. */
   features: { claude: boolean; ask: boolean; messaging: boolean; telegram: boolean };
@@ -403,6 +408,8 @@ export function createClient(options: ClientOptions = {}) {
     /** Delete the signed-in person's account for good, and every company they alone own. Ends every session. */
     deleteAccount: () => request<void>('DELETE', '/account', { body: { confirm: 'delete' } }),
     /** With a website, the server looks for its icon and sets it on the company. */
+    /** For a super user: the companies that allow customer service to see their books. */
+    supportCompanies: (q?: string) => get<SupportCompany[]>(`/support/companies${q ? `?q=${encodeURIComponent(q)}` : ''}`),
     createCompany: (name: string, website?: string) => post<CompanySummary>('/companies', { name, ...(website ? { website } : {}) }),
 
     /** Invitation links: what one offers, and joining the company it is for. */
@@ -446,6 +453,7 @@ export function createClient(options: ClientOptions = {}) {
           about?: string | null;
           postingPolicy?: Company['postingPolicy'];
           fiscalYearStartMonth?: number;
+          supportAccess?: boolean;
           settings?: CompanySettings;
         }) => patch<Company>(`${c}/company`, body),
         /** Who has access to these books, and (for an owner) who has been invited. */

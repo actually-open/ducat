@@ -183,7 +183,11 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     }
     const all = await core.listCompanies(deps.db, req.auth.user.id);
     res.json({
-      user: { ...req.auth.user, avatarUrl: await core.avatarOf(deps.db, req.auth.user.id) },
+      user: {
+        ...req.auth.user,
+        avatarUrl: await core.avatarOf(deps.db, req.auth.user.id),
+        ...(req.auth.kind === 'session' && req.auth.superuser ? { superuser: true } : {}),
+      },
       companies: req.auth.companyId ? all.filter((c) => c.id === req.auth!.companyId) : all,
       ...(await emailToConfirm(deps, req.auth.user)),
     });
@@ -249,6 +253,14 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const { companyId } = await core.acceptInvite(deps.db, req.auth!.user, String(req.params.token));
     const company = (await core.listCompanies(deps.db, req.auth!.user.id)).find((c) => c.id === companyId);
     res.json(company);
+  });
+
+  // customer service: the companies that allow it to see their books, for a super user to find one. To anyone
+  // else there is no such page.
+  api.get('/support/companies', requireSession, async (req, res) => {
+    if (!req.auth!.superuser) throw new core.FlorinError('not_found', 'No such endpoint.');
+    const q = typeof req.query.q === 'string' ? req.query.q.slice(0, 200) : undefined;
+    res.json(await core.listSupportCompanies(deps.db, req.auth!.user.id, q));
   });
 
   for (const router of mounts.api ?? []) api.use(router);

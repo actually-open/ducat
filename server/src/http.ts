@@ -4,12 +4,14 @@ import type { Jobs } from './jobs';
 import type { NextFunction, Request, RequestHandler, Response } from 'express';
 import {
   ALL_SCOPES,
+  audit,
   type Channel,
   type Ctx,
   ctxFromToken,
   type Db,
   FlorinError,
   isEmailVerified,
+  isSuperuser,
   issueToken,
   listCompanies,
   type AccountPlacer,
@@ -136,7 +138,7 @@ export async function openSession(deps: Deps, req: Request, res: Response, user:
   });
   if (!isMobile(req)) setSessionCookie(res, session.token, deps.production);
   return {
-    user,
+    user: (await isSuperuser(deps.db, user.id)) ? { ...user, superuser: true } : user,
     companies: await listCompanies(deps.db, user.id),
     ...(await emailToConfirm(deps, user)),
     ...(isMobile(req) ? { token: session.token } : {}),
@@ -240,11 +242,32 @@ function channelOf(req: Request): Channel {
   return req.headers['x-florin-client'] === 'mobile' ? 'mobile' : 'web';
 }
 
-/** Build the company context for /api/c/:companyId routes. */
+/** How often one super user's look at one company is written to that company's audit log. */
+const SUPPORT_VIEW_EVERY_MS = 30 * 60 * 1000;
+const supportViews = new Map<string, number>();
+
+/**
+ * Build the company context for /api/c/:companyId routes. A super user who is not a member gets in only
+ * where the company allows customer service to, and then only to read: every other method is refused here,
+ * whatever the route. Their visit is written to the company's audit log.
+ */
 export function companyContext(deps: Deps): RequestHandler {
   return async (req, _res, next) => {
     if (!req.auth) throw new FlorinError('unauthorized', 'Sign in to continue.');
-    req.ctx = await ctxFromToken(deps.db, req.auth, String(req.params.companyId), channelOf(req));
+    const ctx = await ctxFromToken(deps.db, req.auth, String(req.params.companyId), channelOf(req), { support: true });
+    if (ctx.support) {
+      if (req.method !== 'GET' && req.method !== 'HEAD') {
+        throw new FlorinError('forbidden', 'Customer service can look at these books but not change them.');
+      }
+      const key = `${ctx.userId}:${ctx.companyId}`;
+      const now = Date.now();
+      if (now - (supportViews.get(key) ?? 0) > SUPPORT_VIEW_EVERY_MS) {
+        supportViews.set(key, now);
+        if (supportViews.size > 10_000) for (const [k, at] of supportViews) if (now - at > SUPPORT_VIEW_EVERY_MS) supportViews.delete(k);
+        await audit(ctx, 'support.viewed', 'company', ctx.companyId);
+      }
+    }
+    req.ctx = ctx;
     next();
   };
 }

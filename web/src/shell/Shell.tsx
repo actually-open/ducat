@@ -14,7 +14,7 @@ import { Popover } from '../ui/AccountPicker';
 import { Icon, type IconName, Mark } from '../ui/Icon';
 import { Modal } from '../ui/overlay';
 import { FiguresChart, FiguresLegend } from '../ui/charts';
-import { Button, Card, cx, Field, FormError, IconButton, Input, Kbd, Spinner } from '../ui/primitives';
+import { Button, Card, cx, Field, FormError, IconButton, Input, Kbd, LinkButton, Notice, Spinner } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
 import { ConfirmEmailNotice } from './ConfirmEmail';
@@ -405,6 +405,12 @@ export function Shell() {
                     <Icon name="shield" size={15} />
                     <span>Sign-in and security</span>
                   </button>
+                  {session?.user.superuser && (
+                    <button type="button" role="menuitem" className="menu-item" onClick={go('/support')}>
+                      <Icon name="search" size={15} />
+                      <span>Customer service</span>
+                    </button>
+                  )}
                   <div className="menu-divider" />
                   <ThemePicker />
                   <div className="menu-divider" />
@@ -427,6 +433,11 @@ export function Shell() {
           <main className="main" ref={mainRef} id="main">
             <div className="main-inner">
               <ConfirmEmailNotice />
+              {company.support && (
+                <Notice tone="warn" icon="shield" title={`You are viewing ${company.name} as customer service`} action={<LinkButton to="/support" size="sm">Other companies</LinkButton>}>
+                  Its owner allows this. You can read these books and change nothing, and this visit is in their audit log.
+                </Notice>
+              )}
               <LinkedChart />
               {/* a screen loaded on first use waits here, inside the app's frame */}
               <Suspense

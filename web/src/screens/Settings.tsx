@@ -377,6 +377,7 @@ function CompanySection() {
   const [fiscal, setFiscal] = useState(company.fiscalYearStartMonth);
   const [low, setLow] = useState(moneyField(company.settings.lowBalance));
   const [limit, setLimit] = useState(moneyField(company.settings.messageApprovalLimit));
+  const [support, setSupport] = useState(company.supportAccess);
   const action = useAction();
 
   const parse = (text: string): number | null | undefined => (text.trim() ? parseMoney(text) : undefined);
@@ -399,7 +400,7 @@ function CompanySection() {
     ...(limitC != null && limitC !== company.settings.messageApprovalLimit ? { messageApprovalLimit: limitC } : {}),
   };
   const changed =
-    name.trim() !== company.name || website.trim() !== savedWebsite || about.trim() !== savedAbout || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || Object.keys(settingsPatch).length > 0;
+    name.trim() !== company.name || website.trim() !== savedWebsite || about.trim() !== savedAbout || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || support !== company.supportAccess || Object.keys(settingsPatch).length > 0;
 
   const save = () =>
     action.run(async () => {
@@ -409,9 +410,11 @@ function CompanySection() {
         ...(about.trim() !== savedAbout ? { about: about.trim() || null } : {}),
         ...(policy !== company.postingPolicy ? { postingPolicy: policy } : {}),
         ...(fiscal !== company.fiscalYearStartMonth ? { fiscalYearStartMonth: fiscal } : {}),
+        ...(support !== company.supportAccess ? { supportAccess: support } : {}),
         ...(Object.keys(settingsPatch).length ? { settings: settingsPatch } : {}),
       });
       setCompany(next);
+      setSupport(next.supportAccess);
       setWebsite((next.website ?? '').replace(/^https:\/\//, ''));
       // a different website is being read for what the business does, unless the owner has said so themselves
       if (next.website && next.website !== company.website && next.about?.source !== 'owner') setReading(true);
@@ -519,6 +522,20 @@ function CompanySection() {
           {cleared && (
             <p className="field-error">A saved amount cannot be emptied, only changed. Enter 0 to turn a limit down to nothing.</p>
           )}
+        </SettingsBlock>
+
+        <SettingsBlock title="Customer service" description="Who at Ducat can see these books when you ask for help.">
+          <div className="support-setting">
+            <label className="toggle-label">
+              <Switch checked={support} onChange={setSupport} disabled={!isOwner || action.busy} label="Let customer service see these books" />
+              <span>Let customer service see these books</span>
+            </label>
+            <span className="muted small">
+              {support
+                ? 'Ducat’s support staff can look at this company’s books to help you. They cannot change anything, and each visit is recorded in the audit log.'
+                : 'Nobody at Ducat can open these books, support staff included. Turn this on while you need help, and off again after.'}
+            </span>
+          </div>
         </SettingsBlock>
       </fieldset>
 

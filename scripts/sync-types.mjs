@@ -25,7 +25,7 @@ const WANTED = {
   'tracking.ts': ['TrackingKind', 'TrackingCategory'],
   'connections.ts': ['ProviderId', 'SourceKind', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
   'categorizer.ts': ['CategorizeResult', 'SimilarWaiting'],
-  'auth.ts': ['User', 'CompanySummary', 'CompanySettings', 'CompanyAbout'],
+  'auth.ts': ['User', 'CompanySummary', 'CompanySettings', 'CompanyAbout', 'SupportCompany'],
   'messaging.ts': ['LinkSettings', 'MessagingLink'],
   'members.ts': ['Member', 'Invite', 'InvitePreview'],
   'audit.ts': ['AuditEvent', 'EventType', 'FlorinEvent'],

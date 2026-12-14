@@ -351,6 +351,8 @@ export function Landing() {
   const { session } = useSession();
   const first = session?.companies[0];
   if (first) return <Navigate to={`/c/${first.id}`} replace />;
+  // customer service staff with no books of their own start at the companies they may open
+  if (session?.user.superuser) return <Navigate to="/support" replace />;
   return <CreateFirstCompany />;
 }
 

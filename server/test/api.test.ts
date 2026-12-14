@@ -1965,3 +1965,98 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.length).toBe(afterStop);
   });
 });
+
+describe('customer service', () => {
+  it('lets a super user read a company only while its owner allows it, and never change it', async () => {
+    const owner = await newOwner();
+    const staff = await newOwner();
+    const stranger = await newOwner();
+
+    // off by default, and being a super user opens nothing by itself
+    expect((await call('GET', `${owner.c}/company`, { cookie: owner.cookie })).json.supportAccess).toBe(false);
+    expect((await call('GET', '/api/me', { cookie: staff.cookie })).json.user.superuser).toBeUndefined();
+    expect(await core.setSuperuser(db, staff.email.toUpperCase(), true)).toBe(true);
+    expect(await core.setSuperuser(db, 'nobody@example.test', true)).toBe(false);
+    expect((await call('GET', '/api/me', { cookie: staff.cookie })).json.user.superuser).toBe(true);
+    expect((await call('GET', `${owner.c}/company`, { cookie: staff.cookie })).status).toBe(404);
+    expect((await call('GET', `${owner.c}/transactions`, { cookie: staff.cookie })).status).toBe(404);
+    expect((await call('GET', `${owner.c}/events/stream`, { cookie: staff.cookie })).status).toBe(404);
+    const hidden = await call('GET', '/api/support/companies', { cookie: staff.cookie });
+    expect(hidden.status).toBe(200);
+    expect(hidden.json.map((c: any) => c.id)).not.toContain(owner.companyId);
+
+    // the list is for super users alone
+    expect((await call('GET', '/api/support/companies', { cookie: stranger.cookie })).status).toBe(404);
+    expect((await call('GET', '/api/support/companies')).status).toBe(401);
+
+    // only an owner turns it on; a super user cannot turn it on for themselves
+    expect((await call('PATCH', `${owner.c}/company`, { cookie: staff.cookie, body: { supportAccess: true } })).status).toBe(404);
+    const on = await call('PATCH', `${owner.c}/company`, { cookie: owner.cookie, body: { supportAccess: true } });
+    expect(on.status).toBe(200);
+    expect(on.json.supportAccess).toBe(true);
+    expect(on.json.support).toBeUndefined();
+
+    // now the super user can find it and read it, as customer service
+    const listed = await call('GET', `/api/support/companies?q=${encodeURIComponent(owner.email)}`, { cookie: staff.cookie });
+    expect(listed.json).toEqual([expect.objectContaining({ id: owner.companyId, owners: [owner.email] })]);
+    const seen = await call('GET', `${owner.c}/company`, { cookie: staff.cookie });
+    expect(seen.status).toBe(200);
+    expect(seen.json).toMatchObject({ role: 'viewer', support: true });
+    expect((await call('GET', `${owner.c}/transactions`, { cookie: staff.cookie })).status).toBe(200);
+    expect((await call('GET', `${owner.c}/reports/trial-balance`, { cookie: staff.cookie })).status).toBe(200);
+
+    // and change nothing, the setting included
+    for (const [method, path, body] of [
+      ['PATCH', '/company', { name: 'Taken over' }],
+      ['PATCH', '/company', { supportAccess: true }],
+      ['POST', '/invites', { email: staff.email, role: 'owner' }],
+      ['POST', '/tokens', { name: 'mine', scopes: ['ledger:read'] }],
+      ['POST', '/connections', { provider: 'demo' }],
+      ['POST', '/ask', { question: 'hello' }],
+      ['DELETE', `/members/${owner.userId}`, undefined],
+    ] as const) {
+      const res = await call(method, `${owner.c}${path}`, { cookie: staff.cookie, body });
+      expect([method, path, res.status]).toEqual([method, path, 403]);
+    }
+    expect((await call('GET', `${owner.c}/company`, { cookie: owner.cookie })).json.name).not.toBe('Taken over');
+    expect(await core.membership(db, staff.userId, owner.companyId)).toBeNull();
+    expect((await call('GET', '/api/me', { cookie: staff.cookie })).json.companies.map((c: any) => c.id)).not.toContain(owner.companyId);
+
+    // someone who is not a super user gets nothing from the setting
+    expect((await call('GET', `${owner.c}/company`, { cookie: stranger.cookie })).status).toBe(404);
+
+    // an API key of the super user's own is no way in: people only
+    const key = await call('POST', `${staff.c}/tokens`, { cookie: staff.cookie, body: { name: 'key', scopes: ['ledger:read'] } });
+    expect(key.status).toBe(201);
+    expect((await call('GET', `${owner.c}/company`, { token: key.json.token })).status).toBe(403);
+
+    // the owner sees the setting change and the visit in the audit log
+    const log = await call('GET', `${owner.c}/audit`, { cookie: owner.cookie });
+    const actions = log.json.map((e: any) => e.action);
+    expect(actions).toContain('support.access_allowed');
+    expect(log.json.find((e: any) => e.action === 'support.viewed')).toMatchObject({ actorLabel: expect.stringContaining('Ducat support') });
+    expect(actions.filter((a: string) => a === 'support.viewed')).toHaveLength(1);
+
+    // off again: closed at once, and gone from the list
+    const off = await call('PATCH', `${owner.c}/company`, { cookie: owner.cookie, body: { supportAccess: false } });
+    expect(off.json.supportAccess).toBe(false);
+    expect((await call('GET', `${owner.c}/company`, { cookie: staff.cookie })).status).toBe(404);
+    expect((await call('GET', `${owner.c}/transactions`, { cookie: staff.cookie })).status).toBe(404);
+    expect((await call('GET', '/api/support/companies', { cookie: staff.cookie })).json.map((c: any) => c.id)).not.toContain(owner.companyId);
+
+    // taking super user status away closes it too, even with the setting on
+    await call('PATCH', `${owner.c}/company`, { cookie: owner.cookie, body: { supportAccess: true } });
+    expect((await call('GET', `${owner.c}/company`, { cookie: staff.cookie })).status).toBe(200);
+    await core.setSuperuser(db, staff.email, false);
+    expect((await call('GET', `${owner.c}/company`, { cookie: staff.cookie })).status).toBe(404);
+    expect((await call('GET', '/api/support/companies', { cookie: staff.cookie })).status).toBe(404);
+  });
+
+  it('keeps the setting with owners', async () => {
+    const owner = await newOwner();
+    const other = await newOwner();
+    await db.query(`insert into memberships (user_id, company_id, role) values ($1, $2, 'accountant')`, [other.userId, owner.companyId]);
+    expect((await call('PATCH', `${owner.c}/company`, { cookie: other.cookie, body: { supportAccess: true } })).status).toBe(403);
+    expect((await call('GET', `${owner.c}/company`, { cookie: owner.cookie })).json.supportAccess).toBe(false);
+  });
+});
