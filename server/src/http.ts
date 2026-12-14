@@ -61,10 +61,7 @@ export interface Deps {
   defaultModels?: Record<ModelProvider, string>;
   /** Whether the server has a key of its own, for companies that bring none. */
   serverModelKey?: boolean;
-  /**
-   * Sends email, for confirming addresses. Unset when the server has no way to send mail: then nothing waits
-   * on a confirmation, since nobody could get one.
-   */
+  /** Optional delivery for confirmation links. Invitations always require a verified address. */
   sendMail?: SendMail;
   /** Where files are kept: R2, or this machine's disk in development. Unset, nothing can be uploaded. */
   files?: FileStore;

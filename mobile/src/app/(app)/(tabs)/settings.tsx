@@ -7,6 +7,7 @@ import type { AccountDeletionCompany, AccountSecurity, Session } from '@florin/s
 import { CompanyList } from '@/components/CompanyList';
 import { Field } from '@/components/Field';
 import { useTabBarSpace } from '@/components/TabBar';
+import { TextPreferences, useMessageLinks } from '@/components/TextDucat';
 import { Button, Card, Hairline, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useLock } from '@/lib/lock';
@@ -102,6 +103,7 @@ export default function Settings() {
   const t = useTheme();
   const session = useSession();
   const live = useLive();
+  const messaging = useMessageLinks();
   const bottom = useTabBarSpace();
   const me = useLoad<Session>(() => session.client.me(), session.user?.name);
   const security = useLoad<AccountSecurity>(() => session.client.accountSecurity(), 0);
@@ -120,7 +122,7 @@ export default function Settings() {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([session.refresh(), live.refreshCounts(), me.refresh(), security.refresh()]);
+      await Promise.all([session.refresh(), live.refreshCounts(), me.refresh(), security.refresh(), messaging.refresh()]);
       setError(null);
     } catch (err) {
       setError(describeError(err));
@@ -267,6 +269,22 @@ export default function Settings() {
             }}
           />
         </View>
+
+        {messaging.phones.map((link) => (
+          <TextPreferences
+            key={link.id}
+            link={link}
+            onSaved={(updated) =>
+              messaging.setData(
+                (data) =>
+                  data && {
+                    ...data,
+                    links: data.links.map((item) => (item.id === updated.id ? updated : item)),
+                  },
+              )
+            }
+          />
+        ))}
 
         <View>
           <SectionLabel>Account Security</SectionLabel>

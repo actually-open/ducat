@@ -1,4 +1,6 @@
 import type { CompanyClient } from '@florin/shared';
+import { type QueryClient, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef } from 'react';
 import type { Topic } from '../state/company';
 import { isoToday } from '@florin/shared';
 import { startOfFiscalYear } from './dates';
@@ -68,25 +70,30 @@ export const q = {
   rules: (api: CompanyClient, v: Versions) => [() => api.rules(), [api, v.rules, v.transactions]] as Def<Awaited<ReturnType<CompanyClient['rules']>>>,
 };
 
-let pendingWarm: ReturnType<typeof setTimeout> | undefined;
 /**
  * Fetch one definition ahead of use, once the pointer has rested on it a moment: a sweep down a list asks for
  * nothing, the row it stops on is fetched. A failure is left for the screen to show.
  */
-export function warmQuery(scope: string, def: Def<unknown>, delay = 120): void {
-  clearTimeout(pendingWarm);
-  pendingWarm = setTimeout(() => void prefetch(scope, def[0], def[1]).catch(() => undefined), delay);
+export function useWarmQuery() {
+  const queryClient = useQueryClient();
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  return (scope: string, def: Def<unknown>, delay = 120): void => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => void prefetch(queryClient, scope, def[0], def[1]).catch(() => undefined), delay);
+  };
 }
 
 /** What each main page opens with, as it first opens (no filters), and the code it runs. */
 export function preloadPage(
+  queryClient: QueryClient,
   page: string,
   scope: string,
   api: CompanyClient,
   v: Versions,
   ctx: { fiscalYearStartMonth: number; canPost: boolean },
 ): void {
-  const run = (def: Def<unknown>) => void prefetch(scope, def[0], def[1]).catch(() => undefined);
+  const run = (def: Def<unknown>) => void prefetch(queryClient, scope, def[0], def[1]).catch(() => undefined);
   switch (page) {
     case '':
       run(q.cash(api, v));

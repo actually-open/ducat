@@ -225,6 +225,7 @@ export async function postEntryIn(ctx: Ctx, tx: Db, input: EntryInput): Promise<
       actor: ctx.actor.label,
       channel: ctx.actor.channel,
     });
+    ctx.onEntryPosted?.(entryId, input.sourceType ?? 'manual');
     return entryId;
   } catch (err) {
     return translate(err);

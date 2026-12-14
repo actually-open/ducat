@@ -298,6 +298,7 @@ export function createClient(options: ClientOptions = {}) {
     }
     if (options.client) headers['x-florin-client'] = options.client;
     const token = options.getToken?.();
+    const onUnauthorized = options.onUnauthorized;
     if (token) headers.authorization = `Bearer ${token}`;
     const response = await doFetch(`${base}/api${path}${qs ? `?${qs}` : ''}`, {
       method,
@@ -309,7 +310,10 @@ export function createClient(options: ClientOptions = {}) {
     if (response.status === 204) return undefined as T;
     const data = await response.json().catch(() => null);
     if (!response.ok) {
-      if (response.status === 401) options.onUnauthorized?.();
+      // An old request must not sign out the next person on a shared device.
+      if (response.status === 401 && token === options.getToken?.() && onUnauthorized === options.onUnauthorized) {
+        onUnauthorized?.();
+      }
       throw new ApiError(
         response.status,
         data?.error?.code ?? 'error',
@@ -704,7 +708,7 @@ export function createClient(options: ClientOptions = {}) {
           }>(`${c}/messaging`),
         /** Returns a code to text to `textTo` from the phone being linked. */
         startLink: (handle?: string) =>
-          post<MessagingLink & { textTo: string | null }>(`${c}/messaging/link`, { handle }),
+          post<MessagingLink & { textTo: string | null }>(`${c}/messaging/link`, { handle, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone }),
         /** A code for Telegram, and the t.me link that hands it to the bot in one tap. */
         startTelegramLink: () =>
           post<MessagingLink & { textTo: string | null; openUrl: string | null }>(`${c}/messaging/link`, { channel: 'telegram' }),

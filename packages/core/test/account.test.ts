@@ -3,6 +3,7 @@ import {
   accountDeletionPreview,
   ALL_SCOPES,
   acceptInvite,
+  confirmEmail,
   connect,
   createCompany,
   createInvite,
@@ -15,6 +16,7 @@ import {
   migrate,
   resolveToken,
   signUp,
+  startEmailVerification,
 } from '../src';
 
 let db: Db;
@@ -77,6 +79,8 @@ describe('deleting an account', () => {
     const company = await createCompany(db, a.id, { name: 'Shared Co', postingPolicy: 'auto_all' });
     await importCsv(ownerCtx(a.id, company.id), { accountName: 'Checking', csv });
     const { token } = await createInvite(ownerCtx(a.id, company.id), { email: b.email, role: 'owner' });
+    const proof = await startEmailVerification(db, b.id);
+    await confirmEmail(db, proof!.token);
     await acceptInvite(db, b, token);
 
     expect((await accountDeletionPreview(db, a.id))[0]!.erased).toBe(false);

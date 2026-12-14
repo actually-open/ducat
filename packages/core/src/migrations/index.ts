@@ -33,6 +33,8 @@ import { MergeContacts1799900000000 } from './1799900000000-MergeContacts';
 import { AddShopifyWhop1799600000000 } from './1799600000000-AddShopifyWhop';
 import { CategorizedAt1799700000000 } from './1799700000000-CategorizedAt';
 import { HealCheckedAt1799800000000 } from './1799800000000-HealCheckedAt';
+import { MessageTurns1800000000000 } from './1800000000000-MessageTurns';
+import { RevokeOrphanedLinks1800100000000 } from './1800100000000-RevokeOrphanedLinks';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -73,4 +75,6 @@ export const migrations: (new () => MigrationInterface)[] = [
   CategorizedAt1799700000000,
   HealCheckedAt1799800000000,
   MergeContacts1799900000000,
+  MessageTurns1800000000000,
+  RevokeOrphanedLinks1800100000000,
 ];

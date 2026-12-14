@@ -10,7 +10,7 @@ import {
 import * as Crypto from 'expo-crypto';
 import * as Linking from 'expo-linking';
 import * as WebBrowser from 'expo-web-browser';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
 
 import { getItem, keys, removeItem, setItem } from './storage';
@@ -114,29 +114,26 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [notice, setNotice] = useState<string | null>(null);
   const [lastEmail, setLastEmail] = useState('');
   const [attempt, setAttempt] = useState(0);
-  const token = useRef<string | null>(null);
-
-  const clear = useCallback((why: string | null) => {
-    token.current = null;
-    void removeItem(keys.token);
-    setUser(null);
-    setCompanies([]);
-    setCompanyId(null);
-    setNotice(why);
-    setStatus('signedOut');
-  }, []);
-
-  const client = useMemo(
-    () =>
-      mobileClient(
-        () => token.current,
-        () => {
-          // a rejected sign-in attempt also answers 401; only a held token can expire
-          if (token.current) clear('Your session ended. Sign in again.');
-        },
-      ),
-    [clear],
-  );
+  // The client reads the current token at request time. Sign-out detaches it immediately.
+  const [{ client, getToken, setToken, clear }] = useState(() => {
+    let token: string | null = null;
+    const getToken = () => token;
+    const setToken = (value: string) => { token = value; };
+    const clear = (why: string | null) => {
+      token = null;
+      setLastEmail('');
+      setUser(null);
+      setCompanies([]);
+      setCompanyId(null);
+      setNotice(why);
+      setStatus('signedOut');
+      return Promise.all([removeItem(keys.token), removeItem(keys.email), removeItem(keys.companyId)]);
+    };
+    const client = mobileClient(getToken, () => {
+      if (token) void clear('Your session ended. Sign in again.');
+    });
+    return { client, getToken, setToken, clear };
+  });
 
   const adopt = useCallback((session: Session, preferredCompanyId: string | null) => {
     setUser(session.user);
@@ -156,19 +153,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         getItem(keys.email),
       ]);
       if (cancelled) return;
-      if (storedEmail) setLastEmail(storedEmail);
       if (!storedToken) {
-        setStatus('signedOut');
+        await clear(null);
         return;
       }
-      token.current = storedToken;
+      if (storedEmail) setLastEmail(storedEmail);
+      setToken(storedToken);
       try {
         const session = await mobileClient(() => storedToken).me();
-        if (!cancelled) adopt(session, storedCompany);
+        if (!cancelled && getToken() === storedToken) adopt(session, storedCompany);
       } catch (err) {
-        if (cancelled) return;
+        if (cancelled || getToken() !== storedToken) return;
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
-          clear('Your session ended. Sign in again.');
+          await clear('Your session ended. Sign in again.');
         } else {
           // keep the token: the server may simply be out of reach right now
           setStatus('unreachable');
@@ -178,18 +175,19 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [attempt, adopt, clear]);
+  }, [attempt, adopt, clear, getToken, setToken]);
 
   /** Keep a session the server issued for this app, and show the app. */
   const keep = useCallback(
     async (session: Session, email: string) => {
       if (!session.token) throw new Error('The server did not return a session token for this app.');
-      token.current = session.token;
+      setToken(session.token);
       setLastEmail(email);
       await Promise.all([setItem(keys.token, session.token), setItem(keys.email, email)]);
-      adopt(session, await getItem(keys.companyId));
+      const preferred = await getItem(keys.companyId);
+      if (getToken() === session.token) adopt(session, preferred);
     },
-    [adopt],
+    [adopt, getToken, setToken],
   );
 
   /**
@@ -253,14 +251,13 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const signOut = useCallback(async () => {
     // best effort: the server forgets the token; the phone forgets it regardless
-    const ending = token.current ? client.logOut().catch(() => undefined) : Promise.resolve();
-    clear(null);
-    await ending;
-  }, [client, clear]);
+    const ending = getToken() ? client.logOut().catch(() => undefined) : Promise.resolve();
+    await Promise.all([clear(null), ending]);
+  }, [client, clear, getToken]);
 
   const deleteAccount = useCallback(async () => {
     await client.deleteAccount();
-    clear('Your account was deleted.');
+    await clear('Your account was deleted.');
   }, [client, clear]);
 
   const selectCompany = useCallback(async (id: string) => {
@@ -269,11 +266,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const refresh = useCallback(async () => {
+    const current = getToken();
+    if (!current) return;
     const session = await client.me();
+    if (getToken() !== current) return;
     setUser(session.user);
     setCompanies(session.companies);
     setCompanyId((current) => pickCompany(session.companies, current)?.id ?? null);
-  }, [client]);
+  }, [client, getToken]);
 
   const retry = useCallback(() => {
     setStatus('loading');
@@ -287,16 +287,18 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   const serverImage = useCallback((path: string) => {
     const headers: Record<string, string> = { 'x-florin-client': 'mobile' };
-    if (token.current) headers.authorization = `Bearer ${token.current}`;
+    const token = getToken();
+    if (token) headers.authorization = `Bearer ${token}`;
     return { uri: `${SERVER_URL}/api${path}`, headers };
-  }, []);
+  }, [getToken]);
 
   const imageSource = useCallback((path: string) => {
     const uri = /^https?:\/\//.test(path) ? path : `${SERVER_URL.replace(/\/$/, '')}${path.startsWith('/') ? '' : '/'}${path}`;
     // only our own server gets the token
-    const ours = uri.startsWith(SERVER_URL.replace(/\/$/, ''));
-    return token.current && ours ? { uri, headers: { authorization: `Bearer ${token.current}` } } : { uri };
-  }, []);
+    const token = getToken();
+    const ours = new URL(uri).origin === new URL(SERVER_URL).origin;
+    return token && ours ? { uri, headers: { authorization: `Bearer ${token}` } } : { uri };
+  }, [getToken]);
 
   const value = useMemo<SessionValue>(
     () => ({
