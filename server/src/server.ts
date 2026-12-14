@@ -1,10 +1,11 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { connect, demoProvider, masterKeys, migrate, registerProvider, rewrapFileKeys } from '@florin/core';
+import { connect, demoProvider, initEncryption, keyWrapper, masterKeys, migrate, registerProvider, rewrapFileKeys } from '@florin/core';
 import { createApp } from './app';
 import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
 import type { Deps } from './http';
+import { TURNSTILE_TEST, turnstile } from './turnstile';
 import { mcpRouter } from './mcp';
 import { createIconFetcher, createPageFetcher } from './favicon';
 import { checkModelKey, createModels, DEFAULT_MODEL, DEFAULT_MODELS } from './model';
@@ -17,7 +18,7 @@ import { diskStore, r2Missing as storageMissing, r2Store } from './storage';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
 import { createJobs } from './jobs';
-import { createExaLookup } from './exa';
+import { createExaLookup, createExaSiteFinder } from './exa';
 import { consoleMailer, resendMailer } from './email';
 
 // What only a developer's machine may do (unsigned Inngest calls, the demo bank, a fixed key for credentials)
@@ -31,6 +32,8 @@ if (env.production && env.inngest.dev) {
 
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 const applied = await migrate(db);
+// the secrets key comes from KMS before anything can seal or open a credential; failing here stops the deploy
+const encryption = await initEncryption(db);
 if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);
 
 if (!env.production) registerProvider(demoProvider);
@@ -49,7 +52,27 @@ const telegram = env.telegram.botToken ? telegramLine({ token: env.telegram.botT
 const r2Missing = storageMissing(env.r2);
 const files = r2Missing.length === 0 ? r2Store(env.r2) : env.production ? undefined : diskStore(join(dirname(env.dataDir), 'files'));
 
-const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask, telegram, files, media: mediaReader(models, serverKey) });
+const photon = createPhoton({
+  db,
+  config: env.photon,
+  webUrl: env.webUrl,
+  shortUrl: env.shortUrl,
+  ask,
+  telegram,
+  files,
+  media: mediaReader(models, serverKey),
+});
+
+// Turnstile on sign-in and sign-up: the real keys when both are set, Cloudflare's test keys on a laptop
+const humanChecks =
+  env.turnstile.siteKey && env.turnstile.secretKey
+    ? turnstile(env.turnstile.siteKey, env.turnstile.secretKey, { lenientWhenUnreachable: !env.production })
+    : env.production || env.turnstile.off
+      ? undefined
+      : turnstile(TURNSTILE_TEST.siteKey, TURNSTILE_TEST.secretKey, { lenientWhenUnreachable: true });
+if (env.production && !humanChecks && (env.turnstile.siteKey || env.turnstile.secretKey)) {
+  console.warn('Turnstile is off: TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be set.');
+}
 
 const deps: Deps = {
   db,
@@ -59,9 +82,11 @@ const deps: Deps = {
   mcpUrl: env.mcpUrl,
   production: env.production,
   passkeyRpId: env.passkeyRpId,
+  turnstile: humanChecks,
   fetchIcon: createIconFetcher(),
   research: createResearcher(createPageFetcher(), models.describe),
   model,
+  placeAccount: models.place,
   ask,
   checkModelKey: (provider, key, model) => checkModelKey(provider, key, model),
   defaultModels: DEFAULT_MODELS,
@@ -70,7 +95,14 @@ const deps: Deps = {
   sendMail: env.email.resendApiKey ? resendMailer(env.email.resendApiKey, env.email.from) : env.production ? undefined : consoleMailer(),
 };
 deps.jobs = createJobs(
-  { db, model, research: deps.research, replier: photon.replier, syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000) },
+  {
+    db,
+    model,
+    research: deps.research,
+    replier: photon.replier,
+    syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000),
+    findVendorSite: process.env.EXA_API_KEY ? createExaSiteFinder(process.env.EXA_API_KEY) : undefined,
+  },
   env.inngest,
 );
 // under Inngest an answer survives a deploy; inline, texts are answered as they arrive, as before
@@ -99,21 +131,31 @@ const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
   console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own AI integration)'}`);
-  console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search' : 'off (no EXA_API_KEY)'}`);
+  console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search, and vendor logos' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   console.log(`  files:    ${r2Missing.length === 0 ? 'Cloudflare R2' : files ? `this machine's disk (R2 needs ${r2Missing.join(', ')})` : `off (R2 needs ${r2Missing.join(', ')})`}`);
   if (files) {
-    const master = masterKeys();
-    console.log(`            each file sealed with its own key, wrapped by master key ${master.current.id}${process.env.FILES_MASTER_KEY ? '' : ' (from FLORIN_SECRET_KEY)'}`);
-    // keys under an older master key are moved to the current one; the files themselves are not touched
-    if (master.all.length > 1) {
+    const kms = keyWrapper('files');
+    const master = kms ? null : masterKeys();
+    console.log(
+      `            each file sealed with its own key, wrapped by ${kms ? kms.describe : `master key ${master!.current.id}${process.env.FILES_MASTER_KEY ? '' : ' (from FLORIN_SECRET_KEY)'}`}`,
+    );
+    // keys under an older master key, or not yet under KMS, are moved; the files themselves are not touched
+    if (kms || master!.all.length > 1) {
       rewrapFileKeys(db)
         .then(({ rewrapped, unreadable }) => {
-          if (rewrapped || unreadable) console.log(`Files: rewrapped ${rewrapped} keys under the current master key${unreadable ? `, ${unreadable} under a master key not configured` : ''}`);
+          if (rewrapped || unreadable) console.log(`Files: rewrapped ${rewrapped} keys under ${kms ? 'KMS' : 'the current master key'}${unreadable ? `, ${unreadable} under a master key not configured` : ''}`);
         })
         .catch((err) => console.error('Files: rewrapping keys failed', err));
     }
   }
+  console.log(
+    `  secrets:  ${
+      encryption.secretsKey
+        ? `sealed with secrets key ${encryption.secretsKey.id}${encryption.secretsKey.made ? ' (just made)' : ''}, wrapped by ${keyWrapper('secrets')!.describe}`
+        : 'sealed with the key from FLORIN_SECRET_KEY (no KMS_SECRETS_KEY_ID)'
+    }${encryption.resealed ? `; resealed ${encryption.resealed} under it` : ''}${encryption.unreadable ? `; ${encryption.unreadable} sealed under a key not set here` : ''}`,
+  );
   console.log(`  Telegram: ${telegram ? 'through the Bot API' : 'not configured (no TELEGRAM_BOT_TOKEN)'}`);
   const social = [env.social.google && 'Google', env.social.apple && 'Apple'].filter(Boolean);
   console.log(`  sign-in:  email${social.length ? `, ${social.join(', ')}` : ' only (no GOOGLE_* or APPLE_* values set)'}`);

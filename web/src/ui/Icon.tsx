@@ -76,6 +76,13 @@ const PATHS = {
   panelOpen: 'M4 5H20V19H4ZM9.5 5V19M12.5 12H17M14.5 9.5L17 12L14.5 14.5',
   user: 'M12 4a3.5 3.5 0 1 0 0 7a3.5 3.5 0 0 0 0-7ZM5 20L7.5 15H16.5L19 20',
   shield: 'M12 3.5L19 6V12.5L12 20.5L5 12.5V6Z',
+  // a fingertip's ridges: how a passkey is unlocked
+  fingerprint:
+    'M6.3 5.7A8 8 0 0 1 20 11v1M4 9.5A8 8 0 0 0 4 11v4M7.5 19.5V11a4.5 4.5 0 0 1 9 0v3c0 2.5-.4 4.7-1.2 6.5M12 11v3.5c0 2.7-.5 5-1.5 6.8M19.8 16c-.2 1.4-.5 2.7-1 4',
+  // a hardware key: its plug and its body
+  usbKey: 'M8 9.500h8v9a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2ZM10 9.500V4h4v5.500',
+  // a QR code, which an authenticator app scans
+  qr: 'M4 4h6v6H4ZM14 4h6v6h-6ZM4 14h6v6H4ZM7 7h.01M17 7h.01M7 17h.01M14 14h2.500M19.500 14v.01M14 17.500V20M17 17h3M20 17v3M17 20h.01',
   globe: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM3.5 12h17M12 3.5c2.4 2.4 3.5 5.3 3.5 8.5s-1.1 6.100-3.500 8.500c-2.400-2.400-3.500-5.300-3.500-8.500s1.100-6.100 3.500-8.500z',
 } as const;
 

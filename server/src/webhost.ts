@@ -31,7 +31,9 @@ export function serveWeb(app: Express, webDir: string): void {
   const index = join(webDir, 'index.html');
   // Vite names built assets by their content, so they never change; the page that names them must stay fresh
   app.use('/assets', express.static(join(webDir, 'assets'), { immutable: true, maxAge: '1y' }), (_req, res) => {
-    // an asset from an older build: say so, rather than answer with the page
+    // an asset from an older build, or from a newer one still rolling out to this instance: say so, rather than
+    // answer with the page. Never to be kept: otherwise a browser that asked mid-deploy stays blank for a year.
+    res.setHeader('Cache-Control', 'no-store');
     res.status(404).end();
   });
   app.use(express.static(webDir, { index: false }));
@@ -95,7 +97,7 @@ export function forwardTo(target: URL): RequestHandler {
   };
 }
 
-/** The web app as its own service: the built app, with /api and the assistant's /l links forwarded to the API. */
+/** The web app as its own service: the built app, with /api and the assistant's /l and /go links forwarded to the API. */
 export function createWebHost(opts: { webDir: string; api: URL; production?: boolean }): Express {
   const app = express();
   app.disable('x-powered-by');
@@ -107,6 +109,8 @@ export function createWebHost(opts: { webDir: string; api: URL; production?: boo
   app.use('/api', forwardTo(opts.api));
   // the assistant's links: a preview for a messaging app, then on to the page they open
   app.use('/l', forwardTo(opts.api));
+  // and their short form, ducat.tax/go/<slug>
+  app.use('/go', forwardTo(opts.api));
   serveWeb(app, opts.webDir);
   app.use((_req, res) => {
     res.status(404).end();

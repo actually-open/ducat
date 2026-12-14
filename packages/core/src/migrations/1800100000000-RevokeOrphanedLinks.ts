@@ -1,8 +1,8 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /** Old links must stay revoked even if a former member rejoins the company. */
-export class RevokeOrphanedLinks1798700000000 implements MigrationInterface {
-  name = 'RevokeOrphanedLinks1798700000000';
+export class RevokeOrphanedLinks1800100000000 implements MigrationInterface {
+  name = 'RevokeOrphanedLinks1800100000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`

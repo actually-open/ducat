@@ -1,8 +1,8 @@
 import type { MigrationInterface, QueryRunner } from 'typeorm';
 
 /** A turn can span several bubbles. Provider ids are only meaningful on their own link. */
-export class MessageTurns1798600000000 implements MigrationInterface {
-  name = 'MessageTurns1798600000000';
+export class MessageTurns1800000000000 implements MigrationInterface {
+  name = 'MessageTurns1800000000000';
 
   async up(queryRunner: QueryRunner): Promise<void> {
     await queryRunner.query(`

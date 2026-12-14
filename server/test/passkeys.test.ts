@@ -93,34 +93,29 @@ afterAll(async () => {
 });
 
 describe('passkeys', () => {
-  it('registers a passkey and signs in with it, with no email or password', async () => {
+  it('registers a passkey as a second step, hands over recovery codes, and asks for it after the password', async () => {
     const me = await person();
     const key = passkey();
     const added = await register(me.cookie, key, 'passkey', 'MacBook');
     expect(added.status).toBe(201);
     expect(added.data.credential).toMatchObject({ kind: 'passkey', name: 'MacBook' });
-    // a passkey is not a second step, so no recovery codes come with it
-    expect(added.data.recoveryCodes).toBeUndefined();
+    // the first second step comes with the way back in without it
+    expect(added.data.recoveryCodes).toHaveLength(10);
 
-    const begun = await post('/auth/passkey/options', {});
-    // the browser is not told whose passkey to ask for
-    expect(begun.data.options.allowCredentials ?? []).toEqual([]);
-    expect(begun.data.options.userVerification).toBe('required');
-    expect(begun.data.options.rpId).toBe('web.test');
-
-    const done = await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: key.get(begun.data.options) });
+    const first = await post('/auth/login', { email: me.email, password: PASSWORD });
+    expect(first.cookie).toBeUndefined();
+    expect(first.data.secondStep.ticket).toBeDefined();
+    const done = await logInWithKey(me.email, key);
     expect(done.status).toBe(201);
-    expect(done.data.user.email).toBe(me.email);
     expect((await call('GET', '/me', { cookie: done.cookie })).data.user.id).toBe(me.id);
 
     const listed = await call('GET', '/account/security', { cookie: me.cookie });
-    expect(listed.data).toMatchObject({ hasPassword: true, providers: [], securityKeys: [], recoveryCodesLeft: 0 });
+    expect(listed.data).toMatchObject({ hasPassword: true, providers: [], securityKeys: [], recoveryCodesLeft: 10 });
     expect(listed.data.passkeys).toHaveLength(1);
     expect(listed.data.passkeys[0].lastUsedAt).not.toBeNull();
     // what the account screen gets never includes key material
     expect(JSON.stringify(listed.data)).not.toMatch(/publicKey|credentialId/);
   });
-
   it('will not register a passkey whose device did not check its owner', async () => {
     const me = await person();
     const res = await register(me.cookie, new SoftKey({ origin: WEB, discoverable: true }), 'passkey');
@@ -138,23 +133,24 @@ describe('passkeys', () => {
     const me = await person();
     const key = passkey();
     await register(me.cookie, key, 'passkey');
-    const begun = await post('/auth/passkey/options', {});
-    const answer = key.get(begun.data.options);
-    expect((await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: answer })).status).toBe(201);
+    const first = await post('/auth/login', { email: me.email, password: PASSWORD });
+    const ticket = first.data.secondStep.ticket as string;
+    const asked = await post('/auth/second-step/options', { ticket });
+    const answer = key.get(asked.data.options);
+    expect((await post('/auth/second-step/verify', { ticket, response: answer })).status).toBe(201);
     // the same answer again, and an answer to a ticket that was never issued
-    expect((await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: answer })).status).toBe(401);
-    expect((await post('/auth/passkey/verify', { ticket: randomBytes(32).toString('base64url'), response: answer })).status).toBe(401);
+    expect((await post('/auth/second-step/verify', { ticket, response: answer })).status).toBe(401);
+    expect((await post('/auth/second-step/verify', { ticket: randomBytes(32).toString('base64url'), response: answer })).status).toBe(401);
   });
-
-  it('does not sign anyone in with a passkey it has never seen', async () => {
-    const begun = await post('/auth/passkey/options', {});
-    const stranger = passkey();
-    stranger.create({ challenge: 'x', rp: { id: 'web.test' }, user: { id: 'nobody' } });
-    const res = await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: stranger.get(begun.data.options) });
-    expect(res.status).toBe(401);
-    expect(res.cookie).toBeUndefined();
+  it('no longer signs anyone in with a passkey alone', async () => {
+    const me = await person();
+    await register(me.cookie, passkey(), 'passkey');
+    expect((await post('/auth/passkey/options', {})).status).toBe(404);
+    expect((await post('/auth/passkey/verify', { ticket: 'x', response: {} })).status).toBe(404);
+    const verifier = randomBytes(32).toString('hex');
+    const challenge = createHash('sha256').update(verifier).digest('base64url');
+    expect((await post('/auth/browser-step', { purpose: 'passkey', redirect: 'florin://auth', challenge }, { mobile: true })).status).toBe(400);
   });
-
   it('needs a session to add a key, and the session that asked', async () => {
     expect((await post('/account/keys/options', { kind: 'passkey' })).status).toBe(401);
     const [a, b] = [await person(), await person()];
@@ -173,7 +169,7 @@ describe('passkeys', () => {
     expect(() => key.create(begun.data.options)).toThrow(/already registered/);
   });
 
-  it('renames and removes a passkey, but keeps the last way into an account', async () => {
+  it('renames and removes passkeys, and the second step ends with the last of them', async () => {
     const me = await person();
     const [first, second] = [passkey(), passkey()];
     const one = (await register(me.cookie, first, 'passkey', 'One')).data.credential;
@@ -186,18 +182,30 @@ describe('passkeys', () => {
     const other = await person();
     expect((await call('DELETE', `/account/keys/${one.id}`, { cookie: other.cookie })).status).toBe(404);
 
-    // with the password gone, as after joining a Google identity and then losing it, one passkey must stay
-    await db.query(`update users set password_hash = null where id = $1`, [me.id]);
-    expect((await call('DELETE', `/account/keys/${one.id}`, { cookie: me.cookie })).status).toBe(200);
-    const last = await call('DELETE', `/account/keys/${two.id}`, { cookie: me.cookie });
-    expect(last.status).toBe(409);
-    expect(last.data.error.message).toMatch(/only way into your account/);
+    expect((await call('DELETE', `/account/keys/${one.id}`, { cookie: me.cookie })).data).toEqual({ secondStepEnded: false });
+    // the removed passkey is no longer asked for, so it has nothing to answer; the kept one does
+    await expect(logInWithKey(me.email, first)).rejects.toThrow(/holds nothing the site asked for/);
+    expect((await logInWithKey(me.email, second)).status).toBe(201);
 
-    // the removed passkey no longer signs in; the kept one does
-    const begun = await post('/auth/passkey/options', {});
-    expect((await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: first.get(begun.data.options) })).status).toBe(401);
-    const again = await post('/auth/passkey/options', {});
-    expect((await post('/auth/passkey/verify', { ticket: again.data.ticket, response: second.get(again.data.options) })).status).toBe(201);
+    expect((await call('DELETE', `/account/keys/${two.id}`, { cookie: me.cookie })).data).toEqual({ secondStepEnded: true });
+    const res = await post('/auth/login', { email: me.email, password: PASSWORD });
+    expect(res.cookie).toBeDefined();
+  });
+
+  it('asks for the password again before changing how a session signs in, once it is half an hour old', async () => {
+    const me = await person();
+    await db.query(`update access_tokens set created_at = now() - interval '1 hour' where user_id = $1`, [me.id]);
+    expect(Date.parse((await call('GET', '/account/security', { cookie: me.cookie })).data.confirmedUntil)).toBeLessThan(Date.now());
+    const refused = await post('/account/keys/options', { kind: 'passkey' }, { cookie: me.cookie });
+    expect(refused.status).toBe(403);
+    expect(refused.data.error.message).toMatch(/Confirm your password/);
+
+    // a wrong password is not a signed-out session
+    expect((await post('/account/confirm', { password: 'not it' }, { cookie: me.cookie })).status).toBe(400);
+    const confirmed = await post('/account/confirm', { password: PASSWORD }, { cookie: me.cookie });
+    expect(confirmed.status).toBe(200);
+    expect(Date.parse(confirmed.data.confirmedUntil)).toBeGreaterThan(Date.now() + 25 * 60 * 1000);
+    expect((await register(me.cookie, passkey(), 'passkey')).status).toBe(201);
   });
 });
 
@@ -321,31 +329,14 @@ describe('a security key as the second step', () => {
     expect((await logInWithKey(me.email, key)).status).toBe(401);
   });
 
-  it('lets a passkey sign in on its own even when the account has a security key, and answer the second step', async () => {
+  it('takes a passkey or a security key for the second step', async () => {
     const me = await person();
     const [pass, hard] = [passkey(), yubikey()];
     await register(me.cookie, pass, 'passkey');
     await register(me.cookie, hard, 'security_key');
-
-    const begun = await post('/auth/passkey/options', {});
-    const direct = await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: pass.get(begun.data.options) });
-    expect(direct.status).toBe(201);
-    expect(direct.cookie).toBeDefined();
-
     expect((await logInWithKey(me.email, pass)).status).toBe(201);
+    expect((await logInWithKey(me.email, hard)).status).toBe(201);
   });
-
-  it('does not let a security key stand in for a passkey', async () => {
-    const me = await person();
-    // a hardware key that happens to keep credentials on itself and check a PIN, registered as a second step only
-    const hard = new SoftKey({ origin: WEB, userVerification: true, discoverable: true, counts: true });
-    await register(me.cookie, hard, 'security_key');
-    const begun = await post('/auth/passkey/options', {});
-    const res = await post('/auth/passkey/verify', { ticket: begun.data.ticket, response: hard.get(begun.data.options) });
-    expect(res.status).toBe(401);
-    expect(res.cookie).toBeUndefined();
-  });
-
   it('ends the second step, and its recovery codes, when the last security key is removed', async () => {
     const me = await person();
     const [one, two] = [
@@ -397,24 +388,6 @@ describe('the phone app', () => {
     expect(session.status).toBe(201);
     expect((await call('GET', '/me', { token: session.data.token })).data.user.id).toBe(me.id);
     expect((await post('/auth/handoff', { code, verifier }, { mobile: true })).status).toBe(401);
-  });
-
-  it('signs in with a passkey through the browser', async () => {
-    const me = await person();
-    const key = passkey();
-    await register(me.cookie, key, 'passkey');
-
-    const sent = await post('/auth/browser-step', { purpose: 'passkey', redirect: 'florin://auth', challenge }, { mobile: true });
-    const ticket = new URL(sent.data.url).hash.replace('#ticket=', '');
-    expect(sent.data.url).toBe(`${WEB}/login/passkey#ticket=${ticket}`);
-
-    const begun = await post('/auth/passkey/options', { ticket });
-    expect(begun.data.ticket).toBe(ticket);
-    const done = await post('/auth/passkey/verify', { ticket, response: key.get(begun.data.options) });
-    expect(done.cookie).toBeUndefined();
-    // another app that caught the link has the code but not the secret it is bound to
-    const code = new URL(done.data.redirect).searchParams.get('code')!;
-    expect((await post('/auth/handoff', { code, verifier: 'x'.repeat(40) }, { mobile: true })).status).toBe(401);
   });
 
   it('signs the app in through the web sign-in page', async () => {

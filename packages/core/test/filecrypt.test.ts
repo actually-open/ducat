@@ -8,36 +8,36 @@ afterEach(() => {
 });
 
 describe('sealing files with keys of their own', () => {
-  it('opens what it sealed, and nothing in the sealed bytes gives it away', () => {
-    const a = sealFile('file-a', plain);
-    expect(openFile('file-a', a.body, a.wrappedKey)).toEqual(plain);
+  it('opens what it sealed, and nothing in the sealed bytes gives it away', async () => {
+    const a = await sealFile('file-a', plain);
+    expect(await openFile('file-a', a.body, a.wrappedKey)).toEqual(plain);
     expect(Buffer.from(a.body).includes(Buffer.from('Blue Bottle'))).toBe(false);
     // the same file sealed twice shares neither bytes nor key
-    const again = sealFile('file-a', plain);
+    const again = await sealFile('file-a', plain);
     expect(Buffer.from(again.body).equals(Buffer.from(a.body))).toBe(false);
     expect(again.wrappedKey).not.toBe(a.wrappedKey);
     expect(masterKeyOf(a.wrappedKey)).toBe(masterKeys().current.id);
   });
 
-  it('refuses a changed byte, a key from another file, or a file moved to another row', () => {
-    const a = sealFile('file-a', plain);
-    const b = sealFile('file-b', plain);
+  it('refuses a changed byte, a key from another file, or a file moved to another row', async () => {
+    const a = await sealFile('file-a', plain);
+    const b = await sealFile('file-b', plain);
     const flipped = a.body.slice();
     flipped[20] = flipped[20]! ^ 1;
-    expect(() => openFile('file-a', flipped, a.wrappedKey)).toThrow();
-    expect(() => openFile('file-a', a.body, b.wrappedKey)).toThrow();
-    expect(() => openFile('file-b', a.body, a.wrappedKey)).toThrow();
-    expect(() => openFile('file-a', plain, a.wrappedKey)).toThrow('Not a sealed file.');
+    await expect(openFile('file-a', flipped, a.wrappedKey)).rejects.toThrow();
+    await expect(openFile('file-a', a.body, b.wrappedKey)).rejects.toThrow();
+    await expect(openFile('file-b', a.body, a.wrappedKey)).rejects.toThrow();
+    await expect(openFile('file-a', plain, a.wrappedKey)).rejects.toThrow('Not a sealed file.');
   });
 
-  it('reads files under an earlier master key, and not once that key is gone', () => {
+  it('reads files under an earlier master key, and not once that key is gone', async () => {
     process.env.FILES_MASTER_KEY = 'first-master-key-0123456789abcdef';
-    const a = sealFile('file-a', plain);
+    const a = await sealFile('file-a', plain);
     process.env.FILES_MASTER_KEY = 'second-master-key-0123456789abcde';
     process.env.FILES_MASTER_KEYS_PREVIOUS = 'first-master-key-0123456789abcdef';
-    expect(openFile('file-a', a.body, a.wrappedKey)).toEqual(plain);
+    expect(await openFile('file-a', a.body, a.wrappedKey)).toEqual(plain);
     delete process.env.FILES_MASTER_KEYS_PREVIOUS;
-    expect(() => openFile('file-a', a.body, a.wrappedKey)).toThrow(/is not configured/);
+    await expect(openFile('file-a', a.body, a.wrappedKey)).rejects.toThrow(/is not configured/);
   });
 });
 
@@ -55,7 +55,7 @@ describe('rotating the master key', () => {
     process.env.FILES_MASTER_KEY = 'old-master-key-0123456789abcdefgh';
     const user = await signUp(db, { email: `sealed${Date.now()}@example.com`, name: 'Sealed', password: 'correct horse battery' });
     const id = crypto.randomUUID();
-    const sealed = sealFile(id, plain);
+    const sealed = await sealFile(id, plain);
     await setAvatar(db, user.id, { id, name: 'me.png', contentType: 'image/png', size: plain.byteLength, storageKey: `users/x/${id}`, wrappedKey: sealed.wrappedKey });
 
     process.env.FILES_MASTER_KEY = 'new-master-key-0123456789abcdefgh';
@@ -67,7 +67,7 @@ describe('rotating the master key', () => {
 
     // the old master key can go: the same bytes open with the rewrapped key alone
     delete process.env.FILES_MASTER_KEYS_PREVIOUS;
-    expect(openFile(id, sealed.body, row!.wrapped_key)).toEqual(plain);
+    expect(await openFile(id, sealed.body, row!.wrapped_key)).toEqual(plain);
     expect((await rewrapFileKeys(db)).rewrapped).toBe(0);
   });
 });

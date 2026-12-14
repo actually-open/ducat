@@ -1,17 +1,20 @@
 import type React from 'react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
-import type { AccountType, CategorizeBody, OnchainRef, SourceTransaction, TransferCandidate } from '@florin/shared';
+import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, RuleOffer, SimilarWaiting, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
-import { day, decimal, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
+import { day, decimal, exactWhen, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
 import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } from '../lib/hooks';
 import { q as queries, useWarmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
+import { CategoryPicker } from '../shell/AddAccount';
+import { ReviewGroups } from './ReviewGroups';
+import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
-import { Drawer, useConfirm, useToast } from '../ui/overlay';
+import { Drawer, Tip, useConfirm, useToast } from '../ui/overlay';
 import {
   Badge,
   BigMoney,
@@ -49,6 +52,8 @@ const TAB_STATUS: Record<Tab, string | undefined> = {
   all: undefined,
 };
 const PAGE = 50;
+/** A transaction one category can be given to at once: waiting, proposed, or posted (recategorized). */
+const categorizable = (t: SourceTransaction) => t.status === 'needs_review' || t.status === 'proposed' || t.status === 'posted';
 /** How many suggested transfers show before "Show all". */
 const TRANSFERS_SHOWN = 3;
 const isTab = (value: string | null): value is Tab => !!value && value in TAB_STATUS;
@@ -74,7 +79,7 @@ function avatarOf(name: string): { letters: string; hue: number } {
  * initials otherwise, and the initials again if the logo will not load.
  */
 /** Raised when the logos kept in the repository change, so a browser asks again for one it was told was missing. */
-const LOGO_VERSION = 3;
+const LOGO_VERSION = 5;
 
 /**
  * True for a logo with nothing to see on the white tile it sits on: white artwork, or an empty
@@ -208,6 +213,8 @@ export function Transactions() {
 
   const [cursor, setCursor] = useState(0);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  // every transaction matching the search and filters is chosen, not only the ones on this page
+  const [allMatching, setAllMatching] = useState(false);
   const [busy, setBusy] = useState<Set<string>>(new Set());
   const [dismissed, setDismissed] = useState<Set<string>>(new Set());
   const [categorizing, setCategorizing] = useState(false);
@@ -218,6 +225,7 @@ export function Transactions() {
   useEffect(() => {
     setCursor(0);
     setSelected(new Set());
+    setAllMatching(false);
   }, [viewKey]);
   useEffect(() => {
     if (cursor > rows.length - 1) setCursor(Math.max(0, rows.length - 1));
@@ -289,44 +297,107 @@ export function Transactions() {
     });
   };
 
+  /** Make the rule offered after a decision by hand: it goes to work on what is waiting straight away. */
+  const makeRule = (offer: RuleOffer) =>
+    void act([], async () => {
+      const rule = await api.createRule({ name: offer.name, conditions: offer.conditions, actions: { accountId: offer.accountId } });
+      const { posted, suggested } = rule.applied;
+      const did = posted ? `, and posted ${plural(posted, 'waiting transaction')}` : suggested ? `, and suggested it for ${plural(suggested, 'waiting transaction')}` : '';
+      return `Rule made: ${offer.conditions.textContains} goes to ${offer.accountName} from now on${did}`;
+    });
+
+  /** Said after one decision by hand: what else waits from that merchant, the rule that would do it every time, and Undo. */
+  const postedToast = (heading: string, entryId: string | null, more: SimilarWaiting | null, rule: RuleOffer | null) => {
+    // a correction has no simple way back: Undo is for something just posted from the inbox
+    const undoIt = entryId ? { label: 'Undo', onClick: () => undo(entryId) } : undefined;
+    const always = rule ? { label: 'Always do this', onClick: () => makeRule(rule) } : undefined;
+    const waiting = more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : '';
+    const ruleSays = rule ? `Make a rule to put ${rule.conditions.textContains} in ${rule.accountName} every time?` : '';
+    toast({
+      tone: 'success',
+      key: 'txn',
+      title: heading,
+      body: [waiting, ruleSays].filter(Boolean).join(' ') || undefined,
+      action: more ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) } : (always ?? undoIt),
+      secondary: more ? (always ?? undoIt) : always ? undoIt : undefined,
+      tertiary: more && always ? undoIt : undefined,
+    });
+  };
+
   const categorize = (t: SourceTransaction, accountId: string, accountName: string) =>
     act([t.id], async () => {
       // a transaction in a closed month is posted on the first open day
       const postOn = company.closedThrough && t.date <= company.closedThrough ? dayAfter(company.closedThrough) : null;
       const posted = await api.categorize(t.id, { accountId, ...(postOn ? { postOn } : {}) });
-      const more = posted.similar;
-      toast({
-        tone: 'success',
-        key: 'txn',
-        title: `${title(t)} posted to ${accountName}`,
-        body: more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : undefined,
-        action: more
-          ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) }
-          : { label: 'Undo', onClick: () => undo(posted.entryId) },
-        secondary: more ? { label: 'Undo', onClick: () => undo(posted.entryId) } : undefined,
-      });
+      postedToast(`${title(t)} posted to ${accountName}`, posted.entryId!, posted.similar, posted.rule);
     }, 'posted');
 
-  const categorizeMany = (targets: SourceTransaction[], accountId: string, accountName: string) =>
-    act(
+  /** Every transaction matching the search and filters, across all pages, that a category can be given to. */
+  const fetchAllMatching = async (): Promise<SourceTransaction[]> => {
+    const found: SourceTransaction[] = [];
+    for (let offset = 0; ; offset += 1000) {
+      const batch = await api.transactions({
+        status: TAB_STATUS[tab] as never,
+        text: q || undefined,
+        from: from || undefined,
+        to: to || undefined,
+        sourceAccountId: account || undefined,
+        minAmount: min ? Math.round(min * 100) : undefined,
+        limit: 1000,
+        offset,
+      });
+      found.push(...batch.transactions);
+      if (batch.transactions.length < 1000 || found.length >= batch.total) break;
+    }
+    return found.filter(categorizable);
+  };
+
+  /** Put the chosen transactions in one category: waiting ones are posted, posted ones recategorized. */
+  const categorizeMany = async (targets: SourceTransaction[], accountId: string, accountName: string, everyMatch = false) => {
+    if (everyMatch) {
+      const ok = await confirm({
+        title: `Put all ${plural(total, 'transaction')} in ${accountName}?`,
+        body: `Every transaction ${q ? `matching “${q}”` : 'in this view'}${total > rows.length ? ', on every page,' : ''} is booked to ${accountName}. Posted ones are reversed and booked again; one in a closed month is corrected in the first open month.`,
+        confirmLabel: 'Recategorize all',
+      });
+      if (!ok) return;
+    }
+    await act(
       targets.map((t) => t.id),
       async () => {
-        const result = await api.categorizeMany(
-          targets.map((t) => t.id),
-          accountId,
-        );
-        if (result.skipped.length > 0) {
+        const chosen = everyMatch ? await fetchAllMatching() : targets;
+        const ids = chosen.map((t) => t.id);
+        const done = { posted: 0, recategorized: 0, skipped: [] as { id: string; reason: string }[], rule: null as RuleOffer | null };
+        for (let i = 0; i < ids.length; i += 1000) {
+          const result = await api.categorizeMany(ids.slice(i, i + 1000), accountId);
+          done.posted += result.posted.length;
+          done.recategorized += result.recategorized?.length ?? 0;
+          done.skipped.push(...result.skipped);
+          done.rule = result.rule ?? null;
+        }
+        const changed = done.posted + done.recategorized;
+        if (done.skipped.length > 0) {
+          const already = done.skipped.every((x) => x.reason === 'Already in that category.');
           toast({
-            tone: result.posted.length ? 'neutral' : 'error',
-            title: `${plural(result.skipped.length, 'transaction')} skipped`,
-            body: result.skipped[0]?.reason,
+            tone: changed ? 'neutral' : already ? 'success' : 'error',
+            title: already ? `${plural(done.skipped.length, 'transaction')} already in ${accountName}` : `${plural(done.skipped.length, 'transaction')} skipped`,
+            body: already ? undefined : done.skipped.find((x) => x.reason !== 'Already in that category.')?.reason,
           });
         }
         setSelected(new Set());
-        return result.posted.length ? `Posted ${plural(result.posted.length, 'transaction')} to ${accountName}` : undefined;
+        setAllMatching(false);
+        if (!changed) return undefined;
+        if (done.rule && ids.length === 1) {
+          postedToast(`${title(chosen[0]!)} ${done.posted ? 'posted' : 'moved'} to ${accountName}`, null, null, done.rule);
+          return undefined;
+        }
+        const parts = [done.posted ? `posted ${plural(done.posted, 'transaction')}` : '', done.recategorized ? `recategorized ${plural(done.recategorized, 'transaction')}` : ''];
+        const said = parts.filter(Boolean).join(' and ');
+        return `${said.charAt(0).toUpperCase()}${said.slice(1)} to ${accountName}`;
       },
       'posted',
     );
+  };
 
   const accept = (ids: string[]) =>
     act(ids, async () => {
@@ -340,19 +411,10 @@ export function Transactions() {
       }
       setSelected(new Set());
       if (result.accepted.length === 0) return undefined;
-      const { entryId, similar: more } = result;
+      const { entryId, similar: more, rule } = result;
       if (!entryId) return `Posted ${plural(result.accepted.length, 'transaction')}`;
-      // one suggestion accepted by hand gets the same offer and the same way back as picking a category
-      toast({
-        tone: 'success',
-        key: 'txn',
-        title: more ? `Posted to ${more.accountName}` : 'Posted 1 transaction',
-        body: more ? `${plural(more.ids.length, 'more transaction')} from ${more.merchant} ${more.ids.length === 1 ? 'is' : 'are'} waiting.` : undefined,
-        action: more
-          ? { label: more.ids.length === 1 ? 'Post it too' : `Post all ${more.ids.length}`, onClick: () => void accept(more.ids) }
-          : { label: 'Undo', onClick: () => undo(entryId) },
-        secondary: more ? { label: 'Undo', onClick: () => undo(entryId) } : undefined,
-      });
+      // one suggestion accepted by hand gets the same offers and the same way back as picking a category
+      postedToast(more ? `Posted to ${more.accountName}` : rule ? `Posted to ${rule.accountName}` : 'Posted 1 transaction', entryId, more, rule);
       return undefined;
     }, 'posted');
 
@@ -440,7 +502,10 @@ export function Transactions() {
   const selectedRows = rows.filter((r) => selected.has(r.id));
   const acceptable = selectedRows.filter(withSuggestion);
   const excludable = selectedRows.filter((r) => r.status === 'needs_review');
-  const selectable = tab === 'review' && canPost;
+  const recategorizable = selectedRows.filter(categorizable);
+  const selectable = tab !== 'excluded' && canPost;
+  const pageSelected = rows.length > 0 && selected.size === rows.length;
+  const everyMatch = allMatching && pageSelected;
 
   const toggle = (id: string) =>
     setSelected((s) => {
@@ -534,6 +599,8 @@ export function Transactions() {
         </section>
       )}
 
+      {tab === 'review' && !filtered && <ReviewGroups />}
+
       <Card flush className="table-card">
         <div className="txn-filters">
           <DebouncedSearch value={q} onCommit={commitSearch} placeholder="Search merchant or description" width={280} />
@@ -565,25 +632,43 @@ export function Transactions() {
         </div>
         {selected.size > 0 && (
           <div className="bulk-bar">
-            <span className="bulk-count">{plural(selected.size, 'transaction')} selected</span>
-            <Button size="sm" variant="primary" icon="check" disabled={acceptable.length === 0} onClick={() => void accept(acceptable.map((r) => r.id))}>
-              Accept {acceptable.length > 0 ? plural(acceptable.length, 'suggestion') : 'suggestions'}
-            </Button>
-            <AccountPicker
+            <span className="bulk-count">
+              {everyMatch ? `All ${plural(total, 'transaction')} selected` : `${plural(selected.size, 'transaction')} selected`}
+              {pageSelected && total > rows.length && (
+                <button type="button" className="link bulk-all" onClick={() => setAllMatching((v) => !v)}>
+                  {everyMatch ? 'Select only this page' : `Select all ${total}${q ? ` matching “${q}”` : ''}`}
+                </button>
+              )}
+            </span>
+            {(tab === 'review' || acceptable.length > 0) && !everyMatch && (
+              <Button size="sm" variant="primary" icon="check" disabled={acceptable.length === 0} onClick={() => void accept(acceptable.map((r) => r.id))}>
+                Accept {acceptable.length > 0 ? plural(acceptable.length, 'suggestion') : 'suggestions'}
+              </Button>
+            )}
+            <CategoryPicker
               accounts={accounts}
               value={null}
               variant="inline"
-              placeholder="Categorize as…"
-              label={`Choose one category for the ${plural(excludable.length, 'selected transaction')}`}
-              disabled={excludable.length === 0}
-              filter={(a) => !excludable.some((r) => r.ledgerAccountId === a.id)}
-              lead={leadTypes(excludable.some((r) => r.amount > 0) && !excludable.some((r) => r.amount < 0) ? 1 : -1)}
-              onChange={(id, a) => void categorizeMany(excludable, id, a.name)}
+              placeholder={recategorizable.some((r) => r.status === 'posted') || everyMatch ? 'Recategorize as…' : 'Categorize as…'}
+              label={everyMatch ? `Choose one category for all ${plural(total, 'transaction')}` : `Choose one category for the ${plural(recategorizable.length, 'selected transaction')}`}
+              disabled={recategorizable.length === 0}
+              filter={(a) => !recategorizable.some((r) => r.ledgerAccountId === a.id)}
+              lead={leadTypes(recategorizable.some((r) => r.amount > 0) && !recategorizable.some((r) => r.amount < 0) ? 1 : -1)}
+              onChange={(id, a) => void categorizeMany(recategorizable, id, a.name, everyMatch)}
             />
-            <Button size="sm" icon="eyeOff" disabled={excludable.length === 0} onClick={() => void exclude(excludable)}>
-              Exclude
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelected(new Set())}>
+            {(tab === 'review' || excludable.length > 0) && !everyMatch && (
+              <Button size="sm" icon="eyeOff" disabled={excludable.length === 0} onClick={() => void exclude(excludable)}>
+                Exclude
+              </Button>
+            )}
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={() => {
+                setSelected(new Set());
+                setAllMatching(false);
+              }}
+            >
               Clear
             </Button>
           </div>
@@ -604,9 +689,12 @@ export function Transactions() {
                     <th className="col-check">
                       <Checkbox
                         label="Select all on this page"
-                        checked={rows.length > 0 && selected.size === rows.length}
+                        checked={pageSelected}
                         indeterminate={selected.size > 0}
-                        onChange={(on) => setSelected(on ? new Set(rows.map((r) => r.id)) : new Set())}
+                        onChange={(on) => {
+                          setSelected(on ? new Set(rows.map((r) => r.id)) : new Set());
+                          if (!on) setAllMatching(false);
+                        }}
                       />
                     </th>
                   )}
@@ -645,7 +733,7 @@ export function Transactions() {
                           <Icon name="close" size={11} />
                         </span>
                       )}
-                      {day(t.date)}
+                      <Tip text={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</Tip>
                     </td>
                     <td className="txn-desc">
                       <span className="txn-who">
@@ -682,6 +770,7 @@ export function Transactions() {
                         busy={busy.has(t.id)}
                         onAccept={() => void accept([t.id])}
                         onPick={(id, name) => void categorize(t, id, name)}
+                        onRecategorize={(id, name) => void categorizeMany([t], id, name)}
                         onRestore={() => void restore(t)}
                         onOpen={() => open(t.id)}
                         proposalsTo={path('proposals')}
@@ -718,16 +807,18 @@ export function Transactions() {
               <span>
                 <Kbd>x</Kbd> select
               </span>
-              <span>
-                <Kbd>a</Kbd> accept suggestion
-              </span>
+              {tab === 'review' && (
+                <span>
+                  <Kbd>a</Kbd> accept suggestion
+                </span>
+              )}
             </>
           )}
         </p>
       )}
 
       {openId && (
-        <TransactionDrawer key={openId} id={openId} onClose={() => open(null)} />
+        <TransactionDrawer key={openId} id={openId} onClose={() => open(null)} onRuleOffer={(heading, entryId, rule) => postedToast(heading, entryId, null, rule)} />
       )}
     </>
   );
@@ -785,6 +876,7 @@ function CategoryCell({
   busy,
   onAccept,
   onPick,
+  onRecategorize,
   onRestore,
   onOpen,
   proposalsTo,
@@ -794,6 +886,8 @@ function CategoryCell({
   busy: boolean;
   onAccept: () => void;
   onPick: (accountId: string, accountName: string) => void;
+  /** Move a posted transaction to another category. */
+  onRecategorize: (accountId: string, accountName: string) => void;
   onRestore: () => void;
   onOpen: () => void;
   proposalsTo: string;
@@ -803,6 +897,24 @@ function CategoryCell({
 
   if (txn.status === 'posted') {
     const cats = txn.category;
+    // one category is changed where it stands; a split is opened, since each part has its own account
+    if (canPost && cats.length <= 1) {
+      return (
+        <span className="category-cell category-posted-pick">
+          <CategoryPicker
+            accounts={accounts}
+            value={cats[0]?.accountId ?? null}
+            variant="inline"
+            placeholder={cats[0]?.accountName ?? 'Choose category'}
+            label={`Change the category for ${title(txn)}`}
+            disabled={busy}
+            filter={(a) => a.id !== txn.ledgerAccountId}
+            lead={leadTypes(txn.amount)}
+            onChange={(id, a) => id !== cats[0]?.accountId && onRecategorize(id, a.name)}
+          />
+        </span>
+      );
+    }
     return (
       <button type="button" className="category-posted" onClick={onOpen} title="Open to see the entry or recategorize">
         {cats.length === 0 ? '—' : cats.length === 1 ? cats[0]!.accountName : `Split across ${cats.length} accounts`}
@@ -849,7 +961,7 @@ function CategoryCell({
         </Button>
       )}
       {canPost ? (
-        <AccountPicker
+        <CategoryPicker
           accounts={accounts}
           value={null}
           variant="inline"
@@ -1080,14 +1192,225 @@ const dayAfter = (date: string | null) => {
 };
 const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 const monthOf = (date: string) => MONTH_NAMES[Number(date.slice(5, 7)) - 1]!;
+/** "Mar 2027", for a schedule's months, which can cross into another year. */
+const monthYear = (date: string) => `${monthOf(date).slice(0, 3)} ${date.slice(0, 4)}`;
 
-function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void }) {
+/** The month counts offered first; anything from 2 to 120 can be typed. */
+const MONTH_CHOICES = ['3', '6', '12'] as const;
+
+/**
+ * The months a payment is spread over, worked out the way the server does: the last day of each month from the
+ * first, an even share each, and the cents that do not divide on the last.
+ */
+function amortizationPlan(total: number, months: number, startMonth: string): AmortizationMonth[] {
+  if (!(total > 0) || !Number.isInteger(months) || months < 2 || months > 120 || !/^\d{4}-\d{2}$/.test(startMonth)) return [];
+  const year = Number(startMonth.slice(0, 4));
+  const month0 = Number(startMonth.slice(5, 7)) - 1;
+  const share = Math.floor(total / months);
+  return Array.from({ length: months }, (_, i) => ({
+    date: new Date(Date.UTC(year, month0 + i + 1, 0)).toISOString().slice(0, 10),
+    amount: i === months - 1 ? total - share * (months - 1) : share,
+  }));
+}
+
+/** The choices for spreading a payment: where it goes, over how many months from when, and where it waits. */
+function AmortizeFields({
+  txn,
+  posted,
+  accountId,
+  onAccount,
+  prepaidId,
+  onPrepaid,
+  monthChoice,
+  onMonthChoice,
+  customMonths,
+  onCustomMonths,
+  startMonth,
+  onStartMonth,
+  plan,
+}: {
+  txn: SourceTransaction;
+  posted: boolean;
+  accountId: string | null;
+  onAccount: (id: string) => void;
+  prepaidId: string | null;
+  onPrepaid: (id: string) => void;
+  monthChoice: string;
+  onMonthChoice: (choice: string) => void;
+  customMonths: string;
+  onCustomMonths: (value: string) => void;
+  startMonth: string;
+  onStartMonth: (value: string) => void;
+  plan: AmortizationMonth[];
+}) {
+  const { accounts, money } = useCompany();
+  const [showAll, setShowAll] = useState(false);
+  const shown = showAll || plan.length <= 6 ? plan : [...plan.slice(0, 3), ...plan.slice(-2)];
+  const expenseName = accounts.find((a) => a.id === accountId)?.name ?? 'the expense';
+  const prepaidName = accounts.find((a) => a.id === prepaidId)?.name ?? 'Prepaid Expenses';
+  const custom = monthChoice === 'custom';
+  const badCustom = custom && customMonths.trim() !== '' && plan.length === 0;
+  return (
+    <>
+      <p className="muted small">
+        For a payment that covers several months, like an annual plan.{' '}
+        {posted ? 'Its entry is reversed and it' : 'It'} goes to {prepaidName}, and each month an equal share moves into {expenseName}, dated
+        the last day of the month.
+      </p>
+      <Field label="Expense account">
+        <AccountPicker
+          accounts={accounts}
+          value={accountId}
+          onChange={onAccount}
+          filter={(a) => SPENDING.includes(a.type)}
+          lead={SPENDING}
+          placeholder="Where each month goes"
+        />
+      </Field>
+      <div className="amortize-row">
+        <Field label="Months">
+          <div className="amortize-months">
+            <Segmented
+              label="Number of months"
+              value={monthChoice}
+              onChange={onMonthChoice}
+              items={[...MONTH_CHOICES.map((m) => ({ key: m as string, label: m })), { key: 'custom', label: 'Other' }]}
+            />
+            {custom && (
+              <Input
+                className="num amortize-custom"
+                inputMode="numeric"
+                autoFocus
+                placeholder="24"
+                aria-label="Number of months"
+                value={customMonths}
+                onChange={(e) => onCustomMonths(e.target.value.replace(/\D/g, '').slice(0, 3))}
+              />
+            )}
+          </div>
+        </Field>
+        <Field label="First month">
+          <Input type="month" value={startMonth} onChange={(e) => onStartMonth(e.target.value)} aria-label="First month" />
+        </Field>
+      </div>
+      {badCustom && <p className="field-error">Spread it over 2 to 120 months.</p>}
+      <Field label="Held in" hint="The asset the payment waits in until each month is used.">
+        <AccountPicker
+          accounts={accounts}
+          value={prepaidId}
+          onChange={onPrepaid}
+          filter={(a) => a.type === 'asset' && a.id !== txn.ledgerAccountId}
+          placeholder="Choose an asset account"
+        />
+      </Field>
+      {plan.length > 0 && (
+        <div className="amortize-plan">
+          <div className="amortize-plan-head">
+            <span className="section-label">Schedule</span>
+            <span className="muted small">
+              {plan.length} × {money(plan[0]!.amount)}
+              {plan[plan.length - 1]!.amount !== plan[0]!.amount ? ` (last ${money(plan[plan.length - 1]!.amount)})` : ''}
+            </span>
+          </div>
+          <ol>
+            {shown.map((m, i) => (
+              <Fragment key={m.date}>
+                {!showAll && plan.length > 6 && i === 3 && (
+                  <li className="amortize-gap">
+                    <button type="button" className="link" onClick={() => setShowAll(true)}>
+                      {plan.length - 5} more months
+                    </button>
+                  </li>
+                )}
+                <li>
+                  <span>{monthYear(m.date)}</span>
+                  <span className="num">{money(m.amount)}</span>
+                </li>
+              </Fragment>
+            ))}
+          </ol>
+        </div>
+      )}
+    </>
+  );
+}
+
+/** A payment already spread over months: its schedule, each month's entry, and the way back. */
+function ScheduleCard({
+  schedule,
+  canUndo,
+  busy,
+  onUndo,
+}: {
+  schedule: AmortizationSchedule;
+  canUndo: boolean;
+  busy: boolean;
+  onUndo: () => void | Promise<void>;
+}) {
+  const { money, path } = useCompany();
+  const [showAll, setShowAll] = useState(false);
+  const entries = schedule.entries;
+  const shown = showAll || entries.length <= 6 ? entries : [...entries.slice(0, 3), ...entries.slice(-2)];
+  const last = entries[entries.length - 1];
+  return (
+    <section className="amortize-plan">
+      <div className="amortize-plan-head">
+        <span className="section-label">Spread over {schedule.months} months</span>
+        {canUndo && (
+          <Button size="sm" variant="ghost" busy={busy} onClick={() => void onUndo()}>
+            Undo
+          </Button>
+        )}
+      </div>
+      <p className="muted small">
+        Held in {schedule.prepaidAccountName} and moved into {schedule.expenseAccountName} a month at a time, from{' '}
+        {monthYear(entries[0]?.date ?? schedule.startMonth)}
+        {last ? ` to ${monthYear(last.date)}` : ''}.
+      </p>
+      <ol>
+        {shown.map((e, i) => (
+          <Fragment key={e.entryId}>
+            {!showAll && entries.length > 6 && i === 3 && (
+              <li className="amortize-gap">
+                <button type="button" className="link" onClick={() => setShowAll(true)}>
+                  {entries.length - 5} more months
+                </button>
+              </li>
+            )}
+            <li>
+              <Link to={path(`ledger/${e.entryId}`)} className="link">
+                {monthYear(e.date)}
+              </Link>
+              <span className="num">{money(e.amount)}</span>
+            </li>
+          </Fragment>
+        ))}
+      </ol>
+    </section>
+  );
+}
+
+function TransactionDrawer({
+  id,
+  onClose,
+  onRuleOffer,
+}: {
+  id: string;
+  onClose: () => void;
+  /** Said in place of the plain confirmation when the decision made a rule worth offering. */
+  onRuleOffer: (heading: string, entryId: string | null, rule: RuleOffer) => void;
+}) {
   const { api, accounts, company, versions, invalidate, canPost, currency, money, path } = useCompany();
   const toast = useToast();
   const query = useQuery(...queries.transaction(api, versions, id));
   const txn = query.data;
 
-  const [mode, setMode] = useState<'single' | 'split'>('single');
+  const [mode, setMode] = useState<'single' | 'split' | 'amortize'>('single');
+  // spreading a payment over months
+  const [monthChoice, setMonthChoice] = useState<string>('12');
+  const [customMonths, setCustomMonths] = useState('');
+  const [startMonth, setStartMonth] = useState('');
+  const [prepaidId, setPrepaidId] = useState<string | null>(null);
   const [accountId, setAccountId] = useState<string | null>(null);
   const [splits, setSplits] = useState<SplitLine[]>([
     { key: 1, accountId: null, amount: '' },
@@ -1096,6 +1419,9 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
   const nextKey = useRef(3);
   const [contact, setContact] = useState('');
   const [memo, setMemo] = useState('');
+  const tracking = useTracking();
+  const [classId, setClassId] = useState<string | null>(null);
+  const [departmentId, setDepartmentId] = useState<string | null>(null);
   const [reason, setReason] = useState('');
   const [excluding, setExcluding] = useState(false);
   const action = useAction();
@@ -1109,9 +1435,23 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     if (txn.status === 'posted' && txn.category.length > 1) setMode('split');
     if (txn.status === 'posted' && txn.category.length === 1) setAccountId(txn.category[0]!.accountId);
     else if (txn.status === 'needs_review' && txn.suggestion?.accountId) setAccountId(txn.suggestion.accountId);
+    if (txn.status === 'posted' && txn.category[0]) {
+      setClassId(txn.category[0].classId ?? null);
+      setDepartmentId(txn.category[0].departmentId ?? null);
+    }
     if (txn.suggestion?.contactName) setContact(txn.suggestion.contactName);
     else if (txn.merchantName) setContact(txn.merchantName);
-  }, [txn]);
+    setStartMonth(txn.date.slice(0, 7));
+    const prepaid =
+      accounts.find((a) => a.isActive && a.type === 'asset' && a.code === '1200') ??
+      accounts.find((a) => a.isActive && a.type === 'asset' && /^prepaid/i.test(a.name));
+    if (prepaid) setPrepaidId(prepaid.id);
+  }, [txn, accounts]);
+
+  // a posted payment may already be spread over months; while it is, that schedule is what can be changed
+  const scheduleQuery = useQuery(() => api.amortization(id), [api, id, versions.transactions, versions.entries], txn?.status === 'posted');
+  const schedule = txn?.status === 'posted' ? (scheduleQuery.data ?? null) : null;
+  const confirm = useConfirm();
 
   const magnitude = txn ? Math.abs(txn.amount) : 0;
   const splitCents = splits.map((s) => (s.amount.trim() ? parseMoney(s.amount) : 0));
@@ -1123,20 +1463,30 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     remaining === 0 &&
     splits.every((s, i) => (!s.accountId && !s.amount.trim()) || (!!s.accountId && (splitCents[i] ?? 0) > 0));
 
+  const offer = useRef<{ entryId: string | null; rule: RuleOffer } | null>(null);
   const run = (name: string, fn: () => Promise<string>, closeAfter = true) => {
     setDoing(name);
     return action
       .run(async () => {
+        offer.current = null;
         const message = await fn();
         invalidate('transactions', 'entries');
-        toast({ tone: 'success', key: 'txn', title: message });
+        const o = offer.current as { entryId: string | null; rule: RuleOffer } | null;
+        if (o) onRuleOffer(message, o.entryId, o.rule);
+        else toast({ tone: 'success', key: 'txn', title: message });
         if (closeAfter) onClose();
       })
       .finally(() => setDoing(null));
   };
 
   const body = (): CategorizeBody => {
-    const extras = { contactName: contact.trim() || null, memo: memo.trim() || null, ...(postOn ? { postOn } : {}) };
+    const extras = {
+      contactName: contact.trim() || null,
+      memo: memo.trim() || null,
+      ...(postOn ? { postOn } : {}),
+      ...(classId ? { classId } : {}),
+      ...(departmentId ? { departmentId } : {}),
+    };
     if (mode === 'split') {
       return {
         ...extras,
@@ -1148,14 +1498,24 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
     return { ...extras, accountId: accountId ?? undefined };
   };
 
-  const canSubmit = mode === 'single' ? !!accountId : splitValid;
+  const months = monthChoice === 'custom' ? Number(customMonths) : Number(monthChoice);
+  const plan = txn && mode === 'amortize' ? amortizationPlan(Math.abs(txn.amount), months, startMonth) : [];
+  const canAmortize = !!accountId && !!prepaidId && plan.length > 0;
+  const canSubmit = mode === 'single' ? !!accountId : mode === 'split' ? splitValid : canAmortize;
   const posted = txn?.status === 'posted';
   // a transaction in a closed month stays as it was there: what is done now is dated in the first open month
   const closed = !!txn && !!company.closedThrough && txn.date <= company.closedThrough;
   const postOn = closed ? dayAfter(company.closedThrough) : null;
-  const unchanged = posted && mode === 'single' && txn?.category.length === 1 && txn.category[0]!.accountId === accountId;
+  const unchanged =
+    posted &&
+    mode === 'single' &&
+    txn?.category.length === 1 &&
+    txn.category[0]!.accountId === accountId &&
+    (txn.category[0]!.classId ?? null) === classId &&
+    (txn.category[0]!.departmentId ?? null) === departmentId;
   const s = txn?.suggestion ?? null;
-  const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted');
+  // a spread payment changes through its schedule, so the categorize form steps aside while one stands
+  const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
 
   return (
     <Drawer
@@ -1210,13 +1570,30 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                 busy={doing === 'post'}
                 onClick={() =>
                   void run('post', async () => {
-                    if (posted) await api.recategorize(txn.id, body());
-                    else await api.categorize(txn.id, body());
+                    if (mode === 'amortize') {
+                      await api.amortize(txn.id, {
+                        expenseAccountId: accountId!,
+                        months,
+                        startDate: `${startMonth}-01`,
+                        prepaidAccountId: prepaidId,
+                        contactName: contact.trim() || null,
+                        memo: memo.trim() || null,
+                      });
+                      return `Spread over ${months} months`;
+                    }
+                    const done = posted ? await api.recategorize(txn.id, body()) : await api.categorize(txn.id, body());
+                    if (done.rule) offer.current = { entryId: posted ? null : done.entryId, rule: done.rule };
                     return posted ? 'Recategorized' : 'Posted to the ledger';
                   })
                 }
               >
-                {postOn ? `${posted ? 'Correct' : 'Post'} in ${monthOf(postOn)}` : posted ? 'Recategorize' : 'Post'}
+                {mode === 'amortize'
+                  ? `Spread over ${plan.length || months || ''} months`
+                  : postOn
+                    ? `${posted ? 'Correct' : 'Post'} in ${monthOf(postOn)}`
+                    : posted
+                      ? 'Recategorize'
+                      : 'Post'}
               </Button>
             </div>
             )}
@@ -1344,6 +1721,7 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                       void run('accept', async () => {
                         const result = await api.acceptSuggestions([txn.id]);
                         if (result.accepted.length === 0) throw new Error(result.skipped[0]?.reason ?? 'The suggestion could not be accepted.');
+                        if (result.rule) offer.current = { entryId: result.entryId, rule: result.rule };
                         return 'Suggestion accepted';
                       })
                     }
@@ -1354,6 +1732,34 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
               </div>
             </section>
           )}
+
+          {schedule && (
+            <ScheduleCard
+              schedule={schedule}
+              canUndo={canPost}
+              busy={doing === 'undo'}
+              onUndo={async () => {
+                const ok = await confirm({
+                  title: 'Undo the amortization?',
+                  body: `The ${schedule.months} monthly entries are reversed, and the payment is booked straight to ${schedule.expenseAccountName}.`,
+                  confirmLabel: 'Undo',
+                });
+                if (!ok) return;
+                await run(
+                  'undo',
+                  async () => {
+                    await api.undoAmortization(schedule.id);
+                    return `Booked straight to ${schedule.expenseAccountName}`;
+                  },
+                  false,
+                );
+                seeded.current = false;
+                setMode('single');
+                await scheduleQuery.reload();
+              }}
+            />
+          )}
+          {schedule && <FormError message={action.error} />}
 
           {editable && (
             <section className="form">
@@ -1366,22 +1772,39 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                   items={[
                     { key: 'single', label: 'One category' },
                     { key: 'split', label: 'Split' },
+                    ...(txn.amount < 0 ? [{ key: 'amortize' as const, label: 'Over months' }] : []),
                   ]}
                 />
               </div>
-              {posted && (
+              {posted && mode !== 'amortize' && (
                 <p className="muted small">Posted entries are never edited. Recategorizing reverses the original entry and posts a corrected one.</p>
               )}
 
-              {mode === 'single' ? (
+              {mode === 'amortize' ? (
+                <AmortizeFields
+                  txn={txn}
+                  posted={posted}
+                  accountId={accountId}
+                  onAccount={setAccountId}
+                  prepaidId={prepaidId}
+                  onPrepaid={setPrepaidId}
+                  monthChoice={monthChoice}
+                  onMonthChoice={setMonthChoice}
+                  customMonths={customMonths}
+                  onCustomMonths={setCustomMonths}
+                  startMonth={startMonth}
+                  onStartMonth={setStartMonth}
+                  plan={plan}
+                />
+              ) : mode === 'single' ? (
                 <Field label="Category">
-                  <AccountPicker accounts={accounts} value={accountId} onChange={(aid) => setAccountId(aid)} filter={(a) => a.id !== txn.ledgerAccountId} lead={leadTypes(txn.amount)} placeholder="Choose a category" />
+                  <CategoryPicker accounts={accounts} value={accountId} onChange={(aid) => setAccountId(aid)} filter={(a) => a.id !== txn.ledgerAccountId} lead={leadTypes(txn.amount)} placeholder="Choose a category" />
                 </Field>
               ) : (
                 <div className="splits">
                   {splits.map((line, index) => (
                     <div key={line.key} className="split-row">
-                      <AccountPicker
+                      <CategoryPicker
                         accounts={accounts}
                         value={line.accountId}
                         placeholder="Category"
@@ -1421,6 +1844,12 @@ function TransactionDrawer({ id, onClose }: { id: string; onClose: () => void })
                 </div>
               )}
 
+              {tracking.used && (
+                <div className="tracking-fields">
+                  <TrackingSelect kind="class" options={tracking.classes} value={classId} onChange={setClassId} />
+                  <TrackingSelect kind="department" options={tracking.departments} value={departmentId} onChange={setDepartmentId} />
+                </div>
+              )}
               <Field label={txn.amount < 0 ? 'Vendor' : 'Customer or payer'} optional>
                 <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Who this was with" />
               </Field>

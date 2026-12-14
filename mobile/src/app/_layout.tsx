@@ -5,7 +5,9 @@ import { useEffect, useMemo } from 'react';
 import { Text } from 'react-native';
 
 import { Launch } from '@/components/Launch';
+import { LockScreen } from '@/components/LockScreen';
 import { Button, Screen } from '@/components/ui';
+import { LockProvider, useLock } from '@/lib/lock';
 import { SessionProvider, useSession } from '@/lib/session';
 import { fontSources, navigationFonts, space, type, useTheme } from '@/lib/theme';
 
@@ -26,7 +28,9 @@ export default function RootLayout() {
 
   return (
     <SessionProvider>
-      <Root />
+      <LockProvider>
+        <Root />
+      </LockProvider>
     </SessionProvider>
   );
 }
@@ -34,6 +38,7 @@ export default function RootLayout() {
 function Root() {
   const t = useTheme();
   const session = useSession();
+  const lock = useLock();
 
   // the navigator paints with the same palette, so there is no flash between screens
   const navigationTheme = useMemo(() => {
@@ -71,8 +76,10 @@ function Root() {
   return (
     <ThemeProvider value={navigationTheme}>
       {content}
+      {/* over the app, not instead of it, so unlocking lands where the person left off */}
+      {lock.covered ? <LockScreen /> : null}
       {/* the launch picture and the first screen are a painting with a dark fade at the top, whatever the theme */}
-      <StatusBar style={session.status === 'signedOut' || session.status === 'loading' ? 'light' : 'auto'} />
+      <StatusBar style={session.status === 'signedOut' || session.status === 'loading' || lock.covered ? 'light' : 'auto'} />
     </ThemeProvider>
   );
 }

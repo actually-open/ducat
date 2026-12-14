@@ -46,20 +46,31 @@ function BackToApp() {
   );
 }
 
+/** What the account can answer the second step with, as the server says once the step begins. */
+interface Methods {
+  securityKey: boolean;
+  authenticator: boolean;
+  recoveryCodes: boolean;
+}
+
+type Mode = 'starting' | 'key' | 'totp' | 'code';
+
 /**
- * The second step of a sign-in: touch a security key (or use a passkey), or type a recovery code. Shown after
- * a password on the sign-in page, and on its own page after Google or Apple and for the phone app.
+ * The second step of a sign-in: a code from an authenticator app, a security key (or a passkey), or a recovery
+ * code. Shown after a password on the sign-in page, and on its own page after Google or Apple and for the phone app.
+ * An account with an authenticator app is asked for its code first; one with only keys is asked for a key at once.
  */
 export function SecondStep({ ticket, next = '/', onCancel }: { ticket: string; next?: string; onCancel?: () => void }) {
   const { finish, leaving } = useFinish(next);
-  const [mode, setMode] = useState<'key' | 'code'>(keysSupported() ? 'key' : 'code');
+  const [mode, setMode] = useState<Mode>('starting');
+  const [methods, setMethods] = useState<Methods>({ securityKey: true, authenticator: false, recoveryCodes: true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** The sign-in is over (too slow, or too many tries); only starting again helps. */
   const [dead, setDead] = useState(false);
-  const [hasCodes, setHasCodes] = useState(true);
   const [toApp, setToApp] = useState(false);
   const [code, setCode] = useState('');
+  const [totp, setTotp] = useState('');
 
   const fail = (err: unknown) => {
     const message = errorMessage(err);
@@ -67,14 +78,20 @@ export function SecondStep({ ticket, next = '/', onCancel }: { ticket: string; n
     setError(err instanceof KeyCancelled ? null : message);
   };
 
-  const useKey = async () => {
+  const ask = async () => {
+    const asked = await client.secondStepOptions(ticket);
+    setMethods({ securityKey: asked.securityKey, authenticator: asked.authenticator, recoveryCodes: asked.recoveryCodes });
+    setToApp(asked.toApp);
+    return asked;
+  };
+
+  const useKey = async (options?: Awaited<ReturnType<typeof ask>>['options']) => {
+    setMode('key');
     setBusy(true);
     setError(null);
     try {
-      const asked = await client.secondStepOptions(ticket);
-      setHasCodes(asked.recoveryCodes);
-      setToApp(asked.toApp);
-      finish(await client.secondStepVerify(ticket, await answerWithKey(asked.options)));
+      const asked = options ?? (await ask()).options;
+      finish(await client.secondStepVerify(ticket, await answerWithKey(asked)));
     } catch (err) {
       fail(err);
     } finally {
@@ -82,25 +99,42 @@ export function SecondStep({ ticket, next = '/', onCancel }: { ticket: string; n
     }
   };
 
-  // ask for the key straight away; a browser that insists on a click first leaves the button to press
-  const asked = useRef(false);
+  // learn what the account has, then ask for the app's code, or for the key straight away; a browser that
+  // insists on a click before a key leaves the button to press
+  const started = useRef(false);
   useEffect(() => {
-    if (asked.current || mode !== 'key') return;
-    asked.current = true;
-    void useKey();
+    if (started.current) return;
+    started.current = true;
+    void (async () => {
+      try {
+        const asked = await ask();
+        if (asked.authenticator) setMode('totp');
+        else if (asked.securityKey && keysSupported()) void useKey(asked.options);
+        else setMode('code');
+      } catch (err) {
+        setMode('totp');
+        fail(err);
+      }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const useCode = async () => {
+  const submit = async (send: () => Promise<StepResult>) => {
     setBusy(true);
     setError(null);
     try {
-      finish(await client.secondStepRecovery(ticket, code));
+      finish(await send());
     } catch (err) {
       fail(err);
     } finally {
       setBusy(false);
     }
+  };
+
+  const switchTo = (to: Mode) => {
+    setError(null);
+    if (to === 'key') void useKey();
+    else setMode(to);
   };
 
   if (leaving) return <BackToApp />;
@@ -125,39 +159,82 @@ export function SecondStep({ ticket, next = '/', onCancel }: { ticket: string; n
     );
   }
 
+  if (mode === 'starting') {
+    return (
+      <>
+        <h1 className="auth-title auth-title-display">Two-step verification</h1>
+        <p className="auth-subtitle">One moment.</p>
+      </>
+    );
+  }
+
+  // the other ways this account can answer, offered under whichever is showing
+  const others: { mode: Mode; label: string }[] = [];
+  if (mode !== 'totp' && methods.authenticator) others.push({ mode: 'totp', label: 'Use your authenticator app' });
+  if (mode !== 'key' && methods.securityKey && keysSupported()) others.push({ mode: 'key', label: 'Use a passkey or security key' });
+  if (mode !== 'code' && methods.recoveryCodes) others.push({ mode: 'code', label: 'Use a recovery code' });
+
+  const title = mode === 'key' ? 'Use your passkey' : mode === 'totp' ? 'Enter your code' : 'Recovery code';
+
   return (
     <>
-      <h1 className="auth-title auth-title-display">{mode === 'key' ? 'Use your security key' : 'Recovery code'}</h1>
-      {mode === 'key' ? (
+      <h1 className="auth-title auth-title-display">{title}</h1>
+      {mode === 'key' && (
         <>
           <p className="auth-subtitle">
-            Your account asks for a key after you sign in. Plug in or tap your security key when your browser asks{toApp ? ', and you will go back to the Ducat app' : ''}.
+            Your account asks for a second step after you sign in. Use your passkey, or plug in or tap your security key, when your browser asks
+            {toApp ? ', and you will go back to the Ducat app' : ''}.
           </p>
           <div className="key-prompt" aria-hidden="true">
             <Icon name="key" size={26} />
           </div>
           <FormError message={error} />
           <Button variant="primary" className="btn-block" icon="key" busy={busy} onClick={() => void useKey()}>
-            {busy ? 'Waiting for your key' : 'Use security key'}
+            {busy ? 'Waiting for your key' : 'Use passkey or key'}
           </Button>
-          {hasCodes && (
-            <p className="auth-switch">
-              Lost your key?{' '}
-              <button type="button" className="link" onClick={() => (setMode('code'), setError(null))}>
-                Use a recovery code
-              </button>
-            </p>
-          )}
         </>
-      ) : (
+      )}
+      {mode === 'totp' && (
         <form
           className="form"
           onSubmit={(e) => {
             e.preventDefault();
-            void useCode();
+            void submit(() => client.secondStepTotp(ticket, totp));
           }}
         >
-          <p className="auth-subtitle">Enter one of the codes you saved when you added your security key. Each code works once.</p>
+          <p className="auth-subtitle">
+            Open your authenticator app and type the 6-digit code it shows for Ducat{toApp ? '. You will go back to the Ducat app' : ''}.
+          </p>
+          <Field label="Code">
+            <Input
+              autoFocus
+              autoComplete="one-time-code"
+              inputMode="numeric"
+              pattern="[0-9 ]*"
+              maxLength={7}
+              spellCheck={false}
+              required
+              value={totp}
+              onChange={(e) => setTotp(e.target.value.replace(/[^0-9 ]/g, ''))}
+              placeholder="123456"
+              className="input-code"
+            />
+          </Field>
+          <FormError message={error} />
+          <Button variant="primary" type="submit" className="btn-block" busy={busy} disabled={totp.replace(/\D/g, '').length !== 6}>
+            Sign in
+          </Button>
+        </form>
+      )}
+      {mode === 'code' && (
+        <form
+          className="form"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit(() => client.secondStepRecovery(ticket, code));
+          }}
+        >
+          <p className="auth-subtitle">Enter one of the recovery codes you saved when you turned on the second step. Each code works once.</p>
           <Field label="Recovery code">
             <Input
               autoFocus
@@ -175,15 +252,15 @@ export function SecondStep({ ticket, next = '/', onCancel }: { ticket: string; n
           <Button variant="primary" type="submit" className="btn-block" busy={busy} disabled={code.replace(/[^a-z0-9]/gi, '').length < 12}>
             Sign in
           </Button>
-          {keysSupported() && (
-            <p className="auth-switch">
-              <button type="button" className="link" onClick={() => (setMode('key'), setError(null))}>
-                Use a security key instead
-              </button>
-            </p>
-          )}
         </form>
       )}
+      {others.map((other) => (
+        <p key={other.mode} className="auth-switch">
+          <button type="button" className="link" onClick={() => switchTo(other.mode)}>
+            {other.label}
+          </button>
+        </p>
+      ))}
       {onCancel && (
         <p className="auth-switch">
           <button type="button" className="link" onClick={onCancel}>
@@ -195,9 +272,9 @@ export function SecondStep({ ticket, next = '/', onCancel }: { ticket: string; n
   );
 }
 
-/** /login/verify: where sign-in with Google or Apple, and the phone app, send someone whose account has a security key. */
+/** /login/verify: where sign-in with Google or Apple, and the phone app, send someone whose account has a second step. */
 export function VerifyPage() {
-  useDocumentTitle('Use your security key');
+  useDocumentTitle('Two-step verification');
   const { session } = useSession();
   const [ticket] = useState(takeTicket);
   if (!ticket) return <Navigate to={session ? '/' : '/login'} replace />;
@@ -208,51 +285,3 @@ export function VerifyPage() {
   );
 }
 
-/** /login/passkey: the phone app opens this in the system browser to sign in with a passkey. */
-export function AppPasskeyPage() {
-  useDocumentTitle('Sign in with a passkey');
-  const [ticket] = useState(takeTicket);
-  const { finish, leaving } = useFinish('/');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const go = async () => {
-    if (!ticket) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const begun = await client.passkeyOptions(ticket);
-      finish(await client.passkeyVerify(begun.ticket, await answerWithKey(begun.options)));
-    } catch (err) {
-      setError(err instanceof KeyCancelled ? null : errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const asked = useRef(false);
-  useEffect(() => {
-    if (asked.current) return;
-    asked.current = true;
-    void go();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  if (!ticket) return <Navigate to="/login" replace />;
-  return (
-    <AuthLayout art>
-      {leaving ? (
-        <BackToApp />
-      ) : (
-        <>
-          <h1 className="auth-title auth-title-display">Sign in with a passkey</h1>
-          <p className="auth-subtitle">Choose your passkey when your browser asks, and you will go back to the Ducat app.</p>
-          <FormError message={error} />
-          <Button variant="primary" className="btn-block" icon="key" busy={busy} onClick={() => void go()}>
-            {busy ? 'Waiting for your passkey' : 'Use a passkey'}
-          </Button>
-        </>
-      )}
-    </AuthLayout>
-  );
-}

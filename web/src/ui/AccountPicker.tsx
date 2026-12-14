@@ -70,7 +70,7 @@ export function Popover({
   );
 }
 
-interface Props {
+export interface AccountPickerProps {
   accounts: Account[];
   value: string | null | undefined;
   onChange: (accountId: string, account: Account) => void;
@@ -87,6 +87,8 @@ interface Props {
   compact?: boolean;
   /** Account types to list first, for example expenses when categorizing spending. */
   lead?: AccountType[];
+  /** Given, typing a name no account has offers to create it; called with what was typed. */
+  onCreate?: (name: string) => void;
 }
 
 /** Choose a ledger account by typing part of its name or code. */
@@ -103,7 +105,8 @@ export function AccountPicker({
   invalid,
   compact,
   lead,
-}: Props) {
+  onCreate,
+}: AccountPickerProps) {
   const trigger = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
@@ -136,6 +139,11 @@ export function AccountPicker({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [accounts, text, filter, value, lead?.join()]);
 
+  // offered for any name no account already has, after the accounts that only resemble it
+  const newName = text.trim().replace(/\s+/g, ' ');
+  const canCreate = !!onCreate && newName.length > 0 && !accounts.some((a) => a.name.trim().toLowerCase() === newName.toLowerCase());
+  const last = options.length - (canCreate ? 0 : 1);
+
   useEffect(() => {
     setCursor(0);
   }, [text, open]);
@@ -153,6 +161,12 @@ export function AccountPicker({
   const choose = (account: Account) => {
     close();
     onChange(account.id, account);
+  };
+
+  const create = () => {
+    setOpen(false);
+    setText('');
+    onCreate?.(newName);
   };
 
   let lastType: string | null = null;
@@ -202,7 +216,7 @@ export function AccountPicker({
             onKeyDown={(e) => {
               if (e.key === 'ArrowDown') {
                 e.preventDefault();
-                setCursor((c) => Math.min(options.length - 1, c + 1));
+                setCursor((c) => Math.min(last, c + 1));
               } else if (e.key === 'ArrowUp') {
                 e.preventDefault();
                 setCursor((c) => Math.max(0, c - 1));
@@ -211,6 +225,7 @@ export function AccountPicker({
                 e.stopPropagation();
                 const option = options[cursor];
                 if (option) choose(option);
+                else if (canCreate && cursor === options.length) create();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 e.stopPropagation();
@@ -234,7 +249,7 @@ export function AccountPicker({
               />
             </div>
             <div ref={list} className="picker-list" role="listbox" id="account-options">
-              {options.length === 0 && <p className="picker-empty">No account matches “{text.trim()}”.</p>}
+              {options.length === 0 && !canCreate && <p className="picker-empty">No account matches “{text.trim()}”.</p>}
               {options.map((account, index) => {
                 const header = account.type !== lastType ? ACCOUNT_TYPE_LABEL[account.type] : null;
                 lastType = account.type;
@@ -258,6 +273,21 @@ export function AccountPicker({
                   </div>
                 );
               })}
+              {canCreate && (
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={false}
+                  data-active={cursor === options.length}
+                  className={cx('picker-option picker-create', cursor === options.length && 'is-active')}
+                  onMouseMove={() => cursor !== options.length && setCursor(options.length)}
+                  onClick={create}
+                  tabIndex={-1}
+                >
+                  <Icon name="plus" size={14} />
+                  <span className="picker-name">Create “{newName}”</span>
+                </button>
+              )}
             </div>
           </div>
         </Popover>

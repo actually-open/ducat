@@ -558,6 +558,10 @@ a.activity-item:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* a posted row's category, changed in place: the name alone, as it read before it was a control */
+.category-posted-pick .picker-code {
+  display: none;
+}
 .category-posted:hover {
   color: var(--accent-text);
 }
@@ -601,6 +605,14 @@ a.activity-item:hover {
   margin-right: 8px;
   color: var(--accent-text);
   font-weight: 600;
+}
+.bulk-all {
+  margin-left: 10px;
+  font-weight: 500;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
 }
 .shortcut-hint {
   display: flex;
@@ -703,6 +715,20 @@ a.activity-item:hover {
   font-size: 13px;
   white-space: nowrap;
 }
+.group-row {
+  grid-template-columns: 132px minmax(0, 1fr) minmax(180px, 260px) auto;
+}
+.group-row-pick {
+  min-width: 0;
+}
+.group-remember {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  font-size: 13px;
+  white-space: nowrap;
+}
 @media (max-width: 900px) {
   .transfers-sub {
     display: none;
@@ -774,7 +800,7 @@ a.activity-item:hover {
   flex: none;
   width: 24px;
   height: 24px;
-  border-radius: 7px;
+  border-radius: 50%;
   background: hsl(var(--hue) 42% 92%);
   color: hsl(var(--hue) 38% 30%);
   font-size: 9.5px;
@@ -793,14 +819,36 @@ a.activity-item:hover {
   background: #fff;
   box-shadow: inset 0 0 0 1px var(--line);
 }
+/* a vendor's logo fills its circle, as an account's does */
 .txn-avatar img {
   width: 100%;
   height: 100%;
-  object-fit: contain;
+  object-fit: cover;
 }
-.txn-table .col-logo {
+.txn-table .col-logo,
+.vendors-table .col-logo {
   width: 40px;
   padding-right: 0;
+}
+
+/* the merge bar stays in sight while the list scrolls under it, however far down the ticked vendors are */
+.vendors-card {
+  overflow: clip;
+}
+.vendors-card .bulk-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
+}
+/* many vendors ticked: the names scroll, the buttons stay */
+.merge-choices {
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  padding: 1px;
+}
+.merge-choices .choice-title {
+  overflow-wrap: anywhere;
 }
 
 .txn-table td {
@@ -1628,6 +1676,161 @@ a.chain-link:hover {
   flex: none;
 }
 
+.check-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.check-items {
+  display: flex;
+  flex-direction: column;
+  margin-top: 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.check-items li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.check-items li:last-child {
+  border-bottom: 0;
+}
+.check-item-name {
+  flex: 1 1 160px;
+  min-width: 0;
+}
+.check-item-amount {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.check-items .link {
+  white-space: nowrap;
+}
+
+/* ---- reconciling statements ---- */
+
+.reconcile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.reconcile-inputs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.reconcile-sums {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 6px 16px;
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius, 8px);
+  background: var(--surface-2, transparent);
+}
+.reconcile-sums dt {
+  color: var(--text-2);
+}
+.reconcile-sums dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.reconcile-sums dt:nth-last-of-type(1),
+.reconcile-sums dd:nth-last-of-type(1) {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-weight: 550;
+}
+.reconcile-history-title {
+  margin: 22px 0 8px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-2);
+}
+.reconcile-history {
+  display: flex;
+  flex-direction: column;
+}
+.reconcile-history li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.reconcile-history li:last-child {
+  border-bottom: 0;
+}
+@media (max-width: 640px) {
+  .reconcile-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* ---- classes and departments ---- */
+
+.tracking-lists {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 24px;
+}
+.tracking-list ul {
+  display: flex;
+  flex-direction: column;
+  margin-bottom: 8px;
+}
+.tracking-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  border-bottom: 1px solid var(--line);
+}
+.tracking-list li.is-retired .tracking-name {
+  color: var(--text-2);
+}
+.tracking-list-title {
+  margin-bottom: 6px;
+  font-weight: 550;
+}
+.tracking-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 0;
+}
+.tracking-actions {
+  flex: none;
+}
+.tracking-add {
+  display: flex;
+  gap: 8px;
+  margin-top: 8px;
+}
+.tracking-fields {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.tracking-fields:has(> :only-child) {
+  grid-template-columns: 1fr;
+}
+@media (max-width: 640px) {
+  .tracking-lists {
+    grid-template-columns: 1fr;
+  }
+}
+
 /* ---- settings ---- */
 
 .settings {
@@ -1702,7 +1905,30 @@ a.chain-link:hover {
   gap: 40px;
 }
 .settings-main {
+  display: flex;
+  flex-direction: column;
+  gap: 56px;
   min-width: 0;
+}
+/* each section of Settings, one after another on the page; a jump to one stops just above its title */
+.settings-section {
+  /* holds its hidden title; placed against the window instead, it made the whole window scroll */
+  position: relative;
+  scroll-margin-top: 24px;
+}
+.settings-section-title {
+  margin-bottom: 16px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.settings-section-title.is-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .settings-nav {
   position: sticky;
@@ -1809,14 +2035,21 @@ a.chain-link:hover {
     gap: 20px;
   }
   .settings-nav {
-    position: static;
+    position: sticky;
+    top: 0;
+    z-index: 5;
     order: -1;
+    padding-top: 12px;
+    background: var(--bg);
     flex-direction: row;
     gap: 22px;
     padding-left: 0;
     border-left: 0;
     border-bottom: 1px solid var(--line);
     overflow-x: auto;
+  }
+  .settings-section {
+    scroll-margin-top: 72px;
   }
   .settings-nav-item {
     padding: 0 0 10px;
@@ -1929,14 +2162,17 @@ fieldset:disabled .choice {
 .provider-card.is-unavailable {
   background: none;
 }
+/* a logo fills its whole tile, on white in either theme; the border is drawn inside so it does not shrink it */
 .provider-icon.has-logo {
-  border: 1px solid var(--line);
+  overflow: hidden;
+  border-radius: 50%;
   background: #fff;
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 .provider-logo {
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .provider-card.is-unavailable .provider-head {
   opacity: 0.6;
@@ -2624,7 +2860,99 @@ fieldset:disabled .choice {
   }
 }
 
-/* Settings · Sign-in: passkeys, security keys and recovery codes */
+/* Settings · Sign-in: passkeys, authenticator apps, security keys and recovery codes, in one list */
+.signin-card-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+.signin-method-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.key-list > li > .key-list-main {
+  flex: 1;
+}
+.choice.is-disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+/* the Add chooser: what each kind is, pictured on the left; the choice on the right */
+.choice-method {
+  align-items: center;
+  gap: 14px;
+}
+.choice-method > span:not(.choice-method-icon) {
+  flex: 1;
+  min-width: 0;
+}
+/* outranks .choice > span, which would stack it as a column and leave the icon at the top */
+.choice-method > .choice-method-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--text-2);
+}
+.choice-method.is-selected .choice-method-icon {
+  color: var(--text);
+}
+.choice-method input {
+  margin: 0;
+}
+.totp-setup {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.totp-qr {
+  flex: none;
+  width: 156px;
+  height: 156px;
+  padding: 6px;
+  border-radius: 10px;
+  background: #fff;
+}
+.totp-qr img,
+.totp-qr-wait {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.totp-manual {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-width: 0;
+  font-size: 13px;
+}
+.totp-secret {
+  font-family: var(--mono);
+  font-size: 13.5px;
+  letter-spacing: 0.04em;
+  word-break: break-all;
+  user-select: all;
+}
+@media (max-width: 520px) {
+  .totp-setup {
+    flex-direction: column;
+  }
+}
+
 .key-list {
   margin: 0;
   padding: 0;
@@ -4439,4 +4767,61 @@ tr:hover .connection-rename {
 .txn-file-remove:hover {
   color: var(--text);
   background: var(--hover);
+}
+
+/* Transactions · spreading a payment over months */
+.amortize-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 180px;
+  gap: 12px;
+  align-items: start;
+}
+.amortize-months {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.amortize-custom {
+  width: 72px;
+}
+.amortize-plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.amortize-plan-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.amortize-plan ol {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.amortize-plan li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 0;
+}
+.amortize-plan li + li {
+  border-top: 1px solid var(--line);
+}
+.amortize-plan li.amortize-gap {
+  justify-content: center;
+  font-size: 13px;
+}
+@media (max-width: 520px) {
+  .amortize-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

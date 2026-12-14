@@ -110,6 +110,8 @@ export interface PhotonDeps {
   db: core.Db;
   config: Env['photon'];
   webUrl: string;
+  /** Where short links live, such as https://ducat.tax: Ducat addresses in a text go out as <shortUrl>/go/<slug>. Without it, as written. */
+  shortUrl?: string;
   ask: Ask | null;
   files?: FileStore;
   media?: MediaReader;
@@ -162,6 +164,7 @@ export function createPhoton(deps: PhotonDeps) {
   async function send(link: core.MessagingLink, text: string, ref: core.MessageRef = {}, now?: Date): Promise<boolean> {
     const line = lineFor(link);
     if (!line) return false;
+    text = await shorten(text);
     const to = await destination(link, ref, now);
     if (!to) return false;
     const externalId = await line.send(to, text);
@@ -184,10 +187,23 @@ export function createPhoton(deps: PhotonDeps) {
     return true;
   }
 
+  /** Ducat's own addresses in a text, as short links: ducat.tax/go/<slug>. */
+  async function shorten(text: string): Promise<string> {
+    if (!deps.shortUrl) return text;
+    try {
+      return await core.shortenLinksIn(db, text, [deps.webUrl], deps.shortUrl);
+    } catch (err) {
+      // a long address still opens the page
+      log(`short links failed: ${(err as Error).message}`);
+      return text;
+    }
+  }
+
   /** Send a Ducat link on its own, so it unfurls; a line that cannot sends it as text. */
   async function sendLink(link: core.MessagingLink, url: string, ref: core.MessageRef): Promise<boolean> {
     const line = lineFor(link);
     if (!line?.sendLink) return send(link, url, ref);
+    url = await shorten(url);
     const to = await destination(link, ref);
     if (!to) return false;
     const externalId = await line.sendLink(to, url);

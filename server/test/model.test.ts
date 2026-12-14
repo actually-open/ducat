@@ -1,7 +1,7 @@
 import * as core from '@florin/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Anthropic from '@anthropic-ai/sdk';
-import { canAsk, checkModelKey, createAsk, createClient, createModels, createSuggester, DEFAULT_MODEL, DEFAULT_MODELS, describeError, ownerActionTools, worthRetrying } from '../src/model';
+import { canAsk, checkModelKey, createAsk, createClient, createModels, createPlacer, createSuggester, DEFAULT_MODEL, DEFAULT_MODELS, describeError, ownerActionTools, worthRetrying } from '../src/model';
 
 /**
  * These tests replace the network with canned Messages API responses. They
@@ -693,5 +693,44 @@ describe('AI integrations', () => {
     expect(await checkModelKey('anthropic', 'good', 'claude-opus-5-5', network)).toBeNull();
     expect(await checkModelKey('anthropic', 'bad', null, network)).toBe('Anthropic did not accept that key.');
     expect(await checkModelKey('openai', 'good', 'made-up', network)).toMatch(/OpenAI has no model named made-up/);
+  });
+});
+
+describe('placing a new account', () => {
+  const answer = (placement: object) => message([{ type: 'text', text: JSON.stringify(placement) }], 'end_turn');
+  const place = (name: string) => core.suggestAccountPlacement(ctx, name, createPlacer(client, config));
+
+  it('puts a sub-account under the parent the model chose, with the next free code after it', async () => {
+    const accounts = await core.listAccounts(ctx);
+    const marketing = accounts.find((a) => a.code === '6300')!;
+    requests.length = 0;
+    // the model's own code is taken and its type is wrong for the parent: the chart decides both
+    replies = [answer({ type: 'cogs', subtype: 'cogs', parentId: marketing.id, code: '6300', reason: 'Podcast ads are marketing spend.' })];
+    expect(await place('Podcast Ads')).toEqual({ type: 'expense', subtype: 'operating', parentId: marketing.id, code: '6310', reason: 'Podcast ads are marketing spend.' });
+    const sent = requests[0]!.body.messages[0].content as string;
+    expect(sent).toContain(`${marketing.id} | 6300 | Marketing and Advertising | expense | operating | -`);
+    expect(sent).toContain('The new account\'s name: "Podcast Ads"');
+    // accounts Ducat keeps for itself are not offered as parents
+    expect(sent).not.toContain('Cash and Bank');
+    expect(requests[0]!.body.output_config.format.type).toBe('json_schema');
+  });
+
+  it('keeps a top-level code only where it lands among accounts of the same type', async () => {
+    replies = [answer({ type: 'expense', subtype: 'payroll', parentId: null, code: '6030', reason: 'Bonuses are payroll.' })];
+    expect(await place('Bonuses')).toMatchObject({ type: 'expense', subtype: 'payroll', parentId: null, code: '6030' });
+    // 7050 is free but sits among other income, and "bank" is not a subtype a person's account takes
+    replies = [answer({ type: 'expense', subtype: 'bank', parentId: 'not-an-account', code: '7050', reason: 'Training is an operating cost.' })];
+    const placed = await place('Training');
+    expect(placed).toMatchObject({ type: 'expense', subtype: 'operating', parentId: null });
+    expect(Number(placed!.code)).toBeGreaterThan(6000);
+    expect(Number(placed!.code)).toBeLessThan(7000);
+    expect((await core.listAccounts(ctx, { includeInactive: true })).some((a) => a.code === placed!.code)).toBe(false);
+  });
+
+  it('suggests nothing without a model or a usable answer, and only to someone who can add accounts', async () => {
+    expect(await core.suggestAccountPlacement(ctx, 'Training', null)).toBeNull();
+    replies = [answer({ type: 'nonsense', subtype: 'x', parentId: null, code: '1', reason: 'x' })];
+    expect(await place('Training')).toBeNull();
+    await expect(core.suggestAccountPlacement({ ...ctx, scopes: new Set<core.Scope>(['ledger:read']) }, 'Training', null)).rejects.toThrow();
   });
 });

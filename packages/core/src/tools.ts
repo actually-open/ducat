@@ -7,6 +7,14 @@ import { balanceCheck, importCsv, listConnections } from './connections';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
 import { createView } from './views';
+import { listAttachments, type StoredFile } from './files';
+import {
+  amortizationForTransaction,
+  amortizeTransaction,
+  getAmortization,
+  undoAmortization,
+  type AmortizationSchedule,
+} from './amortization';
 import { checkBooks } from './fixes';
 import { ensureContact, getEntry, getEntryHistory, listContacts, postEntry, searchEntries, type Entry } from './entries';
 import { addMonths, isoDate, parseMoney, startOfMonth, toDecimal } from './money';
@@ -45,6 +53,8 @@ export interface ToolEnv {
   /** Base URL of the web app, for links back to the same object. */
   webUrl: string;
   model?: ModelSuggester | null;
+  /** Stores a file and attaches it to a transaction; only where the server has file storage to hand. */
+  attachFile?: (ctx: Ctx, transactionId: string, file: { name: string; bytes: Uint8Array }) => Promise<StoredFile>;
   /** Stable through retries of one tool call. */
   callId?: string;
 }
@@ -66,6 +76,25 @@ const uuid = (what: string) => z.string().uuid().describe(what);
 
 const money = toDecimal;
 const link = (env: ToolEnv, ctx: Ctx, path: string) => `${env.webUrl}/c/${ctx.companyId}${path}`;
+const amortizationView = (s: AmortizationSchedule) => ({
+  schedule_id: s.id,
+  transaction_id: s.transactionId,
+  status: s.status,
+  total: money(s.total),
+  months: s.months,
+  first_month: s.startMonth.slice(0, 7),
+  expense_account: { id: s.expenseAccountId, name: s.expenseAccountName },
+  prepaid_account: { id: s.prepaidAccountId, name: s.prepaidAccountName },
+  entries: s.entries.map((e) => ({ entry_id: e.entryId, entry_number: e.entryNumber, date: e.date, amount: money(e.amount) })),
+});
+const fileView = (f: StoredFile) => ({
+  id: f.id,
+  name: f.name,
+  content_type: f.contentType,
+  size_bytes: f.size,
+  uploaded_by: f.uploadedBy,
+  uploaded_at: f.createdAt,
+});
 
 const txnView = (t: SourceTransaction) => ({
   id: t.id,
@@ -777,6 +806,87 @@ export const TOOLS: ToolDef<any>[] = [
       ),
   }),
   tool({
+    name: 'propose_amortization',
+    title: 'Propose spreading a payment over months',
+    description:
+      'Propose amortizing a payment for several months (an annual software plan, prepaid insurance or rent): approval books it to Prepaid Expenses and posts one entry a month, dated the last day of each, moving an equal share into the expense. Works on a transaction that is waiting for review or already posted.',
+    scope: 'propose',
+    input: {
+      transaction_id: uuid('The payment, money going out.'),
+      expense_account_id: uuid('The expense account each month goes to.'),
+      months: z.number().int().min(2).max(120).describe('How many months it covers, such as 3, 6 or 12.'),
+      start_date: date('Any day in the first month it covers. Usually the payment date.'),
+      prepaid_account_id: uuid('The asset it waits in. Leave out for the company\'s Prepaid Expenses account.').optional(),
+      memo: z.string().max(200).optional(),
+      reasoning: z.string(),
+      change_set: z.string().max(80).optional(),
+    },
+    run: async (ctx, i, env) =>
+      proposalView(
+        await createProposal(ctx, {
+          kind: 'amortize',
+          payload: {
+            transactionId: i.transaction_id,
+            expenseAccountId: i.expense_account_id,
+            months: i.months,
+            startDate: i.start_date,
+            prepaidAccountId: i.prepaid_account_id ?? null,
+            memo: i.memo ?? null,
+          },
+          summary: `Spread a payment over ${i.months} months`,
+          reasoning: i.reasoning,
+          changeSet: i.change_set ?? null,
+        }),
+        env,
+        ctx,
+      ),
+  }),
+  tool({
+    name: 'get_amortization',
+    title: 'See how a payment is spread',
+    description:
+      'The amortization schedule spreading a payment over months, if it has one: the expense and prepaid accounts, the months, and each monthly entry with its date and amount. Give the transaction or the schedule.',
+    scope: 'read',
+    input: {
+      transaction_id: uuid('The payment.').optional(),
+      schedule_id: uuid('The schedule, if you have its id instead.').optional(),
+    },
+    run: async (ctx, i, env) => {
+      if (!i.transaction_id && !i.schedule_id) throw new FlorinError('validation', 'Give transaction_id or schedule_id.');
+      const s = i.schedule_id ? await getAmortization(ctx, i.schedule_id) : await amortizationForTransaction(ctx, i.transaction_id!);
+      if (!s) return { amortized: false, transaction_id: i.transaction_id };
+      return { amortized: s.status === 'active', ...amortizationView(s), link: link(env, ctx, `/transactions?tab=all&txn=${s.transactionId}`) };
+    },
+  }),
+  tool({
+    name: 'propose_undo_amortization',
+    title: 'Propose undoing an amortization',
+    description:
+      'Propose undoing how a payment is spread over months: approval reverses every monthly entry and books the whole payment straight to the expense. ' +
+      'A spread payment cannot be recategorized or reversed until this is done, so to change one, propose this, then propose the new treatment once it is approved.',
+    scope: 'propose',
+    input: {
+      schedule_id: uuid('The schedule, from get_amortization.'),
+      reasoning: z.string(),
+      change_set: z.string().max(80).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const s = await getAmortization(ctx, i.schedule_id);
+      if (s.status !== 'active') throw new FlorinError('conflict', 'This amortization was already undone.');
+      return proposalView(
+        await createProposal(ctx, {
+          kind: 'unamortize',
+          payload: { scheduleId: s.id, transactionId: s.transactionId, expenseAccountId: s.expenseAccountId },
+          summary: `Stop spreading a payment over ${s.months} months`,
+          reasoning: i.reasoning,
+          changeSet: i.change_set ?? null,
+        }),
+        env,
+        ctx,
+      );
+    },
+  }),
+  tool({
     name: 'propose_journal_entry',
     title: 'Propose a journal entry',
     description: 'Propose a manual journal entry such as an accrual, depreciation or a correction. Debits must equal credits.',
@@ -1219,6 +1329,39 @@ export const TOOLS: ToolDef<any>[] = [
     },
   }),
   tool({
+    name: 'list_transaction_files',
+    title: 'List a transaction\'s files',
+    description: 'The receipts, invoices and other files attached to a transaction, with links to open them in Ducat.',
+    scope: 'read',
+    input: { transaction_id: uuid('The transaction.') },
+    run: async (ctx, i, env) => ({
+      files: (await listAttachments(ctx, i.transaction_id)).map(fileView),
+      link: link(env, ctx, `/transactions?tab=all&txn=${i.transaction_id}`),
+    }),
+  }),
+  tool({
+    name: 'attach_file',
+    title: 'Attach a file to a transaction',
+    description:
+      'Attach a receipt, invoice or other document to a transaction, as a person would from its page. Send the file itself as base64, up to 20 MB: ' +
+      'a PDF or picture (PNG, JPEG, WebP, GIF, HEIC), or a .csv or .txt file. Its kind is read from its bytes, so the name only needs the right extension for text files. ' +
+      'Files are kept encrypted, and anyone in the company can open them from the transaction.',
+    scope: 'propose',
+    input: {
+      transaction_id: uuid('The transaction to attach it to.'),
+      file_name: z.string().min(1).max(200).describe('The file name, such as "figma-invoice-2026-01.pdf".'),
+      content_base64: z.string().min(1).max(28_000_000).describe('The file\'s bytes, base64 encoded.'),
+    },
+    run: async (ctx, i, env) => {
+      requirePropose(ctx);
+      if (!env.attachFile) throw new FlorinError('unavailable', 'Files cannot be attached from here.');
+      const base64 = i.content_base64.replace(/^data:[^,]*,/, '').replace(/\s+/g, '');
+      if (!/^[A-Za-z0-9+/_-]*={0,2}$/.test(base64)) throw new FlorinError('validation', 'content_base64 is not base64.');
+      const file = await env.attachFile(ctx, i.transaction_id, { name: i.file_name, bytes: new Uint8Array(Buffer.from(base64, 'base64')) });
+      return { file: fileView(file), link: link(env, ctx, `/transactions?tab=all&txn=${i.transaction_id}`) };
+    },
+  }),
+  tool({
     name: 'set_transaction_onchain',
     title: 'Set a transaction\'s network and hash',
     description:
@@ -1231,6 +1374,40 @@ export const TOOLS: ToolDef<any>[] = [
     },
     run: async (ctx, i) =>
       txnView(await setTransactionOnchain(ctx, i.transaction_id, i.network || i.transaction_hash ? { network: i.network, hash: i.transaction_hash } : null)),
+  }),
+  tool({
+    name: 'amortize_transaction',
+    title: 'Spread a payment over months',
+    description:
+      'Amortize a payment straight away, without a proposal: it is booked to Prepaid Expenses and one entry a month moves an equal share into the expense, dated the last day of each month. Needs the ledger:post scope; without it, use propose_amortization.',
+    scope: 'post',
+    input: {
+      transaction_id: uuid('The payment, money going out.'),
+      expense_account_id: uuid('The expense account each month goes to.'),
+      months: z.number().int().min(2).max(120).describe('How many months it covers, such as 3, 6 or 12.'),
+      start_date: date('Any day in the first month it covers. Usually the payment date.'),
+      prepaid_account_id: uuid('The asset it waits in. Leave out for the company\'s Prepaid Expenses account.').optional(),
+      memo: z.string().max(200).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const s = await amortizeTransaction(ctx, i.transaction_id, {
+        expenseAccountId: i.expense_account_id,
+        months: i.months,
+        startDate: i.start_date,
+        prepaidAccountId: i.prepaid_account_id ?? null,
+        memo: i.memo ?? null,
+      });
+      return { ...amortizationView(s), link: link(env, ctx, `/transactions?tab=all&txn=${s.transactionId}`) };
+    },
+  }),
+  tool({
+    name: 'undo_amortization',
+    title: 'Undo an amortization',
+    description:
+      'Undo a payment\'s amortization straight away: every monthly entry is reversed and the payment is booked straight to the expense. Needs the ledger:post scope; without it, use propose_undo_amortization.',
+    scope: 'post',
+    input: { schedule_id: uuid('The schedule, from get_amortization.') },
+    run: async (ctx, i) => txnView(await undoAmortization(ctx, i.schedule_id)),
   }),
   tool({
     name: 'post_journal_entry',

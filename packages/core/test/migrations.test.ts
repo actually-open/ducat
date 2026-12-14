@@ -63,7 +63,7 @@ describe('TypeORM migrations', () => {
        ($1, $3, 'old', 'linked'), ($1, $3, 'unused', 'pending')`,
       [user!.id, current!.id, former!.id],
     );
-    const cleanup = 'RevokeOrphanedLinks1798700000000';
+    const cleanup = 'RevokeOrphanedLinks1800100000000';
     await db.query('delete from migrations where name = $1', [cleanup]);
     expect(await migrate(db)).toEqual([cleanup]);
     const links = await db.query('select link_code, status from messaging_links order by link_code');

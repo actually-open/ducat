@@ -391,7 +391,7 @@ describe('media', () => {
     expect((await core.getTransaction(ctx, b)).status).toBe('needs_review');
     const attached = (await core.listAttachments(ctx, a))[0]!;
     const stored = await core.getAttachment(ctx, attached.id);
-    expect(Buffer.from(core.openFile(stored.id, (await files.read(stored.storageKey))!, stored.wrappedKey!))).toEqual(await photo.read());
+    expect(Buffer.from(await core.openFile(stored.id, (await files.read(stored.storageKey))!, stored.wrappedKey!))).toEqual(await photo.read());
     expect((await core.getEntry(ctx, (await core.getTransaction(ctx, a)).entryId!)).memo).toBe('Lunch with Maya');
     await say('undo');
     expect((await core.getTransaction(ctx, a)).status).toBe('needs_review');

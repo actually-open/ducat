@@ -877,7 +877,29 @@
   gap: 4px;
   min-width: 0;
 }
-.toolbar > .toolbar-picker .picker-trigger {
+.toolbar > .toolbar-picker .tip-anchor {
+  display: inline-block;
+}
+.tip {
+  position: fixed;
+  z-index: 90;
+  transform: translate(-50%, -100%);
+  padding: 5px 9px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--bg);
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.3;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: var(--shadow-pop);
+  animation: fade 0.08s var(--ease);
+}
+.tip.is-below {
+  transform: translate(-50%, 0);
+}
+.picker-trigger {
   width: 220px;
 }
 .field .toolbar-picker {
@@ -1522,6 +1544,17 @@ tr.is-cursor .row-action,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.picker-create {
+  gap: 8px;
+  color: var(--accent);
+}
+.picker-option + .picker-create,
+div + .picker-create {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
 .picker-empty {
   padding: 16px 8px;
   color: var(--text-3);
@@ -1982,4 +2015,18 @@ tr.is-cursor .row-action,
   height: 100%;
   border-radius: 4px;
   background: var(--tone);
+}
+
+/* Turnstile: out of the form's flow, and out of sight, until Cloudflare asks for a click */
+.human-check {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+.human-check-shown {
+  position: static;
+  width: auto;
+  height: auto;
+  overflow: visible;
 }

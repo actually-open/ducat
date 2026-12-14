@@ -17,12 +17,65 @@
         if (dark) document.querySelector('meta[name="theme-color"]').setAttribute('content', '#121210');
       })();
     </script>
+    <script>
+      // A deploy can serve the new page a moment before its scripts reach every server: a script that will not load
+      // leaves a blank page, and a browser may even have kept the failure. Ask again at a fresh address, which no
+      // cache holds; if that fails too, reload the page a few seconds later, at most once every half minute.
+      window.addEventListener(
+        'error',
+        function (e) {
+          var el = e.target;
+          if (!el || (el.tagName !== 'SCRIPT' && el.tagName !== 'LINK')) return;
+          var url = el.src || el.href || '';
+          if (!/\/assets\//.test(url)) return;
+          if (!/[?&]retry=/.test(url)) {
+            var again = document.createElement(el.tagName === 'SCRIPT' ? 'script' : 'link');
+            if (el.tagName === 'SCRIPT') {
+              again.type = 'module'; // the app's entry is always a module, whatever a CDN made of the tag
+              again.src = url + (url.indexOf('?') < 0 ? '?' : '&') + 'retry=' + Date.now();
+            } else {
+              again.rel = 'stylesheet';
+              again.href = url + (url.indexOf('?') < 0 ? '?' : '&') + 'retry=' + Date.now();
+            }
+            document.head.appendChild(again);
+            return;
+          }
+          try {
+            if (Date.now() - (Number(sessionStorage.getItem('ducat.reloadedAt')) || 0) < 30000) return;
+            sessionStorage.setItem('ducat.reloadedAt', String(Date.now()));
+          } catch (err) {}
+          setTimeout(function () {
+            location.reload();
+          }, 3000);
+        },
+        true,
+      );
+    </script>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta
       name="description"
-      content="Accounting software built for you and your AI agent: a real double-entry ledger with your banks connected, where agents propose and you approve."
+      content="Get your books done for free with Ducat. Connect your AI agent or chat with your AI accountant on iMessage or Telegram."
     />
-    <title>Ducat</title>
+    <title>Get your books done for free · Ducat</title>
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Ducat" />
+    <meta property="og:url" content="https://ducat.tax/" />
+    <meta property="og:title" content="Ducat · Your AI accountant" />
+    <meta property="og:description" content="Get your books done for free. Connect your AI agent or chat with Ducat on iMessage or Telegram." />
+    <meta property="og:image" content="https://ducat.tax/ducat-preview.jpg" />
+    <meta property="og:image:type" content="image/jpeg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="Ducat. Get your books done for free. A sailboat passes beneath the Florence skyline." />
+    <meta property="og:video" content="https://ducat.tax/ducat-preview.mp4" />
+    <meta property="og:video:type" content="video/mp4" />
+    <meta property="og:video:width" content="1200" />
+    <meta property="og:video:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="Ducat · Your AI accountant" />
+    <meta name="twitter:description" content="Get your books done for free. Connect your AI agent or chat with Ducat on iMessage or Telegram." />
+    <meta name="twitter:image" content="https://ducat.tax/ducat-preview.jpg" />
+    <meta name="twitter:image:alt" content="Ducat. Get your books done for free. A sailboat passes beneath the Florence skyline." />
   </head>
   <body>
     <div id="root"></div>

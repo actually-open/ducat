@@ -1,6 +1,7 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '../ui/AccountPicker';
-import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { TrackingBlock } from './Tracking';
+import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
 import { client, errorMessage } from '../lib/api';
@@ -46,9 +47,11 @@ import { AiIntegrationsSection } from './AiIntegrations';
 import citiLogo from '../assets/providers/citi.svg';
 import meowLogo from '../assets/providers/meow.svg';
 import mercuryLogo from '../assets/providers/mercury.svg';
-import plaidLogo from '../assets/providers/plaid.svg';
+import bankLogo from '../assets/providers/bank.svg';
 import rampLogo from '../assets/providers/ramp.svg';
+import shopifyLogo from '../assets/providers/shopify.svg';
 import stripeLogo from '../assets/providers/stripe.svg';
+import whopLogo from '../assets/providers/whop.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
 import ethereumLogo from '../assets/providers/ethereum.svg';
@@ -61,7 +64,7 @@ const SECTIONS = [
   { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
   { key: 'profile', label: 'Profile' },
-  { key: 'signin', label: 'Sign-in' },
+  { key: 'signin', label: 'Account Security' },
 ] as const;
 type SectionKey = (typeof SECTIONS)[number]['key'];
 const ALIASES: Record<string, SectionKey> = {
@@ -71,6 +74,9 @@ const ALIASES: Record<string, SectionKey> = {
   imessage: 'channels',
   telegram: 'channels',
   security: 'signin',
+  'account-security': 'signin',
+  password: 'signin',
+  delete: 'signin',
   passkeys: 'signin',
   passkey: 'signin',
   keys: 'signin',
@@ -96,45 +102,194 @@ const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-key
 /** Linking a bank is the Accounts page now. */
 const MOVED_TO_ACCOUNTS = new Set(['connections', 'banks', 'bank']);
 
+const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
+  company: () => (
+    <>
+      <CompanySection />
+      <TrackingBlock />
+    </>
+  ),
+  people: () => <PeopleSection />,
+  channels: () => <MessagingSection />,
+  ai: () => <AiIntegrationsSection />,
+  profile: () => <ProfileSection />,
+  signin: () => <SecuritySection />,
+};
+
+/** Sections whose first card already carries the section's name: their own title is kept for screen readers only. */
+const SELF_TITLED = new Set<SectionKey>(['company', 'channels', 'ai']);
+
+/**
+ * How far below the top of the scrolling area a section's top must reach to count as the one being read: a third
+ * of the way down, and never less than this. A third, so a short last section counts once it fills the lower part
+ * of the view, even when the page cannot scroll it any higher.
+ */
+const SPY_OFFSET = 120;
+const SPY_FRACTION = 1 / 3;
+
 export function Settings() {
   const { section } = useParams();
   const { path } = useCompany();
   const { search } = useLocation();
   // the names people guess for a section lead to it
-  const current = (ALIASES[section ?? ''] ?? section ?? 'company') as SectionKey;
-  useDocumentTitle(`Settings · ${SECTIONS.find((s) => s.key === current)?.label ?? ''}`);
+  const requested = (ALIASES[section ?? ''] ?? section ?? 'company') as SectionKey;
+  const known = SECTIONS.some((s) => s.key === requested);
+  const { active, scrollTo, setRef, mainRef } = useSectionSpy(known ? requested : 'company', section != null && known);
+  useDocumentTitle(`Settings · ${SECTIONS.find((s) => s.key === active)?.label ?? ''}`);
+
+  // the address follows the section being read, without telling the router: a new route would scroll the page to the top
+  useEffect(() => {
+    const url = path(active === 'company' ? 'settings' : `settings/${active}`) + window.location.search;
+    if (window.location.pathname + window.location.search !== url) window.history.replaceState(window.history.state, '', url);
+  }, [active, path]);
+
   if (MOVED_TO_API_KEYS.has(section ?? '')) return <Navigate to={path('api-keys')} replace />;
   if (MOVED_TO_ACCOUNTS.has(section ?? '')) return <Navigate to={`${path('accounts')}${search}`} replace />;
-  if (!SECTIONS.some((s) => s.key === current)) return <Navigate to={path('settings')} replace />;
+  if (!known) return <Navigate to={path('settings')} replace />;
 
   return (
     <>
       <PageHeader title="Settings" />
       <div className="settings-page">
-        <div className="settings-main">
-          {current === 'company' && <CompanySection />}
-          {current === 'people' && <PeopleSection />}
-          {current === 'channels' && <MessagingSection />}
-          {current === 'ai' && <AiIntegrationsSection />}
-          {current === 'profile' && <ProfileSection />}
-          {current === 'signin' && <SecuritySection />}
+        {/* every section on the one page, read by scrolling */}
+        <div className="settings-main" ref={mainRef}>
+          {SECTIONS.map((s) => (
+            <section key={s.key} id={`settings-${s.key}`} ref={setRef(s.key)} className="settings-section" aria-labelledby={`settings-${s.key}-title`}>
+              <h2 className={cx('settings-section-title', SELF_TITLED.has(s.key) && 'is-hidden')} id={`settings-${s.key}-title`}>
+                {s.label}
+              </h2>
+              {SECTION_BODIES[s.key]()}
+            </section>
+          ))}
         </div>
-        {/* the sections, down the right like a table of contents */}
+        {/* the sections, down the right like a table of contents; the one in view is marked */}
         <nav className="settings-nav" aria-label="Settings sections">
           {SECTIONS.map((s) => (
-            <Link
+            <a
               key={s.key}
-              to={path(s.key === 'company' ? 'settings' : `settings/${s.key}`)}
-              className={cx('settings-nav-item', s.key === current && 'is-active')}
-              aria-current={s.key === current ? 'page' : undefined}
+              href={path(s.key === 'company' ? 'settings' : `settings/${s.key}`)}
+              onClick={(e) => {
+                if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                e.preventDefault();
+                scrollTo(s.key);
+              }}
+              className={cx('settings-nav-item', s.key === active && 'is-active')}
+              aria-current={s.key === active ? 'true' : undefined}
             >
               {s.label}
-            </Link>
+            </a>
           ))}
         </nav>
       </div>
     </>
   );
+}
+
+/** The element that scrolls the page: the shell's main area, or the window when there is none. */
+function scrollParent(el: HTMLElement | null): HTMLElement | null {
+  for (let node = el?.parentElement ?? null; node; node = node.parentElement) {
+    const { overflowY } = getComputedStyle(node);
+    if (overflowY === 'auto' || overflowY === 'scroll') return node;
+  }
+  return null;
+}
+
+/**
+ * Marks the section being read as the page scrolls, and scrolls to one when asked. A link to a section lands on it
+ * and stays on it while the sections above finish loading and grow, until the person scrolls themselves.
+ */
+function useSectionSpy(initial: SectionKey, landOnInitial: boolean) {
+  const [active, setActive] = useState<SectionKey>(initial);
+  const refs = useRef(new Map<SectionKey, HTMLElement>());
+  const mainRef = useRef<HTMLDivElement>(null);
+  // while a click's smooth scroll runs, the section clicked stays marked instead of each one it passes
+  const target = useRef<SectionKey | null>(null);
+
+  const setRef = useCallback(
+    (key: SectionKey) => (el: HTMLElement | null) => {
+      if (el) refs.current.set(key, el);
+      else refs.current.delete(key);
+    },
+    [],
+  );
+
+  const scrollTo = useCallback((key: SectionKey, behavior: ScrollBehavior = 'smooth') => {
+    const el = refs.current.get(key);
+    if (!el) return;
+    target.current = key;
+    setActive(key);
+    const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    el.scrollIntoView({ behavior: reduce ? 'auto' : behavior, block: 'start' });
+  }, []);
+
+  useEffect(() => {
+    const scroller = scrollParent(mainRef.current);
+    const source: HTMLElement | Window = scroller ?? window;
+    const viewTop = () => (scroller ? scroller.getBoundingClientRect().top : 0);
+
+    const measure = () => {
+      if (target.current) return;
+      const top = viewTop();
+      const line = Math.max(SPY_OFFSET, (scroller ? scroller.clientHeight : window.innerHeight) * SPY_FRACTION);
+      const atBottom = scroller
+        ? scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2
+        : window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+      let next: SectionKey = 'company';
+      if (atBottom) next = 'signin';
+      else
+        for (const s of SECTIONS) {
+          const el = refs.current.get(s.key);
+          if (el && el.getBoundingClientRect().top - top <= line) next = s.key;
+        }
+      setActive(next);
+    };
+
+    let frame = 0;
+    let settle: ReturnType<typeof setTimeout> | undefined;
+    const onScroll = () => {
+      // a click's scroll is over once the page stops moving
+      if (target.current) {
+        clearTimeout(settle);
+        settle = setTimeout(() => {
+          target.current = null;
+          measure();
+        }, 120);
+        return;
+      }
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(measure);
+    };
+
+    // a link to a section holds it in view while the page above it loads, until the person takes over
+    let pinned = landOnInitial;
+    const release = () => {
+      pinned = false;
+    };
+    const pin = () => {
+      if (pinned) refs.current.get(initial)?.scrollIntoView({ block: 'start' });
+    };
+    const grow = new ResizeObserver(() => (pinned ? pin() : onScroll()));
+    if (mainRef.current) grow.observe(mainRef.current);
+    const pinFrame = requestAnimationFrame(pin);
+    const unpin = setTimeout(release, 4000);
+
+    source.addEventListener('scroll', onScroll, { passive: true });
+    for (const kind of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) source.addEventListener(kind, release, { passive: true });
+    if (!landOnInitial) measure();
+    return () => {
+      source.removeEventListener('scroll', onScroll);
+      for (const kind of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) source.removeEventListener(kind, release);
+      grow.disconnect();
+      cancelAnimationFrame(frame);
+      cancelAnimationFrame(pinFrame);
+      clearTimeout(settle);
+      clearTimeout(unpin);
+    };
+    // the page is set up once; a later change of address comes from this hook itself
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  return { active, scrollTo, setRef, mainRef };
 }
 
 export function SettingsBlock({ title, description, wide, children }: { title?: string; description?: ReactNode; wide?: boolean; children: ReactNode }) {
@@ -386,6 +541,8 @@ const PROVIDER_ICON: Record<string, IconName> = {
   brex: 'card',
   stripe: 'swap',
   stripe_treasury: 'bank',
+  shopify: 'swap',
+  whop: 'swap',
   meow: 'bank',
   ramp: 'card',
   plaid: 'bank',
@@ -402,7 +559,10 @@ const PROVIDER_LOGO: Record<string, string> = {
   ramp: rampLogo,
   stripe: stripeLogo,
   stripe_treasury: stripeLogo,
-  plaid: plaidLogo,
+  shopify: shopifyLogo,
+  whop: whopLogo,
+  // any bank through Plaid: a bank, not Plaid's own mark
+  plaid: bankLogo,
   chase: chaseLogo,
   bankofamerica: bankOfAmericaLogo,
   citi: citiLogo,
@@ -440,7 +600,7 @@ type ProviderGroup = (typeof PROVIDER_GROUPS)[number]['id'];
 function groupOf(key: string): ProviderGroup {
   if (key.startsWith('chain-')) return 'chains';
   if (key === 'brex' || key === 'ramp' || key === 'amex') return 'cards';
-  if (key === 'stripe') return 'processors';
+  if (key === 'stripe' || key === 'shopify' || key === 'whop') return 'processors';
   if (key === 'mercury' || key === 'meow' || key === 'stripe_treasury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
   return 'other';
 }
@@ -577,6 +737,38 @@ const GUIDES: Record<string, Guide> = {
       <>
         Copy the key. It starts with <code>rk_live_</code> and is shown only once.
       </>,
+    ],
+  },
+  shopify: {
+    open: { label: 'Open the Dev Dashboard', href: 'https://dev.shopify.com/dashboard/' },
+    steps: [
+      <>
+        In the Shopify admin, open <b>Settings</b>, then <b>Apps</b>, then <b>Develop apps</b> (it opens the Dev Dashboard). Click <b>Create app</b>, choose{' '}
+        <b>Start from Dev Dashboard</b> and name it Ducat.
+      </>,
+      <>
+        On the app's <b>Versions</b> page, set the scopes to <code>read_shopify_payments_payouts</code> and <code>read_shopify_payments_accounts</code>, leave
+        the redirect URLs empty and click <b>Release</b>. Ducat can then read your Shopify Payments balance and never change anything.
+      </>,
+      <>
+        Click <b>Install app</b> and install it on your store.
+      </>,
+      <>
+        Open the app's <b>Settings</b> and copy the <b>Client ID</b> and <b>Client secret</b>, and your store's <b>myshopify.com</b> address.
+      </>,
+    ],
+  },
+  whop: {
+    open: { label: 'Open Whop', href: 'https://whop.com/dashboard/developer' },
+    steps: [
+      <>
+        In your Whop dashboard, open <b>Developer</b> and, under <b>Account API Keys</b>, click <b>Create</b>. Name it Ducat.
+      </>,
+      <>
+        Give it only the read permissions <code>company:balance:read</code> and <code>company:basic:read</code>. Ducat can then see your sales, fees and
+        withdrawals and never move money.
+      </>,
+      <>Copy the key.</>,
     ],
   },
   stripe_treasury: {
@@ -1741,12 +1933,39 @@ function ProviderCard({
               if (complete) void connect(Object.fromEntries(provider.fields.map((f) => [f.key, (values[f.key] ?? '').trim()])));
             }}
           >
+            {(provider.id === 'stripe' || provider.id === 'shopify' || provider.id === 'whop') && !mark && <BookedDeposits provider={provider.id} />}
             <CredentialSteps provider={provider} guide={guide} values={values} onChange={(key, value) => setValues((v) => ({ ...v, [key]: value }))} />
             <FormError message={action.error} />
           </form>
         </Modal>
       )}
     </div>
+  );
+}
+
+/**
+ * Before Stripe is connected: the payouts the bank already booked as revenue, which connecting rebooks as transfers
+ * so revenue is not counted twice. Says nothing when there are none.
+ */
+const PAYOUT_PROVIDER = {
+  stripe: { name: 'Stripe', sale: 'charge', payout: 'Stripe payout' },
+  shopify: { name: 'Shopify', sale: 'order', payout: 'Shopify Payments payout' },
+  whop: { name: 'Whop', sale: 'sale', payout: 'Whop withdrawal' },
+} as const;
+
+/** Before connecting a processor: how many of its payouts the bank feed already booked as revenue, which connecting rebooks. */
+function BookedDeposits({ provider }: { provider: keyof typeof PAYOUT_PROVIDER }) {
+  const { api, money } = useCompany();
+  const booked = useQuery(() => api.bookedDeposits(provider), [api, provider]);
+  const n = booked.data?.count ?? 0;
+  if (n === 0) return null;
+  const p = PAYOUT_PROVIDER[provider];
+  return (
+    <Notice tone="warn" icon="info" title={`${plural(n, `${p.name} deposit`)} in your bank ${n === 1 ? 'is' : 'are'} booked as revenue`}>
+      {money(booked.data!.total)} so far. Once {p.name} is connected, revenue comes from each {p.sale}, with {p.name}'s fees as an expense. Each of those
+      deposits that matches a {p.payout} is moved off revenue and booked as a transfer from {p.name} to your bank, so nothing is counted twice. Closed months
+      are left as they are.
+    </Notice>
   );
 }
 
@@ -1885,6 +2104,54 @@ function ProfileSection() {
         </form>
       </SettingsBlock>
     </div>
+  );
+}
+
+/** Delete your own account, after saying which books go with it. The last thing in Settings. */
+export function DeleteAccountBlock() {
+  const { signOut } = useSession();
+  const confirm = useConfirm();
+  const action = useAction();
+
+  const start = () =>
+    action.run(async () => {
+      const companies = await client.accountDeletion();
+      const erased = companies.filter((c) => c.erased);
+      const left = companies.filter((c) => !c.erased);
+      const ok = await confirm({
+        title: 'Delete your account permanently?',
+        body: (
+          <>
+            <p>
+              <strong>This cannot be undone, and your account cannot be recovered.</strong> You will be signed out everywhere, and Ducat will not be
+              able to restore anything.
+            </p>
+            {erased.length > 0 && (
+              <p>
+                This also deletes {erased.map((c) => c.name).join(', ')}: all of the books, bank connections, receipts and settings, for everyone who has
+                access.
+              </p>
+            )}
+            {left.length > 0 && <p>You will be removed from {left.map((c) => c.name).join(', ')}, which other owners keep.</p>}
+          </>
+        ),
+        confirmLabel: 'Delete my account forever',
+        danger: true,
+      });
+      if (!ok) return;
+      await client.deleteAccount();
+      await signOut();
+    });
+
+  return (
+    <SettingsBlock title="Delete account" description="Permanently deletes your account and every company only you own. It cannot be recovered. Companies you share with another owner stay with them.">
+      <FormError message={action.error} />
+      <div>
+        <Button variant="danger" busy={action.busy} onClick={() => void start()}>
+          Delete account
+        </Button>
+      </div>
+    </SettingsBlock>
   );
 }
 

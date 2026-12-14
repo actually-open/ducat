@@ -36,9 +36,22 @@ export interface Account {
   balance: number;
 }
 
+/** Where a new account would go in the chart, worked out from its name, for a person to confirm or change. */
+export interface AccountPlacement {
+  type: AccountType;
+  /** The kind of account within its type, such as operating or payroll for an expense. */
+  subtype: string | null;
+  /** The existing account it would sit under; null for a top-level account. */
+  parentId: string | null;
+  /** An unused code that sits where the account belongs in the chart. */
+  code: string;
+  /** One short sentence on why, to show the person. */
+  reason: string;
+}
+
 // ---- from core/entries.ts
 
-export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system';
+export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
 
 export interface EntryLine {
   id: string;
@@ -52,6 +65,10 @@ export interface EntryLine {
   contactName: string | null;
   memo: string | null;
   tags: string[];
+  classId: string | null;
+  className: string | null;
+  departmentId: string | null;
+  departmentName: string | null;
 }
 
 export interface Entry {
@@ -97,6 +114,21 @@ export interface MerchantLogo {
   domain: string | null;
 }
 
+// ---- from core/vendors.ts
+
+export interface Vendor {
+  id: string;
+  name: string;
+  kind: 'vendor' | 'both';
+  /** Entries that name it. */
+  entryCount: number;
+  /** What was spent with it: expense lines that name it, net of refunds, in minor units. */
+  spent: number;
+  /** The date of the latest entry that names it, or null. */
+  lastDate: string | null;
+  logo: MerchantLogo | null;
+}
+
 // ---- from core/transactions.ts
 
 export type TxnStatus = 'pending' | 'needs_review' | 'proposed' | 'posted' | 'excluded';
@@ -111,6 +143,11 @@ export interface Suggestion {
   reason: string;
   ruleId?: string;
   counterpartTransactionId?: string;
+  /**
+   * For a transfer: the counterpart is already posted to a category (a payout deposit booked as revenue), and
+   * matching reverses that entry first.
+   */
+  rebooksCounterpart?: boolean;
 }
 
 export interface SourceTransaction {
@@ -121,6 +158,8 @@ export interface SourceTransaction {
   ledgerAccountId: string;
   externalId: string;
   date: string;
+  /** When it happened, to the second, where the bank says; null when it gives only the day. */
+  occurredAt: string | null;
   /** Signed minor units from the account's point of view; positive is money in. */
   amount: number;
   currency: string;
@@ -131,7 +170,8 @@ export interface SourceTransaction {
   entryId: string | null;
   suggestion: Suggestion | null;
   /** The account(s) this was categorized to, once posted. */
-  category: { accountId: string; accountName: string; accountCode: string }[];
+  /** The category side of its entry; a class and department are null for a company that keeps none. */
+  category: { accountId: string; accountName: string; accountCode: string; classId?: string | null; departmentId?: string | null }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
   /** Whose logo to show: one the bank sent, or the website of a business Ducat recognizes. */
@@ -182,7 +222,9 @@ export type ProposalKind =
   | 'transfer'
   | 'rule'
   | 'account_change'
-  | 'reverse';
+  | 'reverse'
+  | 'amortize'
+  | 'unamortize';
 
 export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded' | 'withdrawn';
 
@@ -266,12 +308,29 @@ export interface TrialBalance {
   balanced: boolean;
 }
 
+/**
+ * Which lines a report counts, by class and department: an id for that one, 'none' for lines without one, and
+ * nothing for every line.
+ */
+export interface TrackingFilter {
+  classId?: string | null;
+  departmentId?: string | null;
+}
+
 export interface ProfitAndLoss {
   from: string;
   to: string;
   basis: 'accrual';
   /** Column labels (YYYY-MM) when grouped by month. */
   months?: string[];
+  /**
+   * The columns when split by class or department instead: one per class with activity, then one for lines with
+   * none (id null). Each row's and section's `columns` follow this order.
+   */
+  segments?: { id: string | null; name: string }[];
+  netIncomeBySegment?: number[];
+  /** The class or department filter the figures were read with, as given. */
+  filter?: TrackingFilter;
   sections: ReportSection[];
   grossProfit: number;
   operatingIncome: number;
@@ -362,6 +421,17 @@ export interface Period {
   reopenReason: string | null;
 }
 
+/** One account a checklist step is about: what is left in it, or that it needs a statement. */
+export interface CloseItem {
+  accountId: string;
+  code: string;
+  name: string;
+  /** What the account holds from the month, in minor units, debit positive. */
+  amount?: number;
+  /** How many lines make up that amount. */
+  lines?: number;
+}
+
 export interface CloseStep {
   key: string;
   title: string;
@@ -369,11 +439,87 @@ export interface CloseStep {
   detail: string;
   /** Whether an agent may do this step as proposals, or it needs a person. */
   owner: 'agent' | 'person';
+  /** How many things are left, where counting them makes sense. */
+  count?: number;
+  /** The accounts that are left, for a step about accounts. */
+  items?: CloseItem[];
+}
+
+// ---- from core/reconciliations.ts
+
+/**
+ * A reconciliation is a person's sign-off that a bank or card account agreed with its statement on a date. It keeps
+ * the statement's balance and the ledger's as they were then, so a later change dated on or before the statement
+ * shows up as drift rather than quietly undoing the sign-off.
+ *
+ * Every balance is in the account's own direction: what a bank account holds, what is owed on a card.
+ */
+export interface Reconciliation {
+  id: string;
+  accountId: string;
+  accountName: string;
+  statementDate: string;
+  statementBalance: number;
+  /** The ledger through statementDate when it was signed off. */
+  ledgerBalance: number;
+  /** Bank lines dated through statementDate that were still in review then: they explain part of a gap. */
+  inReview: number;
+  /** statementBalance - ledgerBalance - inReview, when it was signed off. Zero means it agreed. */
+  difference: number;
+  note: string | null;
+  reconciledBy: string;
+  reconciledAt: string;
+  /**
+   * How far the ledger through statementDate has moved since: the ledger now less ledgerBalance. Not zero means
+   * something dated on or before the statement was posted or reversed afterwards, and it should be done again.
+   */
+  changedSince: number;
+  /** The statement's month is closed, so this sign-off can no longer be replaced or removed. */
+  final: boolean;
+}
+
+export interface ReconcilePreview {
+  accountId: string;
+  accountName: string;
+  statementDate: string;
+  ledgerBalance: number;
+  inReview: number;
+  inReviewCount: number;
+  /** The last sign-off before this date, for its balance and the activity since. */
+  previous: Reconciliation | null;
+  /** A sign-off already on this date, which saving replaces. */
+  existing: Reconciliation | null;
+}
+
+/** An account and where its reconciliations stand. */
+export interface ReconcileAccount {
+  accountId: string;
+  code: string;
+  name: string;
+  subtype: 'bank' | 'credit_card';
+  last: Reconciliation | null;
+}
+
+// ---- from core/tracking.ts
+
+/**
+ * Classes and departments: extra ways to slice income and expenses, for a company with locations, product lines
+ * or teams. A company has none until someone adds one, and until then nothing about them shows anywhere.
+ */
+export type TrackingKind = 'class' | 'department';
+
+export interface TrackingCategory {
+  id: string;
+  kind: TrackingKind;
+  name: string;
+  isActive: boolean;
+  /** Entry lines carrying it. One in use can be retired but not removed. */
+  lineCount: number;
 }
 
 // ---- from core/connections.ts
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
@@ -399,6 +545,8 @@ export interface Connection {
   lastSyncedAt: string | null;
   lastError: string | null;
   accounts: SourceAccount[];
+  /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
+  logo: MerchantLogo | null;
 }
 
 export interface BalanceCheck {
@@ -436,6 +584,27 @@ export interface CategorizeResult {
   needsInput: string[];
   /** Why the model step failed for some of them, when it did: those keep whatever suggestion they had. */
   modelError?: string;
+}
+
+/** After a transaction is categorized by hand: the rule that would do it every time, for the person to make or not. */
+export interface RuleOffer {
+  name: string;
+  conditions: RuleConditions;
+  accountId: string;
+  accountName: string;
+  others: number;
+}
+
+/** Waiting transactions with the same steady words, going the same way: decided together. */
+export interface ReviewGroup {
+  text: string;
+  direction: 'in' | 'out';
+  count: number;
+  total: number;
+  example: string;
+  firstDate: string;
+  lastDate: string;
+  suggestion: { accountId: string; accountName: string } | null;
 }
 
 export interface SimilarWaiting {
@@ -757,4 +926,48 @@ export interface ModelSettings {
   keyHint: string | null;
   /** The model the company chose, as its provider names it; null for that provider's default. */
   model: string | null;
+}
+
+// ---- from core/account.ts
+
+/** A company the person belongs to, and what deleting their account does to it. */
+export interface AccountDeletionCompany {
+  id: string;
+  name: string;
+  role: Role;
+  /** True when they are its only owner: the company and all its books are deleted with the account. */
+  erased: boolean;
+}
+
+// from amortization.ts
+
+export interface AmortizationMonth {
+  /** The last day of the month. */
+  date: string;
+  /** Minor units. */
+  amount: number;
+}
+
+export interface AmortizationEntryRef extends AmortizationMonth {
+  entryId: string;
+  entryNumber: number;
+}
+
+/** A payment spread over the months it pays for: booked to a prepaid asset, then moved into its expense a month at a time. */
+export interface AmortizationSchedule {
+  id: string;
+  transactionId: string;
+  status: 'active' | 'undone';
+  total: number;
+  months: number;
+  /** YYYY-MM-01 */
+  startMonth: string;
+  prepaidAccountId: string;
+  prepaidAccountName: string;
+  expenseAccountId: string;
+  expenseAccountName: string;
+  memo: string;
+  createdAt: string;
+  actorLabel: string;
+  entries: AmortizationEntryRef[];
 }

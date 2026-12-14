@@ -19,8 +19,22 @@ import { AiIntegrations1798200000000 } from './1798200000000-AiIntegrations';
 import { AddTelegram1798300000000 } from './1798300000000-AddTelegram';
 import { AddFiles1798400000000 } from './1798400000000-AddFiles';
 import { SealFiles1798500000000 } from './1798500000000-SealFiles';
-import { MessageTurns1798600000000 } from './1798600000000-MessageTurns';
-import { RevokeOrphanedLinks1798700000000 } from './1798700000000-RevokeOrphanedLinks';
+import { EraseCompany1798600000000 } from './1798600000000-EraseCompany';
+import { AddAuthenticatorApps1798700000000 } from './1798700000000-AddAuthenticatorApps';
+import { AddAmortization1798800000000 } from './1798800000000-AddAmortization';
+import { AddUnamortizeProposals1798900000000 } from './1798900000000-AddUnamortizeProposals';
+import { ReconciliationsAndClasses1799000000000 } from './1799000000000-ReconciliationsAndClasses';
+import { AddSessionConfirmation1799100000000 } from './1799100000000-AddSessionConfirmation';
+import { AddEncryptionKeys1799200000000 } from './1799200000000-AddEncryptionKeys';
+import { AddPasswordResets1799300000000 } from './1799300000000-AddPasswordResets';
+import { AddShortLinks1799400000000 } from './1799400000000-AddShortLinks';
+import { AddVendorSites1799500000000 } from './1799500000000-AddVendorSites';
+import { MergeContacts1799900000000 } from './1799900000000-MergeContacts';
+import { AddShopifyWhop1799600000000 } from './1799600000000-AddShopifyWhop';
+import { CategorizedAt1799700000000 } from './1799700000000-CategorizedAt';
+import { HealCheckedAt1799800000000 } from './1799800000000-HealCheckedAt';
+import { MessageTurns1800000000000 } from './1800000000000-MessageTurns';
+import { RevokeOrphanedLinks1800100000000 } from './1800100000000-RevokeOrphanedLinks';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -47,6 +61,20 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddTelegram1798300000000,
   AddFiles1798400000000,
   SealFiles1798500000000,
-  MessageTurns1798600000000,
-  RevokeOrphanedLinks1798700000000,
+  EraseCompany1798600000000,
+  AddAuthenticatorApps1798700000000,
+  AddAmortization1798800000000,
+  AddUnamortizeProposals1798900000000,
+  ReconciliationsAndClasses1799000000000,
+  AddSessionConfirmation1799100000000,
+  AddEncryptionKeys1799200000000,
+  AddPasswordResets1799300000000,
+  AddShortLinks1799400000000,
+  AddVendorSites1799500000000,
+  AddShopifyWhop1799600000000,
+  CategorizedAt1799700000000,
+  HealCheckedAt1799800000000,
+  MergeContacts1799900000000,
+  MessageTurns1800000000000,
+  RevokeOrphanedLinks1800100000000,
 ];

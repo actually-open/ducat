@@ -1,4 +1,4 @@
-import { connect, demoProvider, migrate, registerProvider } from '@florin/core';
+import { connect, demoProvider, initEncryption, migrate, registerProvider } from '@florin/core';
 import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
 
@@ -8,6 +8,7 @@ if (env.production) {
 }
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 await migrate(db);
+await initEncryption(db);
 registerProvider(demoProvider);
 const created = await seedDemo(db, null);
 console.log(

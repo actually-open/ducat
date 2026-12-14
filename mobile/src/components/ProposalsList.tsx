@@ -89,6 +89,8 @@ const kinds: Record<ProposalKind, string> = {
   rule: 'New rule',
   account_change: 'Chart of accounts change',
   reverse: 'Reverse an entry',
+  amortize: 'Spread a payment over months',
+  unamortize: 'Stop spreading a payment',
 };
 
 const channels: Record<string, string> = {

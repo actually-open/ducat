@@ -82,7 +82,7 @@ export async function stageReceipt(ctx: core.Ctx, link: core.MessagingLink, turn
     category: category && { id: category.id, name: category.name },
   };
   const id = randomUUID();
-  const sealed = core.sealFile(id, photo.bytes);
+  const sealed = await core.sealFile(id, photo.bytes);
   await ctx.db.query(
     `insert into message_receipts (link_id,id,details,sealed,wrapped_key) values ($1,$2,$3::jsonb,$4,$5)
      on conflict (link_id) do update set id=excluded.id, details=excluded.details, sealed=excluded.sealed,
