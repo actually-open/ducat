@@ -1,11 +1,11 @@
 import { audit } from './audit';
-import { type Ctx, fail, requirePropose, requireRead } from './ctx';
+import { type Ctx, fail, requirePost, requirePropose, requireRead } from './ctx';
 import type { Db } from './db';
 
 /**
  * Who owns which stored file. The bytes are in object storage (Cloudflare R2), put there and read back by the
- * server; these rows say what each one is and who may see it. A transaction's attachments belong to its
- * company; a profile picture belongs to its person, and anyone who shares a company with them may see it.
+ * server. Attachments and vendor logos belong to a company. A profile picture belongs to its person,
+ * and anyone who shares a company with them may see it.
  */
 
 export interface StoredFile {
@@ -65,6 +65,51 @@ export const avatarKey = (userId: string, fileId: string): string => `users/${us
 
 /** The address the app shows a person's picture at; it changes with the picture, so it can be kept a long time. */
 export const avatarUrl = (userId: string, fileId: string | null): string | null => (fileId ? `/api/users/${userId}/avatar?v=${fileId}` : null);
+
+/** A new file id gives each replacement its own address, even if the name is unchanged. */
+export const vendorLogoKey = (companyId: string, fileId: string): string => `companies/${companyId}/vendor-logos/${fileId}`;
+export const vendorLogoUrl = (companyId: string, fileId: string): string => `/api/c/${companyId}/vendor-logos/${fileId}`;
+
+/** Check before uploading, then lock the vendor when saving so replacements and merges cannot race. */
+export async function requireEditableVendor(ctx: Ctx, vendorId: string, tx?: Db): Promise<void> {
+  requirePost(ctx);
+  const [vendor] = await (tx ?? ctx.db).query(
+    `select 1 from contacts where company_id = $1 and id = $2 and kind <> 'customer' and merged_into is null${tx ? ' for update' : ''}`,
+    [ctx.companyId, vendorId],
+  );
+  if (!vendor) fail('not_found', 'No such vendor.');
+}
+
+/** Replace or clear a vendor's logo. The caller removes the old bytes after commit. */
+export async function setVendorLogo(ctx: Ctx, vendorId: string, file: PutFile | null): Promise<string | null> {
+  return ctx.db.tx(async (tx) => {
+    await requireEditableVendor(ctx, vendorId, tx);
+    const [old] = await tx.query<{ id: string; storage_key: string }>(
+      `delete from files where company_id = $1 and vendor_id = $2 and purpose = 'vendor_logo' returning id, storage_key`,
+      [ctx.companyId, vendorId],
+    );
+    if (file) {
+      await tx.query(
+        `insert into files (id, company_id, vendor_id, purpose, name, content_type, size, storage_key, uploaded_by, wrapped_key)
+         values ($1, $2, $3, 'vendor_logo', $4, $5, $6, $7, $8, $9)`,
+        [file.id, ctx.companyId, vendorId, safeFileName(file.name), file.contentType, file.size, file.storageKey, ctx.userId ?? null, file.wrappedKey],
+      );
+    }
+    if (file || old) await audit(ctx, 'contact.logo_changed', 'contact', vendorId, { fileId: file?.id ?? null, previous: old?.id ?? null }, tx);
+    return old?.storage_key ?? null;
+  });
+}
+
+export async function getVendorLogo(ctx: Ctx, fileId: string): Promise<FileLocation> {
+  requireRead(ctx);
+  const [row] = await ctx.db.query<FileLocation>(
+    `select id, storage_key as "storageKey", content_type as "contentType", wrapped_key as "wrappedKey"
+       from files where company_id = $1 and id = $2 and purpose = 'vendor_logo'`,
+    [ctx.companyId, fileId],
+  );
+  if (!row) fail('not_found', 'No such vendor logo.');
+  return row;
+}
 
 async function ownTransaction(ctx: Ctx, transactionId: string): Promise<void> {
   const [row] = await ctx.db.query(`select 1 from source_transactions where company_id = $1 and id = $2`, [ctx.companyId, transactionId]);

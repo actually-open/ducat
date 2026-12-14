@@ -123,7 +123,8 @@ export function TxnAvatar({ name, logo, companyId }: { name: string; logo: Sourc
           referrerPolicy="no-referrer"
           onError={() => setFailed(src)}
           onLoad={(e) => {
-            if (blankLogo(e.currentTarget)) setFailed(src);
+            // Keep the user's chosen artwork, even when it is very light.
+            if (!logo?.url?.startsWith('/api/') && blankLogo(e.currentTarget)) setFailed(src);
           }}
         />
       </span>

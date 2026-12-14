@@ -9,7 +9,7 @@ import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
 import { iconAsPng } from './icon-png';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
-import { attachToTransaction, incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored } from './files';
+import { attachToTransaction, AVATAR_KINDS, incoming, MAX_ATTACHMENT, MAX_AVATAR, noStore, opensInline, rawBody, sendStored, storeAndRecord } from './files';
 import { canAsk, describeError, ownerActionTools } from './model';
 import { plaidHostedLink, plaidHostedResult, plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
@@ -554,10 +554,32 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/vendors', async (req, res) => {
     res.json({ vendors: await core.listVendors(ctxOf(req)) });
   });
+  r.put('/vendors/:id/logo', heavyLimit, rawBody(MAX_AVATAR), async (req, res) => {
+    const ctx = ctxOf(req);
+    const vendorId = uuid.parse(id(req));
+    await core.requireEditableVendor(ctx, vendorId);
+    const store = deps.files ?? noStore();
+    const file = incoming(req, (kind) => AVATAR_KINDS.has(kind), 'a vendor logo');
+    const key = core.vendorLogoKey(ctx.companyId, file.id);
+    const replaced = await storeAndRecord(store, key, file, (stored) => core.setVendorLogo(ctx, vendorId, stored));
+    if (replaced) await store.delete(replaced).catch(() => undefined);
+    res.json({ logoUrl: core.vendorLogoUrl(ctx.companyId, file.id) });
+  });
+  r.delete('/vendors/:id/logo', async (req, res) => {
+    const replaced = await core.setVendorLogo(ctxOf(req), uuid.parse(id(req)), null);
+    if (replaced) await deps.files?.delete(replaced).catch(() => undefined);
+    res.status(204).end();
+  });
+  r.get('/vendor-logos/:id', async (req, res) => {
+    const file = await core.getVendorLogo(ctxOf(req), uuid.parse(id(req)));
+    await sendStored(res, deps.files ?? noStore(), file, { inline: true });
+  });
   /** Make several vendors one, under the name of the one kept. */
   r.post('/vendors/merge', async (req, res) => {
     const input = body(req, z.object({ keepId: z.string().uuid(), mergeIds: z.array(z.string().uuid()).min(1).max(200) }));
-    res.json(await core.mergeVendors(ctxOf(req), input));
+    const { merged, removedLogoKeys = [] } = await core.mergeVendors(ctxOf(req), input);
+    await Promise.all(removedLogoKeys.map((key) => deps.files?.delete(key).catch(() => undefined)));
+    res.json({ merged });
   });
   r.get('/audit', async (req, res) => {
     res.json(

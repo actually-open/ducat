@@ -22,7 +22,7 @@ function initialsOf(name: string): { letters: string; hue: number } {
 
 interface LogoProps {
   name: string;
-  /** What the server knows: a logo the bank sent, or a website to take the icon from. */
+  /** A company upload, a logo the bank sent, or a website to take the icon from. */
   logo?: MerchantLogo | null;
   /** A logo kept in the app, shown before anything from the server. */
   local?: ImageSourcePropType;
@@ -35,14 +35,14 @@ interface LogoProps {
  */
 export function Logo({ name, logo, local, size = 36 }: LogoProps) {
   const t = useTheme();
-  const { company, serverImage } = useSession();
+  const { company, imageSource, serverImage } = useSession();
   const [failed, setFailed] = useState<string[]>([]);
 
   // in order: the logo kept in the app, the one the bank sent, the website's icon (as a PNG: React Native draws
   // neither SVG nor .ico); a source that will not load gives way to the next, and initials come last
   const sources: { key: string; source: ImageSourcePropType }[] = [];
   if (local) sources.push({ key: 'local', source: local });
-  if (logo?.url) sources.push({ key: logo.url, source: { uri: logo.url } });
+  if (logo?.url) sources.push({ key: logo.url, source: logo.url.startsWith('/api/') ? imageSource(logo.url) : { uri: logo.url } });
   if (logo?.domain && company) {
     const site = serverImage(`/c/${company.id}/logos/${encodeURIComponent(logo.domain)}?format=png&v=${LOGO_VERSION}`);
     if (site?.uri) sources.push({ key: site.uri, source: site });

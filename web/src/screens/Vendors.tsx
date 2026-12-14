@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import type { Vendor } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { day, plural } from '../lib/format';
-import { useDocumentTitle, useQuery } from '../lib/hooks';
+import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
-import { Modal, useToast } from '../ui/overlay';
+import { Icon } from '../ui/Icon';
+import { Modal, Tip, useToast } from '../ui/overlay';
 import { Button, Card, Checkbox, cx, EmptyState, FormError, Loadable, Money, PageHeader, SearchInput, SkeletonRows } from '../ui/primitives';
 import { TxnAvatar } from './Transactions';
 
@@ -22,6 +23,7 @@ export function Vendors() {
   // ticked vendors stay ticked while the filter changes, so two names with nothing in common can be merged
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [merging, setMerging] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const query = useQuery(() => api.vendors(), [api, versions.entries, versions.transactions]);
 
   const shown = useMemo(() => {
@@ -30,6 +32,7 @@ export function Vendors() {
     return needle ? all.filter((v) => v.name.toLowerCase().includes(needle)) : all;
   }, [query.data, text]);
   const all = query.data?.vendors;
+  const editing = all?.find((v) => v.id === editingId);
   const chosen = useMemo(() => (all ?? []).filter((v) => selected.has(v.id)), [all, selected]);
   // a vendor that is gone (merged elsewhere) is no longer ticked
   useEffect(() => {
@@ -115,7 +118,7 @@ export function Vendors() {
                       tabIndex={0}
                       onClick={() => open(v.name)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') open(v.name);
+                        if (e.target === e.currentTarget && e.key === 'Enter') open(v.name);
                       }}
                     >
                       {canPost && (
@@ -124,7 +127,24 @@ export function Vendors() {
                         </td>
                       )}
                       <td className="col-logo">
-                        <TxnAvatar name={v.name} logo={v.logo} companyId={company.id} />
+                        {canPost ? (
+                          <Tip text="Change logo">
+                            <button
+                              type="button"
+                              className="vendor-logo-button"
+                              aria-label={`Change logo for ${v.name}`}
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setEditingId(v.id);
+                              }}
+                            >
+                              <TxnAvatar name={v.name} logo={v.logo} companyId={company.id} />
+                              <span className="vendor-logo-edit"><Icon name="pencil" size={12} /></span>
+                            </button>
+                          </Tip>
+                        ) : (
+                          <TxnAvatar name={v.name} logo={v.logo} companyId={company.id} />
+                        )}
                       </td>
                       <td className="txn-desc">
                         <span className="txn-title">{v.name}</span>
@@ -142,6 +162,7 @@ export function Vendors() {
           )
         }
       </Loadable>
+      {canPost && editing && <VendorLogoModal vendor={editing} onClose={() => setEditingId(null)} />}
       {merging && chosen.length >= 2 && (
         <MergeVendorsModal
           vendors={chosen}
@@ -157,6 +178,96 @@ export function Vendors() {
         />
       )}
     </>
+  );
+}
+
+function VendorLogoModal({ vendor, onClose }: { vendor: Vendor; onClose: () => void }) {
+  const { api, company, invalidate } = useCompany();
+  const toast = useToast();
+  const action = useAction();
+  const input = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<{ file: File; url: string } | null>(null);
+  const [loaded, setLoaded] = useState(false);
+  const uploaded = vendor.logo?.url;
+  useEffect(() => () => {
+    if (preview) URL.revokeObjectURL(preview.url);
+  }, [preview]);
+
+  const choose = (file: File) => {
+    setPreview(null);
+    setLoaded(false);
+    if (file.size > 5 * 1024 * 1024) return action.setError('That image is over 5 MB. Choose a smaller one.');
+    if (!['image/png', 'image/jpeg', 'image/webp', 'image/gif'].includes(file.type)) {
+      return action.setError('Choose a PNG, JPEG, WebP or GIF image.');
+    }
+    action.setError(null);
+    setPreview({ file, url: URL.createObjectURL(file) });
+  };
+  const save = (file: File | null) =>
+    action.run(async () => {
+      if (file) await api.uploadVendorLogo(vendor.id, file, file.name);
+      else await api.removeVendorLogo(vendor.id);
+      invalidate('entries', 'transactions');
+      toast({ tone: 'success', title: file ? 'Vendor logo saved' : 'Default logo restored' });
+      onClose();
+    });
+
+  return (
+    <Modal
+      title={`Change logo for ${vendor.name}`}
+      onClose={onClose}
+      busy={action.busy}
+      footer={
+        <>
+          {uploaded && !preview && (
+            <Button variant="ghost" onClick={() => void save(null)} busy={action.busy}>Use default</Button>
+          )}
+          <span className="spacer" />
+          <Button variant="ghost" onClick={onClose} disabled={action.busy}>Cancel</Button>
+          <Button variant="primary" disabled={!preview || !loaded} busy={!!preview && action.busy} onClick={() => preview && void save(preview.file)}>
+            Save logo
+          </Button>
+        </>
+      }
+    >
+      <div className="profile-photo vendor-logo-editor">
+        {preview ? (
+          <span className="txn-avatar has-logo">
+            <img
+              key={preview.url}
+              src={preview.url}
+              alt="New logo preview"
+              onLoad={() => setLoaded(true)}
+              onError={() => {
+                setPreview(null);
+                action.setError('Could not open that image. Choose another file.');
+              }}
+            />
+          </span>
+        ) : (
+          <TxnAvatar name={vendor.name} logo={vendor.logo} companyId={company.id} />
+        )}
+        <div className="stack">
+          <div className="profile-photo-actions">
+            <input
+              ref={input}
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                e.target.value = '';
+                if (file) choose(file);
+              }}
+            />
+            <Button icon="upload" onClick={() => input.current?.click()} disabled={action.busy}>Choose image</Button>
+            {uploaded && <a className="link small" href={uploaded} target="_blank" rel="noreferrer">View current image</a>}
+          </div>
+          <p className="muted small">PNG, JPEG, WebP or GIF, up to 5 MB.</p>
+        </div>
+      </div>
+      <FormError message={action.error} />
+    </Modal>
   );
 }
 

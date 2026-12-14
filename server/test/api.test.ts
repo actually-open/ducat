@@ -1196,6 +1196,96 @@ describe('charts', () => {
 });
 
 describe('files', () => {
+  it('links a private vendor logo to the company and its transactions, replaces it and restores the default', async () => {
+    const a = await newOwner();
+    const b = await newOwner();
+    await reviewEverything(a);
+    await withDemoData(a);
+    const vendorId = await core.ensureContact(db, a.companyId, 'Slack');
+    await core.ensureContact(db, b.companyId, 'Slack');
+    const path = `${a.c}/vendors/${vendorId}/logo`;
+    const put = (bytes: Uint8Array, cookie = a.cookie) => upload('PUT', path, cookie, bytes, 'logo.png', 'image/png');
+    const vendor = async (owner = a) => {
+      const { json } = await call('GET', `${owner.c}/vendors`, { cookie: owner.cookie });
+      return (json.vendors as core.Vendor[]).find((v) => v.name === 'Slack')!;
+    };
+    const transactions = async () => (await call('GET', `${a.c}/transactions?text=Slack`, { cookie: a.cookie })).json.transactions as core.SourceTransaction[];
+    const keys = () => [...stored.files.keys()].filter((k) => k.startsWith(`companies/${a.companyId}/vendor-logos/`));
+    const original = { url: null, domain: 'slack.com' };
+    expect((await vendor()).logo).toEqual(original);
+    expect((await put(PDF)).status).toBe(400);
+    expect((await put(new Uint8Array(5 * 1024 * 1024 + 1))).status).toBe(413);
+    expect(keys()).toHaveLength(0);
+
+    const first = await put(PNG);
+    expect(first.status).toBe(200);
+    const url = first.json.logoUrl;
+    expect(url).toMatch(/^\/api\/c\/[0-9a-f-]+\/vendor-logos\/[0-9a-f-]+$/);
+    expect((await vendor()).logo).toEqual({ url, domain: null });
+    expect((await vendor(b)).logo).toEqual(original);
+    const lines = await transactions();
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.every((t) => t.logo?.url === url)).toBe(true);
+    const [key] = keys();
+    expect(Buffer.from(stored.files.get(key!)!.body).subarray(0, 4).toString()).toBe('DCF1');
+    const opened = await fetch(`${base}${url}`, { headers: { cookie: a.cookie } });
+    expect(opened.headers.get('content-type')).toBe('image/png');
+    expect(opened.headers.get('cache-control')).toContain('no-store');
+    expect(new Uint8Array(await opened.arrayBuffer())).toEqual(PNG);
+    expect((await call('GET', url)).status).toBe(401);
+    expect((await call('GET', url.replace(a.c, b.c), { cookie: b.cookie })).status).toBe(404);
+    expect((await upload('PUT', path.replace(a.c, b.c), b.cookie, PNG, 'logo.png', 'image/png')).status).toBe(404);
+    expect((await call('DELETE', path.replace(a.c, b.c), { cookie: b.cookie })).status).toBe(404);
+
+    // A viewer can open the company's image but cannot change it.
+    await confirmAddress(b.userId);
+    const invite = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: b.email, role: 'viewer' } });
+    await call('POST', `/api/invites/${invite.json.url.split('/invite/')[1]}/accept`, { cookie: b.cookie });
+    expect((await call('GET', url, { cookie: b.cookie })).status).toBe(200);
+    expect((await put(PNG, b.cookie)).status).toBe(403);
+    expect((await call('DELETE', path, { cookie: b.cookie })).status).toBe(403);
+
+    const second = await put(PNG);
+    expect(second.status).toBe(200);
+    expect(second.json.logoUrl).not.toBe(url);
+    expect((await vendor()).logo?.url).toBe(second.json.logoUrl);
+    expect((await call('GET', url, { cookie: a.cookie })).status).toBe(404);
+    expect(stored.files.has(key!)).toBe(false);
+    expect(keys()).toHaveLength(1);
+    expect((await call('DELETE', path, { cookie: a.cookie })).status).toBe(204);
+    expect(keys()).toHaveLength(0);
+    expect((await vendor()).logo).toEqual(original);
+    expect((await transactions())[0]!.logo).toEqual(original);
+  });
+
+  it('uses the posted vendor and keeps one uploaded image across merges', async () => {
+    const a = await newOwner();
+    await reviewEverything(a);
+    await withDemoData(a);
+    const put = (id: string) => upload('PUT', `${a.c}/vendors/${id}/logo`, a.cookie, PNG, 'logo.png', 'image/png');
+    const merge = (keepId: string, other: string) =>
+      call('POST', `${a.c}/vendors/merge`, { cookie: a.cookie, body: { keepId, mergeIds: [other] } });
+    const alias = await core.ensureContact(db, a.companyId, 'Slack');
+    const posted = await core.ensureContact(db, a.companyId, 'Software Co');
+    const keep = await core.ensureContact(db, a.companyId, 'Software Inc');
+    expect((await put(await core.ensureContact(db, a.companyId, 'Customer', 'customer'))).status).toBe(404);
+    const aliasUrl = (await put(alias)).json.logoUrl;
+    const postedUrl = (await put(posted)).json.logoUrl;
+    expect(postedUrl).toBeTruthy();
+    const lines = (await call('GET', `${a.c}/transactions?text=Slack`, { cookie: a.cookie })).json.transactions;
+    const txn = `${a.c}/transactions/${lines[0].id}`;
+    const accountId = (await core.accountByCode(db, a.companyId, '6200')).id;
+    const categorized = await call('POST', `${txn}/categorize`, { cookie: a.cookie, body: { accountId, contactName: 'Software Co' } });
+    expect(categorized.json.logo.url).toBe(postedUrl);
+    expect((await merge(keep, posted)).json).toEqual({ merged: 1 });
+    expect((await merge(keep, alias)).json).toEqual({ merged: 1 });
+    expect((await put(alias)).status).toBe(404);
+    expect((await call('GET', txn, { cookie: a.cookie })).json.logo.url).toBe(postedUrl);
+    expect((await call('GET', `${a.c}/transactions/${lines[1].id}`, { cookie: a.cookie })).json.logo.url).toBe(postedUrl);
+    expect((await call('GET', aliasUrl, { cookie: a.cookie })).status).toBe(404);
+    expect([...stored.files.keys()].filter((k) => k.includes(a.companyId))).toHaveLength(1);
+  });
+
   it('keeps a profile picture that the person and the people they work with can see, and no one else', async () => {
     const a = await newOwner();
     const b = await newOwner();

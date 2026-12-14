@@ -108,7 +108,7 @@ export interface OnchainRef {
 // ---- from core/merchants.ts
 
 export interface MerchantLogo {
-  /** A logo the bank sent, ready to show. */
+  /** A company upload served under /api, or an HTTPS image the bank sent. */
   url: string | null;
   /** The business's website, to find its icon on when there is no url. */
   domain: string | null;
@@ -174,7 +174,7 @@ export interface SourceTransaction {
   category: { accountId: string; accountName: string; accountCode: string; classId?: string | null; departmentId?: string | null }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
-  /** Whose logo to show: one the bank sent, or the website of a business Ducat recognizes. */
+  /** The company's vendor logo, then one from the bank or the business's website. */
   logo: MerchantLogo | null;
 }
 

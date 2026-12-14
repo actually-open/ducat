@@ -4,7 +4,7 @@ import express, { type Request, type Response } from 'express';
 import { contentDisposition, type FileStore, sniff } from './storage';
 
 /**
- * Uploads and downloads, shared by attachments and profile pictures. A file arrives as the request body with
+ * Uploads and downloads, shared by attachments, vendor logos and profile pictures. A file arrives as the request body with
  * its own content type and its name in X-File-Name; what it is is read from its first bytes, not taken from
  * the browser's word for it.
  */
@@ -53,21 +53,24 @@ export function fileOf(bytes: Uint8Array, rawName: string, allowed: (kind: strin
  */
 export async function attachToTransaction(store: FileStore, ctx: core.Ctx, transactionId: string, file: IncomingFile): Promise<core.StoredFile> {
   const storageKey = core.attachmentKey(ctx.companyId, transactionId, file.id, file.name);
-  const wrappedKey = await storeSealed(store, storageKey, file);
+  return storeAndRecord(store, storageKey, file, (stored) => core.addAttachment(ctx, transactionId, stored));
+}
+
+/** Keep only sealed bytes in storage. If the database write fails, discard the new object. */
+export async function storeAndRecord<T>(
+  store: FileStore,
+  storageKey: string,
+  { id, bytes, name, contentType }: IncomingFile,
+  record: (file: core.PutFile) => Promise<T>,
+): Promise<T> {
+  const sealed = await core.sealFile(id, bytes);
+  await store.put(storageKey, sealed.body, 'application/octet-stream');
   try {
-    return await core.addAttachment(ctx, transactionId, { id: file.id, name: file.name, contentType: file.contentType, size: file.bytes.byteLength, storageKey, wrappedKey });
+    return await record({ id, name, contentType, size: bytes.byteLength, storageKey, wrappedKey: sealed.wrappedKey });
   } catch (err) {
     await store.delete(storageKey).catch(() => undefined);
     throw err;
   }
-}
-
-/** Seal a file with a key of its own and put it in storage; returns the wrapped key for its row. */
-export async function storeSealed(store: FileStore, storageKey: string, file: { id: string; bytes: Uint8Array; contentType: string }): Promise<string> {
-  const sealed = await core.sealFile(file.id, file.bytes);
-  // the bucket is told nothing of what is inside
-  await store.put(storageKey, sealed.body, 'application/octet-stream');
-  return sealed.wrappedKey;
 }
 
 /** Read a stored file back, open it, and send it. */

@@ -830,6 +830,41 @@ a.activity-item:hover {
   width: 40px;
   padding-right: 0;
 }
+.vendor-logo-button {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  margin: -4px;
+  border-radius: 50%;
+}
+.vendor-logo-edit {
+  position: absolute;
+  right: -2px;
+  bottom: -1px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: var(--text-2);
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--line);
+}
+@media (hover: hover) {
+  .vendors-table tr:not(:hover) .vendor-logo-button:not(:focus-visible) .vendor-logo-edit {
+    opacity: 0;
+  }
+}
+.vendor-logo-editor .txn-avatar {
+  width: 64px;
+  height: 64px;
+  font-size: 24px;
+}
+.vendor-logo-editor .stack {
+  gap: 8px;
+}
 
 /* the merge bar stays in sight while the list scrolls under it, however far down the ticked vendors are */
 .vendors-card {
