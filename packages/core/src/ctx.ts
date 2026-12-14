@@ -28,6 +28,8 @@ export interface Ctx {
   userId?: string;
   role: Role;
   scopes: ReadonlySet<Scope>;
+  /** Capture precisely the entries this operation posts, including nested batch work. */
+  onEntryPosted?: (id: string, source: string) => void;
 }
 
 export type ErrorCode =

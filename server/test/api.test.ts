@@ -83,7 +83,12 @@ async function newOwner() {
   expect(res.status).toBe(201);
   const cookie = res.headers.get('set-cookie')!.split(';')[0]!;
   const companyId = res.json.companies[0].id as string;
-  return { cookie, companyId, email, c: `/api/c/${companyId}` };
+  return { cookie, companyId, userId: res.json.user.id as string, email, c: `/api/c/${companyId}` };
+}
+
+async function confirmAddress(userId: string) {
+  const link = await core.startEmailVerification(db, userId);
+  await core.confirmEmail(db, link!.token);
 }
 
 /** A new company posts everything by itself; tests about what waits for a person choose to review instead. */
@@ -111,6 +116,7 @@ beforeAll(async () => {
   core.registerProvider(core.demoProvider);
   core.registerProvider(walletProvider);
   const photon = createPhoton({
+    burstMs: 0,
     db,
     config: { projectId: undefined, projectSecret: undefined, lineNumber: '+15550100' },
     webUrl: 'http://web.test',
@@ -321,6 +327,12 @@ describe('sessions and tenancy', () => {
     expect(wrong.json.error.message).not.toContain(b.email);
     expect(wrong.json.error.message).toContain(b.email.slice(b.email.indexOf('@')));
 
+    // With no mailer configured, a matching address still has to be verified. Denial does not spend the link.
+    const unverified = await call('POST', `/api/invites/${token}/accept`, { cookie: b.cookie });
+    expect(unverified.status).toBe(403);
+    expect(unverified.json.error.message).toContain('Confirm your email');
+    expect(await core.membership(db, b.userId, a.companyId)).toBeNull();
+    await confirmAddress(b.userId);
     const joined = await call('POST', `/api/invites/${token}/accept`, { cookie: b.cookie });
     expect(joined.status).toBe(200);
     expect(joined.json).toMatchObject({ id: a.companyId, role: 'accountant' });
@@ -423,7 +435,10 @@ describe('sessions and tenancy', () => {
 
   it('ends the session on logout', async () => {
     const a = await newOwner();
-    expect((await call('POST', '/api/auth/logout', { cookie: a.cookie })).status).toBe(204);
+    expect((await call('GET', '/api/me', { cookie: a.cookie })).headers.get('cache-control')).toContain('no-store');
+    const logout = await call('POST', '/api/auth/logout', { cookie: a.cookie });
+    expect(logout.status).toBe(204);
+    expect(logout.headers.get('clear-site-data')).toBe('"cache"');
     expect((await call('GET', '/api/me', { cookie: a.cookie })).status).toBe(401);
   });
 });
@@ -811,6 +826,7 @@ describe('API tokens and the MCP server', () => {
 
   it('checks the books, and a fix run corrects them for the person who asked', async () => {
     const a = await newOwner();
+    await reviewEverything(a);
     await withDemoData(a);
     const accounts = (await call('GET', `${a.c}/accounts`, { cookie: a.cookie })).json as any[];
     const uncategorized = accounts.find((x) => x.code === '6990');
@@ -1144,7 +1160,7 @@ describe('charts', () => {
     const image = await fetch(`${base}${a.c}/charts/${cash.json.chart.id}/image.png`, { headers: { cookie: a.cookie } });
     expect(image.status).toBe(200);
     expect(image.headers.get('content-type')).toBe('image/png');
-    expect(image.headers.get('cache-control')).toBe('private, max-age=3600');
+    expect(image.headers.get('cache-control')).toContain('no-store');
     expect(Buffer.from(await image.arrayBuffer()).subarray(0, 8).equals(PNG)).toBe(true);
 
     // another company cannot see it
@@ -1201,11 +1217,13 @@ describe('files', () => {
 
     const picture = await fetch(`${base}${put.json.avatarUrl}`, { headers: { cookie: a.cookie } });
     expect(picture.status).toBe(200);
+    expect(picture.headers.get('cache-control')).toContain('no-store');
     expect(picture.headers.get('content-type')).toBe('image/png');
     expect(new Uint8Array(await picture.arrayBuffer())).toEqual(PNG);
 
     // someone in a company with them sees it, in People too; someone who is not, does not
     expect((await call('GET', put.json.avatarUrl, { cookie: stranger.cookie })).status).toBe(404);
+    await confirmAddress(b.userId);
     const made = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: b.email, role: 'viewer' } });
     expect((await call('POST', `/api/invites/${made.json.url.split('/invite/')[1]}/accept`, { cookie: b.cookie })).status).toBeLessThan(300);
     expect((await call('GET', put.json.avatarUrl, { cookie: b.cookie })).status).toBe(200);
@@ -1264,6 +1282,7 @@ describe('files', () => {
     expect(listed.json[0].uploadedBy).toBe(a.email.replace(/^owner(\d+)@.*$/, 'Owner $1'));
     const opened = await fetch(`${base}${a.c}/files/${added.json.id}`, { headers: { cookie: a.cookie } });
     expect(opened.status).toBe(200);
+    expect(opened.headers.get('cache-control')).toContain('no-store');
     expect(opened.headers.get('content-type')).toBe('application/pdf');
 
     // another company cannot see it or attach to it
@@ -1327,6 +1346,40 @@ describe('iMessage through Photon', () => {
     for (let i = 0; i < 100 && !check(); i++) await new Promise((r) => setTimeout(r, 20));
   };
 
+  it('stops queued and future alerts on both channels when a member leaves or is removed', async () => {
+    const a = await newOwner();
+    const b = await newOwner();
+    await confirmAddress(b.userId);
+    const pair = async (company: typeof a, cookie: string, provider: core.MessagingProvider, sender: string) => {
+      const created = await call('POST', `${company.c}/messaging/link`, { cookie, body: { channel: provider === 'photon' ? 'imessage' : 'telegram' } });
+      expect(created.status).toBe(201);
+      const linked = await core.claimLink(db, created.json.linkCode, { senderId: sender, handle: null, spaceId: sender }, provider);
+      return linked!.id;
+    };
+    const retained = await pair(b, b.cookie, 'photon', 'own-destination');
+    const owner = await pair(a, a.cookie, 'photon', 'owner-destination');
+    const alert = () => core.emit(db, a.companyId, 'balance.low', { accountName: 'Shared', balance: 1000, floor: 50000 });
+    for (const cookie of [a.cookie, b.cookie]) {
+      const made = await call('POST', `${a.c}/invites`, { cookie: a.cookie, body: { email: b.email, role: 'viewer' } });
+      const token = made.json.url.split('/invite/')[1];
+      expect((await call('POST', `/api/invites/${token}/accept`, { cookie: b.cookie })).status).toBe(200);
+      const phone = await pair(a, b.cookie, 'photon', 'removed-phone');
+      const chat = await pair(a, b.cookie, 'telegram', 'removed-chat');
+      const pending = await call('POST', `${a.c}/messaging/link`, { cookie: b.cookie, body: {} });
+      await alert();
+      expect((await call('DELETE', `${a.c}/members/${b.userId}`, { cookie })).status).toBe(204);
+      await alert();
+      await photon().dispatch();
+      const rows = await db.query<{ status: string }>('select status from messaging_links where id = any($1::uuid[])', [[phone, chat, pending.json.id]]);
+      expect(rows.map((r) => r.status)).toEqual(['revoked', 'revoked', 'revoked']);
+      expect((await core.linkedPhones(db, a.companyId)).map((l) => l.id)).toEqual([owner]);
+      expect(await core.findLink(db, retained)).not.toBeNull();
+    }
+    expect(sentTexts.filter((m) => m.spaceId === 'owner-destination')).toHaveLength(4);
+    expect(sentTexts.some((m) => m.spaceId === 'removed-phone')).toBe(false);
+    expect(telegramSent.some((m) => m.chatId === 'removed-chat')).toBe(false);
+  });
+
   it('ignores texts in a group chat', async () => {
     const before = sentTexts.length;
     await deliver({ ...text('0001', 'what is my cash balance?'), group: true });
@@ -1346,6 +1399,21 @@ describe('iMessage through Photon', () => {
     expect(sentTexts.length).toBe(before + 1);
   });
 
+  it('keeps iMessage preferences on the signed-in person’s link and validates alerts', async () => {
+    const a = await newOwner();
+    const { json: link } = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { timeZone: 'America/Los_Angeles' } });
+    expect(link.settings).toEqual({ timeZone: 'America/Los_Angeles' });
+    const path = `${a.c}/messaging/${link.id}`;
+    const settings = { replyLength: 'brief', recap: 'weekly', insights: true, watches: [{ merchant: 'AWS', amount: 500000 }] };
+    const saved = await call('PATCH', path, { cookie: a.cookie, body: settings });
+    expect(saved.json.settings).toMatchObject({ ...settings, timeZone: 'America/Los_Angeles' });
+    const invalid = await call('PATCH', path, { cookie: a.cookie, body: { watches: [{ merchant: 'AWS', amount: -1 }] } });
+    expect(invalid.status).toBe(400);
+    const other = await newOwner();
+    expect((await call('PATCH', `${other.c}/messaging/${link.id}`, { cookie: other.cookie, body: { recap: 'off' } })).status).toBe(404);
+    expect((await call('GET', `${a.c}/messaging`, { cookie: a.cookie })).json.links[0].settings).toMatchObject(settings);
+  });
+
   it('links a phone with a code, answers questions, and gates approval by text', async () => {
     const a = await newOwner();
     await reviewEverything(a);
@@ -1358,10 +1426,10 @@ describe('iMessage through Photon', () => {
 
     let before = sentTexts.length;
     await deliver(text('0003', `hi ${link.json.linkCode.toLowerCase()}`));
-    // the welcome is four short texts, in order
-    await settle(() => sentTexts.length >= before + 4);
+    // one welcome, with a useful first question and pause controls
+    await settle(() => sentTexts.length > before);
     const welcome = sentTexts.slice(before);
-    expect(welcome).toHaveLength(4);
+    expect(welcome).toHaveLength(1);
     expect(welcome.every((t) => t.spaceId === 'any;-;+15550000003' && t.line === 'shared')).toBe(true);
     // the number this phone was given is kept, so it can be shown later without asking for it again
     const asked = assignedTo.length;
@@ -1369,10 +1437,9 @@ describe('iMessage through Photon', () => {
     expect(mine.json.textTo).toBe('+15550199');
     expect(mine.json.links[0]).toMatchObject({ status: 'linked', settings: { textTo: '+15550199', line: 'shared' } });
     expect(assignedTo.length).toBe(asked);
-    expect(welcome[0]!.text).toBe('Hello, this is Ducat!');
-    expect(welcome[1]!.text).toContain('linked to');
-    expect(welcome[2]!.text).toContain('Ask me anything');
-    expect(welcome[3]!.text).toContain('STOP');
+    expect(welcome[0]!.text).toContain('linked to');
+    expect(welcome[0]!.text).toContain('this week');
+    expect(welcome[0]!.text).toContain('STOP');
     // a shared line shows Photon's identity, not Ducat's, so no contact card goes out on one
     expect(sharedCards.some((c) => c.spaceId === 'any;-;+15550000003')).toBe(false);
 
@@ -1452,7 +1519,7 @@ describe('iMessage through Photon', () => {
     const before = sentTexts.length;
     await deliver({ ...text('0007', link.json.linkCode), line: '+15550100' });
     await settle(() => sharedCards.some((c) => c.spaceId === 'any;-;+15550000007'));
-    expect(sentTexts.length - before).toBe(4);
+    expect(sentTexts.length - before).toBe(1);
     expect(sharedCards.filter((c) => c.spaceId === 'any;-;+15550000007')).toEqual([{ spaceId: 'any;-;+15550000007', line: '+15550100' }]);
   });
 
@@ -1463,7 +1530,7 @@ describe('iMessage through Photon', () => {
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550006' } });
     let before = sentTexts.length;
     await deliver(text('0006', link.json.linkCode));
-    await settle(() => sentTexts.length >= before + 4);
+    await settle(() => sentTexts.length > before);
 
     // an agent proposes three categorizations as one change set
     const token = (
@@ -1485,7 +1552,12 @@ describe('iMessage through Photon', () => {
     const use = (name: string, input: Record<string, unknown>, first?: () => Promise<unknown>) => {
       nextAsk = async (ctx, _q, opts) => {
         await first?.();
-        const tool = opts!.extraTools!.find((t) => t.name === name)!;
+        const tool = opts!.extraTools!.find((t) => t.name === name);
+        if (!tool && opts!.readOnly) {
+          results.push('refused: read-only turn');
+          return 'No changes.';
+        }
+        if (!tool) throw new Error(`Missing tool ${name}`);
         results.push(await tool.run(ctx, input, { webUrl: 'http://web.test' }).catch((err) => `refused: ${(err as Error).message}`));
         return 'Done.';
       };
@@ -1531,7 +1603,7 @@ describe('iMessage through Photon', () => {
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550005' } });
     let before = sentTexts.length;
     await deliver(text('0005', link.json.linkCode));
-    await settle(() => sentTexts.length >= before + 4);
+    await settle(() => sentTexts.length > before);
 
     const queued: ReplyRequest[] = [];
     photon().useQueue(async (request) => void queued.push(request));
@@ -1551,7 +1623,7 @@ describe('iMessage through Photon', () => {
       };
       const ids: string[] = [];
       await photon().replier.answer(queued[0]!, (id, run) => (ids.push(id), run()));
-      expect(ids).toEqual(['read the thread', 'send the reply']);
+      expect(ids).toEqual(['read the request', 'read the thread', 'handle attachments and commands', 'send the reply']);
       expect(sentTexts.at(-1)!.text).toBe('Cash is fine.');
       expect(asked.at(-1)!.context).not.toContain('and receivables?');
 
@@ -1592,7 +1664,7 @@ describe('iMessage through Photon', () => {
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550008' } });
     let before = sentTexts.length;
     await deliver(text('0008', link.json.linkCode));
-    await settle(() => sentTexts.length >= before + 4);
+    await settle(() => sentTexts.length > before);
     const mine = () => sentTexts.filter((t) => t.spaceId === 'any;-;+15550000008');
 
     // a deploy stopped the process answering these: they were kept, and nothing was sent after them
@@ -1696,7 +1768,7 @@ describe('iMessage through Photon', () => {
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: { handle: '+15550004' } });
     let before = sentTexts.length;
     await deliver(text('0004', link.json.linkCode));
-    await settle(() => sentTexts.length >= before + 4);
+    await settle(() => sentTexts.length > before);
 
     // the model builds a chart, sends it, then answers; each tool shows as a reaction
     const reactions: string[] = [];
@@ -1737,7 +1809,7 @@ describe('iMessage through Photon', () => {
     const link = await call('POST', `${a.c}/messaging/link`, { cookie: a.cookie, body: {} });
     let before = sentTexts.length;
     await deliver(text('0004', link.json.linkCode));
-    await settle(() => sentTexts.length >= before + 4);
+    await settle(() => sentTexts.length > before);
 
     await photon().dispatch(); // drain whatever earlier tests left behind
     before = sentTexts.length;

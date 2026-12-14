@@ -55,6 +55,8 @@ export interface ToolEnv {
   model?: ModelSuggester | null;
   /** Stores a file and attaches it to a transaction; only where the server has file storage to hand. */
   attachFile?: (ctx: Ctx, transactionId: string, file: { name: string; bytes: Uint8Array }) => Promise<StoredFile>;
+  /** Stable through retries of one tool call. */
+  callId?: string;
 }
 
 export interface ToolDef<S extends z.ZodRawShape = z.ZodRawShape> {

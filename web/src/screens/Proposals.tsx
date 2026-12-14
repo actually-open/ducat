@@ -4,7 +4,7 @@ import type { Proposal, ProposalStatus } from '@florin/shared';
 import { errorMessage, isNotFound } from '../lib/api';
 import { ACCOUNT_TYPE_SINGULAR, actorKindLabel, channelLabel, dateTime, day, describeConditions, fullDay, humanize, plural, proposalKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
-import { q, warmQuery } from '../lib/queries';
+import { q, useWarmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
 import { Markdown } from '../ui/Markdown';
@@ -51,6 +51,7 @@ function Proposer({ proposal }: { proposal: Proposal }) {
 }
 
 export function Proposals() {
+  const warmQuery = useWarmQuery();
   useDocumentTitle('Proposals');
   const { api, company, versions, invalidate, canPost, currency, path, accountById, money, adjustCounts } = useCompany();
 

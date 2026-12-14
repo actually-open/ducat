@@ -19,9 +19,9 @@ services:
       POSTGRES_USER: ducat
       POSTGRES_PASSWORD: ducat
       POSTGRES_DB: ducat
-    ports:
-      # on 5433 so it does not collide with a Postgres already running on this machine
-      - "5433:5432"
+    # Only the API needs Postgres. For a local shell use docker compose exec db psql -U ducat.
+    networks:
+      - database
     volumes:
       - db:/var/lib/postgresql/data
     healthcheck:
@@ -31,6 +31,9 @@ services:
       retries: 30
 
   api:
+    networks:
+      - default
+      - database
     build:
       context: .
       dockerfile: Dockerfile.dev
@@ -72,3 +75,7 @@ services:
 
 volumes:
   db:
+
+networks:
+  database:
+    internal: true

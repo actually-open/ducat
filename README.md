@@ -38,7 +38,7 @@ To start the API, the web app and a Postgres database together, without installi
 docker compose up --build
 ```
 
-Open http://localhost:5173, with the same demo sign-in. The API is on http://localhost:4000 and Postgres on port 5433 (user, password and database are all `ducat`). Edits to the source reload inside the containers, and keys in `.env` are passed to the API. The data lives in a Docker volume; `docker compose down -v` throws it away, and the next start seeds a fresh demo company. Stop `pnpm dev` and `pnpm dev:web` first, since both ways use the same ports. See [compose.yaml](compose.yaml).
+Open http://localhost:5173 with the same demo sign-in. The API is on http://localhost:4000. Postgres is private to the API's database network. Run `docker compose exec db psql -U ducat` for a local SQL shell. Edits to the source reload inside the containers, and the API reads keys from `.env`. The data lives in a Docker volume. Running `docker compose down -v` discards it, and the next start seeds a fresh demo company. Stop `pnpm dev` and `pnpm dev:web` first, since both ways use the same ports. See [compose.yaml](compose.yaml).
 
 Copy [.env.example](.env.example) to `.env` to configure anything below. Set `FLORIN_SECRET_KEY` before connecting a real bank: it encrypts provider credentials at rest. Claude (categorization, Ask Ducat and the iMessage agent) runs through [OpenRouter](https://openrouter.ai): set `OPENROUTER_API_KEY`, and `FLORIN_MODEL` to use a model other than `anthropic/claude-opus-5.5`.
 
@@ -49,7 +49,9 @@ The sign-in and sign-up pages offer "Continue with Google", "Continue with Apple
 - **Google:** in Google Cloud, create an OAuth client of type "Web application" and set `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. Add two redirect URIs: `PUBLIC_WEB_URL/api/auth/google/callback` for the web app and `PUBLIC_API_URL/api/auth/google/callback` for the phone app. Locally those are `http://localhost:5173/...` and `http://localhost:4000/...`.
 - **Apple:** create a Services ID with Sign in with Apple, add the same two return URLs ending `/api/auth/apple/callback`, create a key for it, and set `APPLE_CLIENT_ID`, `APPLE_TEAM_ID`, `APPLE_KEY_ID` and `APPLE_PRIVATE_KEY`. Apple only returns to HTTPS addresses, so this cannot be tried on localhost.
 
-The first sign-in with a provider creates the account. If an account with that email already exists, the provider is joined to it only when the provider confirms the address is verified, and at that moment the account's password is removed and its other sessions end: Ducat does not verify email addresses itself, so a password on the account may have been set by someone who does not own the address. The phone app signs in through a browser sheet and receives a one-time code that only it can redeem (the code is bound to a secret the app made before opening the sheet).
+Accepting a company invitation requires a verified email address that matches the invitation. Set `RESEND_API_KEY` and `EMAIL_FROM` in production to deliver confirmation links. Without a key, development prints the link in the API log. Accounts with an already verified address can join even if email delivery is unavailable.
+
+The first sign-in with a provider creates the account. Linking to an existing account requires the provider to vouch for the email address. If the account had never verified that address, Ducat retires its old password and sessions. An account protected by a security key still requires the key. The phone app signs in through a browser sheet and receives a one-time code bound to a secret the app made before opening the sheet.
 
 ### Passkeys and security keys
 
@@ -102,12 +104,14 @@ With OAuth: the server implements OAuth 2.1 with dynamic client registration and
 
 ## iMessage (Photon)
 
-Create a project on Photon Stable ("Spectrum") at https://app.photon.codes, turn on iMessage for it, and set `SPECTRUM_PROJECT_ID` and `SPECTRUM_PROJECT_SECRET` from its Settings page. Then in Settings, iMessage, enter your number; Ducat shows a code and the number to text it to. After that:
+Create a project on [Photon Stable](https://app.photon.codes), turn on iMessage, and copy `SPECTRUM_PROJECT_ID` and `SPECTRUM_PROJECT_SECRET` from its Settings page. Open **Settings → Channels → iMessage** in Ducat, enter your number and text the code to the number shown.
 
-- Ducat texts you when a transaction needs explaining, when a large amount moves, when an agent proposes something, when a balance runs low, or when a bank connection breaks.
-- You can ask anything about the books, and reply to an alert to have the category proposed.
-- Replying "approve" approves a proposal, up to the company's limit for approving by text. That check and the "did they actually say yes" check are in code, not left to the model.
-- `STOP` pauses alerts, `START` resumes, `UNLINK` disconnects the phone.
+- Ask “What did we spend last month?” and follow up with “Without payroll?” or “Same for October?” Ducat groups rapid texts and uses the iMessage Reply target to pick up an older topic. Text “keep it short” or “give me detailed replies” to change the length on this phone.
+- Ask what’s waiting for review, then narrow a batch with “except the two on Friday.” Check the preview and type “approve those 10” or “cancel.” A preview expires after a day or a new instruction. A typed approval is subject to existing company permissions and proposal limits. Text “wait” to stop further work. “Undo” reopens the latest unchanged categorization or batch from this thread and leaves attached receipts in place.
+- Send a receipt photo with an optional memo. Select the matching charge if prompted, then reply “yes”, “attach only” or “cancel.” A pending photo is encrypted and expires after 24 hours. A new match replaces it. Receipt matching needs a vision-capable model and file storage (R2 in production).
+- Send a voice note to ask a question. Ducat sends the audio to the configured OpenAI or OpenRouter transcription service and keeps the transcript in the conversation. With an Anthropic-only connection, type the question. Voice notes and grouped texts cannot authorize changes. For iPhone CAF and HEIC conversion, install a compatible FFmpeg build on the API server’s `PATH` or set `FFMPEG_PATH`.
+- Recaps, spending insights and merchant alerts are off by default. Try “send me a weekly recap”, “turn on insights” or “ping me if AWS hits $5k this month”. Reply to the alert with “make it $7k from now on” to change it. Text “my alerts”, “remove AWS alert” or “stop recaps” to manage subscriptions.
+- Daily and Friday recaps cover the previous full day or seven days of settled activity in the company currency. They run after 9 am in the phone’s saved time zone (UTC if unset). Insights flag possible duplicate charges, repeated invoice references and large merchant spending increases. Manage reply length, recaps, insights and pausing in the linked phone’s **Settings** screen or in **Settings → Channels** on the web. All alerts respect quiet hours. `STOP` pauses alerts, `START` resumes them and `UNLINK` disconnects the phone.
 
 Ducat only answers into a conversation the person started, which is why linking begins with you texting the code. On a shared line (Photon's Free and Pro plans) each phone is given its own number to text, and the plan limits how many people can link; on a dedicated line everyone texts the same number, which you can show in Settings with `SPECTRUM_LINE_NUMBER`.
 

@@ -126,7 +126,7 @@ describe('what the assistant is doing, as a reaction', () => {
     expect(emojiFor('build_chart')).toBe('📊');
     expect(emojiFor('get_chart_image')).toBe('📊');
     expect(emojiFor('propose_journal_entry')).toBe('✍️');
-    expect(emojiFor('approve_proposal')).toBe('✅');
+    expect(emojiFor('approve_proposal')).toBe('✍️');
     expect(emojiFor('list_rules')).toBe('🤔');
   });
 

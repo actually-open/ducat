@@ -1,14 +1,14 @@
-import { ApiError, createClient } from '@florin/shared';
+import { ApiError, createClient, type ClientOptions } from '@florin/shared';
 
-let unauthorized: () => void = () => {};
+const options: ClientOptions = { client: 'web' };
 
-/** The session provider registers itself here so a 401 anywhere signs the app out. */
-export function onUnauthorized(handler: () => void): void {
-  unauthorized = handler;
+/** Register a fresh handler per identity so late 401s from the previous session are ignored. */
+export function onUnauthorized(handler?: () => void): void {
+  options.onUnauthorized = handler;
 }
 
 /** One client for the whole app. Requests go to /api through the Vite proxy with the session cookie. */
-export const client = createClient({ client: 'web', onUnauthorized: () => unauthorized() });
+export const client = createClient(options);
 
 /** A sentence a person can read, whatever was thrown. */
 export function errorMessage(err: unknown): string {

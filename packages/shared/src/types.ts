@@ -672,6 +672,11 @@ export interface CompanyAbout {
 
 export interface LinkSettings {
   paused?: boolean;
+  replyLength?: 'brief' | 'standard' | 'detailed';
+  recap?: 'off' | 'daily' | 'weekly';
+  insights?: boolean;
+  /** Merchant spending thresholds in company minor units. A month limits a watch to that YYYY-MM. */
+  watches?: { merchant: string; amount: number; month?: string }[];
   /** Hours in the phone owner's local day during which nothing is sent, e.g. 22 and 7. */
   quietStart?: number;
   quietEnd?: number;
