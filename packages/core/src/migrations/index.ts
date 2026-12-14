@@ -29,6 +29,7 @@ import { AddEncryptionKeys1799200000000 } from './1799200000000-AddEncryptionKey
 import { AddPasswordResets1799300000000 } from './1799300000000-AddPasswordResets';
 import { AddShortLinks1799400000000 } from './1799400000000-AddShortLinks';
 import { AddVendorSites1799500000000 } from './1799500000000-AddVendorSites';
+import { MergeContacts1799900000000 } from './1799900000000-MergeContacts';
 import { AddShopifyWhop1799600000000 } from './1799600000000-AddShopifyWhop';
 import { CategorizedAt1799700000000 } from './1799700000000-CategorizedAt';
 import { HealCheckedAt1799800000000 } from './1799800000000-HealCheckedAt';
@@ -71,4 +72,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddShopifyWhop1799600000000,
   CategorizedAt1799700000000,
   HealCheckedAt1799800000000,
+  MergeContacts1799900000000,
 ];

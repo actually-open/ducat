@@ -831,6 +831,26 @@ a.activity-item:hover {
   padding-right: 0;
 }
 
+/* the merge bar stays in sight while the list scrolls under it, however far down the ticked vendors are */
+.vendors-card {
+  overflow: clip;
+}
+.vendors-card .bulk-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--surface);
+}
+/* many vendors ticked: the names scroll, the buttons stay */
+.merge-choices {
+  max-height: min(52vh, 420px);
+  overflow-y: auto;
+  padding: 1px;
+}
+.merge-choices .choice-title {
+  overflow-wrap: anywhere;
+}
+
 .txn-table td {
   height: 60px;
 }

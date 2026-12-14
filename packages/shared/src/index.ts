@@ -569,6 +569,7 @@ export function createClient(options: ClientOptions = {}) {
           post<Entry>(`${c}/entries/${id}/reverse`, body),
         contacts: () => get<{ id: string; name: string; kind: string; entryCount: number }[]>(`${c}/contacts`),
         vendors: () => get<{ vendors: Vendor[] }>(`${c}/vendors`),
+        mergeVendors: (body: { keepId: string; mergeIds: string[] }) => post<{ merged: number }>(`${c}/vendors/merge`, body),
         audit: (query: { objectType?: string; objectId?: string; limit?: number } = {}) =>
           get<AuditEvent[]>(`${c}/audit`, query),
 
