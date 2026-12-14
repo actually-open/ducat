@@ -1,4 +1,5 @@
-import { type Ctx, requireRead } from './ctx';
+import { audit } from './audit';
+import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { merchantLogo, siteHost, type MerchantLogo } from './merchants';
 
@@ -43,7 +44,7 @@ export async function vendorsToFind(db: Db, opts: { companyId?: string; limit?: 
         where t.merchant_name is not null and btrim(t.merchant_name) <> '' and ($1::uuid is null or t.company_id = $1::uuid)
         group by t.merchant_name
        union all
-       select c.name, null, null, 1 from contacts c where c.kind <> 'customer' and ($1::uuid is null or c.company_id = $1::uuid)
+       select c.name, null, null, 1 from contacts c where c.kind <> 'customer' and c.merged_into is null and ($1::uuid is null or c.company_id = $1::uuid)
        union all
        select c.display_name, null, null, 1 from connections c
         where c.provider = 'plaid' and c.status <> 'disconnected' and ($1::uuid is null or c.company_id = $1::uuid)
@@ -122,11 +123,12 @@ export async function listVendors(ctx: Ctx): Promise<Vendor[]> {
             max(e.entry_date) as last_date,
             v.domain
        from contacts c
-       left join entry_lines l on l.company_id = c.company_id and l.contact_id = c.id
+       left join contacts m on m.company_id = c.company_id and (m.id = c.id or m.merged_into = c.id)
+       left join entry_lines l on l.company_id = c.company_id and l.contact_id = m.id
        left join accounts a on a.id = l.account_id
        left join journal_entries e on e.id = l.entry_id
        left join vendor_sites v on v.name_key = ${vendorKeySql('c.name')}
-      where c.company_id = $1 and c.kind <> 'customer'
+      where c.company_id = $1 and c.kind <> 'customer' and c.merged_into is null
       group by c.id, v.domain
       order by spent desc, c.name`,
     [ctx.companyId],
@@ -143,5 +145,35 @@ export async function listVendors(ctx: Ctx): Promise<Vendor[]> {
       lastDate: last,
       logo: vendorLogo(r.name, sites),
     };
+  });
+}
+
+/**
+ * Make several vendors one: every entry that names any of them counts for the one kept, and so does a later
+ * transaction under any of their names. Posted lines are not rewritten; the others point at the one kept.
+ */
+export async function mergeVendors(ctx: Ctx, input: { keepId: string; mergeIds: string[] }): Promise<{ merged: number }> {
+  requirePost(ctx);
+  const mergeIds = [...new Set(input.mergeIds)].filter((id) => id !== input.keepId);
+  if (mergeIds.length === 0) fail('validation', 'Choose at least two vendors to merge.');
+  return ctx.db.tx(async (tx) => {
+    const rows = await tx.query<{ id: string; name: string; kind: string; merged_into: string | null }>(
+      `select id, name, kind, merged_into from contacts where company_id = $1 and id = any($2::uuid[]) for update`,
+      [ctx.companyId, [input.keepId, ...mergeIds]],
+    );
+    const keep = rows.find((r) => r.id === input.keepId);
+    const others = rows.filter((r) => r.id !== input.keepId);
+    if (!keep || others.length !== mergeIds.length) fail('not_found', 'One of those vendors no longer exists.');
+    if (rows.some((r) => r.merged_into)) fail('conflict', 'One of those vendors was already merged into another.');
+    // one that is also a customer keeps being one
+    const kind = rows.every((r) => r.kind === keep.kind) ? keep.kind : 'both';
+    if (kind !== keep.kind) await tx.query(`update contacts set kind = $2 where id = $1`, [keep.id, kind]);
+    await tx.query(
+      `update contacts set merged_into = $2
+        where company_id = $1 and (id = any($3::uuid[]) or merged_into = any($3::uuid[]))`,
+      [ctx.companyId, keep.id, mergeIds],
+    );
+    await audit(ctx, 'contact.merged', 'contact', keep.id, { name: keep.name, merged: others.map((r) => ({ id: r.id, name: r.name })) }, tx);
+    return { merged: others.length };
   });
 }

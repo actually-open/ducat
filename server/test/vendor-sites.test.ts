@@ -105,4 +105,46 @@ describe("vendors' websites", () => {
     const vendors = await core.listVendors(owner);
     expect(vendors.find((v) => v.name === 'Blue Bottle Coffee')?.logo).toEqual({ url: null, domain: 'bluebottlecoffee.com' });
   });
+
+  it('merges two names for one vendor without rewriting posted lines', async () => {
+    const accounts = await core.listAccounts(owner);
+    const expense = accounts.find((a) => a.type === 'expense')!;
+    const cash = accounts.find((a) => a.type === 'asset')!;
+    const pay = async (name: string, amount: number, date: string) => {
+      const contactId = await core.ensureContact(db, companyId, name);
+      await core.postEntry(owner, {
+        date,
+        memo: name,
+        sourceType: 'manual',
+        lines: [
+          { accountId: expense.id, debit: amount, contactId },
+          { accountId: cash.id, credit: amount },
+        ],
+      } as Parameters<typeof core.postEntry>[1]);
+      return contactId;
+    };
+    const keepId = await pay('Render', 1000, '2026-11-10');
+    const otherId = await pay('RENDER.COM', 2500, '2026-11-12');
+
+    expect(await core.mergeVendors(owner, { keepId, mergeIds: [otherId] })).toEqual({ merged: 1 });
+
+    const vendors = await core.listVendors(owner);
+    expect(vendors.some((v) => v.name === 'RENDER.COM')).toBe(false);
+    expect(vendors.find((v) => v.id === keepId)).toMatchObject({ name: 'Render', entryCount: 2, spent: 3500, lastDate: '2026-11-12' });
+    // the old name now finds the vendor kept, and its entries read under the kept name
+    expect(await core.ensureContact(db, companyId, 'render.com')).toBe(keepId);
+    const { entries } = await core.searchEntries(owner, { contactId: keepId });
+    expect(entries).toHaveLength(2);
+    expect(entries.flatMap((e) => e.lines.map((l) => l.contactName)).filter(Boolean)).toEqual(['Render', 'Render']);
+    const spend = await core.spendByVendor(owner, { from: '2026-11-01', to: '2026-11-30' });
+    expect(spend.find((v) => v.contactId === keepId)).toMatchObject({ name: 'Render', total: 3500, count: 2 });
+    expect((await core.listContacts(owner)).some((c) => c.name === 'RENDER.COM')).toBe(false);
+
+    // merging the kept vendor onward takes the earlier one with it
+    const thirdId = await pay('Render Services Inc', 400, '2026-11-13');
+    await core.mergeVendors(owner, { keepId: thirdId, mergeIds: [keepId] });
+    expect(await core.ensureContact(db, companyId, 'RENDER.COM')).toBe(thirdId);
+    expect((await core.listVendors(owner)).find((v) => v.id === thirdId)).toMatchObject({ entryCount: 3, spent: 3900 });
+    await expect(core.mergeVendors(owner, { keepId: thirdId, mergeIds: [otherId] })).rejects.toThrow(/already merged/);
+  });
 });

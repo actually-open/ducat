@@ -316,11 +316,12 @@ async function loadLines(db: Db, companyId: string, entryIds: string[]): Promise
   const byEntry = new Map<string, EntryLine[]>();
   if (entryIds.length === 0) return byEntry;
   const rows = await db.query<Record<string, any>>(
-    `select l.*, a.code as account_code, a.name as account_name, c.name as contact_name,
+    `select l.*, a.code as account_code, a.name as account_name, c.id as contact_id, c.name as contact_name,
             tc.name as class_name, td.name as department_name
        from entry_lines l
        join accounts a on a.id = l.account_id
-       left join contacts c on c.id = l.contact_id
+       left join contacts c0 on c0.id = l.contact_id
+       left join contacts c on c.id = coalesce(c0.merged_into, c0.id)
        left join tracking_categories tc on tc.id = l.class_id
        left join tracking_categories td on td.id = l.department_id
       where l.company_id = $1 and l.entry_id = any($2::uuid[])
@@ -411,7 +412,8 @@ export async function searchEntries(ctx: Ctx, f: EntrySearch = {}): Promise<{ en
      and ($5::text is null or e.actor_kind = $5)
      and ($6::text is null or e.source_type = $6)
      and ($7::uuid is null or exists (select 1 from entry_lines l3 where l3.entry_id = e.id and l3.account_id = $7::uuid))
-     and ($8::uuid is null or exists (select 1 from entry_lines l4 where l4.entry_id = e.id and l4.contact_id = $8::uuid))
+     and ($8::uuid is null or exists (select 1 from entry_lines l4 where l4.entry_id = e.id
+            and l4.contact_id in (select k.id from contacts k where k.id = $8::uuid or k.merged_into = $8::uuid)))
      and ($9::text is null or exists (select 1 from entry_lines l5 where l5.entry_id = e.id and $9 = any(l5.tags)))`;
   const params = [
     ctx.companyId,
@@ -437,11 +439,11 @@ export async function searchEntries(ctx: Ctx, f: EntrySearch = {}): Promise<{ en
   return { entries: rows.map((r) => toEntry(r, lines.get(r.id) ?? [])), total: count?.n ?? 0 };
 }
 
-/** Find or create a customer or vendor by name. */
+/** Find or create a customer or vendor by name. A name merged into another vendor finds the vendor kept. */
 export async function ensureContact(db: Db, companyId: string, name: string, kind = 'vendor'): Promise<string> {
   const trimmed = name.trim();
   const [existing] = await db.query<{ id: string }>(
-    `select id from contacts where company_id = $1 and lower(name) = lower($2)`,
+    `select coalesce(merged_into, id) as id from contacts where company_id = $1 and lower(name) = lower($2)`,
     [companyId, trimmed],
   );
   if (existing) return existing.id;
@@ -456,8 +458,10 @@ export async function listContacts(ctx: Ctx): Promise<{ id: string; name: string
   requireRead(ctx);
   const rows = await ctx.db.query<Record<string, any>>(
     `select c.id, c.name, c.kind, count(distinct l.entry_id) as entry_count
-       from contacts c left join entry_lines l on l.company_id = c.company_id and l.contact_id = c.id
-      where c.company_id = $1 group by c.id order by c.name`,
+       from contacts c
+       left join contacts m on m.company_id = c.company_id and (m.id = c.id or m.merged_into = c.id)
+       left join entry_lines l on l.company_id = c.company_id and l.contact_id = m.id
+      where c.company_id = $1 and c.merged_into is null group by c.id order by c.name`,
     [ctx.companyId],
   );
   return rows.map((r) => ({ id: r.id, name: r.name, kind: r.kind, entryCount: r.entry_count }));

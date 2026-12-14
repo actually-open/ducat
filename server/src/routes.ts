@@ -554,6 +554,11 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/vendors', async (req, res) => {
     res.json({ vendors: await core.listVendors(ctxOf(req)) });
   });
+  /** Make several vendors one, under the name of the one kept. */
+  r.post('/vendors/merge', async (req, res) => {
+    const input = body(req, z.object({ keepId: z.string().uuid(), mergeIds: z.array(z.string().uuid()).min(1).max(200) }));
+    res.json(await core.mergeVendors(ctxOf(req), input));
+  });
   r.get('/audit', async (req, res) => {
     res.json(
       await core.listAudit(ctxOf(req), {

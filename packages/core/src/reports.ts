@@ -409,7 +409,8 @@ export async function generalLedger(
             e.entry_date, e.memo, c.name as contact_name
        from entry_lines l
        join journal_entries e on e.id = l.entry_id
-       left join contacts c on c.id = l.contact_id
+       left join contacts c0 on c0.id = l.contact_id
+       left join contacts c on c.id = coalesce(c0.merged_into, c0.id)
       where l.company_id = $1 and e.entry_date between $2::date and $3::date
         and ($4::uuid is null or l.account_id = $4::uuid)
       order by e.entry_date, e.entry_number, l.line_no`,
@@ -699,7 +700,8 @@ export async function spendByVendor(
        from entry_lines l
        join journal_entries e on e.id = l.entry_id
        join accounts a on a.id = l.account_id
-       join contacts c on c.id = l.contact_id
+       join contacts c0 on c0.id = l.contact_id
+       join contacts c on c.id = coalesce(c0.merged_into, c0.id)
       where l.company_id = $1 and a.type in ('expense', 'cogs', 'other_expense')
         and e.entry_date between $2::date and $3::date
       group by c.id
