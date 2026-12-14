@@ -755,7 +755,9 @@ describe('API tokens and the MCP server', () => {
     expect(page.status).toBe(200);
     expect(page.json).toContain('<meta property="og:title" content="Blue Bottle, by month">');
     expect(page.json).toContain(`<meta property="og:image" content="http://web.test${path}/image.png">`);
-    expect(page.json).toContain(`url=http://web.test/c/${a.companyId}/transactions?tab=all&amp;q=blue+bottle`);
+    // the page opens with the link's chart named in its address, for the app to draw above it
+    expect(page.json).toContain(`url=http://web.test/c/${a.companyId}/transactions?tab=all&amp;q=blue+bottle&amp;chart=${chart.chart_id}`);
+    expect((await call('GET', `${a.c}/charts/${chart.chart_id}`, { cookie: a.cookie })).json.spec.title).toBe('Paid to Blue Bottle by month');
     const image = await call('GET', `${path}/image.png`);
     expect(image.status).toBe(200);
     expect(image.headers.get('content-type')).toBe('image/png');
@@ -764,6 +766,7 @@ describe('API tokens and the MCP server', () => {
     const card = await tool('link_to_page', { page: 'transactions', tab: 'review', title: 'Waiting for review' });
     expect(card.preview).toBe('a title card');
     expect((await call('GET', `${new URL(card.url).pathname}/image.png`)).status).toBe(200);
+    expect((await call('GET', new URL(card.url).pathname)).json).not.toContain('chart=');
 
     // a report's card carries its figures, read from the books for the link's period
     const pl = await tool('link_to_page', { page: 'profit_and_loss', title: 'P&L this year', from: '2026-01-01', to: '2026-12-31' });

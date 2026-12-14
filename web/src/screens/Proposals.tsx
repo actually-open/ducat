@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Proposal, ProposalStatus } from '@florin/shared';
 import { errorMessage, isNotFound } from '../lib/api';
@@ -23,6 +23,7 @@ import {
   Money,
   PageHeader,
   SkeletonRows,
+  Spinner,
   Tabs,
   Textarea,
   type Tone,
@@ -81,6 +82,12 @@ export function Proposals() {
   const [limit, setLimit] = useState(PAGE);
   useEffect(() => setLimit(PAGE), [tab]);
   const query = useQuery(...q.proposals(api, versions, tab, limit));
+  // the list is a page; a change set can be longer than what is loaded, and approving it approves all of it
+  const sets = useQuery(() => api.changeSets(), [api, versions.proposals], tab === 'open');
+  const sizeOf = (changeSet: string, loaded: number): number =>
+    Math.max(loaded, sets.data?.find((c) => c.changeSet === changeSet)?.open ?? 0);
+  /** A whole change set being approved: said on the page, since a long one takes the server a while. */
+  const [approvingSet, setApprovingSet] = useState<{ changeSet: string; count: number } | null>(null);
 
   /** Proposals in the same change set are shown together, where the first of them appears. */
   const groups = useMemo(() => {
@@ -100,23 +107,27 @@ export function Proposals() {
     return out;
   }, [query.data]);
 
+  // putting rows back happens after a wait, by when the counts this render saw are out of date
+  const adjust = useRef(adjustCounts);
+  adjust.current = adjustCounts;
+
   /** Take proposals off the open list at once, ahead of the server; returns how to put them back. */
-  const takeOff = (ids: string[]) => {
+  const takeOff = (ids: string[], notLoaded = 0) => {
     const before = query.data;
     if (!before || tab !== 'open') return () => undefined;
-    const gone = before.filter((p) => ids.includes(p.id)).length;
+    const gone = before.filter((p) => ids.includes(p.id)).length + notLoaded;
     query.setData(before.filter((p) => !ids.includes(p.id)));
     adjustCounts({ openProposals: -gone });
     return () => {
       query.setData(before);
-      adjustCounts({ openProposals: gone });
+      adjust.current({ openProposals: gone });
     };
   };
 
   /** Run a decision: its rows leave the open list straight away, and come back if the server refuses it. */
-  const withBusy = async (ids: string[], fn: () => Promise<void>) => {
+  const withBusy = async (ids: string[], fn: () => Promise<void>, notLoaded = 0) => {
     setBusy((b) => new Set([...b, ...ids]));
-    const putBack = takeOff(ids);
+    const putBack = takeOff(ids, notLoaded);
     try {
       await fn();
       invalidate('proposals', 'transactions', 'entries', 'rules', 'accounts');
@@ -144,19 +155,28 @@ export function Proposals() {
     });
 
   const approveAll = async (changeSet: string, items: Proposal[]) => {
+    const count = sizeOf(changeSet, items.length);
     const ok = await confirm({
-      title: `Approve all ${items.length} proposals?`,
-      body: `Everything in the change set “${changeSet}” will be applied to the ledger together. Each posted entry can still be reversed afterwards.`,
-      confirmLabel: `Approve ${items.length}`,
+      title: `Approve all ${count} proposals?`,
+      body: `Everything in the change set “${changeSet}” will be applied to the ledger together${
+        count > items.length ? `, including the ${count - items.length} not shown on this page yet` : ''
+      }. Each posted entry can still be reversed afterwards.`,
+      confirmLabel: `Approve ${count}`,
     });
     if (!ok) return;
-    await withBusy(
-      items.map((p) => p.id),
-      async () => {
-        const result = await api.approveChangeSet(changeSet);
-        toast({ tone: 'success', title: `Approved ${plural(result.length, 'proposal')}`, body: changeSet });
-      },
-    );
+    setApprovingSet({ changeSet, count });
+    try {
+      await withBusy(
+        items.map((p) => p.id),
+        async () => {
+          const result = await api.approveChangeSet(changeSet);
+          toast({ tone: 'success', title: `Approved ${plural(result.length, 'proposal')}`, body: changeSet });
+        },
+        count - items.length,
+      );
+    } finally {
+      setApprovingSet(null);
+    }
   };
 
   const row = (p: Proposal) => {
@@ -254,7 +274,18 @@ export function Proposals() {
         ]}
       />
 
-      {query.loading ? (
+      {approvingSet && (
+        <Card>
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }} role="status">
+            <Spinner />
+            <span>
+              Approving {plural(approvingSet.count, 'proposal')} in “{humanize(approvingSet.changeSet)}”…{' '}
+              <span className="muted">A long set can take a minute. They stay open until all of them are in.</span>
+            </span>
+          </div>
+        </Card>
+      )}
+      {query.loading || (groups.length === 0 && tab === 'open' && !approvingSet && (busy.size > 0 || query.refreshing)) ? (
         <Card flush>
           <SkeletonRows rows={5} height={68} />
         </Card>
@@ -262,7 +293,7 @@ export function Proposals() {
         <Card>
           <ErrorState error={query.error} onRetry={() => void query.reload()} />
         </Card>
-      ) : groups.length === 0 ? (
+      ) : groups.length === 0 && approvingSet ? null : groups.length === 0 ? (
         <Card>
           {tab === 'open' ? (
             <EmptyState
@@ -294,7 +325,8 @@ export function Proposals() {
                     <Icon name="proposals" size={15} />
                     {humanize(group.changeSet)}
                     <span className="muted">
-                      · {plural(group.items.length, 'proposal')} from {group.items[0]!.actorLabel}
+                      · {plural(sizeOf(group.changeSet, group.items.length), 'proposal')} from {group.items[0]!.actorLabel}
+                      {sizeOf(group.changeSet, group.items.length) > group.items.length && ` · first ${group.items.length} shown`}
                     </span>
                   </span>
                 }
@@ -303,7 +335,7 @@ export function Proposals() {
                   canPost &&
                   group.items.length > 1 && (
                     <Button size="sm" variant="primary" icon="check" onClick={() => void approveAll(group.changeSet!, group.items)} disabled={group.items.some((p) => busy.has(p.id))}>
-                      Approve all {group.items.length}
+                      Approve all {sizeOf(group.changeSet!, group.items.length)}
                     </Button>
                   )
                 }

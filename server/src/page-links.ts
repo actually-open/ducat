@@ -24,6 +24,15 @@ const labelOf = (path: string): string | undefined => {
 };
 
 /**
+ * The page's address with the link's chart named in it, for the app to draw above the page. A view is left
+ * as it is: it already shows its own charts.
+ */
+export function withChart(path: string, chartId: string | null): string {
+  if (!chartId || /[?&]chart=/.test(path) || /^\/c\/[^/]+\/v\//.test(path)) return path;
+  return `${path}${path.includes('?') ? '&' : '?'}chart=${chartId}`;
+}
+
+/**
  * The links the assistant hands out: /l/<token> answers a link preview with its title and picture and
  * sends a person on to the page in the app, which asks them to sign in. /l/<token>/image.png is the
  * picture: the chart, or a card with the title and, for a report, its headline figures.
@@ -38,7 +47,8 @@ export function pageLinkRouter(deps: Pick<Deps, 'db' | 'webUrl'>): Router {
       res.status(404).type('html').send('<!doctype html><title>Ducat</title><p>This link does not exist.</p>');
       return;
     }
-    const target = `${web}${link.path}`;
+    // a link made with a chart opens its page with that chart above it, live, not only as the preview's picture
+    const target = `${web}${withChart(link.path, link.chartId)}`;
     const preview = link.previewable
       ? [
           `<meta property="og:title" content="${esc(link.title)}">`,
