@@ -6,7 +6,7 @@ import { day, describeConditions, plural } from '../lib/format';
 import { useAction, useDebounced, useDocumentTitle, useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
 import { useCompany } from '../state/company';
-import { AccountPicker } from '../ui/AccountPicker';
+import { CategoryPicker } from '../shell/AddAccount';
 import { Icon } from '../ui/Icon';
 import { Modal, useConfirm, useToast } from '../ui/overlay';
 import {
@@ -344,7 +344,7 @@ function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccou
 
           <p className="section-label section-gap">Then</p>
           <Field label="Categorize to">
-            <AccountPicker accounts={accounts} value={accountId} onChange={(id) => setAccountId(id)} placeholder="Choose an account" />
+            <CategoryPicker accounts={accounts} value={accountId} onChange={(id) => setAccountId(id)} placeholder="Choose an account" />
           </Field>
           <Field label="Set the vendor or customer to" optional>
             <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Amazon" />

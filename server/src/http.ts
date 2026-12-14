@@ -12,6 +12,7 @@ import {
   isEmailVerified,
   issueToken,
   listCompanies,
+  type AccountPlacer,
   type ModelSuggester,
   type ModelProvider,
   resolveToken,
@@ -45,6 +46,8 @@ export interface Deps {
   /** Reads a company's website and says what the business does, in a few sentences; null when it learns nothing. */
   research?: Researcher;
   model: ModelSuggester | null;
+  /** Says where a new account belongs in the chart, from its name. Unset, nothing is suggested. */
+  placeAccount?: AccountPlacer;
   /** Syncs and website reading after a request is answered. Default: run inside this process. */
   jobs?: Jobs;
   /** Answers a question with the agent loop; null when no model is configured. */

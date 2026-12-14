@@ -7,6 +7,7 @@ import type {
   AmortizationSchedule,
   AccountDeletionCompany,
   Account,
+  AccountPlacement,
   StoredFile,
   AccountType,
   AuditEvent,
@@ -466,6 +467,8 @@ export function createClient(options: ClientOptions = {}) {
           parentId?: string | null;
           description?: string | null;
         }) => post<Account>(`${c}/accounts`, body),
+        /** Where an account with this name would go in the chart; null when there is no model to ask. Takes a few seconds. */
+        suggestAccount: (body: { name: string }) => post<{ suggestion: AccountPlacement | null }>(`${c}/accounts/suggest`, body),
         updateAccount: (id: string, body: { name?: string; description?: string | null; isActive?: boolean }) =>
           patch<Account>(`${c}/accounts/${id}`, body),
 

@@ -287,6 +287,17 @@ export function companyRoutes(deps: Deps): Router {
     );
     res.status(201).json(await core.createAccount(ctxOf(req), input));
   });
+  /** Where an account with this name would go in the chart, to fill in the form for adding it; null with no model. */
+  r.post('/accounts/suggest', askLimit, async (req, res) => {
+    const input = body(req, z.object({ name: z.string().trim().min(1).max(120) }));
+    // a model that is down or slow is no reason to stop someone adding an account by hand
+    const suggestion = await core.suggestAccountPlacement(ctxOf(req), input.name, deps.placeAccount).catch((err) => {
+      if (err instanceof core.FlorinError) throw err;
+      console.error('account placement failed', describeError(err));
+      return null;
+    });
+    res.json({ suggestion });
+  });
   r.patch('/accounts/:id', async (req, res) => {
     const patch = body(
       req,

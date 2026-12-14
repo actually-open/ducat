@@ -4,7 +4,7 @@ import { errorMessage } from '../lib/api';
 import { plural } from '../lib/format';
 import { useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
-import { AccountPicker } from '../ui/AccountPicker';
+import { CategoryPicker } from '../shell/AddAccount';
 import { Icon } from '../ui/Icon';
 import { useToast } from '../ui/overlay';
 import { Button, cx, Money } from '../ui/primitives';
@@ -110,7 +110,7 @@ export function ReviewGroups() {
                 </span>
               </span>
               <span className="group-row-pick">
-                <AccountPicker
+                <CategoryPicker
                   accounts={accounts}
                   value={accountId}
                   onChange={(id) => setChosen((c) => ({ ...c, [key]: id }))}

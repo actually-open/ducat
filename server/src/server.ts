@@ -75,6 +75,7 @@ const deps: Deps = {
   fetchIcon: createIconFetcher(),
   research: createResearcher(createPageFetcher(), models.describe),
   model,
+  placeAccount: models.place,
   ask,
   checkModelKey: (provider, key, model) => checkModelKey(provider, key, model),
   defaultModels: DEFAULT_MODELS,
