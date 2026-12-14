@@ -83,7 +83,7 @@ export const env = {
     /** A dedicated line's number, shown in Settings. A shared line gives each phone its own. */
     lineNumber: process.env.SPECTRUM_LINE_NUMBER || undefined,
   },
-  /** Cloudflare R2, a private bucket, for attachments and profile pictures. Other common names for each are read too. */
+  /** Cloudflare R2, a private bucket for attachments, vendor logos and profile pictures. */
   r2: {
     accessKeyId: process.env.R2_ACCESS_KEY_ID || undefined,
     secretAccessKey: process.env.R2_SECRET_ACCESS_KEY || process.env.R2_SECRET_KEY || undefined,

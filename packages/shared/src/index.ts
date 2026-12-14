@@ -573,6 +573,9 @@ export function createClient(options: ClientOptions = {}) {
           post<Entry>(`${c}/entries/${id}/reverse`, body),
         contacts: () => get<{ id: string; name: string; kind: string; entryCount: number }[]>(`${c}/contacts`),
         vendors: () => get<{ vendors: Vendor[] }>(`${c}/vendors`),
+        uploadVendorLogo: (vendorId: string, blob: Blob, name: string) =>
+          request<{ logoUrl: string }>('PUT', `${c}/vendors/${vendorId}/logo`, { file: { blob, name } }),
+        removeVendorLogo: (vendorId: string) => del(`${c}/vendors/${vendorId}/logo`),
         mergeVendors: (body: { keepId: string; mergeIds: string[] }) => post<{ merged: number }>(`${c}/vendors/merge`, body),
         audit: (query: { objectType?: string; objectId?: string; limit?: number } = {}) =>
           get<AuditEvent[]>(`${c}/audit`, query),

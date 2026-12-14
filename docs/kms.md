@@ -4,7 +4,7 @@ Ducat encrypts two kinds of thing at rest, and with KMS set up neither key it ne
 
 | What | How it is sealed | Wrapped by |
 |---|---|---|
-| Files in R2 (receipts, invoices, profile pictures) | Each file with its own AES-256-GCM key | `KMS_FILES_KEY_ID`, one KMS request per file sealed or opened |
+| Files in R2 (receipts, invoices, vendor logos, profile pictures) | Each file with its own AES-256-GCM key | `KMS_FILES_KEY_ID`, one KMS request per file sealed or opened |
 | Bank and processor credentials, companies' AI keys, authenticator app secrets | AES-256-GCM with one secrets key | `KMS_SECRETS_KEY_ID`, unwrapped once when the server starts |
 
 Every KMS request carries an encryption context naming what it is for (`purpose` is `ducat-file` with the file's

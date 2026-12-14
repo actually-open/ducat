@@ -3,7 +3,7 @@ import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { assertNotAmortized, ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
 import { merchantLogo, type MerchantLogo } from './merchants';
-import { vendorKeySql } from './vendors';
+import { uploadedVendorLogo, vendorKeySql } from './vendors';
 import { assertDate } from './money';
 import { detectOnchain, isSaneHash, normalizeNetwork, onchainRef, type OnchainRef } from './onchain';
 import { closedThrough } from './periods';
@@ -51,7 +51,7 @@ export interface SourceTransaction {
   category: { accountId: string; accountName: string; accountCode: string; classId?: string | null; departmentId?: string | null }[];
   /** For a transaction that happened on a blockchain: the network, its hash, and where to look it up. */
   onchain: OnchainRef | null;
-  /** Whose logo to show: one the bank sent, or the website of a business Ducat recognizes. */
+  /** The company's vendor logo, then one from the bank or the business's website. */
   logo: MerchantLogo | null;
 }
 
@@ -134,7 +134,14 @@ const TXN_SELECT = `
          (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code, 'classId', l.class_id, 'departmentId', l.department_id)), '[]'::json)
             from entry_lines l join accounts a on a.id = l.account_id
            where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category,
-         (select v.domain from vendor_sites v where v.name_key = ${vendorKeySql('t.merchant_name')}) as vendor_domain
+         (select v.domain from vendor_sites v where v.name_key = ${vendorKeySql('t.merchant_name')}) as vendor_domain,
+         -- Use the posted contact when present. For uncategorized lines, match the name as ensureContact does.
+         (select f.id from files f where f.company_id = t.company_id and f.vendor_id = coalesce(
+           (select coalesce(c.merged_into, c.id) from entry_lines l join contacts c on c.id = l.contact_id
+             where l.entry_id = t.entry_id and c.company_id = t.company_id limit 1),
+           (select coalesce(c.merged_into, c.id) from contacts c
+             where c.company_id = t.company_id and lower(c.name) = lower(btrim(t.merchant_name)))
+         )) as logo_file_id
     from source_transactions t
     join source_accounts sa on sa.id = t.source_account_id`;
 
@@ -157,8 +164,8 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   suggestion: r.suggestion ?? null,
   category: r.entry_id ? (r.category ?? []) : [],
   onchain: onchainOf(r),
-  // one the bank sent or Ducat knows, else the website a search found for this merchant
   logo:
+    uploadedVendorLogo(r.company_id, r.logo_file_id) ??
     merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }) ??
     (r.vendor_domain ? { url: null, domain: r.vendor_domain } : null),
 });

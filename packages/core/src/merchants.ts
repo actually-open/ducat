@@ -294,7 +294,7 @@ const httpsUrl = (value: unknown): string | null => {
 };
 
 export interface MerchantLogo {
-  /** A logo the bank sent, ready to show. */
+  /** A company upload served under /api, or an HTTPS image the bank sent. */
   url: string | null;
   /** The business's website, to find its icon on when there is no url. */
   domain: string | null;

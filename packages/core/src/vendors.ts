@@ -1,6 +1,7 @@
 import { audit } from './audit';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
+import { vendorLogoUrl } from './files';
 import { merchantLogo, siteHost, type MerchantLogo } from './merchants';
 
 /**
@@ -101,6 +102,10 @@ export function vendorLogo(name: string, sites: Map<string, string>): MerchantLo
   return domain ? { url: null, domain } : null;
 }
 
+export function uploadedVendorLogo(companyId: string, fileId: string | null): MerchantLogo | null {
+  return fileId ? { url: vendorLogoUrl(companyId, fileId), domain: null } : null;
+}
+
 export interface Vendor {
   id: string;
   name: string;
@@ -121,15 +126,16 @@ export async function listVendors(ctx: Ctx): Promise<Vendor[]> {
     `select c.id, c.name, c.kind, count(distinct l.entry_id) as entry_count,
             coalesce(sum(case when a.type in ('expense', 'cogs', 'other_expense') then l.debit - l.credit else 0 end), 0) as spent,
             max(e.entry_date) as last_date,
-            v.domain
+            v.domain, f.id as logo_file_id
        from contacts c
        left join contacts m on m.company_id = c.company_id and (m.id = c.id or m.merged_into = c.id)
        left join entry_lines l on l.company_id = c.company_id and l.contact_id = m.id
        left join accounts a on a.id = l.account_id
        left join journal_entries e on e.id = l.entry_id
        left join vendor_sites v on v.name_key = ${vendorKeySql('c.name')}
+       left join files f on f.company_id = c.company_id and f.vendor_id = c.id
       where c.company_id = $1 and c.kind <> 'customer' and c.merged_into is null
-      group by c.id, v.domain
+      group by c.id, v.domain, f.id
       order by spent desc, c.name`,
     [ctx.companyId],
   );
@@ -143,7 +149,7 @@ export async function listVendors(ctx: Ctx): Promise<Vendor[]> {
       entryCount: Number(r.entry_count),
       spent: Number(r.spent),
       lastDate: last,
-      logo: vendorLogo(r.name, sites),
+      logo: uploadedVendorLogo(ctx.companyId, r.logo_file_id) ?? vendorLogo(r.name, sites),
     };
   });
 }
@@ -152,7 +158,7 @@ export async function listVendors(ctx: Ctx): Promise<Vendor[]> {
  * Make several vendors one: every entry that names any of them counts for the one kept, and so does a later
  * transaction under any of their names. Posted lines are not rewritten; the others point at the one kept.
  */
-export async function mergeVendors(ctx: Ctx, input: { keepId: string; mergeIds: string[] }): Promise<{ merged: number }> {
+export async function mergeVendors(ctx: Ctx, input: { keepId: string; mergeIds: string[] }): Promise<{ merged: number; removedLogoKeys?: string[] }> {
   requirePost(ctx);
   const mergeIds = [...new Set(input.mergeIds)].filter((id) => id !== input.keepId);
   if (mergeIds.length === 0) fail('validation', 'Choose at least two vendors to merge.');
@@ -165,6 +171,14 @@ export async function mergeVendors(ctx: Ctx, input: { keepId: string; mergeIds: 
     const others = rows.filter((r) => r.id !== input.keepId);
     if (!keep || others.length !== mergeIds.length) fail('not_found', 'One of those vendors no longer exists.');
     if (rows.some((r) => r.merged_into)) fail('conflict', 'One of those vendors was already merged into another.');
+    // Prefer the kept vendor's picture, then the most recent upload under any of the other names.
+    const [logo, ...unused] = await tx.query<{ id: string; vendor_id: string; storage_key: string }>(
+      `select id, vendor_id, storage_key from files where company_id = $1 and vendor_id = any($2::uuid[])
+        order by (vendor_id = $3) desc, created_at desc, id`,
+      [ctx.companyId, [keep.id, ...mergeIds], keep.id],
+    );
+    if (logo && logo.vendor_id !== keep.id) await tx.query(`update files set vendor_id = $2 where id = $1`, [logo.id, keep.id]);
+    if (unused.length) await tx.query(`delete from files where id = any($1::uuid[])`, [unused.map((f) => f.id)]);
     // one that is also a customer keeps being one
     const kind = rows.every((r) => r.kind === keep.kind) ? keep.kind : 'both';
     if (kind !== keep.kind) await tx.query(`update contacts set kind = $2 where id = $1`, [keep.id, kind]);
@@ -174,6 +188,6 @@ export async function mergeVendors(ctx: Ctx, input: { keepId: string; mergeIds: 
       [ctx.companyId, keep.id, mergeIds],
     );
     await audit(ctx, 'contact.merged', 'contact', keep.id, { name: keep.name, merged: others.map((r) => ({ id: r.id, name: r.name })) }, tx);
-    return { merged: others.length };
+    return { merged: others.length, ...(unused.length ? { removedLogoKeys: unused.map((f) => f.storage_key) } : {}) };
   });
 }
