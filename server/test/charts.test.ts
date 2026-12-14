@@ -73,7 +73,7 @@ describe('chart picture', () => {
     expect(down).toMatch(/fill="#c93b17"[^>]*>▼ \$25\.00 \(-25%\)/);
   });
 
-  it('gives two-series comparisons stone vs ink colors, totals, and inline per-period % pills', () => {
+  it('gives two-series comparisons the first two palette colors, totals, and inline per-period % pills', () => {
     const svg = renderChartSvg(
       spec({
         title: 'Stripe payouts',
@@ -83,8 +83,9 @@ describe('chart picture', () => {
         ],
       }),
     );
-    expect(svg).toContain('#cec7b4');
-    expect(svg).toContain('#1e1e1b');
+    expect(svg).toContain('fill="#2a6ff0"');
+    expect(svg).toContain('fill="#e09a00"');
+    expect(svg).not.toContain('#cec7b4');
     expect(svg).toContain('>$162,449</text>');
     expect(svg).toContain('▼ 10.8% vs 2025');
     expect(svg).toContain('>+0.7%</text>');

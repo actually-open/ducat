@@ -35,13 +35,14 @@ const C = {
   negSoft: '#f9e5de',
   up: '#128c4a',
   down: '#d9461e',
-  // two-series comparison: quiet warm stone for the baseline, Ducat ink for the hero series
-  comparePrior: '#cec7b4',
-  compareCurrent: '#1e1e1b',
 };
 
-/** Three or four series side by side take these in order, harmonious with the warm card. */
-const MULTI_SERIES = ['#1e1e1b', '#c5a667', '#5e7c6e', '#b56345'];
+/**
+ * Two to four series side by side take these in order: blue, amber, violet, teal. Checked to stay apart
+ * for colour-blind readers, and kept clear of the green and red that mean a gain and a loss. The web app
+ * draws the same chart with the same colours (--series-1 to --series-4 in base.css).
+ */
+const MULTI_SERIES = ['#2a6ff0', '#e09a00', '#7b4fe0', '#0b9887'];
 
 /** Charts whose figures are money going out, though they are drawn as positive amounts. */
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
@@ -52,10 +53,9 @@ const IN_OUT_SOURCES = new Set(['income_and_expenses_by_month', 'merchant_both_b
 /** A bar's colour on a one-series chart: green for money in or a gain, terracotta for money out or a loss. */
 const barFill = (spec: ChartSpec, y: number) => (y < 0 || OUTGOING.has(spec.source ?? '') ? C.down : C.up);
 
-/** A series' colour: income/expenses keep green and red; 2-series comparisons use stone vs ink; 3-4 series use the editorial palette. */
+/** A series' colour: income/expenses keep green and red; any other chart of several series takes the palette in order. */
 function seriesColor(spec: ChartSpec, i: number): string {
   if (IN_OUT_SOURCES.has(spec.source ?? '')) return i === 0 ? C.up : C.down;
-  if (spec.series.length === 2) return i === 0 ? C.comparePrior : C.compareCurrent;
   return MULTI_SERIES[i] ?? C.ink;
 }
 
@@ -381,7 +381,7 @@ export function renderChartSvg(spec: ChartSpec): string {
           const deltaStr = `${isUp ? '+' : ''}${r1(pct)}%`;
           const cx = left + slot * i + slot / 2;
           const highestBarY = Math.min(y(Math.max(0, v0)), y(Math.max(0, v1)));
-          const pillY = Math.max(top - 4, highestBarY - (showMultiValues ? 38 : 24));
+          const pillY = Math.max(top - 4, highestBarY - (showMultiValues ? 43 : 24));
           out.push(pill(cx, pillY, deltaStr, isUp ? C.pos : C.neg, isUp ? C.posSoft : C.negSoft, 17, 10));
         }
       }
