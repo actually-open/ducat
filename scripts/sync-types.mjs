@@ -11,7 +11,7 @@ const core = join(root, 'packages/core/src');
 
 const WANTED = {
   'ctx.ts': ['ActorKind', 'Channel', 'Role', 'Scope'],
-  'accounts.ts': ['AccountType', 'Account'],
+  'accounts.ts': ['AccountType', 'Account', 'AccountPlacement'],
   'entries.ts': ['SourceType', 'EntryLine', 'Entry'],
   'onchain.ts': ['OnchainRef'],
   'merchants.ts': ['MerchantLogo'],

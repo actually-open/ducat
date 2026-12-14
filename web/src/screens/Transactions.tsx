@@ -10,6 +10,7 @@ import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } fro
 import { q as queries, warmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
+import { CategoryPicker } from '../shell/AddAccount';
 import { ReviewGroups } from './ReviewGroups';
 import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
@@ -643,7 +644,7 @@ export function Transactions() {
                 Accept {acceptable.length > 0 ? plural(acceptable.length, 'suggestion') : 'suggestions'}
               </Button>
             )}
-            <AccountPicker
+            <CategoryPicker
               accounts={accounts}
               value={null}
               variant="inline"
@@ -937,7 +938,7 @@ function CategoryCell({
         </Button>
       )}
       {canPost ? (
-        <AccountPicker
+        <CategoryPicker
           accounts={accounts}
           value={null}
           variant="inline"
@@ -1774,13 +1775,13 @@ function TransactionDrawer({
                 />
               ) : mode === 'single' ? (
                 <Field label="Category">
-                  <AccountPicker accounts={accounts} value={accountId} onChange={(aid) => setAccountId(aid)} filter={(a) => a.id !== txn.ledgerAccountId} lead={leadTypes(txn.amount)} placeholder="Choose a category" />
+                  <CategoryPicker accounts={accounts} value={accountId} onChange={(aid) => setAccountId(aid)} filter={(a) => a.id !== txn.ledgerAccountId} lead={leadTypes(txn.amount)} placeholder="Choose a category" />
                 </Field>
               ) : (
                 <div className="splits">
                   {splits.map((line, index) => (
                     <div key={line.key} className="split-row">
-                      <AccountPicker
+                      <CategoryPicker
                         accounts={accounts}
                         value={line.accountId}
                         placeholder="Category"

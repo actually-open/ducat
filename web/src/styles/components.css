@@ -1522,6 +1522,17 @@ tr.is-cursor .row-action,
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.picker-create {
+  gap: 8px;
+  color: var(--accent);
+}
+.picker-option + .picker-create,
+div + .picker-create {
+  margin-top: 4px;
+  border-top: 1px solid var(--line);
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
 .picker-empty {
   padding: 16px 8px;
   color: var(--text-3);

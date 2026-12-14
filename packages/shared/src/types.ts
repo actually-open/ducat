@@ -36,6 +36,19 @@ export interface Account {
   balance: number;
 }
 
+/** Where a new account would go in the chart, worked out from its name, for a person to confirm or change. */
+export interface AccountPlacement {
+  type: AccountType;
+  /** The kind of account within its type, such as operating or payroll for an expense. */
+  subtype: string | null;
+  /** The existing account it would sit under; null for a top-level account. */
+  parentId: string | null;
+  /** An unused code that sits where the account belongs in the chart. */
+  code: string;
+  /** One short sentence on why, to show the person. */
+  reason: string;
+}
+
 // ---- from core/entries.ts
 
 export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
