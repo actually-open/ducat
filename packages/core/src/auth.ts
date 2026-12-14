@@ -52,6 +52,8 @@ export interface User {
   name: string;
   /** One of Ducat's own staff, who may look at the books of companies that allow customer service to. */
   superuser?: boolean;
+  /** Their profile picture's address, or null for initials. Sent with the session. */
+  avatarUrl?: string | null;
 }
 
 export interface CompanySummary {

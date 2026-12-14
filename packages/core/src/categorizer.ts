@@ -99,6 +99,7 @@ async function loadHistory(ctx: Ctx, opts: { peopleOnly?: boolean } = {}): Promi
        join accounts a on a.id = l.account_id
        join journal_entries e on e.id = t.entry_id
       where t.company_id = $1 and t.status = 'posted' and ($2::boolean is not true or e.actor_kind = 'user')
+        and not exists (select 1 from quickbooks_links q where q.company_id = t.company_id and q.transaction_id = t.id and q.entry_id = t.entry_id)
         -- a movement between our own accounts is a transfer, not a category to learn
         and coalesce(a.subtype, '') not in ('bank', 'credit_card', 'clearing', 'processor')
         and (select count(*) from entry_lines x where x.entry_id = t.entry_id) = 2

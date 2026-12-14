@@ -42,6 +42,11 @@ export const env = {
   passkeyRpId: process.env.PASSKEY_RP_ID || undefined,
   /** The built web app. In production the API serves it, so the app and its API share one origin. */
   webDir: join(root, 'web', 'dist'),
+  quickBooks: process.env.QUICKBOOKS_CLIENT_ID && process.env.QUICKBOOKS_CLIENT_SECRET ? {
+    clientId: process.env.QUICKBOOKS_CLIENT_ID,
+    secret: process.env.QUICKBOOKS_CLIENT_SECRET,
+    environment: process.env.QUICKBOOKS_ENV === 'production' ? 'production' as const : 'sandbox' as const,
+  } : undefined,
   /** Sign-in with Google or Apple. A provider is offered only when all of its values are set. */
   social: {
     google:

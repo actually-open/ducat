@@ -24,6 +24,7 @@ import {
   IconButton,
   FormError,
   Input,
+  LinkButton,
   Loadable,
   Money,
   Notice,
@@ -1147,7 +1148,10 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     );
     return (
       <>
-        <PageHeader title="Accounts" actions={addButton} />
+        <PageHeader title="Accounts" actions={<>
+          {canPost && <LinkButton to={path('transactions/quickbooks')} icon="upload">Import from QuickBooks</LinkButton>}
+          {addButton}
+        </>} />
         <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
           {(data) => {
             const active = data.connections.filter((c) => c.status !== 'disconnected');

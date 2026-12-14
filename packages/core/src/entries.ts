@@ -373,6 +373,16 @@ function toEntry(r: Record<string, any>, lines: EntryLine[]): Entry {
   };
 }
 
+export async function getEntries(ctx: Ctx, ids: string[]): Promise<Entry[]> {
+  requireRead(ctx);
+  if (!ids.length) return [];
+  const entries = await ctx.db.query<Record<string, any>>(
+    `${ENTRY_SELECT} where e.company_id = $1 and e.id = any($2::uuid[])`, [ctx.companyId, ids],
+  );
+  const lines = await loadLines(ctx.db, ctx.companyId, ids);
+  return entries.map((e) => toEntry(e, lines.get(e.id) ?? []));
+}
+
 export async function getEntry(ctx: Ctx, id: string): Promise<Entry> {
   requireRead(ctx);
   const [row] = await ctx.db.query<Record<string, any>>(`${ENTRY_SELECT} where e.company_id = $1 and e.id = $2`, [

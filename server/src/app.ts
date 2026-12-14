@@ -22,6 +22,7 @@ import { shortLinkRouter } from './short-links';
 import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
+import { quickBooksCallback } from './quickbooks';
 import { AVATAR_KINDS, incoming, MAX_AVATAR, noStore, rawBody, sendStored, storeAndRecord } from './files';
 import { securityHeaders, serveWeb } from './webhost';
 
@@ -97,6 +98,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     next();
   });
   api.use(authenticate(deps));
+  api.get('/quickbooks/callback', requireSession, quickBooksCallback(deps));
 
   const startSession = async (req: Request, res: express.Response, user: core.User): Promise<void> => {
     res.status(201).json(await openSession(deps, req, res, user));

@@ -165,6 +165,8 @@ export interface SourceTransaction {
   currency: string;
   description: string;
   merchantName: string | null;
+  /** Explicitly approved QuickBooks payee. The original bank merchant stays intact. */
+  quickBooksPayee?: string | null;
   pending: boolean;
   status: TxnStatus;
   entryId: string | null;
@@ -517,6 +519,127 @@ export interface TrackingCategory {
   lineCount: number;
 }
 
+// ---- from core/quickbooks-source.ts
+
+export interface QbLine {
+  category: string;
+  amount: number;
+  className?: string;
+  department?: string;
+}
+
+export interface QbRow {
+  key: string;
+  bank: string;
+  date: string;
+  reference: string;
+  name: string;
+  memo: string;
+  amount: number;
+  lines: QbLine[];
+  issue?: string;
+  version?: string;
+  bankKind?: 'bank' | 'credit_card';
+}
+
+export interface QbSource {
+  label: string;
+  rows: QbRow[];
+  warnings: string[];
+  online?: { connectionId: string; from: string; to: string };
+}
+
+// ---- from core/quickbooks.ts
+
+export interface QbMapping {
+  bank: string;
+  sourceAccountId: string;
+  categories: { name: string; id: string }[];
+  tracking: { name: string; kind: 'class' | 'department'; id: string }[];
+}
+
+export interface QbAllocation {
+  accountId: string;
+  amount: number;
+  classId?: string | null;
+  departmentId?: string | null;
+}
+
+export interface QbCandidate {
+  id: string;
+  date: string;
+  description: string;
+  merchant: string;
+  reference: string;
+  status: TxnStatus;
+  entryId: string | null;
+  contact: string;
+  memo: string;
+  current: QbAllocation[];
+  blocked?: string;
+  changed?: string;
+  same: boolean;
+  suggested: boolean;
+}
+
+export interface QbReview {
+  revision: string;
+  rows: { row: QbRow; target: QbAllocation[]; candidates: QbCandidate[]; issue?: string }[];
+  unmatched: { id: string; date: string; name: string; amount: number }[];
+}
+
+export interface QbDecision {
+  key: string;
+  transactionId: string;
+  action: 'apply' | 'keep';
+  usePayee: boolean;
+  useMemo: boolean;
+}
+
+export interface QbLink {
+  sourceKey: string;
+  transactionId: string;
+  runId: string;
+  fingerprint: string;
+  entryId: string;
+  payeeId: string | null;
+}
+
+export interface QbReceipt {
+  mapping: QbMapping;
+  decisions: QbDecision[];
+  revision: string;
+  actor: string;
+  deferred: number;
+  changes: {
+    transactionId: string;
+    name: string;
+    date: string;
+    amount: number;
+    before: QbAllocation[];
+    after: QbAllocation[];
+    beforeId: string | null;
+    entryId: string;
+    reversalId?: string;
+    prior?: QbLink;
+    posted: boolean;
+  }[];
+}
+
+export interface QbRun {
+  id: string;
+  source: QbSource;
+  receipt: QbReceipt | null;
+  undone: boolean;
+}
+
+export interface QbStatus {
+  configured: boolean;
+  connection: { id: string; name: string; realm: string; environment: string } | null;
+  runs: { id: string; label: string; created: string; applied: boolean; undone: boolean }[];
+  mappings: QbMapping[];
+}
+
 // ---- from core/connections.ts
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -586,24 +709,28 @@ export interface CategorizeResult {
   modelError?: string;
 }
 
-/** After a transaction is categorized by hand: the rule that would do it every time, for the person to make or not. */
 export interface RuleOffer {
+  /** What the rule would be called, and when it applies: the merchant's name, and which way the money went. */
   name: string;
   conditions: RuleConditions;
   accountId: string;
   accountName: string;
+  /** Other transactions it would match: waiting ones it would categorize, posted ones it would correct if Ducat booked them. */
   others: number;
 }
 
-/** Waiting transactions with the same steady words, going the same way: decided together. */
 export interface ReviewGroup {
+  /** The steady words these transactions share, as ruleText finds them, and which way the money went. */
   text: string;
   direction: 'in' | 'out';
   count: number;
+  /** Their amounts added up, in cents, signed from the account. */
   total: number;
+  /** One of them, as the bank wrote it. */
   example: string;
   firstDate: string;
   lastDate: string;
+  /** The category most of them are already suggested, when any are. */
   suggestion: { accountId: string; accountName: string } | null;
 }
 
@@ -621,31 +748,10 @@ export interface User {
   id: string;
   email: string;
   name: string;
-  /** Their profile picture's address, or null for initials. Sent with the session. */
-  avatarUrl?: string | null;
   /** One of Ducat's own staff, who may look at the books of companies that allow customer service to. */
   superuser?: boolean;
-}
-
-/** A company customer service may open, as a super user finds it. */
-export interface SupportCompany {
-  id: string;
-  name: string;
-  website: string | null;
-  icon: string | null;
-  /** Its owners' addresses, to tell one "Acme" from another. */
-  owners: string[];
-}
-
-/** A file kept for a transaction, such as a receipt. */
-export interface StoredFile {
-  id: string;
-  name: string;
-  contentType: string;
-  size: number;
-  /** Who attached it, by name. */
-  uploadedBy: string | null;
-  createdAt: string;
+  /** Their profile picture's address, or null for initials. Sent with the session. */
+  avatarUrl?: string | null;
 }
 
 export interface CompanySummary {
@@ -675,6 +781,33 @@ export interface CompanyAbout {
   at: string;
 }
 
+/** A company customer service may open, as a super user finds it. */
+export interface SupportCompany {
+  id: string;
+  name: string;
+  website: string | null;
+  icon: string | null;
+  /** Its owners' addresses, to tell one "Acme" from another. */
+  owners: string[];
+}
+
+// ---- from core/files.ts
+
+/**
+ * Who owns which stored file. The bytes are in object storage (Cloudflare R2), put there and read back by the
+ * server. Attachments and vendor logos belong to a company. A profile picture belongs to its person,
+ * and anyone who shares a company with them may see it.
+ */
+
+export interface StoredFile {
+  id: string;
+  name: string;
+  contentType: string;
+  size: number;
+  uploadedBy: string | null;
+  createdAt: string;
+}
+
 // ---- from core/messaging.ts
 
 /**
@@ -698,11 +831,11 @@ export interface LinkSettings {
   textTo?: string;
 }
 
+/** Where a person talks to Ducat: iMessage through Photon, or a Telegram bot. */
 export type MessagingProvider = 'photon' | 'telegram';
 
 export interface MessagingLink {
   id: string;
-  /** The channel: iMessage through Photon, or Telegram. */
   provider: MessagingProvider;
   companyId: string;
   userId: string;
@@ -722,7 +855,7 @@ export interface MessagingLink {
  *
  * An invitation is a link with a secret in it, made by an owner for one email address. Only a hash of the
  * secret is kept, with the company's settings (so no table of its own), and the link works once, for a
- * person signed in with that address, until it expires. Ducat does not send email: the owner sends the link.
+ * person signed in with that verified address, until it expires. The owner shares the invitation link.
  */
 
 export interface Member {
@@ -951,7 +1084,7 @@ export interface AccountDeletionCompany {
   erased: boolean;
 }
 
-// from amortization.ts
+// ---- from core/amortization.ts
 
 export interface AmortizationMonth {
   /** The last day of the month. */
@@ -965,7 +1098,6 @@ export interface AmortizationEntryRef extends AmortizationMonth {
   entryNumber: number;
 }
 
-/** A payment spread over the months it pays for: booked to a prepaid asset, then moved into its expense a month at a time. */
 export interface AmortizationSchedule {
   id: string;
   transactionId: string;

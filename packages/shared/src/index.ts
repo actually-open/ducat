@@ -62,6 +62,11 @@ import type {
   TransferCandidate,
   TrialBalance,
   TxnStatus,
+  QbStatus,
+  QbDecision,
+  QbMapping,
+  QbReview,
+  QbRun,
   User,
 } from './types';
 
@@ -697,6 +702,16 @@ export function createClient(options: ClientOptions = {}) {
         /** Renames the ledger account it posts to as well. */
         renameSourceAccount: (sourceAccountId: string, name: string) =>
           patch<SourceAccount>(`${c}/source-accounts/${sourceAccountId}`, { name }),
+        quickBooks: () => get<QbStatus>(`${c}/quickbooks`),
+        connectQuickBooks: () => post<{ url: string }>(`${c}/quickbooks/connect`),
+        disconnectQuickBooks: () => del(`${c}/quickbooks/connection`),
+        scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>
+          post<QbRun>(`${c}/quickbooks/runs`, source),
+        quickBooksRun: (id: string) => get<QbRun>(`${c}/quickbooks/runs/${id}`),
+        previewQuickBooks: (id: string, mapping: QbMapping) => post<QbReview>(`${c}/quickbooks/runs/${id}/preview`, mapping),
+        applyQuickBooks: (id: string, mapping: QbMapping, revision: string, decisions: QbDecision[]) =>
+          post<QbRun>(`${c}/quickbooks/runs/${id}/apply`, { mapping, revision, decisions }),
+        undoQuickBooks: (id: string) => post<QbRun>(`${c}/quickbooks/runs/${id}/undo`, { confirm: true }),
         importCsv: (body: { accountName: string; kind?: 'checking' | 'savings' | 'credit_card'; csv: string }) =>
           post<CsvImportOutcome>(`${c}/import/csv`, body),
 

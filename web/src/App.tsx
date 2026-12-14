@@ -41,6 +41,7 @@ const ViewsScreen = lazy(() => import('./screens/View').then((m) => ({ default: 
 const ViewScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewScreen })));
 const Vendors = lazy(() => import('./screens/Vendors').then((m) => ({ default: m.Vendors })));
 const Support = lazy(() => import('./screens/Support').then((m) => ({ default: m.Support })));
+const QuickBooks = lazy(() => import('./screens/QuickBooks').then((m) => ({ default: m.QuickBooks })));
 const FixScreen = lazy(() => import('./screens/Fix').then((m) => ({ default: m.FixScreen })));
 
 /** Pages anyone may read, shown without waiting to learn who is signed in. */
@@ -174,6 +175,7 @@ export function App() {
           <Route path="/c/:companyId" element={<CompanyRoute />}>
             <Route index element={<Home />} />
             <Route path="transactions" element={<Transactions />} />
+            <Route path="transactions/quickbooks" element={<QuickBooks />} />
             <Route path="ledger" element={<Ledger />} />
             <Route path="ledger/new" element={<NewEntry />} />
             <Route path="ledger/:entryId" element={<EntryDetail />} />
