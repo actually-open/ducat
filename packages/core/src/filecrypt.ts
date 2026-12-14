@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, createHash, hkdfSync, randomBytes } from 'node:crypto';
 import { developing } from './connections';
 import type { Db } from './db';
+import { keyWrapper } from './kms';
 
 /**
  * Envelope encryption for stored files. Each file is sealed with its own random 256-bit data key
@@ -12,7 +13,11 @@ import type { Db } from './db';
  * The file's id is bound into both seals as associated data, so a sealed file or key moved to another row
  * fails to open.
  *
- * Master keys:
+ * With KMS (KMS_FILES_KEY_ID, see kms.ts) each data key is wrapped by AWS KMS, and comes back "v2.kms.<blob>":
+ * the master key is then in KMS and never on the server, and each file opened is one request in CloudTrail.
+ * Keys wrapped before KMS was set up are moved to it at start (rewrapFileKeys).
+ *
+ * Without KMS, a master key held by the server, "v1.<fingerprint>...":
  *   FILES_MASTER_KEY            the current one (32+ random bytes, base64). Unset, one is derived from
  *                               FLORIN_SECRET_KEY, so a server that has that already encrypts.
  *   FILES_MASTER_KEYS_PREVIOUS  earlier ones, comma-separated, still read while their keys are rewrapped.
@@ -87,25 +92,41 @@ function unwrap(wrapped: string, fileId: string): Buffer {
   return gcmOpen(master.key, Buffer.from(iv, 'base64'), Buffer.from(body, 'base64'), Buffer.from(tag, 'base64'), `ducat file key:${fileId}`);
 }
 
-/** Which master key a wrapped key names. */
+/** Which master key a wrapped key names: a fingerprint, or "kms". */
 export const masterKeyOf = (wrapped: string): string | undefined => wrapped.split('.')[1];
 
+/** What KMS is told each file key is for: the file it belongs to, so it opens for no other. */
+const fileContext = (fileId: string) => ({ purpose: 'ducat-file', file: fileId });
+const KMS_PREFIX = 'v2.kms.';
+
+async function unwrapAny(wrapped: string, fileId: string): Promise<Buffer> {
+  if (!wrapped.startsWith(KMS_PREFIX)) return unwrap(wrapped, fileId);
+  const kms = keyWrapper('files');
+  if (!kms) throw new Error('This file key is wrapped by KMS, and KMS is not set up here (KMS_FILES_KEY_ID).');
+  return kms.unwrap(wrapped.slice(KMS_PREFIX.length), fileContext(fileId));
+}
+
 /** Seal a file under a new data key: the bytes for the bucket, and the wrapped key for its row. */
-export function sealFile(fileId: string, plain: Uint8Array): { body: Uint8Array; wrappedKey: string } {
-  const dataKey = randomBytes(32);
+export async function sealFile(fileId: string, plain: Uint8Array): Promise<{ body: Uint8Array; wrappedKey: string }> {
+  const kms = keyWrapper('files');
+  const made = kms ? await kms.generate(fileContext(fileId)) : null;
+  const dataKey = made ? made.plain : randomBytes(32);
   try {
     const { iv, body, tag } = gcmSeal(dataKey, plain, `ducat file:${fileId}`);
-    return { body: new Uint8Array(Buffer.concat([MAGIC, iv, body, tag])), wrappedKey: wrap(dataKey, fileId, masterKeys().current) };
+    return {
+      body: new Uint8Array(Buffer.concat([MAGIC, iv, body, tag])),
+      wrappedKey: made ? `${KMS_PREFIX}${made.wrapped}` : wrap(dataKey, fileId, masterKeys().current),
+    };
   } finally {
     dataKey.fill(0);
   }
 }
 
 /** Open what sealFile made. Throws if a byte was changed, or the file or key belongs to another row. */
-export function openFile(fileId: string, sealed: Uint8Array, wrappedKey: string): Uint8Array {
+export async function openFile(fileId: string, sealed: Uint8Array, wrappedKey: string): Promise<Uint8Array> {
   const bytes = Buffer.from(sealed.buffer, sealed.byteOffset, sealed.byteLength);
   if (bytes.byteLength < MAGIC.length + IV + TAG || !bytes.subarray(0, MAGIC.length).equals(MAGIC)) throw new Error('Not a sealed file.');
-  const dataKey = unwrap(wrappedKey, fileId);
+  const dataKey = await unwrapAny(wrappedKey, fileId);
   try {
     const iv = bytes.subarray(MAGIC.length, MAGIC.length + IV);
     const body = bytes.subarray(MAGIC.length + IV, bytes.byteLength - TAG);
@@ -117,29 +138,33 @@ export function openFile(fileId: string, sealed: Uint8Array, wrappedKey: string)
 }
 
 /**
- * Wrap every file key that is not under the current master key with the current one. Only the small keys in
- * the database change; the files in the bucket stay as they are. Run at start, so rotating the master key is:
- * set the new FILES_MASTER_KEY, put the old one in FILES_MASTER_KEYS_PREVIOUS, deploy, then drop the old one.
+ * Wrap every file key that is not under the current master key with the current one: KMS when it is set up,
+ * else FILES_MASTER_KEY. Only the small keys in the database change; the files in the bucket stay as they are.
+ * Run at start, so moving to KMS is: set KMS_FILES_KEY_ID and deploy, keeping the old master key until the log
+ * says every key moved. Rotating a master key without KMS is: set the new FILES_MASTER_KEY, put the old one in
+ * FILES_MASTER_KEYS_PREVIOUS, deploy, then drop the old one.
  */
 export async function rewrapFileKeys(db: Db): Promise<{ rewrapped: number; unreadable: number }> {
-  const { current } = masterKeys();
+  const kms = keyWrapper('files');
+  const current = kms ? null : masterKeys().current;
   const rows = await db.query<{ id: string; wrapped_key: string }>(
     `select id, wrapped_key from files where wrapped_key is not null and split_part(wrapped_key, '.', 2) <> $1`,
-    [current.id],
+    [current ? current.id : 'kms'],
   );
   let rewrapped = 0;
   let unreadable = 0;
   for (const row of rows) {
     let dataKey: Buffer;
     try {
-      dataKey = unwrap(row.wrapped_key, row.id);
+      dataKey = await unwrapAny(row.wrapped_key, row.id);
     } catch {
       unreadable += 1;
       continue;
     }
     try {
       // only if no one else rewrapped it meanwhile
-      await db.query(`update files set wrapped_key = $3 where id = $1 and wrapped_key = $2`, [row.id, row.wrapped_key, wrap(dataKey, row.id, current)]);
+      const next = kms ? `${KMS_PREFIX}${await kms.wrap(dataKey, fileContext(row.id))}` : wrap(dataKey, row.id, current!);
+      await db.query(`update files set wrapped_key = $3 where id = $1 and wrapped_key = $2`, [row.id, row.wrapped_key, next]);
       rewrapped += 1;
     } finally {
       dataKey.fill(0);

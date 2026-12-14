@@ -14,9 +14,11 @@ import {
   requireSession,
   SESSION_COOKIE,
 } from './http';
-import { sendVerification } from './email';
+import { humanCheck } from './turnstile';
+import { sendPasswordReset, sendVerification } from './email';
 import { iconSoon } from './favicon';
 import { pageLinkRouter } from './page-links';
+import { shortLinkRouter } from './short-links';
 import { inlineJobs } from './jobs';
 import { passkeyRoutes } from './passkeys';
 import { companyRoutes } from './routes';
@@ -62,6 +64,8 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     next();
   });
 
+  // a file attached over MCP arrives as base64 inside the JSON, so that route takes more
+  app.use('/mcp', express.json({ limit: '28mb' }));
   app.use(
     express.json({
       limit: '6mb',
@@ -82,7 +86,8 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   if (jobs.handler) app.use('/api/inngest', jobs.handler);
 
   for (const router of mounts.root ?? []) app.use(router);
-  // links the assistant sends: a preview for anyone holding one, then the app
+  // links the assistant sends: a preview for anyone holding one, then the app; short ones first, as they hand on to page links
+  app.use(shortLinkRouter(deps));
   app.use(pageLinkRouter(deps));
 
   const api = Router();
@@ -102,7 +107,12 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   const perAccount = rateLimit(10, 15 * 60_000, (req) =>
     typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : null,
   );
-  api.post('/auth/signup', attempts, async (req, res) => {
+  // browsers prove a person is there before a password is looked at; see turnstile.ts
+  const human = humanCheck(deps.turnstile);
+  api.get('/auth/settings', (_req, res) => {
+    res.json({ turnstileSiteKey: deps.turnstile?.siteKey ?? null });
+  });
+  api.post('/auth/signup', attempts, human, async (req, res) => {
     const input = body(
       req,
       z.object({
@@ -134,7 +144,20 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const sent = await sendVerification(deps.db, deps.sendMail, deps.webUrl, req.auth!.user.id);
     res.json({ sent, email: req.auth!.user.email });
   });
-  api.post('/auth/login', attempts, perAccount, async (req, res) => {
+  // ---------------------------------------------------------------- forgotten passwords
+  // the same answer for every address, sent before the mail goes out, so neither words nor timing say who has an account
+  api.post('/auth/password/forgot', attempts, perAccount, async (req, res) => {
+    const input = body(req, z.object({ email: z.string().email() }));
+    if (!deps.sendMail) throw new core.FlorinError('conflict', 'This server cannot send email yet.');
+    res.json({ sent: true });
+    void sendPasswordReset(deps.db, deps.sendMail, deps.webUrl, input.email).catch((err) => console.error('password reset email failed', err));
+  });
+  api.post('/auth/password/reset', attempts, async (req, res) => {
+    const input = body(req, z.object({ token: z.string().min(20).max(200), password: z.string().min(10).max(200) }));
+    const user = await core.resetPassword(deps.db, input.token, input.password);
+    res.json({ email: user.email });
+  });
+  api.post('/auth/login', attempts, perAccount, human, async (req, res) => {
     const input = body(req, z.object({ email: z.string().email(), password: z.string().min(1) }));
     const user = await core.logIn(deps.db, input.email, input.password);
     // an account with a security key is not signed in by its password alone
@@ -183,6 +206,19 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   api.delete('/account/avatar', requireSession, async (req, res) => {
     const replaced = await core.clearAvatar(deps.db, req.auth!.user.id);
     if (replaced) await deps.files?.delete(replaced).catch(() => undefined);
+    res.status(204).end();
+  });
+  // what deleting the account would take with it, for the confirmation
+  api.get('/account/deletion', requireSession, async (req, res) => {
+    res.json(await core.accountDeletionPreview(deps.db, req.auth!.user.id));
+  });
+  // a person deletes their own account, and the books only they own; the body guards against a stray request
+  api.delete('/account', requireSession, async (req, res) => {
+    body(req, z.object({ confirm: z.literal('delete') }));
+    const channel = req.headers['x-florin-client'] === 'mobile' ? 'mobile' : 'web';
+    const { storageKeys } = await core.deleteAccount(deps.db, req.auth!.user.id, channel);
+    for (const key of storageKeys) await deps.files?.delete(key).catch((err) => console.error('could not delete a stored file', key, err));
+    clearSessionCookie(res);
     res.status(204).end();
   });
   // a person's picture, for them and for anyone in a company with them; its address changes with the picture

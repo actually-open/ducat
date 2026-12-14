@@ -7,9 +7,12 @@ import type { Db } from './db';
 import { postEntryIn, reverseEntryIn } from './entries';
 import { assertDate } from './money';
 import { addressExplorer } from './onchain';
+import type { MerchantLogo } from './merchants';
 import { ingestTransactions, type IncomingTransaction } from './transactions';
+import { vendorLogo, vendorSites } from './vendors';
+import { currentSecretsKey, secretsKey } from './secretkeys';
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
 export interface ProviderAccount {
@@ -30,6 +33,11 @@ export interface SyncResult {
   transactions: { accountExternalId: string; transaction: IncomingTransaction }[];
   /** Opaque position to resume from next time. */
   cursor?: string | null;
+  /**
+   * Older history is still being read, a bounded amount per sync. While it is, each sync is treated as part of
+   * the history import: quiet, and moving the opening balance back as older lines arrive.
+   */
+  historyPending?: boolean;
 }
 
 /**
@@ -127,18 +135,35 @@ function key(): Buffer {
   return createHash('sha256').update(secret).digest();
 }
 
+/**
+ * Seal a secret. With KMS, under the secrets key KMS wraps: "v2.<key id>.<iv>.<tag>.<body>". Without it, under
+ * the key FLORIN_SECRET_KEY gives: "v1.<iv>.<tag>.<body>". Either opens with decryptCredentials.
+ */
 export function encryptCredentials(value: Record<string, string>): string {
   const iv = randomBytes(12);
-  const cipher = createCipheriv('aes-256-gcm', key(), iv);
+  const current = currentSecretsKey();
+  const cipher = createCipheriv('aes-256-gcm', current ? current.key : key(), iv);
+  // the key's id is bound in, so a value cannot be passed off as sealed under another key
+  if (current) cipher.setAAD(Buffer.from(`ducat secret:${current.id}`, 'utf8'));
   const body = Buffer.concat([cipher.update(JSON.stringify(value), 'utf8'), cipher.final()]);
-  return ['v1', iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')].join('.');
+  const parts = [iv.toString('base64'), cipher.getAuthTag().toString('base64'), body.toString('base64')];
+  return (current ? ['v2', current.id, ...parts] : ['v1', ...parts]).join('.');
 }
+
+/** Whether a sealed secret is under the secrets key KMS wraps now; if not, reencryptSecrets moves it. */
+export const sealedUnderCurrentKey = (stored: string): boolean => {
+  const current = currentSecretsKey();
+  return current ? stored.startsWith(`v2.${current.id}.`) : stored.startsWith('v1.');
+};
 
 export function decryptCredentials(stored: string | null): Record<string, string> {
   if (!stored) return {};
-  const [version, iv, tag, body] = stored.split('.');
-  if (version !== 'v1' || !iv || !tag || !body) throw new Error('Unreadable credentials.');
-  const decipher = createDecipheriv('aes-256-gcm', key(), Buffer.from(iv, 'base64'));
+  const parts = stored.split('.');
+  const v2 = parts[0] === 'v2';
+  const [version, iv, tag, body] = v2 ? [parts[0], parts[2], parts[3], parts[4]] : parts;
+  if ((version !== 'v1' && !v2) || !iv || !tag || !body || (v2 && !parts[1])) throw new Error('Unreadable credentials.');
+  const decipher = createDecipheriv('aes-256-gcm', v2 ? secretsKey(parts[1]!) : key(), Buffer.from(iv, 'base64'));
+  if (v2) decipher.setAAD(Buffer.from(`ducat secret:${parts[1]}`, 'utf8'));
   decipher.setAuthTag(Buffer.from(tag, 'base64'));
   const text = Buffer.concat([decipher.update(Buffer.from(body, 'base64')), decipher.final()]).toString('utf8');
   return JSON.parse(text);
@@ -154,7 +179,21 @@ export interface Connection {
   lastSyncedAt: string | null;
   lastError: string | null;
   accounts: SourceAccount[];
+  /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
+  logo: MerchantLogo | null;
 }
+
+/** The website of each provider Ducat connects to directly, for its logo. */
+const PROVIDER_SITES: Partial<Record<ProviderId, string>> = {
+  mercury: 'mercury.com',
+  brex: 'brex.com',
+  stripe: 'stripe.com',
+  stripe_treasury: 'stripe.com',
+  shopify: 'shopify.com',
+  whop: 'whop.com',
+  meow: 'meow.com',
+  ramp: 'ramp.com',
+};
 
 export interface SourceAccount {
   id: string;
@@ -191,10 +230,20 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
       [ctx.companyId],
     ),
   ]);
+  // a bank through Plaid is named for itself: its website was searched for like any vendor's
+  const sites = await vendorSites(
+    ctx.db,
+    rows.filter((r) => r.provider === 'plaid').map((r) => r.display_name),
+  );
   return rows.map((r) => ({
     id: r.id,
     provider: r.provider,
     displayName: r.display_name,
+    logo: PROVIDER_SITES[r.provider as ProviderId]
+      ? { url: null, domain: PROVIDER_SITES[r.provider as ProviderId]! }
+      : r.provider === 'plaid'
+        ? vendorLogo(r.display_name, sites)
+        : null,
     status: r.status,
     lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
     lastError: r.last_error,
@@ -575,9 +624,11 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
     fresh.push(...created, ...settled);
     if (fullHistory && created.length) older.set(sourceId, created);
   }
+  // the history import is done once the provider has nothing older left to read
+  const historyDone = history && !result.historyPending;
   await ctx.db.query(
     `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2${
-      history ? ', history_synced_at = now()' : ''
+      historyDone ? ', history_synced_at = now()' : ''
     } where id = $1`,
     [connectionId, result.cursor ?? conn!.sync_cursor ?? null],
   );
@@ -679,7 +730,12 @@ async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Prom
   for (const [sourceId, ids] of older) {
     const [r] = await ctx.db.query<Record<string, any>>(
       `select sa.name, sa.ledger_account_id,
-              (select sum(t.amount) from source_transactions t where t.id = any($3::uuid[])) as added,
+              -- only lines dated on or before the earliest one known before them: older history that the opening
+              -- balance was standing in for. A new transaction made today is in the bank's balance already.
+              (select sum(t.amount) from source_transactions t
+                where t.id = any($3::uuid[])
+                  and t.posted_date <= coalesce((select min(k.posted_date) from source_transactions k
+                                                  where k.source_account_id = sa.id and not (k.id = any($3::uuid[]))), t.posted_date)) as added,
               to_char((select min(t.posted_date) from source_transactions t where t.source_account_id = sa.id) - 1, 'YYYY-MM-DD') as opening_date,
               (select e.id from journal_entries e
                 where e.company_id = sa.company_id and e.source_type = 'opening' and e.source_id = sa.id
@@ -690,7 +746,8 @@ async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Prom
         where sa.company_id = $1 and sa.id = $2 and sa.reported_balance is not null`,
       [ctx.companyId, sourceId, ids],
     );
-    if (!r || !r.has_lines) continue;
+    // nothing older arrived for this account (new activity only, during a history import spread over syncs)
+    if (!r || !r.has_lines || r.added == null) continue;
     let before = 0;
     if (r.opening_id) {
       const [line] = await ctx.db.query<{ net: number }>(
@@ -958,4 +1015,28 @@ export async function importCsv(
   await audit(ctx, 'import.csv', 'source_account', sourceAccountId, { rows: txns.length, imported: created.length });
   const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow });
   return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, ...categorized };
+}
+
+/**
+ * Before a processor is connected: how many of its payouts the bank feed already booked as income, and for how
+ * much. Once connected, the processor's charges are the revenue, and each of those deposits that matches a
+ * payout is rebooked as a transfer, so the person is told first.
+ */
+export type PayoutProvider = 'stripe' | 'shopify' | 'whop';
+
+export async function depositsBookedAsIncome(ctx: Ctx, provider: PayoutProvider): Promise<{ count: number; total: number }> {
+  requireRead(ctx);
+  // how the payout reads on the bank statement: "STRIPE; TRANSFER", "SHOPIFY TRANSFER", "WHOP …"
+  const name = { stripe: 'stripe', shopify: 'shopify', whop: 'whop' }[provider];
+  const [r] = await ctx.db.query<{ count: string; total: string | null }>(
+    `select count(*) as count, sum(t.amount) as total
+       from source_transactions t
+       join source_accounts sa on sa.id = t.source_account_id
+      where t.company_id = $1 and t.status = 'posted' and t.amount > 0 and sa.kind <> 'processor'
+        and (t.merchant_name ilike $2 or t.description ilike $2)
+        and exists (select 1 from entry_lines l join accounts a on a.id = l.account_id
+                     where l.company_id = t.company_id and l.entry_id = t.entry_id and a.type in ('income', 'other_income'))`,
+    [ctx.companyId, `%${name}%`],
+  );
+  return { count: Number(r?.count ?? 0), total: Number(r?.total ?? 0) };
 }

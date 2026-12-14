@@ -9,16 +9,17 @@ import {
 import * as core from '@florin/core';
 import { type Request, type RequestHandler, type Response, Router } from 'express';
 import { z } from 'zod';
-import { appRedirect, body, type Deps, openSession, requireRecentSignIn, requireSession, withParams } from './http';
+import { appRedirect, body, type Deps, openSession, RECENT_SIGN_IN_MS, requireRecentSignIn, requireSession, withParams } from './http';
 
 /**
- * Passkeys, and security keys as a second step.
+ * Passkeys, and security keys and authenticator apps as a second step.
  *
  * A passkey signs its owner in by itself: the device checks a fingerprint, a
  * face or a PIN before it answers, so nothing else is asked. A security key
- * (a YubiKey) is asked for after a password, or after Google or Apple, on any
- * account that has one. A passkey answers that second step as well, and a
- * recovery code stands in for a key that is lost.
+ * (a YubiKey) or an authenticator app's six-digit code is asked for after a
+ * password, or after Google or Apple, on any account that has one. A passkey
+ * answers that second step as well, and a recovery code stands in for a key or
+ * a phone that is lost.
  *
  * Keys are bound to the web app's domain, so the browser part always happens
  * on the web app's pages. The phone app opens those pages in the system
@@ -94,26 +95,6 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     res.status(201).json({ ...(await openSession(deps, req, res, user)), ...(step.data.next ? { next: step.data.next } : {}), ...linked });
   }
 
-  // ------------------------------------------------------------------ signing in with a passkey
-
-  router.post('/auth/passkey/options', attempts, async (req, res) => {
-    const input = body(req, z.object({ ticket: ticket.optional() }));
-    // the phone app's sign-in arrives with a ticket made for it; the web app's begins here
-    if (input.ticket) await core.readStep(deps.db, input.ticket, ['passkey_login']);
-    const ticketValue = input.ticket ?? (await core.createStep(deps.db, { purpose: 'passkey_login' }));
-    // no list of keys: the browser offers whichever passkeys the person holds for this site
-    const options = await generateAuthenticationOptions({ rpID, userVerification: 'required' });
-    await core.setStepChallenge(deps.db, ticketValue, options.challenge);
-    res.json({ ticket: ticketValue, options });
-  });
-
-  router.post('/auth/passkey/verify', attempts, async (req, res) => {
-    const input = body(req, z.object({ ticket, response }));
-    const step = await core.attemptStep(deps.db, input.ticket, ['passkey_login']);
-    const credential = await verifyAnswer(step, input.response, true);
-    await finish(req, res, input.ticket, step, credential.userId);
-  });
-
   // ------------------------------------------------------------------ the second step
 
   router.post('/auth/second-step/options', attempts, async (req, res) => {
@@ -123,13 +104,28 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     // the password or the provider already vouched for the person, so the key only has to be present
     const options = await generateAuthenticationOptions({ rpID, userVerification: 'discouraged', allowCredentials: allow(credentials) });
     await core.setStepChallenge(deps.db, input.ticket, options.challenge);
-    res.json({ options, recoveryCodes: (await core.countRecoveryCodes(deps.db, step.userId!)) > 0, toApp: Boolean(step.data.redirect) });
+    res.json({
+      options,
+      securityKey: credentials.length > 0,
+      authenticator: await core.hasAuthenticator(deps.db, step.userId!),
+      recoveryCodes: (await core.countRecoveryCodes(deps.db, step.userId!)) > 0,
+      toApp: Boolean(step.data.redirect),
+    });
   });
 
   router.post('/auth/second-step/verify', attempts, async (req, res) => {
     const input = body(req, z.object({ ticket, response }));
     const step = await core.attemptStep(deps.db, input.ticket, ['second_step']);
     await verifyAnswer(step, input.response, false);
+    await finish(req, res, input.ticket, step, step.userId!);
+  });
+
+  router.post('/auth/second-step/totp', attempts, async (req, res) => {
+    const input = body(req, z.object({ ticket, code: z.string().min(1).max(20) }));
+    const step = await core.attemptStep(deps.db, input.ticket, ['second_step']);
+    if (!(await core.useTotpCode(deps.db, step.userId!, input.code))) {
+      throw new core.FlorinError('unauthorized', 'That code is not right. Use the newest code your authenticator app shows.');
+    }
     await finish(req, res, input.ticket, step, step.userId!);
   });
 
@@ -150,7 +146,7 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     const input = body(
       req,
       z.object({
-        purpose: z.enum(['sign_in', 'passkey', 'second_step']),
+        purpose: z.enum(['sign_in', 'second_step']),
         ticket: ticket.optional(),
         redirect: z.string(),
         challenge: z.string().min(20).max(200),
@@ -165,11 +161,6 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
       return;
     }
     const data = { redirect, handoff: input.challenge };
-    if (input.purpose === 'passkey') {
-      const made = await core.createStep(deps.db, { purpose: 'passkey_login', data });
-      res.json({ url: `${deps.webUrl}/login/passkey#ticket=${made}` });
-      return;
-    }
     if (!input.ticket) throw new core.FlorinError('validation', 'Sign in first.');
     await core.readStep(deps.db, input.ticket, ['second_step']);
     await core.mergeStepData(deps.db, input.ticket, data);
@@ -205,12 +196,23 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
       ...methods,
       passkeys: credentials.filter((c) => c.kind === 'passkey').map(publicView),
       securityKeys: credentials.filter((c) => c.kind === 'security_key').map(publicView),
+      authenticators: await core.listAuthenticators(deps.db, userId),
       recoveryCodesLeft,
     };
   };
 
+  /** Until when this session may change how its person signs in, without confirming their password again. */
+  const confirmedUntil = (req: Request) => new Date(req.auth!.confirmedAt.getTime() + RECENT_SIGN_IN_MS).toISOString();
+
   router.get('/account/security', requireSession, async (req, res) => {
-    res.json(await security(req.auth!.user.id));
+    res.json({ ...(await security(req.auth!.user.id)), confirmedUntil: confirmedUntil(req) });
+  });
+
+  // the password again, in place of signing out and back in, before changing how the account signs in
+  router.post('/account/confirm', attempts, requireSession, async (req, res) => {
+    const input = body(req, z.object({ password: z.string().min(1).max(200) }));
+    await core.confirmSession(deps.db, req.auth!.user.id, req.auth!.tokenId, input.password);
+    res.json({ confirmedUntil: new Date(Date.now() + RECENT_SIGN_IN_MS).toISOString() });
   });
 
   router.post('/account/keys/options', requireRecentSignIn, async (req, res) => {
@@ -266,7 +268,7 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
       throw new core.FlorinError('validation', 'That key could not be registered. Try again.');
     }
 
-    const firstSecurityKey = kind === 'security_key' && !(await core.needsSecondStep(deps.db, user.id));
+    const firstSecurityKey = !(await core.needsSecondStep(deps.db, user.id));
     const credential = await core.addCredential(deps.db, user.id, {
       kind,
       credentialId: info.credential.id,
@@ -294,11 +296,59 @@ export function passkeyRoutes(deps: Deps, attempts: RequestHandler): Router {
     res.json(await core.removeCredential(deps.db, req.auth!.user.id, String(req.params.id)));
   });
 
+  // ------------------------------------------------------------------ the account's authenticator apps
+
+  /** A new secret for the app to scan. It is kept, encrypted, with the step until the app's first code proves it was saved. */
+  router.post('/account/authenticators/options', requireRecentSignIn, async (req, res) => {
+    const user = req.auth!.user;
+    const secret = core.newTotpSecret();
+    const made = await core.createStep(deps.db, {
+      purpose: 'register_totp',
+      userId: user.id,
+      data: { secret: core.sealTotpSecret(secret) },
+      ttlSeconds: 15 * 60,
+    });
+    res.json({ ticket: made, secret, uri: core.totpUri(secret, user.email) });
+  });
+
+  router.post('/account/authenticators', requireRecentSignIn, async (req, res) => {
+    const input = body(req, z.object({ ticket, name: z.string().min(1).max(60), code: z.string().min(1).max(20) }));
+    const user = req.auth!.user;
+    // Not a 401: the person is signed in, and the apps take a 401 to mean that the session itself has ended.
+    const stale = (): never => {
+      throw new core.FlorinError('validation', 'That took too long, or there were too many tries. Start again.');
+    };
+    const step = await core.attemptStep(deps.db, input.ticket, ['register_totp']).catch(stale);
+    if (step.userId !== user.id || !step.data.secret) return stale();
+    const secret = core.openTotpSecret(step.data.secret);
+    const counter = core.matchTotp(secret, input.code);
+    if (counter === null) {
+      throw new core.FlorinError('validation', 'That code is not right. Check that the app was set up with this code, then type the newest one.');
+    }
+    const firstSecondStep = !(await core.needsSecondStep(deps.db, user.id));
+    const authenticator = await core.addAuthenticator(deps.db, user.id, { name: input.name, secret, counter });
+    await core.finishStep(deps.db, input.ticket);
+    const recoveryCodes = firstSecondStep ? await core.generateRecoveryCodes(deps.db, user.id) : undefined;
+    res.status(201).json({ authenticator, ...(recoveryCodes ? { recoveryCodes } : {}) });
+  });
+
+  router.patch('/account/authenticators/:id', requireSession, async (req, res) => {
+    const input = body(req, z.object({ name: z.string().min(1).max(60) }));
+    if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) throw new core.FlorinError('not_found', 'That authenticator app is not on your account.');
+    await core.renameAuthenticator(deps.db, req.auth!.user.id, String(req.params.id), input.name);
+    res.status(204).end();
+  });
+
+  router.delete('/account/authenticators/:id', requireRecentSignIn, async (req, res) => {
+    if (!/^[0-9a-f-]{36}$/i.test(String(req.params.id))) throw new core.FlorinError('not_found', 'That authenticator app is not on your account.');
+    res.json(await core.removeAuthenticator(deps.db, req.auth!.user.id, String(req.params.id)));
+  });
+
   /** A new set of recovery codes; the old ones stop working. */
   router.post('/account/recovery-codes', requireRecentSignIn, async (req, res) => {
     const user = req.auth!.user;
     if (!(await core.needsSecondStep(deps.db, user.id))) {
-      throw new core.FlorinError('conflict', 'Recovery codes stand in for a security key. Add a security key first.');
+      throw new core.FlorinError('conflict', 'Recovery codes stand in for a second step. Add an authenticator app or a security key first.');
     }
     res.status(201).json({ codes: await core.generateRecoveryCodes(deps.db, user.id) });
   });

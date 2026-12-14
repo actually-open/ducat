@@ -581,7 +581,19 @@ describe('books over HTTP', () => {
       body: { ids: [...coffee.map((t) => t.id), orders[0].id], accountId: code('6410') },
     });
     expect(many.json.posted).toHaveLength(coffee.length);
-    expect(many.json.skipped).toHaveLength(1); // the one already posted
+    expect(many.json.skipped).toHaveLength(1); // the one already posted there
+    expect(many.json.skipped[0].reason).toBe('Already in that category.');
+
+    // every posted order from one vendor moves to another category in one call
+    const moved = await call('POST', `${a.c}/transactions/categorize-many`, {
+      cookie: a.cookie,
+      body: { ids: orders.map((t) => t.id), accountId: code('6300') },
+    });
+    expect(moved.json.recategorized).toHaveLength(orders.length);
+    expect(moved.json.skipped).toHaveLength(0);
+    const after = await call('GET', `${a.c}/transactions/${orders[1].id}`, { cookie: a.cookie });
+    expect(after.json.status).toBe('posted');
+    expect(after.json.category.map((c: any) => c.accountId)).toEqual([code('6300')]);
 
     // a new rule says what it did to the inbox
     const rule = await call('POST', `${a.c}/rules`, {
@@ -752,6 +764,20 @@ describe('API tokens and the MCP server', () => {
     const card = await tool('link_to_page', { page: 'transactions', tab: 'review', title: 'Waiting for review' });
     expect(card.preview).toBe('a title card');
     expect((await call('GET', `${new URL(card.url).pathname}/image.png`)).status).toBe(200);
+
+    // a report's card carries its figures, read from the books for the link's period
+    const pl = await tool('link_to_page', { page: 'profit_and_loss', title: 'P&L this year', from: '2026-01-01', to: '2026-12-31' });
+    const plImage = await call('GET', `${new URL(pl.url).pathname}/image.png`);
+    expect(plImage.status).toBe(200);
+    expect(plImage.headers.get('content-type')).toBe('image/png');
+    const stats = await core.pageLinkStats(db, { companyId: a.companyId, path: pl.opens });
+    expect(stats!.map((s) => s.label)).toEqual(['Income', 'Expenses', 'Net income']);
+    expect(stats![0]!.value - stats![1]!.value).toBeCloseTo(stats![2]!.value, 2);
+    // in whole dollars, as the report says them: the ledger's cents are not shown as dollars
+    const report = (await call('GET', `${a.c}/reports/profit-and-loss?from=2026-01-01&to=2026-12-31`, { cookie: a.cookie })).json;
+    expect(report.netIncome).not.toBe(0);
+    expect(stats![2]!.value).toBeCloseTo(report.netIncome / 100, 2);
+    expect(await core.pageLinkStats(db, { companyId: a.companyId, path: card.opens })).toBeNull();
     expect((await call('GET', '/l/AAAAAAAAAAAAAAAAAAAAAA')).status).toBe(404);
     expect((await call('GET', '/l/short')).status).toBe(404);
 
@@ -763,6 +789,39 @@ describe('API tokens and the MCP server', () => {
       arguments: { page: 'transactions', title: 'x', chart_id: chart.chart_id },
     });
     expect(borrowed.json.result.isError).toBe(true);
+  });
+
+  it('shortens Ducat addresses in a text to /go/<slug>, which keeps a page link\'s preview and sends anything else on', async () => {
+    const a = await newOwner();
+    const token = (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes: ['ledger:read'] } })).json.token as string;
+    const res = await mcp(token, 'tools/call', { name: 'link_to_page', arguments: { page: 'profit_and_loss', title: 'P&L, Dec', from: '2026-12-01', to: '2026-12-12' } });
+    const pageUrl = JSON.parse(res.json.result.content[0].text).url as string;
+    const appUrl = `http://web.test/c/${a.companyId}/transactions?tab=all&q=stripe`;
+
+    // only Ducat's own addresses are shortened; the same address keeps its slug; punctuation after it stays
+    const text = `Here it is: ${pageUrl}. And the list (${appUrl}), not https://example.com/x.`;
+    const short = await core.shortenLinksIn(db, text, ['http://web.test'], 'https://ducat.tax');
+    const slugs = [...short.matchAll(/https:\/\/ducat\.tax\/go\/([A-Za-z0-9]{7})/g)].map((m) => m[1]!);
+    expect(slugs).toHaveLength(2);
+    expect(short).toBe(`Here it is: https://ducat.tax/go/${slugs[0]}. And the list (https://ducat.tax/go/${slugs[1]}), not https://example.com/x.`);
+    expect(await core.shortenLinksIn(db, short, ['http://web.test'], 'https://ducat.tax')).toBe(short);
+    expect(await core.shortenUrl(db, pageUrl)).toBe(slugs[0]);
+
+    // the web app asks what a slug stands for, without signing in
+    expect((await call('GET', `/api/go/${slugs[1]}`)).json).toEqual({ url: appUrl });
+    expect((await call('GET', '/api/go/zzzzzzz')).status).toBe(404);
+    expect((await call('GET', '/api/go/not-a-slug')).status).toBe(404);
+
+    // a page link answers with its own preview, then goes on to the page
+    const preview = await call('GET', `/go/${slugs[0]}`);
+    expect(preview.status).toBe(200);
+    expect(preview.json).toContain('<meta property="og:title" content="P&amp;L, Dec">');
+    expect(preview.json).toContain(`url=http://web.test/c/${a.companyId}/reports/profit-and-loss?from=2026-12-01&amp;to=2026-12-12`);
+    // any other address is a page that sends the browser on
+    const hop = await call('GET', `/go/${slugs[1]}`);
+    expect(hop.status).toBe(200);
+    expect(hop.json).toContain(`<meta http-equiv="refresh" content="0; url=${appUrl.replace(/&/g, '&amp;')}">`);
+    expect((await call('GET', '/go/zzzzzzz')).status).toBe(404);
   });
 
   it('checks the books, and a fix run corrects them for the person who asked', async () => {
@@ -1183,6 +1242,29 @@ describe('files', () => {
     expect(keys().length).toBe(before - 1);
   });
 
+  it('deletes a person’s account, their books and their stored files, and ends the session', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const txn = (await call('GET', `${a.c}/transactions?limit=1`, { cookie: a.cookie })).json.transactions[0];
+    expect((await upload('POST', `${a.c}/transactions/${txn.id}/files`, a.cookie, PDF, 'receipt.pdf', 'application/pdf')).status).toBe(201);
+    expect((await upload('PUT', '/api/account/avatar', a.cookie, PNG, 'me.png', 'image/png')).status).toBe(200);
+    const keys = () => [...stored.files.keys()].filter((k) => k.includes(a.companyId) || k.startsWith('users/'));
+    const before = keys().length;
+    expect(before).toBeGreaterThanOrEqual(2);
+
+    const preview = await call('GET', '/api/account/deletion', { cookie: a.cookie });
+    expect(preview.json).toEqual([expect.objectContaining({ id: a.companyId, erased: true })]);
+
+    // not without saying so
+    expect((await call('DELETE', '/api/account', { cookie: a.cookie })).status).toBe(400);
+    const gone = await call('DELETE', '/api/account', { cookie: a.cookie, body: { confirm: 'delete' } });
+    expect(gone.status).toBe(204);
+    expect(gone.headers.get('set-cookie')).toMatch(/florin_session=;/);
+    expect(keys().length).toBe(before - 2);
+    expect((await call('GET', '/api/me', { cookie: a.cookie })).status).toBe(401);
+    expect((await call('POST', '/api/auth/login', { body: { email: a.email, password: 'correct-horse-battery' } })).status).toBe(401);
+  });
+
   it('attaches files to a transaction, for that company only', async () => {
     const a = await newOwner();
     const other = await newOwner();
@@ -1210,6 +1292,38 @@ describe('files', () => {
     expect((await call('DELETE', `${a.c}/files/${added.json.id}`, { cookie: a.cookie })).status).toBe(204);
     expect((await call('GET', `${a.c}/transactions/${txn.id}/files`, { cookie: a.cookie })).json).toEqual([]);
     expect([...stored.files.keys()].some((k) => k.includes(added.json.id))).toBe(false);
+  });
+
+  it('lets an agent attach a file over MCP, and only with a token that can propose', async () => {
+    const a = await newOwner();
+    await withDemoData(a);
+    const txn = (await call('GET', `${a.c}/transactions?limit=1`, { cookie: a.cookie })).json.transactions[0];
+    const tokenFor = async (scopes: string[]) =>
+      (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Claude', scopes } })).json.token as string;
+    const proposer = await tokenFor(['ledger:read', 'ledger:propose']);
+    const reader = await tokenFor(['ledger:read']);
+    const attach = (token: string, args: Record<string, unknown>) => mcp(token, 'tools/call', { name: 'attach_file', arguments: args });
+    const body = Buffer.from(PDF).toString('base64');
+
+    const res = await attach(proposer, { transaction_id: txn.id, file_name: 'invoice.pdf', content_base64: body });
+    expect(res.json.result.isError).toBeFalsy();
+    const out = JSON.parse(res.json.result.content[0].text);
+    expect(out.file).toMatchObject({ name: 'invoice.pdf', content_type: 'application/pdf', size_bytes: PDF.byteLength });
+    expect(out.link).toBe(`http://web.test/c/${a.companyId}/transactions?tab=all&txn=${txn.id}`);
+
+    // the same file people see, opening to the same bytes
+    const opened = await fetch(`${base}${a.c}/files/${out.file.id}`, { headers: { cookie: a.cookie } });
+    expect(new Uint8Array(await opened.arrayBuffer())).toEqual(PDF);
+    const listed = await mcp(reader, 'tools/call', { name: 'list_transaction_files', arguments: { transaction_id: txn.id } });
+    expect(JSON.parse(listed.json.result.content[0].text).files.map((f: any) => f.name)).toEqual(['invoice.pdf']);
+
+    // a picture sent as a data URL is fine; an unknown kind and a read-only token are not
+    const png = await attach(proposer, { transaction_id: txn.id, file_name: 'photo', content_base64: `data:image/png;base64,${Buffer.from(PNG).toString('base64')}` });
+    expect(JSON.parse(png.json.result.content[0].text).file.content_type).toBe('image/png');
+    const exe = await attach(proposer, { transaction_id: txn.id, file_name: 'x.exe', content_base64: Buffer.from([1, 2, 3]).toString('base64') });
+    expect(exe.json.result.isError).toBe(true);
+    const listedTools = await mcp(reader, 'tools/list', {});
+    expect(listedTools.json.result.tools.map((t: any) => t.name)).not.toContain('attach_file');
   });
 });
 

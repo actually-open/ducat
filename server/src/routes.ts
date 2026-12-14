@@ -7,10 +7,11 @@ import { z } from 'zod';
 import { renderChartPng } from './chart-image';
 import { subscribe } from './event-hub';
 import { iconSoon } from './favicon';
+import { iconAsPng } from './icon-png';
 import { body, bool, companyContext, ctxOf, type Deps, int, rateLimit, requireSession, str } from './http';
-import { incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored, storeSealed } from './files';
+import { attachToTransaction, incoming, MAX_ATTACHMENT, noStore, opensInline, rawBody, sendStored } from './files';
 import { canAsk, describeError, ownerActionTools } from './model';
-import { plaidLinkToken, providerInfo } from './providers';
+import { plaidHostedLink, plaidHostedResult, plaidLinkToken, providerInfo } from './providers';
 import { startFix } from './fixer';
 
 const uuid = z.string().uuid();
@@ -62,10 +63,15 @@ function logoOf(
 
 const categorize = z.object({
   accountId: uuid.optional(),
-  splits: z.array(z.object({ accountId: uuid, amount: cents.positive(), memo: z.string().nullish() })).optional(),
+  splits: z
+    .array(z.object({ accountId: uuid, amount: cents.positive(), memo: z.string().nullish(), classId: uuid.nullish(), departmentId: uuid.nullish() }))
+    .optional(),
   contactName: z.string().nullish(),
   memo: z.string().nullish(),
   tags: z.array(z.string()).optional(),
+  /** A class and a department for the category side, for a company that keeps them. */
+  classId: uuid.nullish(),
+  departmentId: uuid.nullish(),
   /** For a transaction in a closed month: post the correction on this date in an open month. */
   postOn: day.nullish(),
 });
@@ -83,6 +89,8 @@ const entryInput = z.object({
         contactName: z.string().nullish(),
         memo: z.string().nullish(),
         tags: z.array(z.string()).optional(),
+        classId: uuid.nullish(),
+        departmentId: uuid.nullish(),
       }),
     )
     .min(2),
@@ -279,6 +287,17 @@ export function companyRoutes(deps: Deps): Router {
     );
     res.status(201).json(await core.createAccount(ctxOf(req), input));
   });
+  /** Where an account with this name would go in the chart, to fill in the form for adding it; null with no model. */
+  r.post('/accounts/suggest', askLimit, async (req, res) => {
+    const input = body(req, z.object({ name: z.string().trim().min(1).max(120) }));
+    // a model that is down or slow is no reason to stop someone adding an account by hand
+    const suggestion = await core.suggestAccountPlacement(ctxOf(req), input.name, deps.placeAccount).catch((err) => {
+      if (err instanceof core.FlorinError) throw err;
+      console.error('account placement failed', describeError(err));
+      return null;
+    });
+    res.json({ suggestion });
+  });
   r.patch('/accounts/:id', async (req, res) => {
     const patch = body(
       req,
@@ -305,6 +324,18 @@ export function companyRoutes(deps: Deps): Router {
       }),
     );
   });
+  /** What is waiting, by what the transactions have in common: one decision for each group. */
+  r.get('/transactions/groups', async (req, res) => {
+    res.json(await core.reviewGroups(ctxOf(req)));
+  });
+  r.post('/transactions/groups/categorize', async (req, res) => {
+    const ctx = ctxOf(req);
+    const input = body(
+      req,
+      z.object({ text: z.string().min(3).max(200), direction: z.enum(['in', 'out']), accountId: uuid, makeRule: z.boolean().optional() }),
+    );
+    res.json(await core.categorizeGroup(ctx, { ...input, postOn: await core.firstOpenDay(ctx) }));
+  });
   r.get('/transactions/:id', async (req, res) => {
     res.json(await core.getTransaction(ctxOf(req), id(req)));
   });
@@ -315,33 +346,84 @@ export function companyRoutes(deps: Deps): Router {
       explanation: `Categorized by ${ctx.actor.label}`,
     });
     // the same merchant is probably waiting elsewhere in the inbox: offer the same answer there
-    res.json({ ...txn, similar: await core.suggestForSimilar(ctx, txn.id) });
+    res.json({ ...txn, similar: await core.suggestForSimilar(ctx, txn.id), rule: await core.ruleOfferFor(ctx, txn.id) });
   });
-  /** Put many waiting transactions in one category. */
+  /**
+   * Put many transactions in one category: a waiting one is posted, a posted one is recategorized (its entry
+   * reversed and booked again). One in a closed month is corrected on the first open day.
+   */
   r.post('/transactions/categorize-many', async (req, res) => {
     const ctx = ctxOf(req);
-    const { ids, accountId } = body(req, z.object({ ids: z.array(uuid).min(1).max(500), accountId: uuid }));
+    const { ids, accountId } = body(req, z.object({ ids: z.array(uuid).min(1).max(1000), accountId: uuid }));
     const posted: string[] = [];
+    const recategorized: string[] = [];
     const skipped: { id: string; reason: string }[] = [];
+    const [txns, through] = await Promise.all([core.getTransactions(ctx, ids), core.closedThrough(ctx)]);
+    const byId = new Map(txns.map((t) => [t.id, t]));
+    const openDay = await core.firstOpenDay(ctx);
     for (const txnId of ids) {
+      const txn = byId.get(txnId);
+      if (!txn) {
+        skipped.push({ id: txnId, reason: `No transaction ${txnId} in this company.` });
+        continue;
+      }
+      const postOn = through && openDay && txn.date <= through ? openDay : undefined;
       try {
-        await core.postCategorization(ctx, txnId, { accountId, explanation: `Categorized by ${ctx.actor.label}` });
-        posted.push(txnId);
+        if (txn.status === 'posted') {
+          if (txn.category.length > 0 && txn.category.every((c) => c.accountId === accountId)) {
+            skipped.push({ id: txnId, reason: 'Already in that category.' });
+            continue;
+          }
+          // one category line keeps its class and department; a split becomes one line without them
+          const only = txn.category.length === 1 ? txn.category[0] : undefined;
+          await core.recategorizeTransaction(ctx, txnId, {
+            accountId,
+            postOn,
+            classId: only?.classId ?? null,
+            departmentId: only?.departmentId ?? null,
+            explanation: `Recategorized by ${ctx.actor.label}`,
+          });
+          recategorized.push(txnId);
+        } else {
+          await core.postCategorization(ctx, txnId, { accountId, postOn, explanation: `Categorized by ${ctx.actor.label}` });
+          posted.push(txnId);
+        }
       } catch (err) {
         if (!(err instanceof core.FlorinError)) throw err;
         skipped.push({ id: txnId, reason: err.message });
       }
     }
-    res.json({ posted, skipped });
+    // one transaction changed by hand: offer the rule, as categorizing one does
+    const one = ids.length === 1 && posted.length + recategorized.length === 1 ? ids[0]! : null;
+    res.json({ posted, recategorized, skipped, rule: one ? await core.ruleOfferFor(ctx, one) : null });
   });
   r.post('/transactions/:id/recategorize', async (req, res) => {
     const ctx = ctxOf(req);
-    res.json(
-      await core.recategorizeTransaction(ctx, id(req), {
-        ...body(req, categorize),
-        explanation: `Recategorized by ${ctx.actor.label}`,
-      }),
-    );
+    const txn = await core.recategorizeTransaction(ctx, id(req), {
+      ...body(req, categorize),
+      explanation: `Recategorized by ${ctx.actor.label}`,
+    });
+    // a correction by hand is the best moment to offer the rule that would have got it right
+    res.json({ ...txn, rule: await core.ruleOfferFor(ctx, txn.id) });
+  });
+  /** Spread a payment over months: booked to a prepaid asset, then one entry a month into the expense. */
+  const amortize = z.object({
+    expenseAccountId: z.string().uuid(),
+    months: z.number().int().min(2).max(120),
+    startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    prepaidAccountId: z.string().uuid().nullish(),
+    memo: z.string().max(200).nullish(),
+    contactName: z.string().max(200).nullish(),
+  });
+  r.post('/transactions/:id/amortize', async (req, res) => {
+    res.status(201).json(await core.amortizeTransaction(ctxOf(req), id(req), body(req, amortize)));
+  });
+  /** The schedule spreading this transaction, or null. */
+  r.get('/transactions/:id/amortization', async (req, res) => {
+    res.json(await core.amortizationForTransaction(ctxOf(req), id(req)));
+  });
+  r.post('/amortizations/:id/undo', async (req, res) => {
+    res.json(await core.undoAmortization(ctxOf(req), id(req)));
   });
   r.post('/transactions/:id/exclude', async (req, res) => {
     const { reason } = body(req, z.object({ reason: z.string().default('') }));
@@ -381,7 +463,8 @@ export function companyRoutes(deps: Deps): Router {
         if (txn.status !== 'needs_review' || !s) {
           skipped.push({ id: txnId, reason: 'No suggestion to accept.' });
         } else if (s.method === 'transfer' && s.counterpartTransactionId) {
-          await core.matchTransfer(ctx, txnId, s.counterpartTransactionId);
+          // a payout whose deposit was booked to revenue: matching rebooks the deposit, as the suggestion said
+          await core.matchTransfer(ctx, txnId, s.counterpartTransactionId, { rebookPosted: !!s.rebooksCounterpart });
           accepted.push(txnId, s.counterpartTransactionId);
         } else if (s.accountId) {
           entryId = await core.postCategorization(ctx, txnId, {
@@ -404,6 +487,7 @@ export function companyRoutes(deps: Deps): Router {
       skipped,
       entryId: single ? entryId : null,
       similar: single ? await core.suggestForSimilar(ctx, ids[0]!) : null,
+      rule: single ? await core.ruleOfferFor(ctx, ids[0]!) : null,
     });
   });
   r.get('/transfers/candidates', async (req, res) => {
@@ -465,6 +549,15 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.get('/contacts', async (req, res) => {
     res.json(await core.listContacts(ctxOf(req)));
+  });
+  /** The businesses this company pays, each with its logo and what was spent with it. */
+  r.get('/vendors', async (req, res) => {
+    res.json({ vendors: await core.listVendors(ctxOf(req)) });
+  });
+  /** Make several vendors one, under the name of the one kept. */
+  r.post('/vendors/merge', async (req, res) => {
+    const input = body(req, z.object({ keepId: z.string().uuid(), mergeIds: z.array(z.string().uuid()).min(1).max(200) }));
+    res.json(await core.mergeVendors(ctxOf(req), input));
   });
   r.get('/audit', async (req, res) => {
     res.json(
@@ -536,11 +629,15 @@ export function companyRoutes(deps: Deps): Router {
   const today = () => core.isoDate();
   r.get('/reports/profit-and-loss', async (req, res) => {
     const compare = str(req.query.compare);
+    const by = str(req.query.by);
     res.json(
       await core.profitAndLoss(ctxOf(req), {
         from: str(req.query.from) ?? `${today().slice(0, 4)}-01-01`,
         to: str(req.query.to) ?? today(),
         byMonth: bool(req.query.byMonth),
+        by: by === 'class' || by === 'department' ? by : null,
+        classId: str(req.query.classId) ?? null,
+        departmentId: str(req.query.departmentId) ?? null,
         compare: compare === 'previous_period' || compare === 'previous_year' ? compare : null,
       }),
     );
@@ -640,7 +737,9 @@ export function companyRoutes(deps: Deps): Router {
     ctxOf(req);
     const domain = core.siteHost(String(req.params.domain));
     if (!domain || domain !== String(req.params.domain).toLowerCase()) throw new core.FlorinError('not_found', 'No logo.');
-    const icon = await logoOf(deps.fetchIcon, domain);
+    const found = await logoOf(deps.fetchIcon, domain);
+    // the phone app asks for a PNG: it cannot draw an SVG or an .ico, which the web shows as they are
+    const icon = found && req.query.format === 'png' ? iconAsPng(found) : found;
     if (!icon) {
       // a site with no usable icon is asked again a day later, not on every page
       res.set('Cache-Control', 'private, max-age=86400').status(404).end();
@@ -684,7 +783,54 @@ export function companyRoutes(deps: Deps): Router {
     res.json(await core.closeStatus(ctxOf(req), id(req, 'month')));
   });
 
+  // ------------------------------------------------------------ reconciliations
+  /** Each bank and card account with its latest statement sign-off. */
+  r.get('/reconciliations/accounts', async (req, res) => {
+    res.json(await core.reconcileAccounts(ctxOf(req)));
+  });
+  r.get('/reconciliations', async (req, res) => {
+    res.json(await core.listReconciliations(ctxOf(req), { accountId: str(req.query.accountId) }));
+  });
+  /** What the ledger says through a statement date, before the statement's balance is entered. */
+  r.get('/reconciliations/preview', async (req, res) => {
+    const { accountId, statementDate } = z.object({ accountId: uuid, statementDate: day }).parse(req.query);
+    res.json(await core.previewReconciliation(ctxOf(req), accountId, statementDate));
+  });
+  r.post('/reconciliations', requireSession, async (req, res) => {
+    const input = body(
+      req,
+      z.object({ accountId: uuid, statementDate: day, statementBalance: cents, note: z.string().max(500).nullish() }),
+    );
+    res.status(201).json(await core.saveReconciliation(ctxOf(req), input));
+  });
+  r.delete('/reconciliations/:id', requireSession, async (req, res) => {
+    await core.deleteReconciliation(ctxOf(req), id(req));
+    res.status(204).end();
+  });
+
+  // ------------------------------------------------------------ classes and departments
+  r.get('/tracking', async (req, res) => {
+    res.json(await core.listTrackingCategories(ctxOf(req), { includeInactive: bool(req.query.includeInactive) }));
+  });
+  r.post('/tracking', requireSession, async (req, res) => {
+    const input = body(req, z.object({ kind: z.enum(['class', 'department']), name: z.string().min(1).max(80) }));
+    res.status(201).json(await core.createTrackingCategory(ctxOf(req), input));
+  });
+  r.patch('/tracking/:id', requireSession, async (req, res) => {
+    const patch = body(req, z.object({ name: z.string().min(1).max(80).optional(), isActive: z.boolean().optional() }));
+    res.json(await core.updateTrackingCategory(ctxOf(req), id(req), patch));
+  });
+  r.delete('/tracking/:id', requireSession, async (req, res) => {
+    await core.deleteTrackingCategory(ctxOf(req), id(req));
+    res.status(204).end();
+  });
+
   // ------------------------------------------------------------ connections
+  /** Before connecting Stripe, Shopify or Whop: its payouts the bank feed already booked as income, which connecting rebooks. */
+  r.get('/connections/:provider/booked-deposits', async (req, res) => {
+    const provider = z.enum(['stripe', 'shopify', 'whop']).parse(req.params.provider);
+    res.json(await core.depositsBookedAsIncome(ctxOf(req), provider));
+  });
   r.get('/connections', async (req, res) => {
     const ctx = ctxOf(req);
     const [connections, balances] = await Promise.all([core.listConnections(ctx), core.balanceCheck(ctx)]);
@@ -695,7 +841,7 @@ export function companyRoutes(deps: Deps): Router {
     const input = body(
       req,
       z.object({
-        provider: z.enum(['mercury', 'brex', 'stripe', 'stripe_treasury', 'meow', 'ramp', 'plaid', 'demo', 'wallet']),
+        provider: z.enum(['mercury', 'brex', 'stripe', 'stripe_treasury', 'shopify', 'whop', 'meow', 'ramp', 'plaid', 'demo', 'wallet']),
         credentials: z.record(z.string(), z.string()).default({}),
         displayName: z.string().optional(),
       }),
@@ -736,6 +882,29 @@ export function companyRoutes(deps: Deps): Router {
     const { connectionId } = body(req, z.object({ connectionId: uuid.optional() }));
     const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
     res.json({ linkToken: await plaidLinkToken(ctx.userId!, accessToken) });
+  });
+  /**
+   * Plaid Link for the phone app, hosted by Plaid and opened in an in-app browser. It returns to the app's own
+   * address when done; the app then asks for the result, which carries the public token to connect with.
+   */
+  r.post('/plaid/hosted-link', requireSession, async (req, res) => {
+    const ctx = ctxOf(req);
+    core.requireHumanAdmin(ctx);
+    const { connectionId, redirectUri } = body(
+      req,
+      z.object({
+        connectionId: uuid.optional(),
+        // only back into the app: its own scheme, or Expo's while developing
+        redirectUri: z.string().max(300).regex(/^(florin|ducat|exp|exps):\/\/[^\s]*$/, 'Not an address in the app.'),
+      }),
+    );
+    const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
+    res.json(await plaidHostedLink(ctx.userId!, redirectUri, accessToken));
+  });
+  r.post('/plaid/hosted-link/result', requireSession, async (req, res) => {
+    core.requireHumanAdmin(ctxOf(req));
+    const { linkToken } = body(req, z.object({ linkToken: z.string().min(10).max(300) }));
+    res.json(await plaidHostedResult(linkToken));
   });
   /**
    * Connect a connection again without losing anything it brought in: a new key, checked with the provider
@@ -871,15 +1040,7 @@ export function companyRoutes(deps: Deps): Router {
     await core.listAttachments(ctx, transactionId);
     core.requirePropose(ctx);
     const file = incoming(req, () => true, 'attached');
-    const storageKey = core.attachmentKey(ctx.companyId, transactionId, file.id, file.name);
-    const wrappedKey = await storeSealed(store, storageKey, file);
-    try {
-      const saved = await core.addAttachment(ctx, transactionId, { ...file, size: file.bytes.byteLength, storageKey, wrappedKey });
-      res.status(201).json(saved);
-    } catch (err) {
-      await store.delete(storageKey).catch(() => undefined);
-      throw err;
-    }
+    res.status(201).json(await attachToTransaction(store, ctx, transactionId, file));
   });
   r.get('/transactions/:id/files', async (req, res) => {
     res.json(await core.listAttachments(ctxOf(req), id(req)));

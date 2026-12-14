@@ -4,7 +4,10 @@
  * no server code reaches a client's bundle or type check.
  */
 import type {
+  AmortizationSchedule,
+  AccountDeletionCompany,
   Account,
+  AccountPlacement,
   StoredFile,
   AccountType,
   AuditEvent,
@@ -13,6 +16,8 @@ import type {
   CashSummary,
   CategorizeResult,
   SimilarWaiting,
+  RuleOffer,
+  ReviewGroup,
   CloseStep,
   CompanyAbout,
   Invite,
@@ -32,6 +37,11 @@ import type {
   PeriodStatus,
   ProfitAndLoss,
   Proposal,
+  Reconciliation,
+  ReconcileAccount,
+  ReconcilePreview,
+  TrackingCategory,
+  TrackingKind,
   ProposalStatus,
   ProviderId,
   Rule,
@@ -39,6 +49,7 @@ import type {
   RuleConditions,
   Scope,
   SourceTransaction,
+  Vendor,
   View,
   ViewSummary,
   Problem,
@@ -85,7 +96,7 @@ export interface Session {
   token?: string;
 }
 
-/** The password was right, but the account has a security key: the sign-in waits for it. */
+/** The password was right, but the account has a security key or an authenticator app: the sign-in waits for it. */
 export interface SecondStep {
   secondStep: { ticket: string };
 }
@@ -115,7 +126,19 @@ export interface AccountSecurity {
   passkeys: AccountKey[];
   /** While there is one, signing in any other way than with a passkey also asks for a key. */
   securityKeys: AccountKey[];
+  /** Authenticator apps (six-digit codes). Like a security key, one turns on the second step. */
+  authenticators: Authenticator[];
   recoveryCodesLeft: number;
+  /** Until when this session may change how its person signs in without confirming their password again. */
+  confirmedUntil: string;
+}
+
+/** An authenticator app on the signed-in person's account. Its secret is never sent back. */
+export interface Authenticator {
+  id: string;
+  name: string;
+  createdAt: string;
+  lastUsedAt: string | null;
 }
 
 /** WebAuthn options, passed to the browser as they came. */
@@ -162,19 +185,42 @@ export interface CompanyModelSettings extends ModelSettings {
 export interface CategorizeBody {
   accountId?: string;
   /** Amounts in minor units; must add up to the transaction. */
-  splits?: { accountId: string; amount: number; memo?: string | null }[];
+  splits?: { accountId: string; amount: number; memo?: string | null; classId?: string | null; departmentId?: string | null }[];
   contactName?: string | null;
   memo?: string | null;
   tags?: string[];
+  /** A class and a department for the category side, for a company that keeps them. */
+  classId?: string | null;
+  departmentId?: string | null;
   /** For a transaction in a closed month: post the correction on this date in an open month. */
   postOn?: string | null;
+}
+
+export interface AmortizeBody {
+  /** The expense account each month goes to. */
+  expenseAccountId: string;
+  months: number;
+  /** Any day in the first month it covers. */
+  startDate: string;
+  /** Leave out for the company's Prepaid Expenses account. */
+  prepaidAccountId?: string | null;
+  memo?: string | null;
+  contactName?: string | null;
 }
 
 export interface EntryBody {
   date: string;
   memo: string;
   idempotencyKey?: string;
-  lines: { accountId: string; debit?: number; credit?: number; contactName?: string | null; memo?: string | null }[];
+  lines: {
+    accountId: string;
+    debit?: number;
+    credit?: number;
+    contactName?: string | null;
+    memo?: string | null;
+    classId?: string | null;
+    departmentId?: string | null;
+  }[];
 }
 
 export interface RuleBody {
@@ -285,19 +331,24 @@ export function createClient(options: ClientOptions = {}) {
 
   return {
     baseUrl: base,
-    signUp: (input: { email: string; name: string; password: string; companyName?: string }) =>
+    /** `turnstile` is the token the web pages get from Cloudflare Turnstile; the phone app sends none. */
+    signUp: (input: { email: string; name: string; password: string; companyName?: string; turnstile?: string }) =>
       post<Session>('/auth/signup', input),
-    /** A session, or `secondStep` when the account has a security key. */
-    logIn: (email: string, password: string) => post<Session | SecondStep>('/auth/login', { email, password }),
+    /** What the sign-in pages need before anyone is signed in: Turnstile's public key, or null when it is not used. */
+    authSettings: () => get<{ turnstileSiteKey: string | null }>('/auth/settings'),
+    /** A session, or `secondStep` when the account has a security key or an authenticator app. */
+    logIn: (email: string, password: string, turnstile?: string) => post<Session | SecondStep>('/auth/login', { email, password, turnstile }),
     /** Begin signing in with a passkey. The phone app's sign-in comes with a ticket; the web app's is given one. */
-    passkeyOptions: (ticket?: string) => post<{ ticket: string; options: KeyOptions }>('/auth/passkey/options', ticket ? { ticket } : {}),
-    passkeyVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/passkey/verify', { ticket, response }),
     secondStepOptions: (ticket: string) =>
-      post<{ options: KeyOptions; recoveryCodes: boolean; toApp: boolean }>('/auth/second-step/options', { ticket }),
+      post<{ options: KeyOptions; securityKey: boolean; authenticator: boolean; recoveryCodes: boolean; toApp: boolean }>(
+        '/auth/second-step/options',
+        { ticket },
+      ),
     secondStepVerify: (ticket: string, response: unknown) => post<StepResult>('/auth/second-step/verify', { ticket, response }),
+    secondStepTotp: (ticket: string, code: string) => post<StepResult>('/auth/second-step/totp', { ticket, code }),
     secondStepRecovery: (ticket: string, code: string) => post<StepResult>('/auth/second-step/recovery', { ticket, code }),
     /** The phone app asks which web page to open in the system browser for a step it cannot do itself. */
-    browserStep: (input: { purpose: 'sign_in' | 'passkey' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
+    browserStep: (input: { purpose: 'sign_in' | 'second_step'; ticket?: string; redirect: string; challenge: string }) =>
       post<{ url: string }>('/auth/browser-step', input),
     /** From the web app, signed in: the link back into the phone app that started a sign-in, with its code. */
     appHandoff: (redirect: string, challenge: string, linked?: AuthProviderId) =>
@@ -309,9 +360,17 @@ export function createClient(options: ClientOptions = {}) {
       post<{ credential: AccountKey; recoveryCodes?: string[] }>('/account/keys', { ticket, name, response }),
     renameKey: (id: string, name: string) => patch<void>(`/account/keys/${id}`, { name }),
     removeKey: (id: string) => request<{ secondStepEnded: boolean }>('DELETE', `/account/keys/${id}`),
+    /** A new secret for an authenticator app to scan: `uri` is what its QR code holds. */
+    authenticatorOptions: () => post<{ ticket: string; secret: string; uri: string }>('/account/authenticators/options'),
+    /** `recoveryCodes` come once, with the first second step. */
+    addAuthenticator: (ticket: string, name: string, code: string) =>
+      post<{ authenticator: Authenticator; recoveryCodes?: string[] }>('/account/authenticators', { ticket, name, code }),
+    renameAuthenticator: (id: string, name: string) => patch<void>(`/account/authenticators/${id}`, { name }),
+    removeAuthenticator: (id: string) => request<{ secondStepEnded: boolean }>('DELETE', `/account/authenticators/${id}`),
     /** A new set; the old codes stop working. */
     newRecoveryCodes: () => post<{ codes: string[] }>('/account/recovery-codes').then((r) => r.codes),
     logOut: () => post<void>('/auth/logout'),
+    confirmPassword: (password: string) => post<{ confirmedUntil: string }>('/account/confirm', { password }),
     /** Google and Apple; `enabled` is false until the server has that provider's keys. */
     authProviders: () => get<{ providers: AuthProvider[] }>('/auth/providers').then((r) => r.providers),
     /** Where a browser goes to begin signing in with a provider. */
@@ -327,6 +386,10 @@ export function createClient(options: ClientOptions = {}) {
     me: () => get<Session>('/me'),
     /** Open a confirmation link: the token after #token= in the email. Needs no session. */
     confirmEmail: (token: string) => post<{ email: string }>('/auth/email/confirm', { token }),
+    /** Email a link to set a new password. Answers the same whether or not the address has an account. */
+    forgotPassword: (email: string) => post<{ sent: boolean }>('/auth/password/forgot', { email }),
+    /** Open a reset link with the new password: the token after #token= in the email. Ends every session. */
+    resetPassword: (token: string, password: string) => post<{ email: string }>('/auth/password/reset', { token, password }),
     /** Send the signed-in person a fresh confirmation link. */
     sendConfirmation: () => post<{ sent: boolean; email: string }>('/account/email/send'),
     /** Change the name shown for the signed-in person. */
@@ -334,6 +397,10 @@ export function createClient(options: ClientOptions = {}) {
     /** A profile picture: PNG, JPEG, WebP or GIF, up to 5 MB. */
     uploadAvatar: (blob: Blob, name: string) => request<{ avatarUrl: string }>('PUT', '/account/avatar', { file: { blob, name } }),
     removeAvatar: () => del('/account/avatar'),
+    /** What deleting the signed-in person's account would do: the companies deleted with it, and those only left. */
+    accountDeletion: () => get<AccountDeletionCompany[]>('/account/deletion'),
+    /** Delete the signed-in person's account for good, and every company they alone own. Ends every session. */
+    deleteAccount: () => request<void>('DELETE', '/account', { body: { confirm: 'delete' } }),
     /** With a website, the server looks for its icon and sets it on the company. */
     createCompany: (name: string, website?: string) => post<CompanySummary>('/companies', { name, ...(website ? { website } : {}) }),
 
@@ -404,6 +471,8 @@ export function createClient(options: ClientOptions = {}) {
           parentId?: string | null;
           description?: string | null;
         }) => post<Account>(`${c}/accounts`, body),
+        /** Where an account with this name would go in the chart; null when there is no model to ask. Takes a few seconds. */
+        suggestAccount: (body: { name: string }) => post<{ suggestion: AccountPlacement | null }>(`${c}/accounts/suggest`, body),
         updateAccount: (id: string, body: { name?: string; description?: string | null; isActive?: boolean }) =>
           patch<Account>(`${c}/accounts/${id}`, body),
 
@@ -437,15 +506,28 @@ export function createClient(options: ClientOptions = {}) {
         deleteView: (id: string) => del(`${c}/views/${id}`),
         /** `similar` lists other waiting transactions from the same merchant that now suggest this category. */
         categorize: (id: string, body: CategorizeBody) =>
-          post<SourceTransaction & { similar: SimilarWaiting | null }>(`${c}/transactions/${id}/categorize`, body),
-        /** Put many waiting transactions in one category. */
+          post<SourceTransaction & { similar: SimilarWaiting | null; rule: RuleOffer | null }>(`${c}/transactions/${id}/categorize`, body),
+        /** Put many transactions in one category: waiting ones are posted, posted ones recategorized. */
+        reviewGroups: () => get<ReviewGroup[]>(`${c}/transactions/groups`),
+        /** Post up to a few hundred of a group; call again while `remaining` is not zero and something was posted. */
+        categorizeGroup: (body: { text: string; direction: 'in' | 'out'; accountId: string; makeRule?: boolean }) =>
+          post<{ posted: number; skipped: { id: string; reason: string }[]; remaining: number; ruleId: string | null }>(
+            `${c}/transactions/groups/categorize`,
+            body,
+          ),
         categorizeMany: (ids: string[], accountId: string) =>
-          post<{ posted: string[]; skipped: { id: string; reason: string }[] }>(
+          post<{ posted: string[]; recategorized: string[]; skipped: { id: string; reason: string }[]; rule?: RuleOffer | null }>(
             `${c}/transactions/categorize-many`,
             { ids, accountId },
           ),
         recategorize: (id: string, body: CategorizeBody) =>
-          post<SourceTransaction>(`${c}/transactions/${id}/recategorize`, body),
+          post<SourceTransaction & { rule?: RuleOffer | null }>(`${c}/transactions/${id}/recategorize`, body),
+        /** Spread a payment over months: it waits in a prepaid asset and moves into the expense a month at a time. */
+        amortize: (id: string, body: AmortizeBody) => post<AmortizationSchedule>(`${c}/transactions/${id}/amortize`, body),
+        /** The schedule spreading a transaction, or null. */
+        amortization: (id: string) => get<AmortizationSchedule | null>(`${c}/transactions/${id}/amortization`),
+        /** Take the monthly entries back out and book the payment straight to its expense. */
+        undoAmortization: (scheduleId: string) => post<SourceTransaction>(`${c}/amortizations/${scheduleId}/undo`),
         exclude: (id: string, reason = '') => post<SourceTransaction>(`${c}/transactions/${id}/exclude`, { reason }),
         restore: (id: string) => post<SourceTransaction>(`${c}/transactions/${id}/restore`),
         /** Say which blockchain a transaction happened on and its hash. Leave both empty to clear it. */
@@ -460,6 +542,7 @@ export function createClient(options: ClientOptions = {}) {
             /** When one category suggestion was accepted: the entry it posted, and what else waits from that merchant. */
             entryId: string | null;
             similar: SimilarWaiting | null;
+            rule: RuleOffer | null;
           }>(
             `${c}/transactions/accept-suggestions`,
             { ids },
@@ -489,6 +572,8 @@ export function createClient(options: ClientOptions = {}) {
         reverseEntry: (id: string, body: { date?: string; memo?: string } = {}) =>
           post<Entry>(`${c}/entries/${id}/reverse`, body),
         contacts: () => get<{ id: string; name: string; kind: string; entryCount: number }[]>(`${c}/contacts`),
+        vendors: () => get<{ vendors: Vendor[] }>(`${c}/vendors`),
+        mergeVendors: (body: { keepId: string; mergeIds: string[] }) => post<{ merged: number }>(`${c}/vendors/merge`, body),
         audit: (query: { objectType?: string; objectId?: string; limit?: number } = {}) =>
           get<AuditEvent[]>(`${c}/audit`, query),
 
@@ -512,8 +597,17 @@ export function createClient(options: ClientOptions = {}) {
         deleteRule: (id: string) => del(`${c}/rules/${id}`),
 
         reports: {
+          /** classId and departmentId take an id, or 'none' for lines without one; `by` splits the columns. */
           profitAndLoss: (
-            query: { from?: string; to?: string; byMonth?: boolean; compare?: 'previous_period' | 'previous_year' } = {},
+            query: {
+              from?: string;
+              to?: string;
+              byMonth?: boolean;
+              by?: 'class' | 'department';
+              classId?: string;
+              departmentId?: string;
+              compare?: 'previous_period' | 'previous_year';
+            } = {},
           ) => get<ProfitAndLoss>(`${c}/reports/profit-and-loss`, query),
           balanceSheet: (query: { asOf?: string } = {}) => get<BalanceSheet>(`${c}/reports/balance-sheet`, query),
           trialBalance: (query: { asOf?: string } = {}) => get<TrialBalance>(`${c}/reports/trial-balance`, query),
@@ -535,7 +629,24 @@ export function createClient(options: ClientOptions = {}) {
         /** Reopen a closed month and every closed month after it. */
         reopenPeriod: (month: string, reason: string) => post<Period[]>(`${c}/periods/${month}/reopen`, { reason }),
         closeStatus: (month: string) =>
-          get<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[] }>(`${c}/close/${month}`),
+          get<{ month: string; status: PeriodStatus; closedThrough: string | null; steps: CloseStep[]; reconcileNeeded: string[] }>(`${c}/close/${month}`),
+
+        /** Each bank and card account with its latest statement sign-off. */
+        reconcileAccounts: () => get<ReconcileAccount[]>(`${c}/reconciliations/accounts`),
+        reconciliations: (accountId?: string) => get<Reconciliation[]>(`${c}/reconciliations`, { accountId }),
+        /** What the ledger says through a statement date, before the statement's balance is entered. */
+        reconcilePreview: (accountId: string, statementDate: string) =>
+          get<ReconcilePreview>(`${c}/reconciliations/preview`, { accountId, statementDate }),
+        /** Sign an account off against its statement; balance in minor units. A gap needs a note. Signed-in people. */
+        saveReconciliation: (body: { accountId: string; statementDate: string; statementBalance: number; note?: string | null }) =>
+          post<Reconciliation>(`${c}/reconciliations`, body),
+        deleteReconciliation: (id: string) => del(`${c}/reconciliations/${id}`),
+
+        /** Classes and departments. None until someone adds one. */
+        tracking: (includeInactive = false) => get<TrackingCategory[]>(`${c}/tracking`, includeInactive ? { includeInactive: true } : {}),
+        createTracking: (kind: TrackingKind, name: string) => post<TrackingCategory>(`${c}/tracking`, { kind, name }),
+        updateTracking: (id: string, changes: { name?: string; isActive?: boolean }) => patch<TrackingCategory>(`${c}/tracking/${id}`, changes),
+        deleteTracking: (id: string) => del(`${c}/tracking/${id}`),
 
         connections: () =>
           get<{
@@ -548,6 +659,14 @@ export function createClient(options: ClientOptions = {}) {
         plaidLinkToken: (connectionId?: string) =>
           post<{ linkToken: string }>(`${c}/plaid/link-token`, connectionId ? { connectionId } : undefined),
         /**
+         * Plaid Link hosted by Plaid, for an app without Plaid's SDK: open `url` in a browser that returns to
+         * redirectUri, then ask plaidHostedResult(linkToken) and connect('plaid', { publicToken }).
+         */
+        plaidHostedLink: (redirectUri: string, connectionId?: string) =>
+          post<{ linkToken: string; url: string }>(`${c}/plaid/hosted-link`, { redirectUri, ...(connectionId ? { connectionId } : {}) }),
+        plaidHostedResult: (linkToken: string) =>
+          post<{ publicToken: string | null; finished: boolean }>(`${c}/plaid/hosted-link/result`, { linkToken }),
+        /**
          * Connect a connection again, keeping its accounts and transactions: with the new key for a provider
          * that takes one, or with none after Plaid Link's update mode (plaidLinkToken(connectionId)).
          */
@@ -557,6 +676,8 @@ export function createClient(options: ClientOptions = {}) {
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
+        /** Stripe payouts the bank feed already booked as income: connecting Stripe rebooks each that matches as a transfer. */
+        bookedDeposits: (provider: 'stripe' | 'shopify' | 'whop') => get<{ count: number; total: number }>(`${c}/connections/${provider}/booked-deposits`),
         renameConnection: (connectionId: string, displayName: string) =>
           patch<Connection>(`${c}/connections/${connectionId}`, { displayName }),
         /** Renames the ledger account it posts to as well. */

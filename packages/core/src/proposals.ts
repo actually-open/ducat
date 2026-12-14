@@ -6,6 +6,15 @@ import { ensureContact, getEntry, postEntryIn, reverseEntryIn, validateLines, ty
 import { recategorizeWaiting } from './categorizer';
 import { assertDate } from './money';
 import { assertOpenDates } from './periods';
+import {
+  amortizationPlan,
+  amortizeIn,
+  checkAmortization,
+  defaultPrepaidAccount,
+  getAmortization,
+  undoAmortizationIn,
+  type AmortizationInput,
+} from './amortization';
 import { createRuleIn, type RuleActions, type RuleConditions } from './rules';
 import {
   categorizeIn,
@@ -24,7 +33,9 @@ export type ProposalKind =
   | 'transfer'
   | 'rule'
   | 'account_change'
-  | 'reverse';
+  | 'reverse'
+  | 'amortize'
+  | 'unamortize';
 
 export type ProposalStatus = 'open' | 'approved' | 'rejected' | 'superseded' | 'withdrawn';
 
@@ -43,6 +54,9 @@ export interface ProposalPayloads {
     | { op: 'rename'; accountId: string; name: string }
     | { op: 'deactivate'; accountId: string };
   reverse: { entryId: string; date?: string; memo?: string };
+  amortize: { transactionId: string } & AmortizationInput;
+  /** transactionId and expenseAccountId are copied from the schedule when proposed, for showing it. */
+  unamortize: { scheduleId: string; transactionId?: string; expenseAccountId?: string };
 }
 
 export interface PreviewLine {
@@ -184,6 +198,16 @@ async function datesTouched(
       const p = payload as ProposalPayloads['reverse'];
       return [p.date ?? (await getEntry({ ...ctx, db }, p.entryId)).date];
     }
+    case 'amortize': {
+      // checkAmortization refuses closed months itself; the payment's own date may move to the first open day
+      const p = payload as ProposalPayloads['amortize'];
+      return amortizationPlan(Math.abs((await read(p.transactionId)).amount), p.months, p.startDate).map((m) => m.date);
+    }
+    case 'unamortize': {
+      // every monthly entry is reversed on its own date
+      const p = payload as ProposalPayloads['unamortize'];
+      return (await getAmortization({ ...ctx, db }, p.scheduleId, db)).entries.map((e) => e.date);
+    }
     default:
       return [];
   }
@@ -242,6 +266,34 @@ async function previewFor(
         credit: l.debit,
       }));
     }
+    case 'amortize': {
+      // the payment as it is booked to the prepaid account, then the first month's move into the expense
+      const { transactionId, ...input } = payload as ProposalPayloads['amortize'];
+      const checked = strict
+        ? await checkAmortization(ctx, db, transactionId, input)
+        : {
+            txn: await read(transactionId),
+            plan: amortizationPlan(Math.abs((await read(transactionId)).amount), input.months, input.startDate),
+            prepaidAccountId: input.prepaidAccountId || (await defaultPrepaidAccount(ctx, db)) || '',
+          };
+      if (!checked.prepaidAccountId) return [];
+      const first = checked.plan[0]!;
+      return namedLines(ctx, db, [
+        ...linesForCategorization(checked.txn, { accountId: checked.prepaidAccountId }, null),
+        { accountId: input.expenseAccountId, debit: first.amount },
+        { accountId: checked.prepaidAccountId, credit: first.amount },
+      ]);
+    }
+    case 'unamortize': {
+      // what it comes to: what is left in the prepaid account moves into the expense, all of it now
+      const p = payload as ProposalPayloads['unamortize'];
+      const schedule = await getAmortization({ ...ctx, db }, p.scheduleId, db);
+      if (strict && schedule.status !== 'active') fail('conflict', 'This amortization was already undone.');
+      return namedLines(ctx, db, [
+        { accountId: schedule.expenseAccountId, debit: schedule.total },
+        { accountId: schedule.prepaidAccountId, credit: schedule.total },
+      ]);
+    }
     case 'rule': {
       const p = payload as ProposalPayloads['rule'];
       if (!p.actions?.accountId) fail('validation', 'A rule must set an account.');
@@ -289,7 +341,7 @@ export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: Ne
     // nothing dated in a closed month can change, so a proposal to change it is refused now, not on approval
     await assertOpenDates(ctx, await datesTouched(ctx, tx, input.kind, input.payload, read), tx);
     const transactionId =
-      input.kind === 'categorize' || input.kind === 'recategorize'
+      input.kind === 'categorize' || input.kind === 'recategorize' || input.kind === 'amortize'
         ? (input.payload as ProposalPayloads['categorize']).transactionId
         : null;
     if (transactionId) {
@@ -299,7 +351,7 @@ export async function createProposal<K extends ProposalKind>(ctx: Ctx, input: Ne
           where company_id = $1 and source_transaction_id = $2 and status = 'open'`,
         [ctx.companyId, transactionId],
       );
-      if (input.kind === 'categorize') {
+      if (input.kind === 'categorize' || input.kind === 'amortize') {
         await tx.query(
           `update source_transactions set status = 'proposed'
             where company_id = $1 and id = $2 and status = 'needs_review'`,
@@ -403,8 +455,8 @@ async function attachSubjects(ctx: Ctx, proposals: Proposal[]): Promise<void> {
   const targetIds = [
     ...new Set(
       proposals
-        .filter((p) => p.kind === 'categorize' || p.kind === 'recategorize')
-        .map((p) => p.payload?.accountId)
+        .filter((p) => p.kind === 'categorize' || p.kind === 'recategorize' || p.kind === 'amortize' || p.kind === 'unamortize')
+        .map((p) => (p.kind === 'amortize' || p.kind === 'unamortize' ? p.payload?.expenseAccountId : p.payload?.accountId))
         .filter((id): id is string => typeof id === 'string'),
     ),
   ];
@@ -436,7 +488,14 @@ async function attachSubjects(ctx: Ctx, proposals: Proposal[]): Promise<void> {
       amount: Number(t.amount),
       accountName: t.account_name,
       from: t.current_category ?? null,
-      to: (p.kind === 'categorize' || p.kind === 'recategorize') && p.payload?.accountId ? (nameById.get(p.payload.accountId) ?? null) : null,
+      to:
+        p.kind === 'amortize' && p.payload?.expenseAccountId
+          ? `${nameById.get(p.payload.expenseAccountId) ?? 'Expense'}, over ${p.payload.months} months`
+          : p.kind === 'unamortize' && p.payload?.expenseAccountId
+            ? `${nameById.get(p.payload.expenseAccountId) ?? 'Expense'}, all at once`
+            : (p.kind === 'categorize' || p.kind === 'recategorize') && p.payload?.accountId
+            ? (nameById.get(p.payload.accountId) ?? null)
+            : null,
     };
   }
 }
@@ -549,6 +608,17 @@ export async function approveProposal(ctx: Ctx, id: string, opts: { comment?: st
         entryId = await reverseEntryIn(ctx, tx, payload.entryId, { date: payload.date, memo: payload.memo });
         break;
       }
+      case 'amortize': {
+        const { transactionId, ...input } = p.payload as ProposalPayloads['amortize'];
+        // the proposal's own row is still open here; amortizeIn supersedes the others for this transaction
+        entryId = (await amortizeIn(ctx, tx, transactionId, input, { explanation })).entryId;
+        break;
+      }
+      case 'unamortize': {
+        const payload = p.payload as ProposalPayloads['unamortize'];
+        entryId = (await undoAmortizationIn(ctx, tx, payload.scheduleId, { explanation })).entryId;
+        break;
+      }
       case 'rule': {
         await createRuleIn(ctx, tx, p.payload as ProposalPayloads['rule']);
         break;
@@ -595,7 +665,7 @@ export async function rejectProposal(ctx: Ctx, id: string, opts: { comment?: str
         where company_id = $1 and id = $2`,
       [ctx.companyId, id, ctx.actor.label],
     );
-    if (p.kind === 'categorize' && p.transactionId) {
+    if ((p.kind === 'categorize' || p.kind === 'amortize') && p.transactionId) {
       await tx.query(
         `update source_transactions set status = 'needs_review'
           where company_id = $1 and id = $2 and status = 'proposed'`,

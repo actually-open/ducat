@@ -3,6 +3,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import * as core from '@florin/core';
 import { Router } from 'express';
 import type { IncomingMessage } from 'node:http';
+import { attachToTransaction, fileOf, MAX_ATTACHMENT, noStore } from './files';
 import { bearer, type Deps } from './http';
 
 /**
@@ -89,7 +90,15 @@ export function mcpRouter(deps: Deps): Router {
       return;
     }
     const ctx = await core.ctxFromToken(deps.db, resolved, resolved.companyId!, 'mcp');
-    const server = buildServer(ctx, { webUrl: deps.webUrl, model: deps.model });
+    const server = buildServer(ctx, {
+      webUrl: deps.webUrl,
+      model: deps.model,
+      attachFile: async (c, transactionId, file) => {
+        const store = deps.files ?? noStore();
+        if (file.bytes.byteLength > MAX_ATTACHMENT) core.fail('validation', 'Files can be up to 20 MB.');
+        return attachToTransaction(store, c, transactionId, fileOf(file.bytes, file.name, () => true, 'attached'));
+      },
+    });
     const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();

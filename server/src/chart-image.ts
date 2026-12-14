@@ -422,23 +422,103 @@ function wrap(textIn: string, max: number, lines: number): string[] {
   return out;
 }
 
+/** A headline figure on a report link's card. */
+export interface CardStat {
+  label: string;
+  value: number;
+  tone?: 'pos' | 'neg';
+}
+
+export interface Card {
+  title: string;
+  description?: string;
+  label?: string;
+  /** Up to three figures, drawn as tiles under the title. */
+  stats?: CardStat[];
+  /** The currency of the figures; USD when not given. */
+  currency?: string;
+}
+
+/** A figure for a tile: whole units up to a million, compact past it, so it fits a third of the card. */
+function tileMoney(v: number, currency: string): string {
+  const abs = Math.abs(v);
+  const opts: Intl.NumberFormatOptions =
+    abs >= 1_000_000
+      ? { notation: 'compact', maximumFractionDigits: 2 }
+      : { minimumFractionDigits: abs >= 1000 ? 0 : 2, maximumFractionDigits: abs >= 1000 ? 0 : 2 };
+  return new Intl.NumberFormat('en-US', { ...opts, style: 'currency', currency }).format(v).replace('-', '−');
+}
+
 /**
  * A link's preview when it has no chart: the same warm beige editorial frame as a chart, with the title
  * large and the line under it, so every link the assistant sends looks like it came from the same place.
+ * A report's card also carries its headline figures, so the preview says what the report says.
  */
-export function renderCardSvg(card: { title: string; description?: string; label?: string }): string {
+export function renderCardSvg(card: Card): string {
   const out: string[] = [];
   out.push(`<rect width="${W}" height="${H}" rx="18" fill="${C.bg}"/>`);
   out.push(`<rect x="0.5" y="0.5" width="${W - 1}" height="${H - 1}" rx="17.5" fill="none" stroke="${C.border}"/>`);
   out.push(`<rect x="20" y="20" width="${W - 40}" height="${H - 60}" rx="12" fill="${C.surface}" stroke="${C.surfaceBorder}"/>`);
   if (card.label) out.push(text(40, 52, card.label.toUpperCase(), `font-size="11" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
-  const title = wrap(card.title, 26, 3);
-  const top = 175 - (title.length - 1) * 19;
-  title.forEach((line, i) => out.push(text(40, top + i * 38, line, `font-size="30" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`)));
-  if (card.description) {
-    wrap(card.description, 58, 2).forEach((line, i) =>
-      out.push(text(40, top + (title.length - 1) * 38 + 34 + i * 20, line, `font-size="14.5" fill="${C.muted}"`)),
-    );
+  const stats = (card.stats ?? []).slice(0, 3);
+  if (stats.length) {
+    // the result leads: the report's last figure (net income, equity, net this month) large, the figures it
+    // comes from under it, and between them a bar of how much of the first the second takes
+    const currency = card.currency ?? 'USD';
+    const hero = stats[stats.length - 1]!;
+    const parts = stats.slice(0, -1);
+    const left = 40;
+    const right = W - 40;
+    out.push(text(left, 82, clipText(card.title, 44), `font-size="20" font-weight="600" letter-spacing="-0.4" fill="${C.ink}"`));
+    if (card.description) out.push(text(left, 103, clipText(card.description, 70), `font-size="12.5" fill="${C.muted}"`));
+
+    const heroInk = hero.tone === 'pos' ? C.pos : hero.tone === 'neg' ? C.neg : C.ink;
+    out.push(text(left, 154, hero.label.toUpperCase(), `font-size="10.5" font-weight="600" letter-spacing="0.8" fill="${C.muted}"`));
+    const heroFigure = tileMoney(hero.value, currency);
+    out.push(text(left - 2, 204, heroFigure, `font-size="${heroFigure.length > 11 ? 40 : 46}" font-weight="600" letter-spacing="-1.6" fill="${heroInk}"`));
+
+    // income less expenses is net income, assets less liabilities is equity: then the bar says how it splits
+    const [a, b] = [parts[0]?.value ?? 0, parts[1]?.value ?? 0];
+    const splits = parts.length === 2 && a > 0 && b >= 0 && Math.abs(a - b - hero.value) < 1;
+    if (splits) {
+      const share = Math.round((hero.value / a) * 100);
+      out.push(
+        rightPill(right, 184, `${share < 0 ? '−' : ''}${Math.abs(share)}% of ${parts[0]!.label.toLowerCase()}`, hero.value < 0 ? C.neg : C.pos, hero.value < 0 ? C.negSoft : C.posSoft, 22, 11.5),
+      );
+      const barY = 234;
+      const barH = 10;
+      const total = Math.max(a, b);
+      const outW = ((right - left) * b) / total;
+      out.push(`<defs><clipPath id="bar"><rect x="${left}" y="${barY}" width="${right - left}" height="${barH}" rx="${barH / 2}"/></clipPath></defs>`);
+      out.push(`<g clip-path="url(#bar)">`);
+      out.push(`<rect x="${left}" y="${barY}" width="${right - left}" height="${barH}" fill="${C.up}"/>`);
+      out.push(`<rect x="${left}" y="${barY}" width="${r1(outW)}" height="${barH}" fill="${C.down}"/>`);
+      // a gap where the money out ends, so the two never read as one colour
+      if (outW > 0 && outW < right - left) out.push(`<rect x="${r1(left + outW)}" y="${barY}" width="2" height="${barH}" fill="${C.surface}"/>`);
+      out.push(`</g>`);
+      // a loss: where the money in would have covered it
+      if (hero.value < 0) out.push(`<rect x="${r1(left + ((right - left) * a) / total - 1)}" y="${barY - 4}" width="2" height="${barH + 8}" rx="1" fill="${C.ink}"/>`);
+    } else if (parts.length) {
+      out.push(`<line x1="${left}" x2="${right}" y1="238" y2="238" stroke="${C.surfaceBorder}"/>`);
+    }
+
+    const colW = (right - left) / parts.length;
+    parts.forEach((stat, i) => {
+      const x = left + i * colW;
+      const dot = splits ? (i === 0 ? C.up : C.down) : null;
+      if (dot) out.push(`<rect x="${r1(x)}" y="266" width="8" height="8" rx="2.5" fill="${dot}"/>`);
+      out.push(text(x + (dot ? 14 : 0), 274, stat.label.toUpperCase(), `font-size="10.5" font-weight="600" letter-spacing="0.7" fill="${C.muted}"`));
+      out.push(text(x, 308, tileMoney(stat.value, currency), `font-size="24" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`));
+    });
+  } else {
+    const title = wrap(card.title, 26, 3);
+    const top = 175 - (title.length - 1) * 19;
+    title.forEach((line, i) => out.push(text(40, top + i * 38, line, `font-size="30" font-weight="600" letter-spacing="-0.6" fill="${C.ink}"`)));
+    if (card.description) {
+      wrap(card.description, 58, 2).forEach((line, i) =>
+        out.push(text(40, top + (title.length - 1) * 38 + 34 + i * 20, line, `font-size="14.5" fill="${C.muted}"`)),
+      );
+    }
   }
   out.push(logo(24, H - 29, 18));
   out.push(text(48, H - 16, 'ducat.tax', `font-size="11.5" font-weight="600" letter-spacing="-0.2" fill="${C.ink2}"`));
@@ -474,7 +554,7 @@ const toPng = (svg: string): Buffer => {
 };
 
 /** A link card as a PNG, at the same size as a chart. */
-export function renderCardPng(card: { title: string; description?: string; label?: string }): Buffer {
+export function renderCardPng(card: Card): Buffer {
   return toPng(renderCardSvg(card));
 }
 

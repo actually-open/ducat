@@ -67,3 +67,30 @@ export async function sendVerification(db: core.Db, send: SendMail, webUrl: stri
   await send(verificationMail(webUrl, started.user, started.token));
   return true;
 }
+
+/** The email that lets a person choose a new password: one link, to the web app's reset page. */
+export function passwordResetMail(webUrl: string, user: core.User, token: string): Mail {
+  // after #, like the confirmation link, so the token stays out of logs and Referer headers
+  const link = `${webUrl.replace(/\/$/, '')}/reset-password#token=${token}`;
+  const first = user.name.split(/\s+/)[0] || 'there';
+  return {
+    to: user.email,
+    subject: 'Reset your Ducat password',
+    text: `Hi ${first},\n\nChoose a new password for your Ducat account:\n\n${link}\n\nThe link works for one hour, once. Setting a new password signs you out everywhere. If you did not ask for this, ignore this email: your password stays as it is.\n`,
+    html: `<!doctype html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1a1a1a;line-height:1.5">
+<p>Hi ${escape(first)},</p>
+<p>Choose a new password for your Ducat account.</p>
+<p><a href="${escape(link)}" style="display:inline-block;padding:10px 18px;background:#1a1a1a;color:#fff;border-radius:8px;text-decoration:none">Reset password</a></p>
+<p style="color:#666;font-size:13px">The link works for one hour, once. Setting a new password signs you out everywhere. If you did not ask for this, ignore this email: your password stays as it is.</p>
+</body></html>`,
+  };
+}
+
+/**
+ * Send a reset link to the account at this address, if there is one. Says nothing either way, so the caller
+ * can answer the same for every address.
+ */
+export async function sendPasswordReset(db: core.Db, send: SendMail, webUrl: string, email: string): Promise<void> {
+  const started = await core.startPasswordReset(db, email);
+  if (started) await send(passwordResetMail(webUrl, started.user, started.token));
+}

@@ -26,7 +26,7 @@ const labelOf = (path: string): string | undefined => {
 /**
  * The links the assistant hands out: /l/<token> answers a link preview with its title and picture and
  * sends a person on to the page in the app, which asks them to sign in. /l/<token>/image.png is the
- * picture: the chart, or a card with the title.
+ * picture: the chart, or a card with the title and, for a report, its headline figures.
  */
 export function pageLinkRouter(deps: Pick<Deps, 'db' | 'webUrl'>): Router {
   const r = Router();
@@ -70,9 +70,19 @@ export function pageLinkRouter(deps: Pick<Deps, 'db' | 'webUrl'>): Router {
       res.status(404).end();
       return;
     }
-    const png = link.chart
-      ? renderChartPng(link.chart)
-      : renderCardPng({ title: link.title, description: link.description || undefined, label: labelOf(link.path) });
+    let png: Buffer;
+    if (link.chart) png = renderChartPng(link.chart);
+    else {
+      // a report's card carries its headline figures; if they cannot be read the card still has its title
+      const stats = await core.pageLinkStats(deps.db, link).catch(() => null);
+      png = renderCardPng({
+        title: link.title,
+        description: link.description || undefined,
+        label: labelOf(link.path),
+        stats: stats ?? undefined,
+        currency: link.currency,
+      });
+    }
     res.set('Cache-Control', 'public, max-age=3600').set('X-Robots-Tag', 'noindex').type('image/png').send(png);
   });
 

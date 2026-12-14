@@ -25,6 +25,7 @@ export default function AppLayout() {
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="transaction/[id]" options={{ presentation: 'modal' }} />
+            <Stack.Screen name="add-account" options={{ presentation: 'modal' }} />
           </Stack>
           <Banner />
         </ReviewProvider>

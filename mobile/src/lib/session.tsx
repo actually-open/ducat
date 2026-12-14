@@ -19,6 +19,14 @@ import { getItem, keys, removeItem, setItem } from './storage';
 const SERVER_URL = process.env.EXPO_PUBLIC_API_URL || 'http://localhost:4000';
 
 /** A build that talks to a server on this computer: a local test, never one people install. */
+/**
+ * The web app, for what the phone leaves to it (passkeys, the full settings): EXPO_PUBLIC_WEB_URL, or the API's
+ * address without its "api." (api.books.ducat.tax serves books.ducat.tax), or Vite's port next to a local server.
+ */
+export const WEB_URL = (
+  process.env.EXPO_PUBLIC_WEB_URL ||
+  (/^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(SERVER_URL) ? 'http://localhost:5173' : SERVER_URL.replace(/^(https?:\/\/)api\./, '$1'))
+).replace(/\/$/, '');
 export const LOCAL_SERVER = /^https?:\/\/(localhost|127\.0\.0\.1)(:|\/|$)/.test(SERVER_URL);
 
 /**
@@ -63,11 +71,20 @@ interface SessionValue {
    */
   signInWithBrowser: () => Promise<boolean>;
   signOut: () => Promise<void>;
+  /** Delete the account for good, then show the welcome screen. Throws, keeping the session, if the server refuses. */
+  deleteAccount: () => Promise<void>;
   selectCompany: (id: string) => Promise<void>;
   /** Re-read the user and their companies. */
   refresh: () => Promise<void>;
   /** Try again after the server could not be reached at launch. */
   retry: () => void;
+  /** An image the server keeps behind sign-in, such as a vendor's logo: its address under /api, and the token to fetch it. */
+  serverImage: (path: string) => { uri: string; headers: Record<string, string> };
+  /**
+   * An image the API serves only to a signed-in person, such as a profile picture (/api/users/<id>/avatar), as an
+   * <Image> source: the server's full address with the session token, which a bare relative path has neither of.
+   */
+  imageSource: (path: string) => { uri: string; headers?: Record<string, string> };
 }
 
 const SessionContext = createContext<SessionValue | null>(null);
@@ -238,6 +255,11 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     await Promise.all([clear(null), ending]);
   }, [client, clear, getToken]);
 
+  const deleteAccount = useCallback(async () => {
+    await client.deleteAccount();
+    await clear('Your account was deleted.');
+  }, [client, clear]);
+
   const selectCompany = useCallback(async (id: string) => {
     setCompanyId(id);
     await setItem(keys.companyId, id);
@@ -263,6 +285,21 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   // stable while the company stays the same, so effects can depend on it
   const api = useMemo(() => (selectedId ? client.company(selectedId) : null), [client, selectedId]);
 
+  const serverImage = useCallback((path: string) => {
+    const headers: Record<string, string> = { 'x-florin-client': 'mobile' };
+    const token = getToken();
+    if (token) headers.authorization = `Bearer ${token}`;
+    return { uri: `${SERVER_URL}/api${path}`, headers };
+  }, [getToken]);
+
+  const imageSource = useCallback((path: string) => {
+    const uri = /^https?:\/\//.test(path) ? path : `${SERVER_URL.replace(/\/$/, '')}${path.startsWith('/') ? '' : '/'}${path}`;
+    // only our own server gets the token
+    const token = getToken();
+    const ours = new URL(uri).origin === new URL(SERVER_URL).origin;
+    return token && ours ? { uri, headers: { authorization: `Bearer ${token}` } } : { uri };
+  }, [getToken]);
+
   const value = useMemo<SessionValue>(
     () => ({
       status,
@@ -276,11 +313,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       signIn,
       signInWithBrowser,
       signOut,
+      deleteAccount,
       selectCompany,
       refresh,
       retry,
+      serverImage,
+      imageSource,
     }),
-    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, selectCompany, refresh, retry],
+    [status, user, companies, company, client, api, notice, lastEmail, signIn, signInWithBrowser, signOut, deleteAccount, selectCompany, refresh, retry, serverImage, imageSource],
   );
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>;

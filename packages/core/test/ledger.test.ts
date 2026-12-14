@@ -792,6 +792,22 @@ describe('feeds, categorization and reports', () => {
     expect(site('SQ *BLUE BOTTLE COFFEE')).toBeNull();
     expect(site('Zelle payment to John')).toBe('zellepay.com');
     expect(site('Fee posted: Mercury Treasury')).toBe('mercury.com');
+    // xAI and Slack always show the logo kept in the repository, even over one the bank sent; ngrok is not Grok
+    expect(merchantLogo({ merchantName: 'xAI', description: 'GROK XAI', raw: { logo_url: 'https://cdn.example.com/xai-old.png' } })).toEqual({ url: null, domain: 'x.ai' });
+    expect(site('X.AI LLC')).toBe('x.ai');
+    expect(site('NGROK FC3HAJYCZSD-0008')).toBeNull();
+    expect(merchantLogo({ merchantName: 'Slack', description: 'SLACK T0123', raw: { logo_url: 'https://cdn.example.com/slack-white.png' } })).toEqual({ url: null, domain: 'slack.com' });
+    // OpenAI's mark is kept as a PNG: pinned whatever the bank sends
+    expect(merchantLogo({ merchantName: 'OpenAI', description: 'OPENAI *CHATGPT SUBSCR', raw: { logo_url: 'https://cdn.example.com/o.svg' } })).toEqual({ url: null, domain: 'openai.com' });
+    // insurers, the specific before the general
+    const insurer = (description: string) => merchantLogo({ merchantName: null, description })?.domain;
+    expect(insurer('ANTHEM BLUE CROSS PREMIUM')).toBe('anthem.com');
+    expect(insurer('BLUE SHIELD OF CA PAYMENT')).toBe('blueshieldca.com');
+    expect(insurer('BCBS OF TEXAS PREM')).toBe('bcbs.com');
+    expect(insurer('UNITEDHEALTHCARE INS PREMIUM')).toBe('uhc.com');
+    expect(insurer('GUARDIAN DENTAL PREM')).toBe('guardianlife.com');
+    expect(insurer('AETNA HEALTH')).toBe('aetna.com');
+    expect(insurer('DELTA DENTAL OF CA')).toBe('deltadental.com');
     expect(
       merchantLogo({
         merchantName: 'Corner Hardware',

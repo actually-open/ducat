@@ -38,6 +38,16 @@ import { credential, currencyCode, ProviderError, readCursor, requestJson } from
  *   - Only the payments balance is covered: transactions whose balance_type is
  *     issuing, risk_reserved or refund_and_dispute_prefunding are skipped,
  *     because /v1/balance reports those elsewhere.
+ *   - A payout's minimum balance hold and its release cancel out inside the balance: neither is imported.
+ *   - Payouts, their cancellations and failures, and top-ups are money moving
+ *     between the Stripe balance and the company's bank: marked ownTransfer, so
+ *     they are matched to the bank side instead of being given a category, and
+ *     a deposit already booked as revenue is rebooked as that transfer.
+ *   - History is read newest first, at most BACKFILL_PAGES a sync. A sync asked
+ *     for an older `from` than has been read lowers the floor and carries on
+ *     where it left off; a recent `from` (the daily re-read) only re-reads that
+ *     window and leaves an unfinished backfill alone. historyPending says older
+ *     pages are still to come.
  */
 
 const BASE = 'https://api.stripe.com';
@@ -55,7 +65,17 @@ interface Cursor {
   newest: number | null;
   /** Present while older history is still being read, newest first. */
   backfill?: { floor: number; after: string | null };
+  /** Once a backfill finishes: how far back everything has been read, and the oldest id read. */
+  covered?: { floor: number; oldest: string | null };
 }
+
+/** Balance transaction types that move money between the Stripe balance and the company's own bank. */
+const OWN_TRANSFER_TYPES = new Set(['payout', 'payout_cancel', 'payout_failure', 'topup', 'topup_reversal']);
+/**
+ * Part of a payout Stripe keeps back to leave a minimum in the balance, and lets go again: both within the Stripe
+ * balance, a pair that cancels out. Not money the company made, spent or moved, so not imported.
+ */
+const SKIPPED_TYPES = new Set(['payout_minimum_balance_hold', 'payout_minimum_balance_release']);
 
 interface BalanceTransaction {
   id: string;
@@ -126,6 +146,7 @@ export function stripeLines(bt: BalanceTransaction): IncomingTransaction[] {
       merchantName: null,
       pending: false,
       raw: bt,
+      ...(OWN_TRANSFER_TYPES.has(bt.type) ? { ownTransfer: true } : {}),
     });
   }
   if (Number.isInteger(bt.fee) && bt.fee !== 0) {
@@ -170,8 +191,21 @@ export const stripeProvider: Provider = {
       newest: null,
       backfill: { floor: now - BACKFILL_SECONDS, after: null },
     };
-    // the full history: older pages are read a bounded number per sync, as the first year's were
-    if (opts?.from) state.backfill = { floor: Date.parse(`${opts.from}T00:00:00Z`) / 1000, after: null };
+    // how far back has been read, or is being read: an asked-for `from` older than that extends the backfill
+    const reached = state.backfill?.floor ?? state.covered?.floor ?? now - BACKFILL_SECONDS;
+    let reread: number | null = null;
+    if (opts?.from) {
+      const from = Math.floor(Date.parse(`${opts.from}T00:00:00Z`) / 1000);
+      if (from <= reached) {
+        // carry on from where the last backfill stopped, down to the new floor (asked again while one runs: the same)
+        state.backfill = state.backfill
+          ? { floor: from, after: state.backfill.after }
+          : { floor: from, after: state.covered?.oldest ?? null };
+      } else {
+        // a recent window to read again, for anything a cursor missed; an unfinished backfill is left as it is
+        reread = from;
+      }
+    }
 
     const balance = await get<{
       available?: { amount: number; currency: string }[];
@@ -179,7 +213,9 @@ export const stripeProvider: Provider = {
     }>('/v1/balance');
 
     const seen = new Map<string, BalanceTransaction>();
-    const list = async (since: number, after: string | null, maxPages: number): Promise<string | null> => {
+    /** Read newest first from `after` down to `since`: the id to carry on from, or null at the end, and the oldest id read. */
+    const list = async (since: number, after: string | null, maxPages: number): Promise<{ next: string | null; oldest: string | null }> => {
+      let oldest: string | null = after;
       for (let n = 0; n < maxPages; n++) {
         const page = await get<{ data?: BalanceTransaction[]; has_more?: boolean }>('/v1/balance_transactions', {
           'created[gte]': since,
@@ -188,22 +224,29 @@ export const stripeProvider: Provider = {
         });
         const data = page.data ?? [];
         for (const bt of data) seen.set(bt.id, bt);
-        if (!page.has_more || data.length === 0) return null;
+        if (data.length) oldest = data[data.length - 1]!.id;
+        if (!page.has_more || data.length === 0) return { next: null, oldest };
         after = data[data.length - 1]!.id;
       }
-      return after;
+      return { next: after, oldest };
     };
 
     // what is new since the last sync
     if (state.newest != null) {
-      const left = await list(state.newest - OVERLAP_SECONDS, null, 10_000);
-      if (left) throw new ProviderError('Stripe returned more pages than we can read in one sync.');
+      const since = Math.min(state.newest - OVERLAP_SECONDS, reread ?? Infinity);
+      const left = await list(since, null, 10_000);
+      if (left.next) throw new ProviderError('Stripe returned more pages than we can read in one sync.');
     }
     // older history, a bounded amount per sync so a busy account cannot stall it
     let backfill = state.backfill;
+    let covered = state.covered;
     if (backfill) {
-      const after = await list(backfill.floor, backfill.after, BACKFILL_PAGES);
-      backfill = after ? { floor: backfill.floor, after } : undefined;
+      const read = await list(backfill.floor, backfill.after, BACKFILL_PAGES);
+      if (read.next) backfill = { floor: backfill.floor, after: read.next };
+      else {
+        covered = { floor: backfill.floor, oldest: read.oldest };
+        backfill = undefined;
+      }
     }
 
     const totals = new Map<string, number | null>();
@@ -217,6 +260,7 @@ export const stripeProvider: Provider = {
     for (const bt of seen.values()) {
       if (newest == null || bt.created > newest) newest = bt.created;
       if (bt.balance_type && bt.balance_type !== 'payments') continue;
+      if (SKIPPED_TYPES.has(bt.type)) continue;
       const currency = currencyCode(bt.currency);
       if (!currency) continue;
       // a currency with activity but no balance entry still needs its account
@@ -237,6 +281,7 @@ export const stripeProvider: Provider = {
 
     const next: Cursor = { v: 1, newest: newest ?? state.backfill?.floor ?? now - BACKFILL_SECONDS };
     if (backfill) next.backfill = backfill;
-    return { accounts, transactions, cursor: JSON.stringify(next) };
+    if (covered) next.covered = covered;
+    return { accounts, transactions, cursor: JSON.stringify(next), historyPending: !!backfill };
   },
 };

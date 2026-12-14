@@ -48,4 +48,5 @@ export const keys = {
   token: 'florin.token',
   companyId: 'florin.companyId',
   email: 'florin.email',
+  lock: 'florin.lock',
 } as const;

@@ -1,35 +1,43 @@
 import { useState } from 'react';
 import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
 import { isoToday } from '@florin/shared';
-import type { Period, PeriodStatus } from '@florin/shared';
+import type { CloseStep, Period, PeriodStatus } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { dateTime, fullDay, monthLabel, plural } from '../lib/format';
 import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
 import { useConfirm, useToast } from '../ui/overlay';
+import { ReconcileCard } from './Reconcile';
 import { Badge, Button, Card, cx, EmptyState, ErrorState, Field, Notice, PageHeader, SkeletonRows, Textarea, type Tone } from '../ui/primitives';
+
+/** The day after a date, for a range that starts after the last close. */
+const dayAfter = (date: string) => {
+  const d = new Date(`${date}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+};
 
 const STATUS_LABEL: Record<PeriodStatus, string> = { open: 'Open', locked: 'Closed' };
 const STATUS_TONE: Record<PeriodStatus, Tone> = { open: 'neutral', locked: 'pos' };
 
-/** Where each checklist step is worked on. */
-const STEP_LINK: Record<string, { to: (p: Period) => string; label: string }> = {
-  feeds: { to: () => 'accounts', label: 'Accounts' },
-  review_queue: { to: (p) => `transactions?from=${p.start}&to=${p.end}`, label: 'Review inbox' },
-  proposals: { to: () => 'proposals', label: 'Proposals' },
-  suspense: { to: (p) => `reports/trial-balance?asOf=${p.end}`, label: 'Trial balance' },
+/** Where a step with nothing per account is worked on, and what the link says. */
+const STEP_LINK: Record<string, { to: (p: Period) => string; label: (step: CloseStep) => string }> = {
+  feeds: { to: () => 'accounts', label: () => 'Fix connections' },
+  review_queue: { to: (p) => `transactions?to=${p.end}`, label: (s) => (s.count ? `Categorize ${plural(s.count, 'transaction')}` : 'Open the inbox') },
+  proposals: { to: () => 'proposals', label: (s) => (s.count ? `Decide ${plural(s.count, 'proposal')}` : 'Open proposals') },
 };
 
 export function Close() {
   const { month: monthParam } = useParams();
-  const { api, company, versions, invalidate, canPost, path, refreshCompany } = useCompany();
+  const { api, company, versions, invalidate, canPost, path, refreshCompany, money } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
   const navigate = useNavigate();
   const [changing, setChanging] = useState<'close' | 'reopen' | 'fix' | null>(null);
   const [note, setNote] = useState('');
   const [reason, setReason] = useState('');
+  const [reconciling, setReconciling] = useState<string | null>(null);
 
   const periods = useQuery(() => api.periods(), [api, versions.periods, versions.entries]);
   const today = isoToday();
@@ -45,6 +53,19 @@ export function Close() {
     [api, month, versions.periods, versions.entries, versions.transactions, versions.proposals, versions.connections],
     !!month && /^\d{4}-\d{2}$/.test(month),
   );
+
+  // Closing a month closes every open month before it, so the quickest close is the latest month whose checklist
+  // is already done: looked up once, and offered when it is later than the month on screen.
+  const latestEnded = (periods.data ?? []).filter((p) => p.status === 'open' && ended(p)).sort((a, b) => b.month.localeCompare(a.month))[0];
+  const latestStatus = useQuery(
+    () => api.closeStatus(latestEnded!.month),
+    [api, latestEnded?.month, versions.periods, versions.entries, versions.transactions, versions.proposals, versions.connections],
+    !!latestEnded && !!month && latestEnded.month > month,
+  );
+  const readyThrough =
+    latestEnded && month && latestEnded.month > month && latestStatus.data && latestStatus.data.steps.every((s) => s.done || s.key === 'lock')
+      ? latestEnded
+      : null;
 
   if (monthParam && !/^\d{4}-\d{2}$/.test(monthParam)) return <Navigate to={path('close')} replace />;
 
@@ -149,6 +170,21 @@ export function Close() {
             : 'Nothing is closed yet. Closing a month makes it final: nothing in it changes, and the assistant stops working on it.'
         }
       />
+
+      {readyThrough && canPost && (
+        <Notice
+          tone="pos"
+          icon="check"
+          title={`Everything through ${monthLabel(readyThrough.month)} is ready to close`}
+          action={
+            <Button size="sm" variant="primary" onClick={() => navigate(path(`close/${readyThrough.month}`))}>
+              Go to {monthLabel(readyThrough.month)}
+            </Button>
+          }
+        >
+          Closing {monthLabel(readyThrough.month)} closes every open month before it in one step.
+        </Notice>
+      )}
 
       {periods.loading ? (
         <Card flush>
@@ -265,6 +301,9 @@ export function Close() {
                     <ol className={cx('checklist', status.refreshing && 'is-refreshing')}>
                       {steps.map((step) => {
                         const link = STEP_LINK[step.key];
+                        const canFix = !step.done && step.owner === 'agent' && canPost && period.status === 'open' && isEnded;
+                        // a step only names who acts while it is open: on a done one the label reads like an alert
+                        const showOwner = !step.done && step.key !== 'lock';
                         return (
                           <li key={step.key} className={cx('check-step', step.done && 'is-done')}>
                             <span className="check-mark" aria-label={step.done ? 'Done' : 'Not done'}>
@@ -273,15 +312,53 @@ export function Close() {
                             <div className="check-step-text">
                               <p className="check-step-title">{step.title}</p>
                               <p className="muted">{step.detail}</p>
+                              {!step.done && step.key === 'suspense' && (step.items?.length ?? 0) > 0 && (
+                                <ul className="check-items">
+                                  {step.items!.map((item) => (
+                                    <li key={item.accountId}>
+                                      <span className="check-item-name">
+                                        <span className="faint">{item.code}</span> {item.name}
+                                      </span>
+                                      <span className="check-item-amount">
+                                        {money(Math.abs(item.amount ?? 0))}
+                                        {item.lines ? <span className="faint"> · {plural(item.lines, 'line')}</span> : null}
+                                      </span>
+                                      <Link to={path(`ledger?account=${item.accountId}&to=${period.end}${company.closedThrough ? `&from=${dayAfter(company.closedThrough)}` : ''}`)} className="link small">
+                                        Review and recategorize
+                                      </Link>
+                                    </li>
+                                  ))}
+                                </ul>
+                              )}
+                              {!step.done && step.key === 'reconcile' && (step.items?.length ?? 0) > 0 && (
+                                <div className="check-actions">
+                                  {step.items!.map((item) => (
+                                    <Button key={item.accountId} size="sm" onClick={() => setReconciling(item.accountId)} disabled={!canPost}>
+                                      Reconcile {item.name}
+                                    </Button>
+                                  ))}
+                                </div>
+                              )}
+                              {(canFix || (!step.done && link)) && (
+                                <div className="check-actions">
+                                  {!step.done && link && (
+                                    <Link to={path(link.to(period))} className="btn btn-secondary btn-sm">
+                                      <span>{link.label(step)}</span>
+                                    </Link>
+                                  )}
+                                  {canFix && (
+                                    <Button size="sm" variant="ghost" icon="sparkle" onClick={() => void fix()} busy={changing === 'fix'} disabled={!!changing}>
+                                      Have the agent propose fixes
+                                    </Button>
+                                  )}
+                                </div>
+                              )}
                             </div>
                             <div className="check-step-side">
-                              <Badge tone={step.owner === 'agent' ? 'accent' : 'neutral'} title={step.owner === 'agent' ? 'An agent can do this as proposals for you to approve' : 'This step needs a person'}>
-                                {step.owner === 'agent' ? 'Agent can help' : 'Needs a person'}
-                              </Badge>
-                              {!step.done && link && (
-                                <Link to={path(link.to(period))} className="link small">
-                                  {link.label}
-                                </Link>
+                              {showOwner && (
+                                <Badge tone={step.owner === 'agent' ? 'accent' : 'neutral'} title={step.owner === 'agent' ? 'An agent can do this as proposals for you to approve' : 'This step needs a person'}>
+                                  {step.owner === 'agent' ? 'Agent can help' : 'Needs you'}
+                                </Badge>
                               )}
                             </div>
                           </li>
@@ -290,6 +367,10 @@ export function Close() {
                     </ol>
                   )}
                 </Card>
+
+                <div id="statements">
+                  <ReconcileCard period={period} needed={status.data?.reconcileNeeded} openId={reconciling} onOpen={setReconciling} />
+                </div>
               </>
             )}
           </div>

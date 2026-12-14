@@ -9,11 +9,11 @@ export default defineConfig({
   server: {
     port: 5173,
     // /l/<token> is a link the assistant sent: the server answers it, with a preview and a way on to the app
-    proxy: { '/api': { target: api, changeOrigin: false }, '/l/': { target: api, changeOrigin: false } },
+    proxy: { '/api': { target: api, changeOrigin: false }, '/l/': { target: api, changeOrigin: false }, '/go/': { target: api, changeOrigin: false } },
   },
   // `vite preview` serves the production build against the same API, to judge real speed
   preview: {
     port: 4173,
-    proxy: { '/api': { target: api, changeOrigin: false }, '/l/': { target: api, changeOrigin: false } },
+    proxy: { '/api': { target: api, changeOrigin: false }, '/l/': { target: api, changeOrigin: false }, '/go/': { target: api, changeOrigin: false } },
   },
 });

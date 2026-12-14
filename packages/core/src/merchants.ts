@@ -21,12 +21,13 @@ interface Known {
   why?: string;
 }
 
-const out = (code: string, type: AccountType, pattern: RegExp, confidence?: number): Known => ({
+const out = (code: string, type: AccountType, pattern: RegExp, confidence?: number, why?: string): Known => ({
   pattern,
   code,
   type,
   direction: 'out',
   confidence,
+  why,
 });
 const inn = (code: string, type: AccountType, pattern: RegExp, confidence?: number): Known => ({
   pattern,
@@ -48,7 +49,10 @@ const KNOWN: Known[] = [
     'cogs',
     /\b(amazon web services|aws|vercel|datadog|heroku|digitalocean|digital ocean|cloudflare|google cloud|gcp|netlify|render\.com|fly\.io|mongodb|supabase|snowflake|planetscale|linode|azure|twilio|sendgrid|algolia|fastly|neon\.tech)\b/,
   ),
-  out('5200', 'cogs', /\b(stripe|paypal|square|braintree)\b.*\bfees?\b/),
+  // what a connected processor says each line is, in its own words (see the providers): nothing to guess.
+  // Before fees: a refund "of the setup fee" is a refund
+  out('4900', 'income', /^(stripe|shopify payments|whop) (refund|dispute|chargeback)\b(?! won)/, 0.95, 'A refund or chargeback takes back a sale.'),
+  out('5200', 'cogs', /\b(stripe|paypal|square|braintree|shopify|whop)\b.*\bfees?\b/, 0.95, 'A payment processor\'s fee is a cost of the sale, not revenue.'),
   // advertising, before the software names it shares a company with
   out('6300', 'expense', /\b(meta ads|facebook ads|facebk|fb ads|google ads|adwords|linkedin ads|twitter ads|x ads|tiktok ads|reddit ads|bing ads|mailchimp|klaviyo)\b/),
   // meals, before travel so "uber eats" is not a ride
@@ -88,7 +92,13 @@ const KNOWN: Known[] = [
     why: 'Looks like money raised, which is equity rather than income.',
   },
   inn('7000', 'other_income', /\binterest\b/),
+  // a fee the processor gave back, a sale it took, a chargeback the company won
+  { ...inn('5200', 'cogs', /^(stripe|shopify) (?!charge|payment).*\bfees? on\b/, 0.95), why: 'A processing fee given back.' },
+  { ...inn('4900', 'income', /^(stripe dispute|shopify payments chargeback) won\b|^(stripe|shopify payments) refund failed\b/, 0.95), why: 'A refund or chargeback that came back.' },
+  { ...inn('4000', 'income', /^(stripe (charge|payment)|shopify payments charge|whop sale)\b/, 0.95), why: 'A sale taken through the payment processor.' },
   inn('4000', 'income', /\b(stripe|paypal|square|shopify|braintree)\b/, 0.7),
+  // only Whop's own sale lines: a refund of something bought on Whop is money in too, and is not revenue
+  inn('4000', 'income', /\bwhop sale\b/, 0.7),
 ];
 
 export interface KnownMerchant {
@@ -100,7 +110,7 @@ export interface KnownMerchant {
 
 /** The usual account for a well-known vendor, or null when Ducat does not recognize it. */
 export function knownMerchant(t: { merchantName: string | null; description: string; amount: number }): KnownMerchant | null {
-  const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
+  const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase().trim();
   const direction = t.amount < 0 ? 'out' : 'in';
   for (const k of KNOWN) {
     if (k.direction === direction && k.pattern.test(text)) {
@@ -116,7 +126,24 @@ export function knownMerchant(t: { merchantName: string | null; description: str
  * name and description: the specific before the general ("united health" before "united").
  */
 const SITES: [RegExp, string][] = [
-  [/\bunited ?health|\buhc\b/, 'uhc.com'],
+  // health, dental and vision insurers: the specific before the general ("anthem blue cross" before "blue cross")
+  [/\bunited ?health|\buhc\b|\boptum\b/, 'uhc.com'],
+  [/\banthem\b|\belevance\b/, 'anthem.com'],
+  [/\bblue shield of ca|\bblueshieldca\b|\bblue shield ca\b/, 'blueshieldca.com'],
+  [/\bblue ?cross\b|\bblue ?shield\b|\bbcbs\b/, 'bcbs.com'],
+  [/\baetna\b/, 'aetna.com'],
+  [/\bcigna\b/, 'cigna.com'],
+  [/\bhumana\b/, 'humana.com'],
+  [/\bkaiser\b/, 'kaiserpermanente.org'],
+  [/\boscar (health|insurance)\b|\bhioscar\b/, 'hioscar.com'],
+  [/\bambetter\b/, 'ambetterhealth.com'],
+  [/\bmolina\b/, 'molinahealthcare.com'],
+  [/\bhealth ?net\b/, 'healthnet.com'],
+  [/\bmetlife\b|\bmetropolitan life\b/, 'metlife.com'],
+  [/\bprincipal (life|financial)\b/, 'principal.com'],
+  [/\bdelta dental\b/, 'deltadental.com'],
+  [/\bvsp\b|\bvision service plan\b/, 'vsp.com'],
+  [/\bunum\b/, 'unum.com'],
   [/\bunited airlines\b/, 'united.com'],
   [/\bstripe\b/, 'stripe.com'],
   [/\bbrex\b/, 'brex.com'],
@@ -149,7 +176,7 @@ const SITES: [RegExp, string][] = [
   [/\bremote (technology|europe)\b|\bremote\.com\b/, 'remote.com'],
   [/\bguideline\b/, 'guideline.com'],
   [/\bhuman interest\b/, 'humaninterest.com'],
-  [/\bguardian life\b|\bthe guardian\b.*\bins\b/, 'guardianlife.com'],
+  [/\bguardian life\b|\bguardian (dental|vision|ins)|\bthe guardian\b.*\bins\b/, 'guardianlife.com'],
   // payments and transfers: their logos are kept in the repository (server/assets/logos)
   [/\bvenmo\b/, 'venmo.com'],
   [/\bpaypal\b/, 'paypal.com'],
@@ -274,17 +301,29 @@ export interface MerchantLogo {
 }
 
 /**
- * Where to find the logo of whoever a transaction was with: one the bank sent (Plaid sends a logo and
- * a website for many), else the website of a business Ducat recognizes. Null when there is neither.
+ * Businesses whose logo is always the one kept in the repository (server/assets/logos), whatever the bank sends:
+ * the bank's is out of date (xAI is part of SpaceX now; x.ai leads to spacexsi.com) or not the mark people know
+ * (Slack's in colour, not white on a tile). Whole words only: "ngrok" is not Grok.
+ */
+const PINNED: [RegExp, string][] = [
+  [/\bx\.?ai\b|\bgrok\b/, 'x.ai'],
+  [/\bslack\b/, 'slack.com'],
+  // the site's own icon is an SVG that phones drew badly: the mark is kept as a PNG
+  [/\bopen ?ai\b|\bchatgpt\b/, 'openai.com'],
+];
+
+/**
+ * Where to find the logo of whoever a transaction was with: a pinned one, else one the bank sent (Plaid sends a
+ * logo and a website for many), else the website of a business Ducat recognizes. Null when there is none.
  */
 export function merchantLogo(t: { merchantName: string | null; description: string; raw?: unknown }): MerchantLogo | null {
+  const named = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
+  const pinned = PINNED.find(([pattern]) => pattern.test(named))?.[1];
+  if (pinned) return { url: null, domain: pinned };
   const raw = t.raw && typeof t.raw === 'object' && !Array.isArray(t.raw) ? (t.raw as Record<string, any>) : {};
   const counterparty = Array.isArray(raw.counterparties) ? raw.counterparties.find((c: any) => c && typeof c === 'object') : null;
   const url = httpsUrl(raw.logo_url) ?? httpsUrl(counterparty?.logo_url);
   let domain = siteHost(raw.website) ?? siteHost(counterparty?.website);
-  if (!domain) {
-    const text = `${t.merchantName ?? ''} ${t.description}`.toLowerCase();
-    domain = SITES.find(([pattern]) => pattern.test(text))?.[1] ?? null;
-  }
+  if (!domain) domain = SITES.find(([pattern]) => pattern.test(named))?.[1] ?? null;
   return url || domain ? { url, domain } : null;
 }

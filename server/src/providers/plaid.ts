@@ -95,8 +95,37 @@ async function post<T>(path: string, body: Record<string, unknown>): Promise<T> 
  * update mode, which repairs that login (a new password, consent again) and keeps its accounts.
  */
 export async function createLinkToken(userId: string, accessToken?: string): Promise<string> {
+  return (await createLink(userId, accessToken)).linkToken;
+}
+
+/**
+ * Link for the phone app, which has no Plaid SDK: Plaid hosts the whole of Link at a web address, opened in an
+ * in-app browser, and sends the person to completionRedirect when they finish or leave. The public token is read
+ * afterwards with hostedLinkResult, so it never passes through the address bar.
+ */
+export async function createHostedLink(userId: string, completionRedirect: string, accessToken?: string): Promise<{ linkToken: string; url: string }> {
+  const made = await createLink(userId, accessToken, completionRedirect);
+  if (!made.url) throw new ProviderError('Plaid did not return a hosted Link address.');
+  return { linkToken: made.linkToken, url: made.url };
+}
+
+/**
+ * What became of a hosted Link session: the public token of the bank login it added (or repaired), or null if
+ * the person left without finishing.
+ */
+export async function hostedLinkResult(linkToken: string): Promise<{ publicToken: string | null; finished: boolean }> {
+  const res = await post<{ link_sessions?: Record<string, any>[] }>('/link/token/get', { link_token: linkToken });
+  for (const session of res.link_sessions ?? []) {
+    const added = session.results?.item_add_results?.[0]?.public_token ?? session.on_success?.public_token;
+    if (typeof added === 'string' && added) return { publicToken: added, finished: true };
+  }
+  const finished = (res.link_sessions ?? []).some((s) => s.finished_at || s.on_success || s.results?.item_add_results?.length);
+  return { publicToken: null, finished };
+}
+
+async function createLink(userId: string, accessToken?: string, completionRedirect?: string): Promise<{ linkToken: string; url: string | null }> {
   const publicUrl = process.env.PUBLIC_API_URL?.trim().replace(/\/$/, '');
-  const res = await post<{ link_token: string }>('/link/token/create', {
+  const res = await post<{ link_token: string; hosted_link_url?: string }>('/link/token/create', {
     client_name: 'Ducat',
     language: 'en',
     country_codes: ['US'],
@@ -105,8 +134,9 @@ export async function createLinkToken(userId: string, accessToken?: string): Pro
     ...(accessToken ? { access_token: accessToken } : { products: ['transactions'], transactions: { days_requested: BACKFILL_DAYS } }),
     // Plaid can only call a public https address
     ...(publicUrl?.startsWith('https://') ? { webhook: `${publicUrl}/webhooks/plaid` } : {}),
+    ...(completionRedirect ? { hosted_link: { completion_redirect_uri: completionRedirect, url_lifetime_seconds: 1800 } } : {}),
   });
-  return res.link_token;
+  return { linkToken: res.link_token, url: res.hosted_link_url ?? null };
 }
 
 /** The public key (a JWK) Plaid signed a webhook with. */

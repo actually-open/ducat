@@ -17,6 +17,20 @@ export function fullDay(iso: string): string {
   });
 }
 
+/**
+ * A transaction's date in full, with the time where the bank gave one: 'Sunday, December 13, 2026 at 2:25:07 PM PST'.
+ * A moment at exactly midnight UTC is a bank that only knows the day, so no time is shown for it.
+ */
+export function exactWhen(date: string, occurredAt?: string | null): string {
+  const at = occurredAt ? new Date(occurredAt) : null;
+  if (at && !Number.isNaN(at.getTime()) && at.getTime() % 86_400_000 !== 0) {
+    const on = at.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
+    return `${on} at ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' })}`;
+  }
+  const [y, m, d] = date.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+}
+
 /** A moment in the viewer's time zone: 'Dec 8 at 2:25 PM'. */
 export function dateTime(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -116,6 +130,7 @@ const SOURCE_TYPES: Record<string, string> = {
   reversal: 'Reversal',
   opening: 'Opening balance',
   system: 'System',
+  amortization: 'Amortization',
 };
 export const sourceTypeLabel = (type: string): string => SOURCE_TYPES[type] ?? humanize(type);
 
@@ -139,6 +154,8 @@ const PROPOSAL_KINDS: Record<string, string> = {
   rule: 'New rule',
   account_change: 'Chart of accounts change',
   reverse: 'Reverse an entry',
+  amortize: 'Spread a payment over months',
+  unamortize: 'Stop spreading a payment',
 };
 export const proposalKindLabel = (kind: string): string => PROPOSAL_KINDS[kind] ?? humanize(kind);
 

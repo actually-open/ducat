@@ -166,6 +166,9 @@ export function Shell() {
   const more: NavItem[] = [
     { to: path('chart'), label: 'Chart of accounts', icon: 'chart' },
     { to: path('ledger'), label: 'Ledger', icon: 'ledger' },
+    { to: path('vendors'), label: 'Vendors', icon: 'building' },
+    { to: path('rules'), label: 'Rules', icon: 'rules' },
+    { to: path('close'), label: 'Close books', icon: 'close' },
   ];
   const inMore = more.some((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
   const [moreOpen, setMoreOpen] = useState(() => inMore || readFlag(MORE_KEY));
@@ -487,7 +490,7 @@ function TextDucat() {
       </span>
       <span className="side-text-text">
         <span className="side-text-title">Text Ducat</span>
-        <span className="side-text-number">{number ? formatPhone(number) : 'Link your phone'}</span>
+        <span className="side-text-number">{number ? formatPhone(number) : 'via iMessage or Telegram'}</span>
       </span>
     </>
   );
@@ -498,7 +501,7 @@ function TextDucat() {
           {body}
         </a>
       ) : (
-        <NavLink className="side-text-main" to={path('settings/channels')} title="Link your phone to text Ducat">
+        <NavLink className="side-text-main" to={path('settings/channels')} title="Text Ducat via iMessage or Telegram">
           {body}
         </NavLink>
       )}

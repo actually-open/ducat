@@ -265,3 +265,122 @@ export async function nextChildCode(db: Db, companyId: string, parentCode: strin
   }
   return fail('conflict', `No free account codes under ${parentCode}.`);
 }
+
+// ------------------------------------------------------------------ where a new account belongs
+
+/** Where a new account would go in the chart, worked out from its name, for a person to confirm or change. */
+export interface AccountPlacement {
+  type: AccountType;
+  /** The kind of account within its type, such as operating or payroll for an expense. */
+  subtype: string | null;
+  /** The existing account it would sit under; null for a top-level account. */
+  parentId: string | null;
+  /** An unused code that sits where the account belongs in the chart. */
+  code: string;
+  /** One short sentence on why, to show the person. */
+  reason: string;
+}
+
+export interface PlacementRequest {
+  companyId: string;
+  companyName: string;
+  companyAbout: string | null;
+  /** The name the person typed for the new account. */
+  name: string;
+  accounts: { id: string; code: string; name: string; type: AccountType; subtype: string | null; parentCode: string | null }[];
+}
+
+/** What the model answers; nothing in it is trusted until placeAccount has checked it against the chart. */
+export interface RawPlacement {
+  type: string;
+  subtype?: string | null;
+  parentId?: string | null;
+  code?: string | null;
+  reason: string;
+}
+
+/** Asks a model where a new account belongs; null when it has no model or no answer. */
+export type AccountPlacer = (request: PlacementRequest) => Promise<RawPlacement | null>;
+
+/**
+ * The subtypes a person's own account may take, first one the default. The rest (bank, credit card, clearing,
+ * receivable and so on) mark accounts Ducat itself keeps, and are never suggested.
+ */
+export const PLACEABLE_SUBTYPES: Record<AccountType, readonly string[]> = {
+  asset: ['current_asset', 'fixed_asset'],
+  liability: ['current_liability', 'long_term_liability', 'payroll_liability'],
+  equity: ['equity'],
+  income: ['revenue', 'contra_revenue'],
+  cogs: ['cogs'],
+  expense: ['operating', 'payroll'],
+  other_income: ['other'],
+  other_expense: ['other'],
+};
+
+const isPlaceable = (a: { type: AccountType; subtype: string | null }) => !a.subtype || PLACEABLE_SUBTYPES[a.type].includes(a.subtype);
+
+type Charted = Pick<Account, 'id' | 'code' | 'type'>;
+
+/**
+ * An unused code for a new account: the next one under its parent, else the model's own choice when it lands
+ * among accounts of the same type, else the first free ten in that type's part of the chart.
+ */
+export function placementCode(accounts: Charted[], type: AccountType, parent: Charted | null, proposed?: string | null): string {
+  const used = new Set(accounts.map((a) => a.code));
+  const numeric = accounts.filter((a) => /^\d+$/.test(a.code)).sort((a, b) => Number(a.code) - Number(b.code));
+  /** The type of the account just before this code: a new code belongs to the run of accounts it follows. */
+  const typeBefore = (n: number) => numeric.filter((a) => Number(a.code) <= n).pop()?.type ?? null;
+  const fits = (n: number) => !used.has(String(n)) && typeBefore(n) === type;
+
+  if (parent && /^\d+$/.test(parent.code)) {
+    const base = Number(parent.code);
+    for (const step of [10, 1]) {
+      for (let n = base + step; n < base + 100; n += step) if (fits(n)) return String(n);
+    }
+  }
+  const wanted = proposed?.trim() ?? '';
+  if (/^\d{3,8}$/.test(wanted) && fits(Number(wanted))) return wanted;
+  const first = numeric.find((a) => a.type === type);
+  if (first) {
+    const base = Number(first.code);
+    for (let n = base + 10; n < base + 10_000; n += 10) if (fits(n)) return String(n);
+  }
+  return '';
+}
+
+/** Checks a model's answer against the chart and turns it into a placement; null when it cannot be used. */
+export function placeAccount(accounts: Account[], raw: RawPlacement | null): AccountPlacement | null {
+  if (!raw || !ACCOUNT_TYPES.includes(raw.type as AccountType)) return null;
+  let type = raw.type as AccountType;
+  // a parent the model made up, an inactive one, or one Ducat keeps for itself is no parent
+  const parent = accounts.find((a) => a.id === raw.parentId && a.isActive && isPlaceable(a)) ?? null;
+  if (parent) type = parent.type;
+  const allowed = PLACEABLE_SUBTYPES[type];
+  const subtype = parent?.subtype ?? (raw.subtype && allowed.includes(raw.subtype) ? raw.subtype : allowed[0]!);
+  const code = placementCode(accounts, type, parent, raw.code);
+  if (!code) return null;
+  return { type, subtype, parentId: parent?.id ?? null, code, reason: raw.reason.trim().slice(0, 300) };
+}
+
+/** Where an account with this name would go in the company's chart; null when there is no model to ask. */
+export async function suggestAccountPlacement(ctx: Ctx, name: string, placer: AccountPlacer | null | undefined): Promise<AccountPlacement | null> {
+  requirePost(ctx);
+  const wanted = name.trim();
+  if (!wanted) fail('validation', 'Name the account first.');
+  if (!placer) return null;
+  const [accounts, [company]] = await Promise.all([
+    listAccounts(ctx, { includeInactive: true }),
+    ctx.db.query<{ name: string; about: string | null }>(`select name, settings->'about'->>'text' as about from companies where id = $1`, [ctx.companyId]),
+  ]);
+  const codeOf = new Map(accounts.map((a) => [a.id, a.code]));
+  const raw = await placer({
+    companyId: ctx.companyId,
+    companyName: company?.name ?? '',
+    companyAbout: company?.about ?? null,
+    name: wanted.slice(0, 120),
+    accounts: accounts
+      .filter((a) => a.isActive && isPlaceable(a))
+      .map((a) => ({ id: a.id, code: a.code, name: a.name, type: a.type, subtype: a.subtype, parentCode: a.parentId ? codeOf.get(a.parentId) ?? null : null })),
+  });
+  return placeAccount(accounts, raw);
+}

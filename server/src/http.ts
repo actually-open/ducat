@@ -12,6 +12,7 @@ import {
   isEmailVerified,
   issueToken,
   listCompanies,
+  type AccountPlacer,
   type ModelSuggester,
   type ModelProvider,
   resolveToken,
@@ -21,6 +22,7 @@ import {
 import { ZodError, type ZodType } from 'zod';
 import type { Ask } from './model';
 import type { SendMail } from './email';
+import type { Turnstile } from './turnstile';
 
 /** What every route can reach. Built once at startup, replaced freely in tests. */
 export interface Deps {
@@ -32,6 +34,8 @@ export interface Deps {
   production: boolean;
   /** Sign-in and sign-up attempts allowed per address per minute. Default 20. */
   authAttemptsPerMinute?: number;
+  /** Cloudflare Turnstile, asked of browsers that sign in or sign up with a password. Unset, nothing is asked. */
+  turnstile?: Turnstile;
   /**
    * The domain passkeys and security keys are bound to. Default: the web app's host. A key made for one
    * domain does not work on another, so set this to the registrable domain before moving the app to a subdomain of it.
@@ -42,6 +46,8 @@ export interface Deps {
   /** Reads a company's website and says what the business does, in a few sentences; null when it learns nothing. */
   research?: Researcher;
   model: ModelSuggester | null;
+  /** Says where a new account belongs in the chart, from its name. Unset, nothing is suggested. */
+  placeAccount?: AccountPlacer;
   /** Syncs and website reading after a request is answered. Default: run inside this process. */
   jobs?: Jobs;
   /** Answers a question with the agent loop; null when no model is configured. */
@@ -222,8 +228,8 @@ export const RECENT_SIGN_IN_MS = 30 * 60 * 1000;
  */
 export const requireRecentSignIn: RequestHandler = (req, res, next) => {
   requireSession(req, res, () => {
-    if (Date.now() - req.auth!.issuedAt.getTime() > RECENT_SIGN_IN_MS) {
-      throw new FlorinError('forbidden', 'To change how you sign in, sign out and sign in again first. This keeps a borrowed session from changing it.');
+    if (Date.now() - req.auth!.confirmedAt.getTime() > RECENT_SIGN_IN_MS) {
+      throw new FlorinError('forbidden', 'Confirm your password first. This keeps a borrowed session from changing how you sign in.');
     }
     next();
   });

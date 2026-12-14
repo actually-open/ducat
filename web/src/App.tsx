@@ -2,17 +2,19 @@ import { lazy, Suspense, useEffect } from 'react';
 import { Navigate, Outlet, Route, Routes, useLocation, useParams } from 'react-router-dom';
 import { Accounts, AccountLedger } from './screens/Accounts';
 import { AppSignIn } from './screens/AppSignIn';
+import { ForgotPassword, ResetPassword } from './screens/ResetPassword';
 import { VerifyEmail } from './screens/VerifyEmail';
 import { BankAccounts } from './screens/BankAccounts';
 import { FullscreenSpinner, Landing, Login, OAuthConsent, Signup } from './screens/Auth';
 import { Close } from './screens/Close';
 import { Home } from './screens/Home';
-import { AppPasskeyPage, VerifyPage } from './screens/KeyStep';
+import { VerifyPage } from './screens/KeyStep';
 import { AcceptInvite } from './screens/People';
 import { EntryDetail, Ledger, NewEntry } from './screens/Ledger';
 import { ProposalDetail, Proposals } from './screens/Proposals';
 import { Rules } from './screens/Rules';
 import { Settings } from './screens/Settings';
+import { ShortLink } from './screens/ShortLink';
 import { Setup } from './screens/Setup';
 import { Transactions } from './screens/Transactions';
 import { Shell } from './shell/Shell';
@@ -37,6 +39,7 @@ const BuildOwn = lazy(() => import('./screens/BuildOwn').then((m) => ({ default:
 const Changelog = lazy(() => import('./screens/Changelog').then((m) => ({ default: m.Changelog })));
 const ViewsScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewsScreen })));
 const ViewScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewScreen })));
+const Vendors = lazy(() => import('./screens/Vendors').then((m) => ({ default: m.Vendors })));
 const FixScreen = lazy(() => import('./screens/Fix').then((m) => ({ default: m.FixScreen })));
 
 /** Pages anyone may read, shown without waiting to learn who is signed in. */
@@ -128,7 +131,8 @@ export function App() {
   const { loading, error, session, refresh, signedOut, signOut } = useSession();
   const { pathname } = useLocation();
   if (loading && !PUBLIC_PAGE.test(pathname)) return <FullscreenSpinner />;
-  if (error !== undefined && !session) {
+  // Visitors can still read the landing page if the session service is unavailable.
+  if (error !== undefined && !session && pathname !== '/') {
     return (
       <div className="fullscreen-state">
         {signedOut ? (
@@ -145,14 +149,16 @@ export function App() {
       <Routes>
         <Route path="/login" element={<Login />} />
         <Route path="/login/verify" element={<VerifyPage />} />
-        <Route path="/login/passkey" element={<AppPasskeyPage />} />
         <Route path="/app/sign-in" element={<AppSignIn />} />
         <Route path="/signup" element={<Signup />} />
         <Route path="/verify-email" element={<VerifyEmail />} />
+        <Route path="/forgot-password" element={<ForgotPassword />} />
+        <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/oauth/consent" element={<OAuthConsent />} />
         {/* an invitation link: open to anyone holding it, signed in or not */}
         <Route path="/invite/:token" element={<AcceptInvite />} />
         {/* the legal pages, for anyone; Awaken's addresses lead to them too */}
+        <Route path="/go/:slug" element={<ShortLink />} />
         <Route path="/privacy" element={<Privacy />} />
         <Route path="/terms" element={<Terms />} />
         <Route path="/legal/privacy" element={<Navigate to="/privacy" replace />} />
@@ -178,6 +184,7 @@ export function App() {
             <Route path="proposals" element={<Proposals />} />
             <Route path="proposals/:proposalId" element={<ProposalDetail />} />
             <Route path="rules" element={<Rules />} />
+            <Route path="vendors" element={<Vendors />} />
             <Route path="close" element={<Close />} />
             <Route path="close/:month" element={<Close />} />
             <Route path="api-keys" element={<ApiKeys />} />
