@@ -73,7 +73,7 @@ describe('chart picture', () => {
     expect(down).toMatch(/fill="#c93b17"[^>]*>▼ \$25\.00 \(-25%\)/);
   });
 
-  it('gives two-series comparisons the palette's first two colors, totals, and inline per-period % pills', () => {
+  it('gives two-series comparisons the first two palette colors, totals, and inline per-period % pills', () => {
     const svg = renderChartSvg(
       spec({
         title: 'Stripe payouts',
