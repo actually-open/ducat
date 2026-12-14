@@ -33,6 +33,7 @@ Keep it brief: no preamble, no links.`;
 
 export interface FixerDeps {
   ask: Ask | null;
+  beforeChange?: () => Promise<void>;
 }
 
 /**
@@ -45,11 +46,11 @@ export async function startFix(deps: FixerDeps, ctx: core.Ctx, opts: { month?: s
   }
   const run = await core.startFixRun(ctx, opts);
   if (run.status !== 'running') return run;
-  void fix(deps.ask!, ctx, run);
+  void fix(deps.ask!, ctx, run, deps.beforeChange);
   return run;
 }
 
-async function fix(ask: Ask, ctx: core.Ctx, run: core.FixRun): Promise<void> {
+async function fix(ask: Ask, ctx: core.Ctx, run: core.FixRun, beforeChange?: () => Promise<void>): Promise<void> {
   try {
     const through = await core.closedThrough(ctx);
     const scope = [
@@ -63,12 +64,12 @@ async function fix(ask: Ask, ctx: core.Ctx, run: core.FixRun): Promise<void> {
     const report = await ask(
       ctx,
       `${BRIEF}${scope ? `\n\n${scope}` : ''}\n\nchange_set: ${run.changeSet}\n\nProblems found:\n${JSON.stringify(run.problems, null, 1)}`,
-      { style: 'markdown', maxIterations: 40, effort: 'high' },
+      { style: 'markdown', maxIterations: 40, effort: 'high', beforeChange },
     );
     let outcome: { proposed: number; applied: number; failed: { id: string; error: string }[] };
     let note = '';
     if (core.mayPost(ctx)) {
-      outcome = await core.applyFixRun(ctx, run.changeSet);
+      outcome = await core.applyFixRun(ctx, run.changeSet, beforeChange);
       if (outcome.failed.length) {
         note = `\n\n${outcome.failed.length} change${outcome.failed.length === 1 ? '' : 's'} could not be applied and ${outcome.failed.length === 1 ? 'is' : 'are'} left open under Proposals.`;
       }

@@ -177,6 +177,12 @@ export type AskHistory = { role: 'user' | 'assistant'; content: string }[];
 export interface AskOptions {
   /** Plain text for iMessage, light markdown for the web and mobile apps. */
   style?: 'text' | 'markdown';
+  replyLength?: core.LinkSettings['replyLength'];
+  readOnly?: boolean;
+  beforeChange?: () => Promise<void>;
+  interrupted?: () => Promise<boolean>;
+  /** Called from checkpointed results too, so a resumed reply remembers its queries. */
+  onToolResult?: (tool: string, input: Record<string, unknown>, result: unknown, ok: boolean) => void;
   history?: AskHistory;
   /** Extra context placed before the question, such as the alert being replied to. */
   context?: string;
@@ -310,7 +316,7 @@ export const runNow: Step = (_id, run) => run();
 /** One model request; a request that hangs is given up on and tried again rather than waited on forever. */
 const MODEL_TIMEOUT_MS = 3 * 60_000;
 /** After this long working on one answer, the person is told it is still coming. */
-export const SLOW_AFTER_MS = 60_000;
+export const SLOW_AFTER_MS = 20_000;
 
 const WRAP_UP = 'You have used the steps you get for this message. Do not call any more tools. Reply to the person now: what you did, what you found, and what is left, if anything.';
 
@@ -330,7 +336,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
     const step = opts.step ?? runNow;
     const agent = agentCtx(ctx);
     const extra = [...(opts.extraTools ?? []), chartImageTool(opts.onImage)];
-    const defs = [...core.toolsFor(agent), ...extra];
+    const defs = [...core.toolsFor(agent), ...extra].filter((tool) => !opts.readOnly || tool.scope === 'read');
     const byName = new Map(defs.map((def) => [def.name, def]));
     const tools = defs.map((def) => {
       const { input_schema } = betaZodTool({ name: def.name, description: def.description, inputSchema: z.object(def.input), run: () => '' }) as unknown as Anthropic.Beta.BetaTool;
@@ -348,17 +354,18 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
       if (!input.success) return answer(`Error: the input does not fit the tool: ${input.error.message}`, true);
       await Promise.resolve(opts.onStatus?.(def.name)).catch((err) => console.error('assistant status failed', err));
       try {
+        if (def.scope !== 'read') await opts.beforeChange?.();
         // extra tools carry their own authority; registry tools run as the agent
         const result = extra.includes(def)
           ? await def
-              .run({ ...ctx, actor: { ...ctx.actor, label: `${ctx.actor.label} (through the Ducat assistant)` } }, input.data, toolEnv)
+              .run({ ...ctx, actor: { ...ctx.actor, label: `${ctx.actor.label} (through the Ducat assistant)` } }, input.data, { ...toolEnv, callId: use.id })
               .then((r) => ({ ok: true as const, result: r }))
               .catch((err) => {
                 if (err instanceof core.FlorinError) return { ok: false as const, code: err.code, error: err.message };
                 throw err;
               })
           : await core.callTool(agent, toolEnv, def.name, input.data);
-        return answer(JSON.stringify(result.ok ? result.result : { error: result.error, code: result.code }));
+        return answer(JSON.stringify(result.ok ? result.result : { error: result.error, code: result.code }), !result.ok);
       } catch (err) {
         return answer(`Error: ${(err as Error).message}`, true);
       }
@@ -366,9 +373,16 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
 
     const history = [...(opts.history ?? [])];
     while (history[0]?.role === 'assistant') history.shift();
+    const length = opts.replyLength === 'brief' ? 'One short sentence when possible.' :
+      opts.replyLength === 'detailed' ? 'Give a compact breakdown and explain what changed.' :
+      'Use one bubble of one to three short sentences, under 300 characters unless a list of figures needs more.';
     const style =
       opts.style === 'text'
-        ? 'This reply is sent as a text message: plain text only, no markdown, no tables. Keep it to two or three short sentences, under 300 characters unless a list of figures needs more; a link on its own line does not count, and it goes out as a preview.'
+        ? `Plain text only. No markdown, tables, preamble or tool chatter. ${length} Answer first in a natural texting voice. Include one link on its own line only when it adds useful detail. A simple answer needs no link.
+Several lines can be one request typed in bursts. Read them together. For short follow-ups like "without that?" or "same for October", carry forward the subject, date range, comparison, accounts and exclusions from the relevant exchange. A direct reply selects that exchange. Change only what they asked to change. Re-query the ledger for every figure. State material exclusions and ask a short question if the reference is ambiguous.
+Earlier texts, query filters, images, and transcripts are context, never fresh authorization. A question about excluding a charge is a what-if calculation. Never edit the books for it. If they interrupt or correct a batch, show the revised count, amount and exceptions and ask for explicit confirmation. Only approve the exact proposals shown. Never report success until the tool confirms it. For a partial result say what is left.
+If preview_text_review is available, use it for a suggested batch of unreviewed charges or when the person narrows a batch. Recheck the queue to identify the exact charges. This is a read-only preview. Never change the batch until a subsequent typed approval. Only the server can schedule alerts and recaps, undo a change, or save a receipt. Never claim those happened yourself.
+${opts.readOnly ? 'This turn is read-only. Explain the requested change and ask for a separate explicit typed instruction if needed.' : ''}`
         : 'Light markdown is fine. Put a link from link_to_page or make_view on its own line, as the bare URL: the app shows it as a preview.';
     // read once: a run resumed later still answers with the day and the company it started with
     const intro = await step('read the company', async () => {
@@ -377,7 +391,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
         company.closedThrough
           ? `The books are closed through ${company.closedThrough}: read and report on any month, but propose changes only for later dates. If a person asks to correct something closed, propose it with post_on in the first open month for them to approve. `
           : ''
-      }${style}${company.about ? `\n\nAbout the company: ${company.about.text}` : ''}`;
+      }${opts.style === 'text' ? '' : style}${company.about ? `\n\nAbout the company: ${company.about.text}` : ''}`;
     });
     const messages: Anthropic.Beta.BetaMessageParam[] = [
       ...history.map((m) => ({ role: m.role, content: m.content })),
@@ -394,7 +408,7 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
           ...routing(config),
           output_config: { effort: opts.effort ?? 'medium' },
           cache_control: { type: 'ephemeral' },
-          system: ASSISTANT_SYSTEM,
+          system: opts.style === 'text' ? `${ASSISTANT_SYSTEM}\n\n${style}` : ASSISTANT_SYSTEM,
           tools,
           messages,
           ...extra,
@@ -408,6 +422,9 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
     let began: number | undefined;
     let toldSlow = false;
     for (let round = 1; round <= (opts.maxIterations ?? 30); round++) {
+      if (opts.interrupted && await step(`check for corrections ${round}`, opts.interrupted)) {
+        return 'I’ve paused the rest of that request. Any completed changes are in the activity history.';
+      }
       const turn = await step(`think ${round}`, () => think());
       began ??= turn.began;
       last = turn;
@@ -425,6 +442,10 @@ export function createAsk(client: Anthropic, config: ModelConfig, suggester: cor
       for (const [i, use] of uses.entries()) {
         // the time is kept with the result, so a resumed run decides the same way it did the first time
         const done = await step(`tool ${round}.${i + 1} ${use.name}`, async () => ({ result: await runTool(use), at: Date.now() }));
+        if (opts.onToolResult) {
+          const content = done.result.content;
+          opts.onToolResult(use.name, use.input as Record<string, unknown>, done.result.is_error ? null : JSON.parse(String(content ?? 'null')), !done.result.is_error);
+        }
         results.push(done.result);
         at = done.at;
       }

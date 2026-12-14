@@ -273,8 +273,8 @@ export function AcceptInvite() {
                 variant="primary"
                 className="btn-block"
                 onClick={() =>
-                  void signOut().then(() => {
-                    window.location.assign(`/login?next=${encodeURIComponent(here)}`);
+                  void signOut().then((confirmed) => {
+                    if (confirmed) window.location.assign(`/login?next=${encodeURIComponent(here)}`);
                   })
                 }
               >

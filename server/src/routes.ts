@@ -659,7 +659,7 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.get('/charts/:id/image.png', async (req, res) => {
     const chart = await core.getChart(ctxOf(req), id(req));
-    res.set('Cache-Control', 'private, max-age=3600').type('image/png').send(renderChartPng(chart.spec));
+    res.type('image/png').send(renderChartPng(chart.spec));
   });
 
   // ------------------------------------------------------------ periods and close
@@ -798,7 +798,7 @@ export function companyRoutes(deps: Deps): Router {
     };
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
-      'Cache-Control': 'no-cache, no-transform',
+      'Cache-Control': 'private, no-store, no-transform',
       Connection: 'keep-alive',
       'X-Accel-Buffering': 'no',
     });
@@ -887,7 +887,7 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/files/:id', async (req, res) => {
     const file = await core.getAttachment(ctxOf(req), id(req));
     if (!deps.files) noStore();
-    await sendStored(res, deps.files!, file, { inline: opensInline(file.contentType), cacheSeconds: 60 });
+    await sendStored(res, deps.files!, file, { inline: opensInline(file.contentType) });
   });
   r.delete('/files/:id', async (req, res) => {
     const key = await core.removeAttachment(ctxOf(req), id(req));
@@ -921,9 +921,12 @@ export function companyRoutes(deps: Deps): Router {
   });
   r.post('/messaging/link', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
-    const { handle, channel } = body(
+    const { handle, channel, timeZone } = body(
       req,
-      z.object({ handle: z.string().min(3).max(120).optional(), channel: z.enum(['imessage', 'telegram']).default('imessage') }),
+      z.object({
+        handle: z.string().min(3).max(120).optional(), channel: z.enum(['imessage', 'telegram']).default('imessage'),
+        timeZone: z.string().max(64).refine(core.isTimeZone, 'Unknown time zone.').optional(),
+      }),
     );
     if (channel === 'telegram') {
       // a link to the bot that hands it the code, so linking is one tap in Telegram
@@ -932,7 +935,8 @@ export function companyRoutes(deps: Deps): Router {
       res.status(201).json({ ...link, textTo: username ? `@${username}` : null, openUrl: username ? `https://t.me/${username}?start=${link.linkCode}` : null });
       return;
     }
-    const link = await core.createLink(ctx);
+    const pending = await core.createLink(ctx);
+    const link = timeZone ? await core.updateLinkSettings(ctx, pending.id, { timeZone }) : pending;
     // on a shared line every phone gets its own number to text
     const assigned = handle ? await deps.messaging.assign(handle.trim()) : null;
     // kept with the link, so the number can still be shown once the phone is linked
@@ -948,6 +952,14 @@ export function companyRoutes(deps: Deps): Router {
       req,
       z.object({
         paused: z.boolean().optional(),
+        replyLength: z.enum(['brief', 'standard', 'detailed']).optional(),
+        recap: z.enum(['off', 'daily', 'weekly']).optional(),
+        insights: z.boolean().optional(),
+        watches: z.array(z.object({
+          merchant: z.string().trim().min(1).max(64).regex(/^[^\r\n]+$/),
+          amount: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+          month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/).optional(),
+        })).max(12).optional(),
         quietStart: z.number().int().min(0).max(23).optional(),
         quietEnd: z.number().int().min(0).max(23).optional(),
         // the zone the quiet hours are in; the browser sends its own

@@ -4,7 +4,7 @@
  * the Anthropic SDK: it turns each Messages request into an OpenAI Chat Completions request and the answer
  * back into a Messages response, so nothing above it needs to know.
  *
- * Only what Ducat sends is translated: system text, text and tool blocks, tools, tool_choice, structured
+ * Only what Ducat sends is translated: system text, text, image and tool blocks, tools, tool_choice, structured
  * output and effort. Prompt caching hints have no OpenAI counterpart and are dropped.
  */
 
@@ -43,7 +43,13 @@ export function toChatCompletion(body: any): any {
       messages.push({ role: 'tool', tool_call_id: b.tool_use_id, content: b.is_error ? `Error: ${text}` : text });
     }
     const text = textOf(m.content);
-    if (text) messages.push({ role: 'user', content: text });
+    const images = m.content.filter((b) => b.type === 'image' && b.source?.type === 'base64');
+    if (images.length) {
+      messages.push({ role: 'user', content: [
+        { type: 'text', text },
+        ...images.map((b) => ({ type: 'image_url', image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } })),
+      ] });
+    } else if (text) messages.push({ role: 'user', content: text });
   }
 
   const out: any = { model: body.model, messages, max_completion_tokens: body.max_tokens };

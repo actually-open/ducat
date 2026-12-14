@@ -1986,6 +1986,10 @@ export function MessagingSection() {
                 </Notice>
               )}
               <Card title="iMessage">
+                <p className="muted small">
+                  Follow up on a specific message using Reply, send a voice note or share a receipt photo.
+                  Ducat asks before saving a receipt. Media processing depends on your connected AI provider.
+                </p>
                 {!data.configured && (
                   <Notice tone="warn" title="iMessage is not turned on yet">
                     There is no number to text until whoever runs this server adds its iMessage keys (the SPECTRUM settings in .env.example). You can create a link code now; it
@@ -2158,7 +2162,7 @@ function TelegramCard({ configured, username, links, onChanged }: { configured: 
 }
 
 function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChanged: () => void; onRemoved: () => void }) {
-  const { api } = useCompany();
+  const { api, company } = useCompany();
   const toast = useToast();
   const confirm = useConfirm();
   const s = link.settings;
@@ -2166,24 +2170,31 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
   const [quiet, setQuiet] = useState(quietOn);
   const [quietStart, setQuietStart] = useState(quietOn ? s.quietStart! : 22);
   const [quietEnd, setQuietEnd] = useState(quietOn ? s.quietEnd! : 7);
+  const [replyLength, setReplyLength] = useState(s.replyLength ?? 'standard');
+  const [recap, setRecap] = useState(s.recap ?? 'off');
+  const [insights, setInsights] = useState(!!s.insights);
+  const [removed, setRemoved] = useState<string[]>([]);
   const action = useAction();
   const [pausing, setPausing] = useState(false);
   const [removing, setRemoving] = useState(false);
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
-  const changed =
-    quiet !== quietOn ||
-    (quiet && (quietStart !== s.quietStart || quietEnd !== s.quietEnd || s.timeZone !== zone));
+  const quietChanged = quiet !== quietOn || (quiet && (quietStart !== s.quietStart || quietEnd !== s.quietEnd || s.timeZone !== zone));
+  const patch = {
+    ...(replyLength !== (s.replyLength ?? 'standard') ? { replyLength } : {}),
+    ...(recap !== (s.recap ?? 'off') ? { recap } : {}),
+    ...(insights !== !!s.insights ? { insights } : {}),
+    ...(removed.length ? { watches: s.watches?.filter((w) => !removed.includes(w.merchant)) } : {}),
+    // Equal start and end means no quiet hours.
+    ...(quietChanged ? { quietStart: quiet ? quietStart : 0, quietEnd: quiet ? quietEnd : 0 } : {}),
+  };
+  const changed = Object.keys(patch).length > 0;
 
   const save = () =>
     action.run(async () => {
-      // equal start and end means no quiet hours
-      await api.updateLink(link.id, {
-        quietStart: quiet ? quietStart : 0,
-        quietEnd: quiet ? quietEnd : 0,
-        // quiet hours mean this person's evening, not the server's
-        timeZone: zone,
-      });
+      // A text may have changed a subscription since the page opened.
+      await api.updateLink(link.id, { ...patch, timeZone: zone });
+      setRemoved([]);
       toast({ tone: 'success', title: 'Phone settings saved' });
       onChanged();
     });
@@ -2274,6 +2285,49 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
             if (changed) void save();
           }}
         >
+          {!onTelegram && (
+            <>
+              <div className="link-setting">
+                <label className="quiet-range">
+                  Reply length
+                  <Select value={replyLength} onChange={(e) => setReplyLength(e.target.value as typeof replyLength)}>
+                    <option value="brief">Brief</option>
+                    <option value="standard">Normal</option>
+                    <option value="detailed">Detailed</option>
+                  </Select>
+                </label>
+                <label className="quiet-range">
+                  Recaps
+                  <Select value={recap} onChange={(e) => setRecap(e.target.value as typeof recap)}>
+                    <option value="off">Off</option>
+                    <option value="daily">Daily</option>
+                    <option value="weekly">Fridays</option>
+                  </Select>
+                </label>
+                {recap !== 'off' && <span className="muted small">After 9 am ({zone.split('/').pop()?.replace(/_/g, ' ')} time)</span>}
+              </div>
+              <div className="link-setting">
+                <label className="toggle-label">
+                  <Switch checked={insights} onChange={setInsights} label="Spending insights" />
+                  <span>Spending insights</span>
+                </label>
+                <span className="muted small">Flag possible duplicate charges and unusual increases in spending.</span>
+              </div>
+              <div>
+                <p>Spending alerts</p>
+                <p className="muted small">Text Ducat “Ping me if AWS hits $5k this month” to add an alert.</p>
+                {s.watches?.map((w) => (
+                  <div key={w.merchant} className="link-setting">
+                    <span>{w.merchant} · <Money value={w.amount} currency={company.baseCurrency} /> {w.month ?? 'monthly'}</span>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setRemoved((old) =>
+                      old.includes(w.merchant) ? old.filter((name) => name !== w.merchant) : [...old, w.merchant])}>
+                      {removed.includes(w.merchant) ? 'Keep alert' : 'Remove'}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
           <div className="link-setting">
             <label className="toggle-label">
               <Switch checked={quiet} onChange={setQuiet} label="Quiet hours" />

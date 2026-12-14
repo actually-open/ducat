@@ -1,8 +1,9 @@
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { keepPreviousData, useQuery as useTanstackQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery as useTanstackQuery, useQueryClient } from '@tanstack/react-query';
+import { ApiError } from '@florin/shared';
 import { errorMessage } from './api';
-import { isVersion, queryClient, queryKeyOf, useQueryScope } from './query';
+import { isVersion, queryKeyOf, useQueryScope } from './query';
 
 export interface Query<T> {
   data: T | undefined;
@@ -23,6 +24,7 @@ export interface Query<T> {
  */
 export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enabled = true, quiet: readonly unknown[] = []): Query<T> {
   const scope = useQueryScope();
+  const queryClient = useQueryClient();
   const latest = useRef(fn);
   latest.current = fn;
   const { key, topics } = queryKeyOf(scope, fn, [...deps, ...quiet.filter(isVersion)]);
@@ -46,8 +48,10 @@ export function useQuery<T>(fn: () => Promise<T>, deps: readonly unknown[], enab
   }, [refetch]);
   const keyRef = useRef(key);
   keyRef.current = key;
-  const setData = useCallback((data: T) => void queryClient.setQueryData(keyRef.current, data), []);
-  const data = query.data;
+  const setData = useCallback((data: T) => void queryClient.setQueryData(keyRef.current, data), [queryClient]);
+  // A failed authorization check must hide the previous result even on a background refresh.
+  const denied = query.error instanceof ApiError && [401, 403, 404].includes(query.error.status);
+  const data = denied ? undefined : query.data;
   return {
     data,
     error: data === undefined ? (query.error ?? undefined) : undefined,

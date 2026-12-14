@@ -4,6 +4,7 @@ import { RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { CompanyList } from '@/components/CompanyList';
 import { useTabBarSpace } from '@/components/TabBar';
+import { TextPreferences, useMessageLinks } from '@/components/TextDucat';
 import { Button, Card, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { describeError, useSession } from '@/lib/session';
@@ -19,6 +20,7 @@ export default function Settings() {
   const t = useTheme();
   const session = useSession();
   const live = useLive();
+  const messaging = useMessageLinks();
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [signingOut, setSigningOut] = useState(false);
@@ -27,7 +29,7 @@ export default function Settings() {
   const refresh = async () => {
     setRefreshing(true);
     try {
-      await Promise.all([session.refresh(), live.refreshCounts()]);
+      await Promise.all([session.refresh(), live.refreshCounts(), messaging.refresh()]);
       setError(null);
     } catch (err) {
       setError(describeError(err));
@@ -67,6 +69,22 @@ export default function Settings() {
             }}
           />
         </View>
+
+        {messaging.phones.map((link) => (
+          <TextPreferences
+            key={link.id}
+            link={link}
+            onSaved={(updated) =>
+              messaging.setData(
+                (data) =>
+                  data && {
+                    ...data,
+                    links: data.links.map((item) => (item.id === updated.id ? updated : item)),
+                  },
+              )
+            }
+          />
+        ))}
 
         <Button label="Sign out" variant="danger" loading={signingOut} onPress={() => void signOut()} />
         <Text style={s.version}>Ducat {Constants.expoConfig?.version ?? ''}</Text>

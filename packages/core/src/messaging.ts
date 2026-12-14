@@ -1,5 +1,6 @@
 import { randomInt } from 'node:crypto';
 import { audit } from './audit';
+import { membership } from './auth';
 import { type Ctx, fail } from './ctx';
 import type { Db } from './db';
 
@@ -10,6 +11,11 @@ import type { Db } from './db';
 
 export interface LinkSettings {
   paused?: boolean;
+  replyLength?: 'brief' | 'standard' | 'detailed';
+  recap?: 'off' | 'daily' | 'weekly';
+  insights?: boolean;
+  /** Merchant spending thresholds in company minor units. A month limits a watch to that YYYY-MM. */
+  watches?: { merchant: string; amount: number; month?: string }[];
   /** Hours in the phone owner's local day during which nothing is sent, e.g. 22 and 7. */
   quietStart?: number;
   quietEnd?: number;
@@ -87,18 +93,24 @@ function newCode(): string {
 
 /** Start linking a phone or a chat: returns a one-time code the owner sends to Ducat on that channel. */
 export async function createLink(ctx: Ctx, provider: MessagingProvider = 'photon'): Promise<MessagingLink> {
-  if (ctx.actor.kind !== 'user' || !ctx.userId) fail('forbidden', 'Only a signed-in person can link a phone.');
-  await ctx.db.query(
-    `update messaging_links set status = 'revoked'
-      where company_id = $1 and user_id = $2 and status = 'pending' and provider = $3`,
-    [ctx.companyId, ctx.userId, provider],
-  );
-  const [row] = await ctx.db.query<Record<string, any>>(
-    `insert into messaging_links (company_id, user_id, link_code, provider) values ($1, $2, $3, $4) returning *`,
-    [ctx.companyId, ctx.userId, newCode(), provider],
-  );
-  await audit(ctx, 'messaging.link_started', 'messaging_link', row!.id);
-  return toLink(row!);
+  const { companyId, userId } = ctx;
+  if (ctx.actor.kind !== 'user' || !userId) fail('forbidden', 'Only a signed-in person can link a phone.');
+  return ctx.db.tx(async (db) => {
+    // Serialize with removal so a request already in flight cannot leave a fresh pairing code behind.
+    await db.query(`select id from companies where id = $1 for update`, [companyId]);
+    if (!(await membership(db, userId, companyId))) fail('forbidden', 'You no longer have access to this company.');
+    await db.query(
+      `update messaging_links set status = 'revoked'
+        where company_id = $1 and user_id = $2 and status = 'pending' and provider = $3`,
+      [companyId, userId, provider],
+    );
+    const [row] = await db.query<Record<string, any>>(
+      `insert into messaging_links (company_id, user_id, link_code, provider) values ($1, $2, $3, $4) returning *`,
+      [companyId, userId, newCode(), provider],
+    );
+    await audit({ ...ctx, db }, 'messaging.link_started', 'messaging_link', row!.id);
+    return toLink(row!);
+  });
 }
 
 export async function listLinks(ctx: Ctx): Promise<MessagingLink[]> {
@@ -149,9 +161,9 @@ export async function claimLink(
   if (!match) return null;
   return db.tx(async (tx) => {
     const [pending] = await tx.query<Record<string, any>>(
-      `select * from messaging_links
-        where link_code = $1 and status = 'pending' and provider = $2 and created_at > now() - interval '1 day'
-        for update`,
+      `select l.* from messaging_links l join memberships m using (company_id, user_id)
+        where l.link_code = $1 and l.status = 'pending' and l.provider = $2 and l.created_at > now() - interval '1 day'
+        for update of l`,
       [match[0].toUpperCase(), provider],
     );
     if (!pending) return null;
@@ -172,15 +184,19 @@ export async function claimLink(
 
 export async function findLinkBySender(db: Db, senderId: string, provider: MessagingProvider = 'photon'): Promise<MessagingLink | null> {
   const [row] = await db.query<Record<string, any>>(
-    `select * from messaging_links where provider = $2 and sender_id = $1 and status = 'linked'`,
+    `select l.* from messaging_links l join memberships m using (company_id, user_id)
+      where l.provider = $2 and l.sender_id = $1 and l.status = 'linked'`,
     [senderId, provider],
   );
   return row ? toLink(row) : null;
 }
 
-/** A linked phone by its id; null once it is unlinked. */
+/** A linked destination is usable only while its owner belongs to this company. */
 export async function findLink(db: Db, id: string): Promise<MessagingLink | null> {
-  const [row] = await db.query<Record<string, any>>(`select * from messaging_links where id = $1 and status = 'linked'`, [id]);
+  const [row] = await db.query<Record<string, any>>(
+    `select l.* from messaging_links l join memberships m using (company_id, user_id) where l.id = $1 and l.status = 'linked'`,
+    [id],
+  );
   return row ? toLink(row) : null;
 }
 
@@ -190,7 +206,7 @@ export async function revokeBySender(db: Db, senderId: string, provider: Messagi
 
 export async function linkedPhones(db: Db, companyId: string): Promise<MessagingLink[]> {
   const rows = await db.query<Record<string, any>>(
-    `select * from messaging_links where company_id = $1 and status = 'linked'`,
+    `select l.* from messaging_links l join memberships m using (company_id, user_id) where l.company_id = $1 and l.status = 'linked'`,
     [companyId],
   );
   return rows.map(toLink);
@@ -206,8 +222,18 @@ export interface ThreadMessage {
   transactionId: string | null;
   proposalId: string | null;
   createdAt: string;
-  /** The provider's id for an inbound text. */
+  /** The provider's id for this incoming or outgoing message, when available. */
   externalId: string | null;
+}
+
+export interface MessageRef {
+  externalId?: string | null;
+  transactionId?: string | null;
+  proposalId?: string | null;
+  turnId?: string;
+  replyTo?: string;
+  kind?: string;
+  details?: unknown;
 }
 
 export async function recordMessage(
@@ -215,12 +241,13 @@ export async function recordMessage(
   link: Pick<MessagingLink, 'id' | 'companyId'>,
   direction: 'in' | 'out',
   body: string,
-  ref: { externalId?: string | null; transactionId?: string | null; proposalId?: string | null } = {},
+  ref: MessageRef = {},
 ): Promise<void> {
   await db.query(
-    `insert into messages (company_id, link_id, direction, external_id, body, source_transaction_id, proposal_id)
-     values ($1, $2, $3, $4, $5, $6, $7)`,
-    [link.companyId, link.id, direction, ref.externalId ?? null, body, ref.transactionId ?? null, ref.proposalId ?? null],
+    `insert into messages (company_id, link_id, direction, external_id, body, source_transaction_id, proposal_id, turn_id, reply_to, kind, details)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)`,
+    [link.companyId, link.id, direction, ref.externalId ?? null, body, ref.transactionId ?? null, ref.proposalId ?? null,
+      ref.turnId ?? null, ref.replyTo ?? null, ref.kind ?? null, ref.details ? JSON.stringify(ref.details) : null],
   );
 }
 

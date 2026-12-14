@@ -19,6 +19,8 @@ import { AiIntegrations1798200000000 } from './1798200000000-AiIntegrations';
 import { AddTelegram1798300000000 } from './1798300000000-AddTelegram';
 import { AddFiles1798400000000 } from './1798400000000-AddFiles';
 import { SealFiles1798500000000 } from './1798500000000-SealFiles';
+import { MessageTurns1798600000000 } from './1798600000000-MessageTurns';
+import { RevokeOrphanedLinks1798700000000 } from './1798700000000-RevokeOrphanedLinks';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -45,4 +47,6 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddTelegram1798300000000,
   AddFiles1798400000000,
   SealFiles1798500000000,
+  MessageTurns1798600000000,
+  RevokeOrphanedLinks1798700000000,
 ];

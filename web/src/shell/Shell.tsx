@@ -1,7 +1,8 @@
 import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { preloadPage } from '../lib/queries';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
-import { client, errorMessage } from '../lib/api';
+import { client } from '../lib/api';
 import { initials } from '../lib/format';
 import { Avatar } from '../ui/Avatar';
 import { useAction, useQuery } from '../lib/hooks';
@@ -11,7 +12,7 @@ import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { Popover } from '../ui/AccountPicker';
 import { Icon, type IconName, Mark } from '../ui/Icon';
-import { Modal, useToast } from '../ui/overlay';
+import { Modal } from '../ui/overlay';
 import { Button, cx, Field, FormError, IconButton, Input, Kbd, Spinner } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
@@ -57,6 +58,7 @@ const readCollapsed = (): boolean => {
 };
 
 export function Shell() {
+  const queryClient = useQueryClient();
   const { company, path, api: companyApi, versions, canPost } = useCompany();
   // the page under the pointer starts loading before the click, so it is usually there when the click lands
   const latestCtx = useRef({ api: companyApi, versions, company, canPost });
@@ -65,9 +67,9 @@ export function Shell() {
     (to: string) => {
       const { api: a, versions: v, company: c, canPost: post } = latestCtx.current;
       const page = to.slice(path().length).replace(/^\//, '').split('/')[0] ?? '';
-      preloadPage(page, c.id, a, v, { fiscalYearStartMonth: c.fiscalYearStartMonth, canPost: post });
+      preloadPage(queryClient, page, c.id, a, v, { fiscalYearStartMonth: c.fiscalYearStartMonth, canPost: post });
     },
-    [path],
+    [path, queryClient],
   );
   // and once the first page is up, what people open most is fetched while nothing else is going on
   useEffect(() => {
@@ -84,7 +86,6 @@ export function Shell() {
   const { session, signOut } = useSession();
   const navigate = useNavigate();
   const location = useLocation();
-  const toast = useToast();
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
@@ -407,14 +408,9 @@ export function Shell() {
                     type="button"
                     role="menuitem"
                     className="menu-item"
-                    onClick={async () => {
-                      setUserOpen(false);
-                      try {
-                        await signOut();
-                        navigate('/login');
-                      } catch (err) {
-                        toast({ tone: 'error', title: 'Could not sign out', body: errorMessage(err) });
-                      }
+                    onClick={() => {
+                      void signOut();
+                      navigate('/login', { replace: true });
                     }}
                   >
                     <Icon name="logout" size={15} />

@@ -2,21 +2,35 @@ import { randomBytes, scryptSync } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
   ALL_SCOPES,
+  acceptInvite,
   applyFixRun,
+  claimLink,
+  confirmEmail,
   connect,
   createCompany,
+  createInvite,
+  createLink,
   createProposal,
   createRule,
   type Ctx,
   type Db,
   FlorinError,
+  findLink,
+  findLinkBySender,
   getProposal,
   importCsv,
   listAccounts,
+  linkedPhones,
   logIn,
   maskEmail,
+  membership,
   migrate,
+  previewInvite,
+  removeMember,
+  revokeInvite,
+  setMemberRole,
   signUp,
+  startEmailVerification,
   tokenScopes,
   updateProposal,
   updateRule,
@@ -61,6 +75,65 @@ const forbidden = async (p: Promise<unknown>): Promise<void> => {
   await expect(p).rejects.toBeInstanceOf(FlorinError);
   await expect(p).rejects.toMatchObject({ code: expect.stringMatching(/forbidden|validation/) });
 };
+
+describe('membership changes', () => {
+  it('checks the verified email in the database before consuming an invitation', async () => {
+    const { owner } = await newCompany();
+    const user = await signUp(db, { email: 'invited@example.test', name: 'Invited', password: 'correct horse battery' });
+    const { token } = await createInvite(owner, { email: user.email, role: 'owner' });
+    await forbidden(acceptInvite(db, user, token));
+    expect(await membership(db, user.id, owner.companyId)).toBeNull();
+    const proof = await startEmailVerification(db, user.id);
+    await confirmEmail(db, proof!.token);
+    const wrong = await createInvite(owner, { email: 'different@example.test', role: 'viewer' });
+    await forbidden(acceptInvite(db, { ...user, email: wrong.invite.email }, wrong.token));
+    expect(await acceptInvite(db, user, token)).toEqual({ companyId: owner.companyId, role: 'owner' });
+    expect(await previewInvite(db, token)).toBeNull();
+  });
+
+  it('keeps a revocation when other invitations are created at the same time', async () => {
+    const { owner } = await newCompany();
+    const old = await createInvite(owner, { email: 'old@example.test', role: 'viewer' });
+    const [, ...added] = await Promise.all([
+      revokeInvite(owner, old.invite.id),
+      createInvite(owner, { email: 'one@example.test', role: 'viewer' }),
+      createInvite(owner, { email: 'two@example.test', role: 'viewer' }),
+    ]);
+    expect(await previewInvite(db, old.token)).toBeNull();
+    for (const link of added) expect((await previewInvite(db, link.token))?.email).toBe(link.invite.email);
+  });
+
+  it('keeps an owner through concurrent departure and demotion, and rechecks stale permissions', async () => {
+    const { owner } = await newCompany();
+    const { owner: other } = await newCompany();
+    const second = { ...other, companyId: owner.companyId };
+    await db.query("insert into memberships (user_id, company_id, role) values ($1, $2, 'owner')", [second.userId, owner.companyId]);
+    const results = await Promise.allSettled([
+      setMemberRole(owner, owner.userId!, 'viewer'),
+      removeMember(second, second.userId!),
+    ]);
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: { code: 'validation' } });
+    const roles = await Promise.all([owner, second].map((ctx) => membership(db, ctx.userId!, ctx.companyId)));
+    expect(roles.filter((role) => role === 'owner')).toHaveLength(1);
+    const stale = roles[0] === 'owner' ? second : owner;
+    await forbidden(createInvite(stale, { email: 'late@example.test', role: 'owner' }));
+  });
+
+  it('ignores legacy phone links without a current membership', async () => {
+    const { owner } = await newCompany();
+    const link = await createLink(owner);
+    const sender = { senderId: 'orphan', handle: null, spaceId: 'orphan' };
+    await claimLink(db, link.linkCode, sender);
+    const pending = await createLink(owner);
+    await db.query('delete from memberships where company_id = $1', [owner.companyId]);
+    expect(await linkedPhones(db, owner.companyId)).toEqual([]);
+    expect(await findLink(db, link.id)).toBeNull();
+    expect(await findLinkBySender(db, sender.senderId)).toBeNull();
+    expect(await claimLink(db, pending.linkCode, sender)).toBeNull();
+    await forbidden(createLink(owner));
+  });
+});
 
 describe('importing a file', () => {
   it('only queues what an agent that may propose imports, even when the company posts everything on its own', async () => {

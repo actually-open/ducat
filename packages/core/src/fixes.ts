@@ -388,7 +388,7 @@ export async function getFixRun(ctx: Ctx, id: string): Promise<FixRun> {
  * Each is applied on its own: one that no longer fits, because the transaction moved on, is left open with
  * the reason instead of stopping the rest.
  */
-export async function applyFixRun(ctx: Ctx, changeSet: string): Promise<{ proposed: number; applied: number; failed: { id: string; error: string }[] }> {
+export async function applyFixRun(ctx: Ctx, changeSet: string, beforeChange?: () => Promise<void>): Promise<{ proposed: number; applied: number; failed: { id: string; error: string }[] }> {
   requirePost(ctx);
   const open = await ctx.db.query<{ id: string }>(
     `select p.id from proposals p
@@ -401,6 +401,7 @@ export async function applyFixRun(ctx: Ctx, changeSet: string): Promise<{ propos
   let applied = 0;
   const failed: { id: string; error: string }[] = [];
   for (const p of open) {
+    await beforeChange?.();
     try {
       await approveProposal(ctx, p.id, { comment: 'Applied by a fix run.' });
       applied++;

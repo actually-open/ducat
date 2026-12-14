@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Account, Company, CompanyClient, EventType, FlorinEvent } from '@florin/shared';
 import { ApiError, formatMoney } from '@florin/shared';
+import { useQueryClient } from '@tanstack/react-query';
 import { client } from '../lib/api';
 import { plural } from '../lib/format';
 import { useQuery } from '../lib/hooks';
@@ -71,6 +72,7 @@ const zeroVersions = (): Record<Topic, Version> =>
   Object.fromEntries(TOPICS.map((t) => [t, { topic: t, n: 0 }])) as Record<Topic, Version>;
 
 export function CompanyProvider({ companyId, children }: { companyId: string; children: ReactNode }) {
+  const queryClient = useQueryClient();
   const api = useMemo(() => client.company(companyId), [companyId]);
   const toast = useToast();
   const [versions, setVersions] = useState(zeroVersions);
@@ -99,10 +101,10 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
         for (const t of topics) next[t] = { topic: t, n: v[t].n + 1 };
         return next;
       });
-      void invalidateTopics(topics);
+      void invalidateTopics(queryClient, topics);
       refreshCountsSoon();
     },
-    [refreshCountsSoon],
+    [queryClient, refreshCountsSoon],
   );
 
   // ---- live updates -------------------------------------------------------

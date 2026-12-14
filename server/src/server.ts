@@ -11,6 +11,7 @@ import { checkModelKey, createModels, DEFAULT_MODEL, DEFAULT_MODELS } from './mo
 import { createResearcher } from './research';
 import { oauthConsentRouter, oauthRouter } from './oauth';
 import { createPhoton, DRAIN_MS } from './photon';
+import { mediaReader } from './text-media';
 import { telegramLine } from './telegram';
 import { diskStore, r2Missing as storageMissing, r2Store } from './storage';
 import { registerProviders, providerWebhooks } from './providers';
@@ -43,11 +44,12 @@ const models = createModels(db, { key: serverKey, model: config.model, webUrl: e
 const model = models.suggester;
 const ask = models.ask;
 const telegram = env.telegram.botToken ? telegramLine({ token: env.telegram.botToken, username: env.telegram.username }, (m) => console.log(`[telegram] ${m}`)) : undefined;
-const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask, telegram });
 
 // files go to R2; a laptop without it keeps them on its own disk, and a production server without it takes none
 const r2Missing = storageMissing(env.r2);
 const files = r2Missing.length === 0 ? r2Store(env.r2) : env.production ? undefined : diskStore(join(dirname(env.dataDir), 'files'));
+
+const photon = createPhoton({ db, config: env.photon, webUrl: env.webUrl, ask, telegram, files, media: mediaReader(models, serverKey) });
 
 const deps: Deps = {
   db,

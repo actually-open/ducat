@@ -6,6 +6,13 @@ import { type Ask, canAsk, type ChartImage, describeError, ownerActionTools, run
 import { type Inbound, type Line, type Status, spectrumLine } from './spectrum';
 import type { TelegramLine } from './telegram';
 import { startFix } from './fixer';
+import type { FileStore } from './storage';
+import { assertCurrent, spendingBreakdown, trackAction, undoLast, wantsUndo } from './text-actions';
+import { MediaError, type MediaReader, readMedia } from './text-media';
+import { preferences, sendNotices } from './text-notices';
+import { receiptReply, stageReceipt } from './text-receipts';
+import { confirmReview, previewTool, reviewPrompt, type Review } from './text-review';
+import { interrupt, interrupted, readTurn, recordBubble, rememberQuery, threadBefore, type Turn } from './text-thread';
 
 /**
  * iMessage through Photon. Inbound texts arrive on the connection held in
@@ -22,7 +29,6 @@ const DAILY_CAP = 150;
 /** The reaction while the assistant reads the text, before it picks a tool. */
 export const WORKING = '👀';
 
-/** The reaction for what the assistant is doing, by the tool it is about to use. */
 /** A link the assistant made with link_to_page: /l/ and its 22-character token. */
 const PAGE_LINK = /https?:\/\/[^\s/]+\/l\/[A-Za-z0-9_-]{22}\b/g;
 
@@ -56,7 +62,7 @@ export function splitLinks(reply: string, webUrl?: string): { text: string; link
 /** What the person is told when every try at an answer failed. */
 export const GAVE_UP = 'Sorry, I could not finish answering that. Please send it again in a minute.';
 /** What the person is told when an answer is taking a while. */
-export const STILL_WORKING = 'Still working on this, it is taking a little longer.';
+export const STILL_WORKING = 'I’m checking the books. I’ll text you when I have the answer.';
 
 export function emojiFor(tool: string): string {
   if (tool === 'build_chart' || tool === 'get_chart_image') return '📊';
@@ -64,15 +70,20 @@ export function emojiFor(tool: string): string {
   if (tool === 'make_view') return '🧩';
   if (tool === 'check_books' || tool === 'fix_books_by_text') return '🔧';
   if (tool.startsWith('propose_')) return '✍️';
-  if (tool.startsWith('reject_')) return '🗑️';
-  if (tool.startsWith('approve_') || tool === 'review_matching_transactions' || tool === 'categorize_transaction' || tool === 'create_rule') return '✅';
+  if (tool.startsWith('reject_')) return '✍️';
+  if (tool.startsWith('approve_') || tool === 'review_matching_transactions' || tool === 'categorize_transaction' || tool === 'create_rule')
+    return '✍️';
+  if (tool === 'spending_breakdown') return '🔍';
   if (tool === 'run_report') return '🧾';
   if (/cash|balance/.test(tool)) return '💵';
   if (/^(search|list|get)_/.test(tool) && /transaction|entr|ledger|review/.test(tool)) return '🔍';
   return '🤔';
 }
 
-/** What Ducat says when a phone is linked: a few short texts, each sent as its own message. */
+const introduction = (name: string) =>
+  `I’m Ducat, linked to ${name}. Want a quick rundown of what changed this week? Reply STOP to pause alerts or START to resume.`;
+
+/** The existing Telegram introduction. */
 export const welcome = (companyName: string): string[] => [
   'Hello, this is Ducat!',
   `You are now linked to ${companyName}.`,
@@ -100,6 +111,10 @@ export interface PhotonDeps {
   config: Env['photon'];
   webUrl: string;
   ask: Ask | null;
+  files?: FileStore;
+  media?: MediaReader;
+  /** Quiet interval for adjacent iMessage bubbles. */
+  burstMs?: number;
   /** The connection to Photon. Replaced in tests; otherwise made from the config. */
   line?: Line;
   /** The Telegram bot, when one is set up. */
@@ -126,50 +141,57 @@ export function createPhoton(deps: PhotonDeps) {
       : null);
   const configured = line !== null;
   const telegram = deps.telegram ?? null;
+  const burst = (link: core.MessagingLink) => (link.provider === 'photon' ? (deps.burstMs ?? 1400) : 0);
   /** The connection a link's messages go through: its own channel's. */
   const lineFor = (link: Pick<core.MessagingLink, 'provider'>): Line | null => (link.provider === 'telegram' ? telegram : line);
 
-  /** Send one text on an existing thread and record it. */
-  async function send(
-    link: core.MessagingLink,
-    text: string,
-    ref: { transactionId?: string | null; proposalId?: string | null } = {},
-  ): Promise<boolean> {
-    const line = lineFor(link);
-    if (!line || !link.spaceId) return false;
+  /** Recheck the recipient just before each delivery, even within a single reply or batch of alerts. */
+  async function destination(link: core.MessagingLink, ref: core.MessageRef, now?: Date) {
+    if (!link.spaceId) return null;
     if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
       log(`daily cap reached for link ${link.id}`);
-      return false;
+      return null;
     }
-    await line.send({ spaceId: link.spaceId, line: routeOf(link).line }, text);
-    await core.recordMessage(db, link, 'out', text, { transactionId: ref.transactionId, proposalId: ref.proposalId });
+    const current = await core.findLink(db, link.id);
+    if (!current?.spaceId || current.spaceId !== link.spaceId) return null;
+    if (ref.kind === 'alert' && core.isQuiet(current.settings, now)) return null;
+    return { spaceId: current.spaceId, line: routeOf(current).line, replyTo: ref.replyTo };
+  }
+
+  /** Send one text on an existing thread and record it. */
+  async function send(link: core.MessagingLink, text: string, ref: core.MessageRef = {}, now?: Date): Promise<boolean> {
+    const line = lineFor(link);
+    if (!line) return false;
+    const to = await destination(link, ref, now);
+    if (!to) return false;
+    const externalId = await line.send(to, text);
+    await core.recordMessage(db, link, 'out', text, { kind: 'alert', ...ref, externalId: externalId || null });
     return true;
   }
 
   /** Send a chart picture on an existing thread; it counts toward the day's texts like any other. */
-  async function sendImage(link: core.MessagingLink, image: ChartImage): Promise<boolean> {
+  async function sendImage(link: core.MessagingLink, image: ChartImage, ref: core.MessageRef): Promise<boolean> {
     const line = lineFor(link);
-    if (!line || !link.spaceId) return false;
-    if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
-      log(`daily cap reached for link ${link.id}`);
-      return false;
-    }
-    await line.sendImage({ spaceId: link.spaceId, line: routeOf(link).line }, image.png, image.name);
-    await core.recordMessage(db, link, 'out', `[chart] ${image.title}`, {});
+    if (!line) return false;
+    const to = await destination(link, ref);
+    if (!to) return false;
+    const externalId = await line.sendImage(to, image.png, image.name);
+    await core.recordMessage(db, link, 'out', `[chart] ${image.title}`, {
+      ...ref,
+      externalId: externalId || null,
+      details: { chartId: image.chartId },
+    });
     return true;
   }
 
   /** Send a Ducat link on its own, so it unfurls; a line that cannot sends it as text. */
-  async function sendLink(link: core.MessagingLink, url: string): Promise<boolean> {
+  async function sendLink(link: core.MessagingLink, url: string, ref: core.MessageRef): Promise<boolean> {
     const line = lineFor(link);
-    if (!line?.sendLink) return send(link, url);
-    if (!link.spaceId) return false;
-    if ((await core.messagesSentToday(db, link.id)) >= DAILY_CAP) {
-      log(`daily cap reached for link ${link.id}`);
-      return false;
-    }
-    await line.sendLink({ spaceId: link.spaceId, line: routeOf(link).line }, url);
-    await core.recordMessage(db, link, 'out', url, {});
+    if (!line?.sendLink) return send(link, url, ref);
+    const to = await destination(link, ref);
+    if (!to) return false;
+    const externalId = await line.sendLink(to, url);
+    await core.recordMessage(db, link, 'out', url, { ...ref, externalId: externalId || null });
     return true;
   }
 
@@ -224,13 +246,19 @@ export function createPhoton(deps: PhotonDeps) {
 
   /**
    * A yes: one that leads ("yes, the Stripe ones"), a bare ok or sure on its own (not "ok thanks"), or the
-   * word approve itself (not "approving", which is how a question about the queue reads).
+   * an instruction to approve. A mention in "what did we approve last week" gives no authority.
    */
   const SAYS_APPROVE =
-    /^\s*(yes|yep|yeah|confirm|do it|go ahead|looks good|lgtm)\b|^\s*(y|k|ok|okay|sure|sounds good)[\s!.]*$|\bapprove(d)?\b/i;
+    /^\s*(yes|yep|yeah|confirm|do it|go ahead|looks good|lgtm)\b|^\s*(y|k|ok|okay|sure|sounds good|approved)[\s!.]*$|^\s*(?:(?:please|just|also|now) )*approve\b/i;
   const SAYS_DONT_APPROVE = /\b(don'?t|do not|not|never|no need to|stop|wait|hold)\s+(\w+\s+)?(on\s+)?approv/i;
   /** Their text says yes to something: a yes, or approve, not "don't approve", and not a question. */
   const saysApprove = (text: string): boolean => !text.includes('?') && SAYS_APPROVE.test(text) && !SAYS_DONT_APPROVE.test(text);
+  function checkApprovalCount(text: string, count: number) {
+    const expected = /\bapprove (?:those |these |all )?(\d+)\b/i.exec(text);
+    if (expected && Number(expected[1]) !== count) {
+      core.fail('conflict', `Their count does not match the ${count} selected proposals. Show a fresh preview before approving.`);
+    }
+  }
   /** Their text turns something down: a no, a reject, or a correction such as "those are transfers". */
   const SAYS_REJECT = /\b(no|nope|not|reject|decline|deny|discard|drop|remove|wrong|incorrect|transfers?)\b/i;
 
@@ -242,14 +270,14 @@ export function createPhoton(deps: PhotonDeps) {
   const CATEGORIZING = new Set<core.ProposalKind>(['categorize', 'recategorize', 'transfer', 'rule']);
 
   /** "fix it", "fix the books": the word fix as an instruction, not "what did the fix change?" */
-  const SAYS_FIX = /\bfix\b/i;
+  const SAYS_FIX = /^(?:yes,? |go ahead and )?(?:please )?fix\b/i;
   const saysFix = (text: string): boolean => !text.includes('?') && SAYS_FIX.test(text);
 
   /**
    * Fixing the books by text, like pressing Fix on the web: the person's own decision, so it runs with their
    * authority, and only when the text they just sent asks for a fix.
    */
-  function fixByText(inboundText: string): core.ToolDef<any> {
+  function fixByText(inboundText: string, link: core.MessagingLink, turn: Turn): core.ToolDef<any> {
     return {
       name: 'fix_books_by_text',
       title: 'Fix the books',
@@ -259,7 +287,22 @@ export function createPhoton(deps: PhotonDeps) {
       input: {},
       run: async (ctx) => {
         if (!saysFix(inboundText)) core.fail('forbidden', 'The person has not asked for a fix. Ask them to reply "fix it".');
-        const run = await startFix({ ask: deps.ask }, ctx);
+        const run = await startFix(
+          {
+            ask: deps.ask,
+            beforeChange: async () => {
+              if (await interrupted(ctx.db, link, turn))
+                core.fail('conflict', 'Stopped at your request. Check the activity history for changes already made.');
+              if (
+                !(await core.findLink(ctx.db, link.id)) ||
+                !['owner', 'accountant'].includes((await core.membership(ctx.db, link.userId, link.companyId)) ?? '')
+              ) {
+                core.fail('forbidden', 'Posting access was removed.');
+              }
+            },
+          },
+          ctx,
+        );
         return {
           started: run.status === 'running',
           found: run.problems.map((p) => p.title),
@@ -280,8 +323,16 @@ export function createPhoton(deps: PhotonDeps) {
   const selector = {
     change_set: z.string().max(80).optional().describe('Every open proposal in this change set.'),
     proposal_ids: z.array(z.string().uuid()).max(500).optional().describe('These open proposals.'),
-    matching: z.array(z.string().min(1)).max(20).optional().describe('Only proposals whose summary contains any of these, e.g. ["STRIPE"].'),
-    except_matching: z.array(z.string().min(1)).max(20).optional().describe('Leave out proposals whose summary contains any of these, e.g. ["MEOW", "USDC"].'),
+    matching: z
+      .array(z.string().min(1))
+      .max(20)
+      .optional()
+      .describe('Only proposals whose summary contains any of these, e.g. ["STRIPE"].'),
+    except_matching: z
+      .array(z.string().min(1))
+      .max(20)
+      .optional()
+      .describe('Leave out proposals whose summary contains any of these, e.g. ["MEOW", "USDC"].'),
   };
   type Selector = { change_set?: string; proposal_ids?: string[]; matching?: string[]; except_matching?: string[] };
 
@@ -292,7 +343,7 @@ export function createPhoton(deps: PhotonDeps) {
     saidAt: Date,
   ): Promise<{ id: string; summary: string; kind: core.ProposalKind }[]> {
     if (!input.change_set && !input.proposal_ids?.length) core.fail('validation', 'Name a change_set or proposal_ids.');
-    const rows = await db.query<{ id: string; summary: string; kind: core.ProposalKind }>(
+    const rows = await ctx.db.query<{ id: string; summary: string; kind: core.ProposalKind }>(
       `select id, summary, kind from proposals
         where company_id = $1 and status = 'open'
           and (change_set = $2 or id = any($3::uuid[]))
@@ -301,7 +352,9 @@ export function createPhoton(deps: PhotonDeps) {
       [ctx.companyId, input.change_set ?? null, input.proposal_ids ?? [], saidAt],
     );
     const has = (summary: string, words?: string[]) => Boolean(words?.some((w) => summary.toLowerCase().includes(w.toLowerCase())));
-    const chosen = rows.filter((r) => (!input.matching?.length || has(r.summary, input.matching)) && !has(r.summary, input.except_matching));
+    const chosen = rows.filter(
+      (r) => (!input.matching?.length || has(r.summary, input.matching)) && !has(r.summary, input.except_matching),
+    );
     if (!chosen.length) core.fail('not_found', 'No open proposals match that.');
     return chosen;
   }
@@ -323,9 +376,10 @@ export function createPhoton(deps: PhotonDeps) {
         if (!saysApprove(inboundText)) {
           core.fail('forbidden', 'The person has not approved this. Ask them to reply "approve".');
         }
+        checkApprovalCount(inboundText, 1);
         const proposal = await core.getProposal(ctx, input.proposal_id);
         // a yes only covers what the person could have seen when they said it, never what was proposed or changed since
-        const [seen] = await db.query(`select 1 from proposals where company_id = $1 and id = $2 and updated_at <= $3`, [
+        const [seen] = await ctx.db.query(`select 1 from proposals where company_id = $1 and id = $2 and updated_at <= $3`, [
           ctx.companyId,
           proposal.id,
           saidAt,
@@ -358,6 +412,7 @@ export function createPhoton(deps: PhotonDeps) {
       run: async (ctx, input: any) => {
         if (!saysApprove(inboundText)) core.fail('forbidden', 'The person has not approved these. Ask them to reply "approve".');
         const chosen = await selected(ctx, input, saidAt);
+        checkApprovalCount(inboundText, chosen.length);
         // only what posts as a journal entry counts toward the limit: build just those, not all of a change set
         // of hundreds at once, which held every connection in the pool
         const counted = await core.listProposalsById(
@@ -366,9 +421,12 @@ export function createPhoton(deps: PhotonDeps) {
         );
         const limit = await limitFor(ctx);
         if (limited(counted) > limit) {
-          core.fail('forbidden', `The journal entries in these are over the ${core.formatMoney(limit)} limit for approving by text. Approve them at ${deps.webUrl}/c/${ctx.companyId}/proposals`);
+          core.fail(
+            'forbidden',
+            `The journal entries in these are over the ${core.formatMoney(limit)} limit for approving by text. Approve them at ${deps.webUrl}/c/${ctx.companyId}/proposals`,
+          );
         }
-        const done = await db.tx(async (tx) => {
+        const done = await ctx.db.tx(async (tx) => {
           const inTx = { ...ctx, db: tx };
           for (const p of chosen) await core.approveProposal(inTx, p.id, { comment: 'Approved by text message.' });
           return chosen.length;
@@ -390,7 +448,7 @@ export function createPhoton(deps: PhotonDeps) {
       run: async (ctx, input: any) => {
         if (!SAYS_REJECT.test(inboundText)) core.fail('forbidden', 'The person has not turned these down.');
         const chosen = await selected(ctx, input, saidAt);
-        await db.tx(async (tx) => {
+        await ctx.db.tx(async (tx) => {
           const inTx = { ...ctx, db: tx };
           for (const p of chosen) await core.rejectProposal(inTx, p.id, { comment: `Rejected by text message: ${input.reason}` });
         });
@@ -424,11 +482,13 @@ export function createPhoton(deps: PhotonDeps) {
     const text = message.text.trim();
     // for iMessage the sender's id is their handle, a phone number or an email; Telegram gives a name to show
     const sender = { senderId: message.senderId, handle: message.handle ?? message.senderId, spaceId: message.spaceId };
-    if (!line || !text || !sender.senderId || !sender.spaceId || message.group) return;
+    if (!line || (!text && !message.media) || !sender.senderId || !sender.spaceId || message.group) return;
     const route: Route = message.line ? { line: message.line } : {};
 
     const claimed =
-      /DUCAT-[A-Z0-9]{6}/i.test(text) && mayTryCode(`${provider}:${sender.senderId}`) ? await core.claimLink(db, text, sender, provider) : null;
+      !message.media && /DUCAT-[A-Z0-9]{6}/i.test(text) && mayTryCode(`${provider}:${sender.senderId}`)
+        ? await core.claimLink(db, text, sender, provider)
+        : null;
     let link = claimed ?? (await core.findLinkBySender(db, sender.senderId, provider));
     if (link && (link.spaceId !== sender.spaceId || routeOf(link).line !== route.line)) {
       // remember where to reach them, so alerts can be sent later
@@ -459,12 +519,15 @@ export function createPhoton(deps: PhotonDeps) {
       await core.revokeBySender(db, sender.senderId, provider);
       return;
     }
-    await core.recordMessage(db, link, 'in', text, { externalId: message.id });
-
+    const command = message.media ? '' : (provider === 'telegram' ? text.replace(/^\/([a-z]+)(@\w+)?$/i, '$1') : text).toUpperCase();
+    if (claimed || COMMANDS.has(command)) {
+      await core.recordMessage(db, link, 'in', claimed ? '[linked]' : text, { externalId: message.id, kind: 'command' });
+    }
     if (claimed) {
       const company = await core.getCompany(ctx);
       // one after another, so they arrive in order
-      for (const line of welcome(company.name)) await send(link, line);
+      if (provider === 'photon') await send(link, introduction(company.name));
+      else for (const line of welcome(company.name)) await send(link, line);
       await shareContact(link);
       return;
     }
@@ -474,7 +537,6 @@ export function createPhoton(deps: PhotonDeps) {
       await send(link, `You are linked to ${(await core.getCompany(ctx)).name}. Ask me anything.`);
       return;
     }
-    const command = (provider === 'telegram' ? text.replace(/^\/([a-z]+)(@\w+)?$/i, '$1') : text).toUpperCase();
     if (command === 'STOP' || command === 'PAUSE') {
       await db.query(`update messaging_links set settings = settings || '{"paused": true}'::jsonb where id = $1`, [link.id]);
       await send(link, 'Paused. I will not text you until you reply START. You can still ask me questions.');
@@ -491,8 +553,8 @@ export function createPhoton(deps: PhotonDeps) {
       return;
     }
 
-    // a reaction on their text says what the assistant is doing while it works
-    if (await canAsk(deps.ask, link.companyId)) {
+    const turnId = await recordBubble(db, link, message, burst(link));
+    if (turnId === message.id && (message.media || (await canAsk(deps.ask, link.companyId)))) {
       quietly('reaction', message.status?.react(WORKING));
       quietly('typing', message.status?.typing(true));
     }
@@ -505,15 +567,28 @@ export function createPhoton(deps: PhotonDeps) {
         log(`queueing the answer failed, answering here: ${(err as Error).message}`);
       }
     }
+    // Record new instructions immediately, but finish one answer per conversation at a time.
+    const pending = (threads.get(link.id) ?? Promise.resolve())
+      .catch(() => {})
+      .then(async () => {
+        try {
+          await answer(request, runNow, message);
+        } catch (err) {
+          log(`agent failed: ${(err as Error).message}`);
+          await failed(request, message.status);
+        }
+      });
+    threads.set(link.id, pending);
     try {
-      await answer(request, runNow, message.status);
-    } catch (err) {
-      log(`agent failed: ${(err as Error).message}`);
-      await failed(request, message.status);
+      await pending;
+    } finally {
+      if (threads.get(link.id) === pending) threads.delete(link.id);
     }
   }
 
-  const quietly = (what: string, step: Promise<void> | undefined) => void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
+  const threads = new Map<string, Promise<void>>();
+  const quietly = (what: string, step: Promise<void> | undefined) =>
+    void step?.catch((err) => log(`${what} failed: ${(err as Error).message}`));
 
   /** The reaction and typing bubble on a text, found again by its id when the answer runs somewhere else. */
   function statusOf(link: core.MessagingLink, messageId: string, held?: Status): () => Promise<Status | undefined> {
@@ -522,8 +597,7 @@ export function createPhoton(deps: PhotonDeps) {
       (found ??= held
         ? Promise.resolve(held)
         : lineFor(link)?.statusFor && link.spaceId
-          ? lineFor(link)!
-              .statusFor!({ spaceId: link.spaceId, line: routeOf(link).line }, messageId)
+          ? lineFor(link)!.statusFor!({ spaceId: link.spaceId, line: routeOf(link).line }, messageId)
               .then((s) => s ?? undefined)
               .catch((err) => {
                 log(`finding the text failed: ${(err as Error).message}`);
@@ -532,78 +606,180 @@ export function createPhoton(deps: PhotonDeps) {
           : Promise.resolve(undefined));
   }
 
-  /** The thread before the text being answered, as the model reads it. */
-  async function threadBefore(linkId: string, messageId: string): Promise<string | undefined> {
-    const thread = await core.recentMessages(db, linkId, 24);
-    const at = thread.findLastIndex((m) => m.direction === 'in' && m.externalId === messageId);
-    // Ducat's answers since count (to the text before this one); later texts and alerts do not, so a yes stays tied to what it answered
-    const earlier = thread.filter((m, i) => at < 0 || i < at || (i > at && m.direction === 'out' && !m.proposalId && !m.transactionId)).slice(-11);
-    return earlier.length
-      ? `Earlier in this text thread (oldest first):\n${earlier
-          .map(
-            (m) =>
-              `${m.direction === 'in' ? 'Them' : 'You'}: ${m.body}${m.transactionId ? ` [transaction ${m.transactionId}]` : ''}${m.proposalId ? ` [proposal ${m.proposalId}]` : ''}`,
-          )
-          .join('\n')}`
-      : undefined;
+  interface Prepared {
+    adjusting?: boolean;
+    watch?: string;
+    text?: string;
+    question?: string;
+    done?: boolean;
+    transactionId?: string;
+    pending?: boolean;
   }
 
-  /**
-   * Answer one text. Each piece runs through `step`, so under Inngest a restart resumes after the last finished
-   * piece and nothing (a chart, a proposal, the reply) is done twice. Throws when trying again could help.
-   */
-  async function answer(request: ReplyRequest, step: Step, held?: Status): Promise<void> {
+  /** Receipt and preview approvals have their own exact checks in prepare. A generic
+   * “yes” to a notification or an unseen answer must never approve a different proposal. */
+  function readOnlyTurn(turn: Turn, thread: Awaited<ReturnType<typeof threadBefore>>, provider: core.MessagingProvider) {
+    const text = turn.instruction;
+    if (!text || interrupt(text) || /\b(?:don't|don’t|do not|never|wait|hold off|except|excluding)\b/i.test(text)) return true;
+    if (provider !== 'photon') return false;
+    if (thread.subject === 'receipt' || thread.subject === 'review') return true;
+    const question = /^(?:what|when|how|who|why|which|should|would|did|could)\b/i.test(text) || text.includes('?');
+    if (question && /\b(?:approve|reject|fix|categori[sz]e|book|review|post|rule|transfer)\b/i.test(text)) return true;
+    if (thread.subject === 'alert' || thread.subject === 'confirmation') return saysApprove(text) || /^(?:no|nope)\b/i.test(text);
+    return !!(turn.last.reply_to || thread.awaitingAnswer) && saysApprove(text);
+  }
+
+  /** Photos never enter the conversational prompt. Audio yields a read-only question.
+   * Only a small result is checkpointed, never the attachment or its encryption key. */
+  async function prepare(ctx: core.Ctx, link: core.MessagingLink, turn: Turn, held?: Inbound): Promise<Prepared> {
+    try {
+      if (turn.last.kind === 'album') return { text: 'Please send one receipt or voice note at a time.' };
+      if (turn.last.kind === 'media') {
+        if (!deps.media) return { text: 'I can read text here, but media isn’t set up yet. Please type the question.' };
+        const media =
+          held?.media ?? (await lineFor(link)?.mediaFor?.({ spaceId: link.spaceId!, line: routeOf(link).line }, turn.last.external_id));
+        if (!media) return { text: 'I couldn’t retrieve the attachment. Please send it again.' };
+        const item = await readMedia(media);
+        if (item.kind === 'photo') {
+          if (!deps.files) return { text: 'Receipt storage isn’t set up. Nothing was saved.' };
+          const text = await stageReceipt(ctx, link, turn, item, deps.media);
+          await db.query('update messages set body=$2 where id=$1', [turn.last.id, `[receipt photo] ${turn.text}`]);
+          return { text, pending: true };
+        }
+        const transcript = await deps.media.transcribe(ctx, item.bytes, item.format);
+        const question = `[voice note] ${transcript}`;
+        await db.query('update messages set body=$2 where id=$1', [turn.last.id, question]);
+        return { question };
+      }
+      if (link.provider !== 'photon') return {};
+      const input = turn.instruction;
+      if (wantsUndo(input)) return await undoLast(ctx, link, turn);
+      const confirmation = await confirmReview(ctx, link, turn);
+      if (confirmation) return confirmation;
+      if (input && !(await interrupted(db, link, turn, true))) {
+        const changed = await preferences(ctx, link, input, turn.last.reply_to);
+        if (changed) return typeof changed === 'string' ? { text: changed } : changed;
+      }
+      if (deps.files) {
+        const receipt = await receiptReply(ctx, link, turn, deps.files);
+        if (receipt) return receipt;
+      }
+      if (/^(wait|hold (?:on|off|up)|cancel|never ?mind|stop that)[.!]*$/i.test(input)) {
+        return { text: 'I’ll hold off on further changes. Anything already posted is in your activity history.' };
+      }
+      return {};
+    } catch (err) {
+      if (err instanceof MediaError || err instanceof core.FlorinError) return { text: err.message };
+      if (turn.last.kind !== 'media') throw err;
+      log(`Media processing failed (${(err as Error).name})`);
+      return { text: 'I couldn’t read that attachment. Try a clearer photo or a shorter voice note.' };
+    }
+  }
+
+  async function answer(request: ReplyRequest, step: Step, held?: Inbound): Promise<void> {
     const link = await core.findLink(db, request.linkId);
     if (!link) return;
     const ctx = await userCtx(link);
     if (!ctx) return;
-    // only a text Photon delivered from this phone is answered, whatever the event says
-    const [received] = await db.query<{ body: string; created_at: Date }>(
-      `select body, created_at from messages where link_id = $1 and direction = 'in' and external_id = $2`,
-      [link.id, request.messageId],
-    );
-    if (!received) return;
-    const text = received.body;
-    // a yes covers what they could have seen when they said it, not what was proposed after
-    const saidAt = new Date(received.created_at);
-    const status = statusOf(link, request.messageId, held);
-
-    let reply: string;
+    const turn = await step('read the request', async () => (await readTurn(db, request, burst(link))) ?? null);
+    if (!turn) return;
+    const stillLinked = async () => !!(await core.findLink(db, link.id)) && !!(await core.membership(db, link.userId, link.companyId));
+    const status = statusOf(link, request.messageId, held?.status);
+    const ref: core.MessageRef = { turnId: turn.id, kind: 'answer', replyTo: turn.last.reply_to ? request.messageId : undefined };
     const asking = await canAsk(deps.ask, ctx.companyId);
-    if (asking) {
-      const context = await step('read the thread', () => threadBefore(link.id, request.messageId));
+    const thread = await step('read the thread', () => threadBefore(db, link, turn));
+    const prepared: Prepared = thread.missing
+      ? { text: 'I can’t find that message in this company’s conversation. Which charge or report did you mean?' }
+      : await step('handle attachments and commands', () => prepare(ctx, link, turn, held));
+    let reply = prepared.text;
+    if (prepared.text) ref.kind = prepared.pending ? 'receipt' : 'confirmation';
+    if (prepared.watch) ref.details = { watch: prepared.watch };
+    if (prepared.transactionId) ref.transactionId = prepared.transactionId;
+    const queries: string[] = [];
+    let review: Review | undefined;
+    let progress = STILL_WORKING;
+    let changed = !!prepared.done;
+    let problem = false;
+    if (!reply && asking) {
+      const instruction = turn.instruction;
+      const readOnly = !!prepared.adjusting || readOnlyTurn(turn, thread, link.provider);
+      const saidAt = new Date(turn.first.created_at);
+      const actions = [
+        approveByText(instruction, saidAt),
+        approveManyByText(instruction, saidAt),
+        rejectByText(instruction, saidAt),
+        fixByText(instruction, link, turn),
+        ...ownerActionTools(ctx, instruction),
+      ].map((tool) => trackAction(tool, link, turn));
       try {
-        reply = await deps.ask!(ctx, text, {
+        reply = await deps.ask!(ctx, prepared.question ?? turn.text, {
           style: 'text',
-          context,
+          replyLength: link.settings.replyLength,
+          context: thread.context,
           step,
-          extraTools: [approveByText(text, saidAt), approveManyByText(text, saidAt), rejectByText(text, saidAt), fixByText(text), ...ownerActionTools(ctx, text)],
+          readOnly,
+          extraTools: [
+            ...(readOnly ? [] : actions),
+            spendingBreakdown,
+            ...(link.provider === 'photon' && core.mayPost(ctx) ? [previewTool] : []),
+          ],
+          beforeChange: () => assertCurrent(ctx, link, turn),
+          interrupted: () => interrupted(db, link, turn),
           onStatus: async (tool) => quietly('reaction', (await status())?.react(emojiFor(tool))),
+          onToolResult: (name, input, result, ok) => {
+            const data = result as { total?: number; count?: number; posted?: number; skipped_closed?: number; failed?: unknown[] } | null;
+            if (actions.some((a) => a.name === name)) {
+              if (name !== 'fix_books_by_text' && ok && data?.posted !== 0) changed = true;
+              if (!ok || data?.failed?.length || data?.skipped_closed || data?.posted === 0) problem = true;
+            }
+            if (!ok) return;
+            if (name === 'preview_text_review') review = result as Review;
+            rememberQuery(queries, name, input);
+            const count = name === 'spending_breakdown' ? data?.count : data?.total;
+            if (typeof count === 'number' && ['search_transactions', 'list_review_queue', 'spending_breakdown'].includes(name)) {
+              progress = `I found ${count} matching transaction${count === 1 ? '' : 's'}. I’m checking the details.`;
+            } else if (name === 'build_chart') progress = 'The chart is ready. I’m checking the figures behind it.';
+            else if (name === 'run_report') progress = 'I’ve pulled the report. I’m checking what changed.';
+            else if (data?.posted) progress = `I’ve posted ${data.posted} so far. I’m checking what’s left.`;
+          },
           onImage: async (image) => {
-            if (!(await sendImage(link, image))) throw new core.FlorinError('rate_limited', 'The chart could not be sent: today\'s texts are used up.');
+            if (!(await stillLinked()) || (await interrupted(db, link, turn))) return;
+            if (!(await sendImage(link, image, ref)))
+              throw new core.FlorinError('rate_limited', 'The chart could not be sent. Today’s texts are used up.');
           },
           onSlow: async () => {
-            await send(link, STILL_WORKING);
+            if (!(await stillLinked()) || (await interrupted(db, link, turn))) return;
+            await send(link, progress, { ...ref, kind: 'progress' });
             quietly('typing', (await status())?.typing(true));
           },
         });
       } catch (err) {
         if (worthRetrying(err)) throw err;
-        // asking again would go the same way: say what happened now
+        problem = true;
         log(`agent failed: ${(err as Error).message}`);
         reply = `${describeError(err)} Try again in a minute.`;
       }
-    } else {
+    } else if (!reply) {
       reply = await step('summarize', () => plainAnswer(ctx));
     }
     await step('send the reply', async () => {
-      // the last reaction stays on their text, saying what the assistant did for this answer
-      if (asking) quietly('typing', (await status())?.typing(false));
-      const { text: words, links } = splitLinks(reply, deps.webUrl);
-      if (words) await send(link, words.slice(0, 3000));
-      for (const url of links.slice(0, 3)) {
+      const handle = await status();
+      if (asking || turn.last.kind === 'media') quietly('typing', handle?.typing(false));
+      if (!(await stillLinked())) return;
+      if (!prepared.text && !changed && (await interrupted(db, link, turn))) return;
+      if (problem) quietly('reaction', handle?.react('⚠️'));
+      else if (changed) quietly('reaction', handle?.react('✅'));
+      if (queries.length) ref.details = { queries };
+      if (review && !changed && !problem) {
+        ref.kind = 'review';
+        ref.details = { queries, review };
+        reply = await reviewPrompt(ctx, review, thread.reviewIds);
+      }
+      const { text: words, links } = splitLinks(reply!, deps.webUrl);
+      if (words) await send(link, words.slice(0, 3000), ref);
+      for (const url of links.slice(0, 2)) {
         try {
-          await sendLink(link, url);
+          await sendLink(link, url, { ...ref, kind: 'attachment' });
         } catch (err) {
           log(`link failed: ${(err as Error).message}`);
         }
@@ -614,7 +790,7 @@ export function createPhoton(deps: PhotonDeps) {
   /** Every try at an answer failed: say so, rather than leave the text unanswered. */
   async function failed(request: ReplyRequest, held?: Status): Promise<void> {
     const link = await core.findLink(db, request.linkId);
-    if (!link) return;
+    if (!link || !(await userCtx(link)) || !(await readTurn(db, request, 0))) return;
     const status = await statusOf(link, request.messageId, held)();
     quietly('typing', status?.typing(false));
     quietly('reaction', status?.react('⚠️'));
@@ -647,8 +823,8 @@ export function createPhoton(deps: PhotonDeps) {
     const rows = await db.query<{ link_id: string; external_id: string; body: string }>(
       `select m.link_id, m.external_id, m.body from messages m
         join messaging_links l on l.id = m.link_id and l.status = 'linked'
-        where m.direction = 'in' and m.external_id is not null
-          and m.created_at < now() - ($1::int * interval '1 millisecond')
+        where m.direction = 'in' and m.external_id is not null and m.kind is distinct from 'command'
+          and m.created_at <= now() - ($1::int * interval '1 millisecond')
           and m.created_at > now() - ($2::int * interval '1 millisecond')
           and not exists (select 1 from messages o where o.link_id = m.link_id and o.seq > m.seq)
         order by m.seq`,
@@ -688,28 +864,32 @@ export function createPhoton(deps: PhotonDeps) {
   const quiet = (settings: core.LinkSettings): boolean => core.isQuiet(settings);
 
   /**
-   * The few things worth a text nobody asked for: the books closing or reopening, a fix run ending,
-   * cash running low and a bank that stopped syncing. Transactions and proposals are never texted:
-   * they wait in the app, and the person asks about them when they want to.
+   * Operational alerts are separate from each phone's opt-in recaps, insights and spending watches.
    */
   function alertFor(event: core.FlorinEvent): string | null {
     const p = event.payload ?? {};
     const base = `${deps.webUrl}/c/${event.companyId}`;
     switch (event.type) {
       case 'period.locked': {
-        const span = p.from && p.from !== p.month ? `${core.monthName(`${p.from}-01`)} to ${core.monthName(`${p.month}-01`)} are` : `${core.monthName(`${p.month}-01`)} is`;
+        const span =
+          p.from && p.from !== p.month
+            ? `${core.monthName(`${p.from}-01`)} to ${core.monthName(`${p.month}-01`)} are`
+            : `${core.monthName(`${p.month}-01`)} is`;
         const withdrawn = p.withdrawn ? ` ${p.withdrawn} open proposal${p.withdrawn === 1 ? ' in it was' : 's in it were'} withdrawn.` : '';
         return `${span} closed by ${p.by ?? 'an admin'}: the books are final through ${core.longDate(p.through)}.${withdrawn}`;
       }
       case 'period.reopened': {
-        const months = (p.months as string[] | undefined)?.map((m) => core.monthName(`${m}-01`)).join(', ') || core.monthName(`${p.month}-01`);
+        const months =
+          (p.months as string[] | undefined)?.map((m) => core.monthName(`${m}-01`)).join(', ') || core.monthName(`${p.month}-01`);
         return `${p.by ?? 'An admin'} reopened ${months}: ${String(p.reason ?? '').replace(/[.\s]+$/, '')}. See ${base}/close`;
       }
       case 'fix.finished': {
         const page = `${base}/fix`;
         if (p.status === 'failed') return `Fixing the books did not finish. See ${page}`;
-        if (p.applied > 0) return `Fixed the books: ${p.applied} change${p.applied === 1 ? '' : 's'} applied. What changed and what still needs you: ${page}`;
-        if (p.proposed > 0) return `Fixing the books: ${p.proposed} change${p.proposed === 1 ? ' is' : 's are'} ready for you to approve in one go. See ${page}`;
+        if (p.applied > 0)
+          return `Fixed the books: ${p.applied} change${p.applied === 1 ? '' : 's'} applied. What changed and what still needs you: ${page}`;
+        if (p.proposed > 0)
+          return `Fixing the books: ${p.proposed} change${p.proposed === 1 ? ' is' : 's are'} ready for you to approve in one go. See ${page}`;
         return `Checked the books: nothing to change. See ${page}`;
       }
       case 'balance.low':
@@ -744,7 +924,7 @@ export function createPhoton(deps: PhotonDeps) {
             if (quiet(link.settings)) continue;
             for (const alert of alerts) {
               try {
-                if (await send(link, alert)) sent++;
+                if (await send(link, alert, { kind: 'alert' })) sent++;
               } catch (err) {
                 log(`alert failed: ${(err as Error).message}`);
               }
@@ -759,6 +939,23 @@ export function createPhoton(deps: PhotonDeps) {
     return sent;
   }
 
+  let noticeTimer: ReturnType<typeof setInterval> | null = null;
+  let checkingNotices = false;
+  async function notices(now = new Date()) {
+    if (!line || checkingNotices || draining) return 0;
+    checkingNotices = true;
+    try {
+      return await sendNotices(
+        db,
+        (link, n) => send(link, n.text, { kind: 'alert', details: n.details, transactionId: n.transactionId }, now),
+        now,
+        log,
+      );
+    } finally {
+      checkingNotices = false;
+    }
+  }
+
   let timer: ReturnType<typeof setInterval> | null = null;
   let sweep: ReturnType<typeof setTimeout> | null = null;
   let listening = false;
@@ -769,6 +966,7 @@ export function createPhoton(deps: PhotonDeps) {
     telegram: { configured: telegram !== null, username: async () => (telegram ? telegram.username() : null) },
     assign,
     dispatch,
+    notices,
     receive,
     /** For the jobs: answers texts handed to them. */
     replier: { answer: (request: ReplyRequest, step: Step) => answer(request, step), failed: (request: ReplyRequest) => failed(request) },
@@ -787,6 +985,10 @@ export function createPhoton(deps: PhotonDeps) {
         dispatch().catch((err) => log(`dispatch failed: ${(err as Error).message}`));
       }, intervalMs);
       timer.unref?.();
+      if (line && !noticeTimer) {
+        noticeTimer = setInterval(() => void notices().catch((err) => log(`notices failed: ${(err as Error).name}`)), 5 * 60_000);
+        noticeTimer.unref?.();
+      }
       // a text left unanswered by a process that stopped is picked up here; the first look waits out that process's shutdown
       const look = (after: number) => {
         sweep = setTimeout(() => {
@@ -799,6 +1001,8 @@ export function createPhoton(deps: PhotonDeps) {
       if ((line || telegram) && !sweep) look(RECOVER_FIRST_MS);
     },
     async stop(): Promise<void> {
+      if (noticeTimer) clearInterval(noticeTimer);
+      noticeTimer = null;
       if (timer) clearInterval(timer);
       timer = null;
       if (sweep) clearTimeout(sweep);

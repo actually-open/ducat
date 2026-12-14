@@ -3,10 +3,10 @@ import { ApiError } from '@florin/shared';
 import { createContext, useContext } from 'react';
 
 /**
- * One cache for the whole app. A page seen before opens at once from it and refreshes behind the scenes;
+ * Each signed-in session has its own cache. A page seen before opens at once and refreshes behind the scenes;
  * the live event stream and invalidate() mark what changed, so nothing waits on a timer to be right.
  */
-export const queryClient = new QueryClient({
+export const createQueryClient = () => new QueryClient({
   defaultOptions: {
     queries: {
       // what the event stream has not said changed is good for a minute; after that it is shown and refreshed
@@ -62,7 +62,7 @@ export function queryKeyOf(scope: string, fn: () => unknown, deps: readonly unkn
 }
 
 /** Fetch ahead of a visit, into the same entry the screen will read; does nothing when it is already fresh. */
-export function prefetch(scope: string, fn: () => Promise<unknown>, deps: readonly unknown[]): Promise<void> {
+export function prefetch(queryClient: QueryClient, scope: string, fn: () => Promise<unknown>, deps: readonly unknown[]): Promise<void> {
   const { key, topics } = queryKeyOf(scope, fn, deps);
   return queryClient.prefetchQuery({ queryKey: key, queryFn: fn, meta: { topics } });
 }
@@ -72,7 +72,7 @@ export function prefetch(scope: string, fn: () => Promise<unknown>, deps: readon
  * to one scope: the company's own queries sit outside it, and marking another company's entries stale costs
  * nothing until they are looked at.
  */
-export function invalidateTopics(topics: readonly string[]): Promise<void> {
+export function invalidateTopics(queryClient: QueryClient, topics: readonly string[]): Promise<void> {
   return queryClient.invalidateQueries({
     predicate: (q) => ((q.meta?.topics as string[] | undefined) ?? []).some((t) => topics.includes(t)),
   });
