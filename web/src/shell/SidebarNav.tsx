@@ -217,7 +217,7 @@ export function SidebarNav({
             title="Drag to move, click for more"
             onClick={(e) => setMenu(open ? null : { id, anchor: e.currentTarget })}
           >
-            <Icon name="more" size={14} />
+            <Icon name="more" size={24} />
           </button>
         )}
         <NavLink

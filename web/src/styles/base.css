@@ -532,23 +532,36 @@ td.num {
   border-left: 1px solid var(--line);
 }
 
-/* a page's row: the link, and in the margin to its left the dots that move, unpin or hide it */
+/* a page's row: the link, and at its right end the dots that move, unpin or hide it */
 .nav-row {
   position: relative;
 }
 .nav-handle {
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: -16px;
+  top: 6px;
+  right: 6px;
   display: grid;
   place-items: center;
-  width: 16px;
-  color: var(--text-3);
-  border-radius: 4px;
+  width: 28px;
+  height: 28px;
+  color: var(--text);
+  border-radius: 6px;
   opacity: 0;
   cursor: grab;
   transition: opacity 0.12s var(--ease);
+}
+/* the dots take the place of the count while the row is pointed at */
+.shell:not(.is-collapsed) .nav-row:hover .nav-count,
+.shell:not(.is-collapsed) .nav-row.is-menu-open .nav-count {
+  display: none;
+}
+.shell:not(.is-collapsed) .nav-row:hover .nav-item,
+.shell:not(.is-collapsed) .nav-row.is-menu-open .nav-item {
+  padding-right: 38px;
+}
+.nav-row .nav-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .nav-row:hover .nav-handle,
 .nav-row.is-menu-open .nav-handle,
@@ -558,7 +571,7 @@ td.num {
 .nav-handle:hover,
 .nav-row.is-menu-open .nav-handle {
   color: var(--text);
-  background: var(--hover);
+  background: var(--active);
 }
 /* while a row is being dragged the others keep still: only the line that says where it will land moves */
 .is-sorting .nav-handle {
@@ -608,6 +621,13 @@ td.num {
 @media (hover: none) {
   .nav-handle {
     opacity: 0.6;
+  }
+  /* with no pointer to wait for, the dots are always there and the count sits beside them */
+  .shell:not(.is-collapsed) .nav-row .nav-item {
+    padding-right: 38px;
+  }
+  .shell:not(.is-collapsed) .nav-row .nav-count {
+    display: inline-block !important;
   }
 }
 
