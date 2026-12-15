@@ -17,6 +17,7 @@ import { FiguresChart, FiguresLegend } from '../ui/charts';
 import { Button, Card, cx, Field, FormError, IconButton, Input, Kbd, LinkButton, Notice, Spinner } from '../ui/primitives';
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
+import { type NavEntry, SidebarNav } from './SidebarNav';
 import { ConfirmEmailNotice } from './ConfirmEmail';
 
 interface ShellActions {
@@ -32,24 +33,7 @@ export const useShell = () => useContext(ShellContext);
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 export const MOD_KEY = isMac ? '⌘' : 'Ctrl';
 
-interface NavItem {
-  to: string;
-  label: string;
-  icon: IconName;
-  end?: boolean;
-  count?: number;
-  countLabel?: string;
-}
-
 const COLLAPSED_KEY = 'ducat.sidebar.collapsed';
-const MORE_KEY = 'ducat.sidebar.more';
-const readFlag = (key: string): boolean => {
-  try {
-    return localStorage.getItem(key) === '1';
-  } catch {
-    return false;
-  }
-};
 const readCollapsed = (): boolean => {
   try {
     return localStorage.getItem(COLLAPSED_KEY) === '1';
@@ -147,44 +131,31 @@ export function Shell() {
     if (askOpen || paletteOpen || creating) setNavOpen(false);
   }, [askOpen, paletteOpen, creating]);
 
-  const nav: NavItem[] = [
-    { to: path(), label: 'Home', icon: 'home', end: true },
+  const nav: NavEntry[] = [
+    { id: 'home', to: path(), label: 'Home', icon: 'home', end: true },
     {
+      id: 'transactions',
       to: path('transactions'),
       label: 'Transactions',
       icon: 'transactions',
       count: company.counts.needs_review,
       countLabel: 'waiting for review',
     },
-    { to: path('accounts'), label: 'Accounts', icon: 'accounts' },
-    { to: path('reports'), label: 'Reports', icon: 'reports' },
-    { to: path('views'), label: 'Views', icon: 'sparkle' },
-    { to: path('taxes'), label: 'Taxes', icon: 'taxes' },
-    { to: path('api-keys'), label: 'API keys', icon: 'code' },
-    { to: path('settings'), label: 'Settings', icon: 'settings' },
+    { id: 'accounts', to: path('accounts'), label: 'Accounts', icon: 'accounts' },
+    { id: 'reports', to: path('reports'), label: 'Reports', icon: 'reports' },
+    { id: 'views', to: path('views'), label: 'Views', icon: 'sparkle' },
+    { id: 'taxes', to: path('taxes'), label: 'Taxes', icon: 'taxes' },
+    { id: 'api-keys', to: path('api-keys'), label: 'API keys', icon: 'code' },
+    { id: 'settings', to: path('settings'), label: 'Settings', icon: 'settings' },
   ];
-  // what the bookkeeping is made of, for the days someone needs it: folded away under "More"
-  const more: NavItem[] = [
-    { to: path('chart'), label: 'Chart of accounts', icon: 'chart' },
-    { to: path('ledger'), label: 'Ledger', icon: 'ledger' },
-    { to: path('vendors'), label: 'Vendors', icon: 'building' },
-    { to: path('rules'), label: 'Rules', icon: 'rules' },
-    { to: path('close'), label: 'Close books', icon: 'close' },
+  // what the bookkeeping is made of, for the days someone needs it: folded away under "More" to begin with
+  const more: NavEntry[] = [
+    { id: 'chart', to: path('chart'), label: 'Chart of accounts', icon: 'chart' },
+    { id: 'ledger', to: path('ledger'), label: 'Ledger', icon: 'ledger' },
+    { id: 'vendors', to: path('vendors'), label: 'Vendors', icon: 'building' },
+    { id: 'rules', to: path('rules'), label: 'Rules', icon: 'rules' },
+    { id: 'close', to: path('close'), label: 'Close books', icon: 'close' },
   ];
-  const inMore = more.some((item) => location.pathname === item.to || location.pathname.startsWith(`${item.to}/`));
-  const [moreOpen, setMoreOpen] = useState(() => inMore || readFlag(MORE_KEY));
-  useEffect(() => {
-    if (inMore) setMoreOpen(true);
-  }, [inMore]);
-  const toggleMore = () =>
-    setMoreOpen((was) => {
-      try {
-        localStorage.setItem(MORE_KEY, was ? '0' : '1');
-      } catch {
-        // private browsing: the choice lasts until the page is closed
-      }
-      return !was;
-    });
   // A slow website's icon is still being fetched when the company is saved: look again a few times until it is here.
   const { api, setCompany } = useCompany();
   const awaitingIcon = !!company.website && !company.icon;
@@ -289,51 +260,7 @@ export function Shell() {
             )}
           </div>
 
-          <div className="sidebar-nav">
-            {nav.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                onMouseEnter={() => warm(item.to)}
-                onFocus={() => warm(item.to)}
-                onTouchStart={() => warm(item.to)}
-                title={collapsed ? item.label : undefined}
-                className={({ isActive }) => cx('nav-item', isActive && 'is-active')}
-              >
-                <Icon name={item.icon} size={20} />
-                <span className="nav-label">{item.label}</span>
-                {!!item.count && (
-                  <span className="nav-count" aria-label={`${item.count} ${item.countLabel ?? ''}`}>
-                    {item.count > 999 ? '999+' : item.count}
-                  </span>
-                )}
-              </NavLink>
-            ))}
-            <button type="button" className="nav-item nav-more" aria-expanded={moreOpen} onClick={toggleMore}>
-              <Icon name="more" size={20} strokeWidth={2.6} />
-              <span className="nav-label">More</span>
-              <Icon name="chevronDown" size={14} className="nav-more-chevron" />
-            </button>
-            {/* folded to icons there is no "More" to open, so what is under it is simply shown */}
-            {(moreOpen || collapsed) && (
-              <div className="nav-sub">
-                {more.map((item) => (
-                  <NavLink
-                    key={item.to}
-                    to={item.to}
-                    title={collapsed ? item.label : undefined}
-                    onMouseEnter={() => warm(item.to)}
-                    onFocus={() => warm(item.to)}
-                    className={({ isActive }) => cx('nav-item', isActive && 'is-active')}
-                  >
-                    <Icon name={item.icon} size={20} />
-                    <span className="nav-label">{item.label}</span>
-                  </NavLink>
-                ))}
-              </div>
-            )}
-          </div>
+          <SidebarNav main={nav} more={more} collapsed={collapsed} warm={warm} />
 
           <div className="sidebar-bottom">
             <TextDucat />
