@@ -643,15 +643,33 @@ export async function healAutomaticPostings(ctx: Ctx, limit = 400): Promise<{ ch
   return { checked: rows.length, corrected };
 }
 
-/** Companies with automatic postings not yet checked since the last thing learned. */
+/**
+ * Companies with automatic postings self-correction would check: the same lines healAutomaticPostings picks up, so a
+ * company whose only unchecked lines are ones it leaves alone (a closed month, a split entry) is not swept for ever.
+ *
+ * What was last learned and what is closed are worked out once a company, never once a transaction: this runs across
+ * every company every few minutes.
+ */
 export async function companiesToHeal(db: Db): Promise<string[]> {
   const rows = await db.query<{ company_id: string }>(
-    `select distinct t.company_id from source_transactions t
-       join journal_entries e on e.id = t.entry_id
-      where t.status = 'posted' and e.source_type = 'bank' and ${AUTOMATIC}
-        and (t.heal_checked_at is null or t.heal_checked_at < greatest(
-          (select max(created_at) from rules r where r.company_id = t.company_id),
-          (select max(j.created_at) from journal_entries j where j.company_id = t.company_id and j.actor_kind = 'user' and j.source_type = 'bank')))`,
+    `with learned as (
+       select c.id as company_id,
+              greatest(
+                (select max(r.created_at) from rules r where r.company_id = c.id),
+                (select max(j.created_at) from journal_entries j
+                  where j.company_id = c.id and j.actor_kind = 'user' and j.source_type = 'bank')
+              ) as at,
+              (select max(p.end_date) from periods p where p.company_id = c.id and p.status = 'locked') as closed_to
+         from companies c
+     )
+     select l.company_id from learned l
+      where exists (
+        select 1 from source_transactions t
+          join journal_entries e on e.id = t.entry_id
+         where t.company_id = l.company_id and t.status = 'posted' and e.source_type = 'bank' and ${AUTOMATIC}
+           and (t.heal_checked_at is null or t.heal_checked_at < l.at)
+           and (l.closed_to is null or t.posted_date > l.closed_to)
+           and (select count(*) from entry_lines x where x.entry_id = e.id) = 2)`,
   );
   return rows.map((r) => r.company_id);
 }

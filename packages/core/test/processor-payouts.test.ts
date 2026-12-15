@@ -24,6 +24,8 @@ import {
   categorizeGroup,
   createRule,
   healAutomaticPostings,
+  companiesToHeal,
+  closeThrough,
   knownMerchant,
   listRules,
   reviewGroups,
@@ -290,7 +292,10 @@ describe('books that heal themselves', () => {
     const mine = await byExternal(owner, 'u2');
     await categorizeTransaction(owner, mine.id, { accountId: acct('6900') });
 
+    // the sweep across every company finds this one while there is something to check, and not after
+    expect(await companiesToHeal(db)).toContain(owner.companyId);
     let r = await healAutomaticPostings(owner);
+    expect(await companiesToHeal(db)).not.toContain(owner.companyId);
     expect(r.corrected).toEqual([fee.id]);
     expect((await getTransaction(owner, fee.id)).category.map((c) => c.accountId)).toEqual([acct('5200')]);
     // checked once: nothing to do again until something new is learned
@@ -298,10 +303,19 @@ describe('books that heal themselves', () => {
 
     // a rule made today corrects what Ducat guessed last month, and leaves the person's own choice alone
     await createRule(owner, { name: 'Acme is supplies', conditions: { textContains: 'acme' }, actions: { accountId: acct('6100') } });
+    expect(await companiesToHeal(db)).toContain(owner.companyId);
     r = await healAutomaticPostings(owner);
+    expect(await companiesToHeal(db)).not.toContain(owner.companyId);
     expect(r.corrected).toEqual([auto.id]);
     expect((await getTransaction(owner, auto.id)).category.map((c) => c.accountId)).toEqual([acct('6100')]);
     expect((await getTransaction(owner, mine.id)).category.map((c) => c.accountId)).toEqual([acct('6900')]);
+
+    // lines in a closed month are left as they are, so they are no reason to sweep the company
+    await createRule(owner, { name: 'Stripe fees', conditions: { textContains: 'processing fees' }, actions: { accountId: acct('5200') } });
+    expect(await companiesToHeal(db)).toContain(owner.companyId);
+    await closeThrough(owner, '2026-11');
+    expect(await companiesToHeal(db)).not.toContain(owner.companyId);
+    expect((await healAutomaticPostings(owner)).checked).toBe(0);
   });
 });
 

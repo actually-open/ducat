@@ -334,9 +334,18 @@ export function inngestJobs(
    * Transactions the categorizer never reached (a sync that stopped part way through a long history) are picked up
    * here, a few hundred a company every few minutes, until none are left. One run a company at a time, so two never
    * categorize the same line.
+   *
+   * The pass itself never runs twice at once and is not tried again when it fails: a slow or failed pass is skipped,
+   * and the next one five minutes on does its work, rather than passes piling up on the database.
    */
   const backlog = inngest.createFunction(
-    { id: 'categorize-backlog', name: 'Categorize what a sync missed, and correct what Ducat got wrong', triggers: [{ cron: '*/5 * * * *' }] },
+    {
+      id: 'categorize-backlog',
+      name: 'Categorize what a sync missed, and correct what Ducat got wrong',
+      triggers: [{ cron: '*/5 * * * *' }],
+      singleton: { mode: 'skip' },
+      retries: 0,
+    },
     async ({ step }) => {
       const companies = await step.run('find companies with a backlog', async () => [
         ...new Set([...(await core.companiesWithUncategorized(deps.db)), ...(await core.companiesToHeal(deps.db))]),

@@ -38,6 +38,7 @@ import { RevokeOrphanedLinks1800100000000 } from './1800100000000-RevokeOrphaned
 import { AddVendorLogos1800200000000 } from './1800200000000-AddVendorLogos';
 import { AddSupportAccess1800300000000 } from './1800300000000-AddSupportAccess';
 import { QuickBooksImport1800400000000 } from './1800400000000-QuickBooksImport';
+import { HealSweepIndexes1800500000000 } from './1800500000000-HealSweepIndexes';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -83,4 +84,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddVendorLogos1800200000000,
   AddSupportAccess1800300000000,
   QuickBooksImport1800400000000,
+  HealSweepIndexes1800500000000,
 ];
