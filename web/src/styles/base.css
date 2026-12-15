@@ -532,6 +532,85 @@ td.num {
   border-left: 1px solid var(--line);
 }
 
+/* a page's row: the link, and in the margin to its left the dots that move, unpin or hide it */
+.nav-row {
+  position: relative;
+}
+.nav-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: -16px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--text-3);
+  border-radius: 4px;
+  opacity: 0;
+  cursor: grab;
+  transition: opacity 0.12s var(--ease);
+}
+.nav-row:hover .nav-handle,
+.nav-row.is-menu-open .nav-handle,
+.nav-handle:focus-visible {
+  opacity: 1;
+}
+.nav-handle:hover,
+.nav-row.is-menu-open .nav-handle {
+  color: var(--text);
+  background: var(--hover);
+}
+/* while a row is being dragged the others keep still: only the line that says where it will land moves */
+.is-sorting .nav-handle {
+  opacity: 0;
+}
+.nav-row.is-dragging {
+  opacity: 0.4;
+}
+.nav-row.drop-before::before,
+.nav-row.drop-after::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.nav-row.drop-before::before {
+  top: -2.5px;
+}
+.nav-row.drop-after::after {
+  bottom: -2.5px;
+}
+.nav-item.is-drop-target {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+/* what has been hidden, at the foot of the list */
+.nav-hidden {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+.nav-hidden-toggle,
+.nav-show-all {
+  height: 34px;
+  font-size: 13.5px;
+  color: var(--text-3);
+}
+.nav-hidden .nav-sub .nav-item:not(.is-active):not(:hover) {
+  color: var(--text-3);
+}
+@media (hover: none) {
+  .nav-handle {
+    opacity: 0.6;
+  }
+}
+
 /* the number to text Ducat, at the foot of the sidebar */
 .side-text {
   /* Messages green, so the way to text Ducat stands out from the rest of the sidebar */
