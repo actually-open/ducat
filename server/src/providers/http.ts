@@ -41,6 +41,8 @@ export interface RequestOptions {
   /** Sent as an application/x-www-form-urlencoded body, as OAuth token endpoints want. */
   form?: Record<string, string>;
   timeoutMs?: number;
+  /** Tries in all when the provider says to slow down. Default four. */
+  attempts?: number;
   /** Values that must never appear in an error message. */
   secrets?: (string | null | undefined)[];
 }
@@ -184,7 +186,7 @@ export async function requestJson<T>(provider: string, url: string, opts: Reques
       if (parsed === undefined) throw new ProviderError(`${provider} sent an answer we could not read.`, res.status);
       return parsed as T;
     }
-    if ((res.status === 429 || res.status === 503) && attempt < MAX_ATTEMPTS) {
+    if ((res.status === 429 || res.status === 503) && attempt < (opts.attempts ?? MAX_ATTEMPTS)) {
       const wait = retryDelayMs(res.headers.get('retry-after'), attempt);
       if (wait <= MAX_RETRY_WAIT_MS) {
         await sleep(wait);

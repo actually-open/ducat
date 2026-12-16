@@ -595,6 +595,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   // after the first sync, once: everything the provider has from before the first year
   const history = conn!.history_synced_at == null && conn!.sync_cursor != null;
   const fullHistory = history && provider.history === true;
+  await ctx.db.query(`update connections set last_attempted_at = now() where id = $1`, [connectionId]);
   let result: SyncResult;
   try {
     const from = fullHistory ? HISTORY_FROM : provider.history && opts.from ? opts.from : undefined;
@@ -665,8 +666,18 @@ export async function finishSync(ctx: Ctx, fetched: FetchedSync, posted: number)
 }
 
 /**
+ * Whether a wallet is due in a pass that runs every few minutes, in SQL, for a row of connections called n. Explorers
+ * (Solscan, Etherscan) limit how many calls a plan has, and books are kept by the day, so a wallet is read once a day, by the
+ * daily pass; this only picks up one that pass missed. One that failed waits hours, not minutes, to be asked for again.
+ */
+const WALLET_DUE = `coalesce(greatest(n.last_attempted_at, n.last_synced_at) < now() - case
+  when n.last_error is not null then interval '6 hours'
+  when n.last_synced_at is null then interval '1 hour'
+  else interval '25 hours' end, true)`;
+
+/**
  * Connections a scheduled pass should sync: every live feed (not file imports), oldest first. `syncedBefore`
- * leaves out the ones synced since then. Where plans are enforced, the ones past a company's limit are left out.
+ * leaves out the ones synced since then, and wallets read in the last day. Where plans are enforced, the ones past a company's limit are left out.
  */
 export async function connectionsToSync(
   db: Db,
@@ -675,7 +686,9 @@ export async function connectionsToSync(
   return db.query(
     `select id, company_id, display_name from connections n
       where provider <> 'csv' and status in ('active', 'error')
-        and ($1::timestamptz is null or last_synced_at is null or last_synced_at < $1::timestamptz)
+        and ($1::timestamptz is null
+             or case when provider = 'wallet' then ${WALLET_DUE}
+                     else last_synced_at is null or last_synced_at < $1::timestamptz end)
         and (not $3::boolean or ${CONNECTION_COVERED})
       order by last_synced_at nulls first
       limit $2`,

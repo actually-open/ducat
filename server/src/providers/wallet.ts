@@ -335,6 +335,8 @@ interface SolscanReply {
 
 const SOLSCAN_PAGE = 100;
 const SOLSCAN_MAX_PAGES = 50;
+/** Calls are limited by plan: one more try, then the sync waits for a later pass. */
+const SOLSCAN_ATTEMPTS = 2;
 
 async function readSolana(chain: WalletChain, address: string, sinceTime: number): Promise<{ legs: Leg[]; lastTime: number }> {
   const key = solscanKey();
@@ -346,6 +348,7 @@ async function readSolana(chain: WalletChain, address: string, sinceTime: number
     const reply = await requestJson<SolscanReply>('Solscan', 'https://pro-api.solscan.io/v2.0/account/transfer', {
       query: { address, page, page_size: SOLSCAN_PAGE, sort_by: 'block_time', sort_order: 'desc', exclude_amount_zero: 'true' },
       headers: { token: key },
+      attempts: SOLSCAN_ATTEMPTS,
       secrets: [key],
     });
     if (!reply.success) throw new ProviderError(`Solscan returned an error: ${(reply.errors?.message ?? 'unknown').slice(0, 160)}`);
@@ -619,6 +622,7 @@ async function solanaBalance(chain: WalletChain, address: string): Promise<numbe
   const reply = await requestJson<SolscanPortfolio>('Solscan', 'https://pro-api.solscan.io/v2.0/account/portfolio', {
     query: { address },
     headers: { token: key },
+    attempts: SOLSCAN_ATTEMPTS,
     secrets: [key],
   });
   if (!reply.success || !reply.data) return null;
