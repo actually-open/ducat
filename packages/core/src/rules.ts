@@ -1,6 +1,7 @@
 import { audit } from './audit';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
+import { listTransactions } from './transactions';
 
 export interface RuleConditions {
   /** Case-insensitive substring of the merchant name or description. */
@@ -167,32 +168,21 @@ export async function bumpRuleMatch(db: Db, ruleId: string): Promise<void> {
   await db.query(`update rules set match_count = match_count + 1 where id = $1`, [ruleId]);
 }
 
-/** How many existing transactions a set of conditions would match, with a sample. */
+/** How many existing transactions a set of conditions would match, with the latest ten: the search has to agree with ruleMatches. */
 export async function previewRule(
   ctx: Ctx,
   conditions: RuleConditions,
 ): Promise<{ matchCount: number; sample: { id: string; date: string; description: string; amount: number }[] }> {
-  requireRead(ctx);
-  const rows = await ctx.db.query<Record<string, any>>(
-    `select id, posted_date, description, merchant_name, amount, source_account_id
-       from source_transactions where company_id = $1 order by posted_date desc limit 5000`,
-    [ctx.companyId],
-  );
-  const hits = rows.filter((r) =>
-    ruleMatches(conditions, {
-      amount: r.amount,
-      description: r.description,
-      merchantName: r.merchant_name,
-      sourceAccountId: r.source_account_id,
-    }),
-  );
+  const { transactions, total } = await listTransactions(ctx, {
+    ruleText: conditions.textContains,
+    minAmount: conditions.amountMin,
+    maxAmount: conditions.amountMax,
+    direction: conditions.direction,
+    sourceAccountId: conditions.sourceAccountId,
+    limit: 10,
+  });
   return {
-    matchCount: hits.length,
-    sample: hits.slice(0, 10).map((r) => ({
-      id: r.id,
-      date: r.posted_date,
-      description: r.merchant_name ?? r.description,
-      amount: r.amount,
-    })),
+    matchCount: total,
+    sample: transactions.map((t) => ({ id: t.id, date: t.date, description: t.merchantName ?? t.description, amount: t.amount })),
   };
 }

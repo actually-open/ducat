@@ -26,7 +26,18 @@ export const q = {
   transactions: (
     api: CompanyClient,
     v: Versions,
-    f: { status?: string; text?: string; from?: string; to?: string; sourceAccountId?: string; minAmount?: number; page: number },
+    f: {
+      status?: string;
+      text?: string;
+      from?: string;
+      to?: string;
+      sourceAccountId?: string;
+      ruleText?: string;
+      direction?: 'in' | 'out';
+      minAmount?: number;
+      maxAmount?: number;
+      page: number;
+    },
   ) =>
     [
       () =>
@@ -36,11 +47,14 @@ export const q = {
           from: f.from,
           to: f.to,
           sourceAccountId: f.sourceAccountId,
+          ruleText: f.ruleText,
+          direction: f.direction,
           minAmount: f.minAmount,
+          maxAmount: f.maxAmount,
           limit: TRANSACTIONS_PAGE,
           offset: (f.page - 1) * TRANSACTIONS_PAGE,
         }),
-      [api, f.status, f.text, f.from, f.to, f.sourceAccountId, f.minAmount, f.page, v.transactions],
+      [api, f.status, f.text, f.from, f.to, f.sourceAccountId, f.ruleText, f.direction, f.minAmount, f.maxAmount, f.page, v.transactions],
     ] as Def<Awaited<ReturnType<CompanyClient['transactions']>>>,
   transferCandidates: (api: CompanyClient, v: Versions) =>
     [() => api.transferCandidates(), [api, v.transactions]] as Def<Awaited<ReturnType<CompanyClient['transferCandidates']>>>,

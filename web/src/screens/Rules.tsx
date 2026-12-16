@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { Rule, RuleConditions, SourceAccount } from '@florin/shared';
 import { errorMessage } from '../lib/api';
@@ -190,6 +191,17 @@ export function Rules() {
   );
 }
 
+/** The transactions page showing what these conditions match, whatever state each is in. */
+function matchesQuery(c: RuleConditions): string {
+  const params = new URLSearchParams({ tab: 'all' });
+  if (c.textContains) params.set('contains', c.textContains);
+  if (c.direction) params.set('dir', c.direction);
+  if (c.amountMin) params.set('min', String(c.amountMin / 100));
+  if (c.amountMax) params.set('max', String(c.amountMax / 100));
+  if (c.sourceAccountId) params.set('account', c.sourceAccountId);
+  return params.toString();
+}
+
 /** A new rule, or an existing one's values: to change, or only to read for someone who cannot post. */
 function RuleModal({ rule, sourceAccounts, onClose }: { rule?: Rule; sourceAccounts: SourceAccount[]; onClose: () => void }) {
   const { api, accounts, invalidate, canPost, currency, path } = useCompany();
@@ -259,6 +271,20 @@ function RuleModal({ rule, sourceAccounts, onClose }: { rule?: Rule; sourceAccou
   }, [conditionsKey, api]);
 
   const effectiveName = nameTouched ? name : text.trim() ? text.trim().replace(/\b\w+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()) : '';
+  // leaving would lose what was typed, so the matches then open beside it
+  const unsaved =
+    !rule ||
+    JSON.stringify([text.trim(), direction, minCents, maxCents, sourceAccountId, accountId, contact.trim(), name.trim()]) !==
+      JSON.stringify([
+        rule.conditions.textContains ?? '',
+        rule.conditions.direction ?? 'any',
+        rule.conditions.amountMin,
+        rule.conditions.amountMax,
+        rule.conditions.sourceAccountId ?? '',
+        rule.actions.accountId,
+        rule.actions.contactName ?? '',
+        rule.name,
+      ]);
   const ready = canPost && !!conditions && !!accountId && !!effectiveName.trim();
 
   const submit = () =>
@@ -384,7 +410,19 @@ function RuleModal({ rule, sourceAccounts, onClose }: { rule?: Rule; sourceAccou
         <aside className="rule-preview" aria-live="polite">
           <div className="rule-preview-head">
             <p className="section-label">Preview</p>
-            {previewing && <Spinner size={13} />}
+            <span className="rule-preview-actions">
+              {previewing && <Spinner size={13} />}
+              {conditions && !previewError && preview && preview.key === conditionsKey && preview.matchCount > 0 && (
+                <Link
+                  className="rule-preview-link"
+                  to={path(`transactions?${matchesQuery(JSON.parse(preview.key) as RuleConditions)}`)}
+                  {...(unsaved && { target: '_blank', rel: 'noopener' })}
+                >
+                  View transactions
+                  <Icon name={unsaved ? 'external' : 'arrowRight'} size={13} />
+                </Link>
+              )}
+            </span>
           </div>
           {!conditions ? (
             <p className="muted">{amountError ?? 'Add at least one condition to see which transactions it would match.'}</p>
