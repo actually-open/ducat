@@ -48,7 +48,7 @@ const STEPS = [
 const QUESTIONS = [
   {
     question: 'What’s free?',
-    answer: 'The books themselves, when you bring your own AI agent or API key. Connect up to 3 banks, cards or crypto wallets, categorize everything and close the month for $0. Your AI provider may charge separately. Ducat’s own AI and unlimited connections come with Pro.',
+    answer: 'The software. You bring your own AI agent or API key. Connect up to 3 banks, cards or crypto wallets, categorize everything and close the month for $0. Your AI provider may charge separately. Ducat’s own AI, unlimited connections and customer support come with Pro.',
   },
   {
     question: 'Which AI agents work with Ducat?',

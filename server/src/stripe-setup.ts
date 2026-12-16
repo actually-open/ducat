@@ -13,8 +13,8 @@ import { MADE_BY, PLAN_KEY, PRICE_LOOKUP, stripeApi, type StripeList } from './s
  */
 
 const PLANS = [
-  { plan: 'pro', name: 'Ducat Pro', description: 'Unlimited AI and connections.', amount: 5_000 },
-  { plan: 'verified', name: 'Ducat Verified', description: 'Everything in Pro, and a verified review to close your books.', amount: 25_000 },
+  { plan: 'pro', name: 'Ducat Pro', description: 'Unlimited AI and connections, with customer support.', amount: 5_000 },
+  { plan: 'verified', name: 'Ducat Verified', description: 'Everything in Pro, and a person who reviews your books and signs off on them every month.', amount: 25_000 },
 ] as const;
 
 /** How many companies one test code can be used for. */

@@ -123,7 +123,7 @@ Mercury, Brex, Slash, Rho, Stripe and Coinbase Business connect with an API toke
 
 ## Plans and payments
 
-Free is the books with a company's own agent or AI key, and up to 3 live connections (banks, cards, processors, wallets). Pro ($50 a month) adds Ducat's AI and unlimited connections; a company that leaves it keeps its first 3 syncing and the rest are paused. Verified ($250) adds a person's review of the books before they are closed. Stripe holds the subscriptions; [server/src/billing.ts](server/src/billing.ts) copies what each one pays for onto the company, and [packages/core/src/plans.ts](packages/core/src/plans.ts) is where the limits are.
+Free is the books with a company's own agent or AI key, and up to 3 live connections (banks, cards, processors, wallets). Pro ($50 a month) adds Ducat's AI, unlimited connections and customer support; a company that leaves it keeps its first 3 syncing and the rest are paused. Verified ($250) adds a person's review of the books and our sign-off every month. Free has no support. Stripe holds the subscriptions; [server/src/billing.ts](server/src/billing.ts) copies what each one pays for onto the company, and [packages/core/src/plans.ts](packages/core/src/plans.ts) is where the limits are.
 
 1. Put a Stripe secret key in `STRIPE_BILLING_SECRET_KEY`.
 2. Run `pnpm stripe:setup`. It creates the two plans, the customer portal and the webhook in that Stripe account, and prints the webhook's secret for `STRIPE_BILLING_WEBHOOK_SECRET` and a 100% off code for a test account. Running it again changes nothing; `--new-code` replaces the code.
