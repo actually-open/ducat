@@ -3,9 +3,11 @@ import { Link, useSearchParams } from 'react-router-dom';
 import type { Account, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, SourceAccount, TrackingCategory } from '@florin/shared';
 import { addDays, addMonths, startOfMonth, toIso } from '../lib/dates';
 import { dateTime, fullDay, plural } from '../lib/format';
-import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
+import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
+import { setQuickBooksStarted } from '../lib/quickbooks-start';
 import { useCompany } from '../state/company';
 import { useConfirm } from '../ui/overlay';
+import { firstSyncRunning } from './Settings';
 import {
   Badge, Button, Card, Checkbox, ErrorState, Field, FormError, Input, LinkButton, Notice, PageHeader, Select, SkeletonRows,
 } from '../ui/primitives';
@@ -64,6 +66,9 @@ export function QuickBooks() {
     const [status, connections, tracking] = await Promise.all([api.quickBooks(), api.connections(), api.tracking()]);
     return { status, connections, tracking };
   }, [api, versions.connections, 'quickbooks'], canPost);
+  // a bank connected a moment ago is still pulling its history
+  const syncing = (data.data?.connections.connections ?? []).some(firstSyncRunning);
+  usePolling(data.reload, 3000, syncing);
   const [run, setRun] = useState<QbRun>();
   const [mapping, setMapping] = useState<QbMapping>();
   const [review, setReview] = useState<QbReview>();
@@ -139,6 +144,7 @@ export function QuickBooks() {
   const duplicated = new Set(decisions.map(d => d.transactionId)).size < decisions.length;
   const apply = () => action.run(async () => {
     open(await api.applyQuickBooks(run!.id, mappedAccounts!, review!.revision, decisions));
+    setQuickBooksStarted(company.id, false);
     invalidate('transactions','entries','accounts','proposals','connections','periods');
     void data.reload();
   });
@@ -160,10 +166,17 @@ export function QuickBooks() {
     {step === 0 && <>
       {params.get('connection') === 'failed' && <Notice tone="warn">Could not connect. Verify this is a USD company and disconnect any other linked company first.</Notice>}
       {params.get('connection') === 'cancelled' && <Notice>QuickBooks authorization cancelled.</Notice>}
-      {!feeds.length && <Notice title="Add the matching bank or card first" action={<LinkButton to={path('accounts')}>Accounts</LinkButton>}>
-        QuickBooks supplies accounting details for transactions already in Ducat.
+      {syncing && <Notice title="Bringing in your bank transactions">
+        Wait for this to finish before you import, so QuickBooks has everything to match against.
       </Notice>}
-      <Card title="Import source">
+      {!feeds.length && !syncing && <Card title="First, connect your bank or card">
+        <p>Ducat brings in the transactions from your bank, then QuickBooks fills in their categories and splits. Connect the same bank or card you used in QuickBooks.</p>
+        <div className="qb-inline qb-first">
+          <LinkButton variant="primary" icon="plug" to={path('accounts?for=quickbooks')}>Connect a bank</LinkButton>
+          <LinkButton to={path('accounts?for=quickbooks&import=1')}>Import a statement</LinkButton>
+        </div>
+      </Card>}
+      {feeds.length > 0 && <Card title="Import source">
         <div className="qb-inline">
           <Button variant={!online ? 'primary' : 'secondary'} aria-pressed={!online} disabled={action.busy}
             onClick={() => { action.setError(null); setMethod('file'); }}>Upload an export</Button>
@@ -201,7 +214,7 @@ export function QuickBooks() {
           <Button variant="primary" busy={action.busy} disabled={!feeds.length || (online ? !status.configured || !from || !to || from > to : !file)}
             onClick={scan}>{title}</Button>
         </div>
-      </Card>
+      </Card>}
       {status.runs.length > 0 && <Card title="Recent imports">
         {status.runs.map(r => <div className="qb-between qb-rule" key={r.id}>
           <div><strong>{r.label}</strong><div className="qb-muted">{dateTime(r.created)} · {r.undone ? 'Undone' : r.applied ? 'Applied' : 'Draft · available for 24 hours'}</div></div>
