@@ -5,11 +5,13 @@ import type { AuditEvent } from '@florin/shared';
 import { auditActionLabel, channelLabel, monthLabel, plural, splitAccountName, timeAgo } from '../lib/format';
 import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
+import { quickBooksStarted, setQuickBooksStarted } from '../lib/quickbooks-start';
+import quickBooksLogo from '../assets/providers/quickbooks.svg';
 import { useCompany } from '../state/company';
 import { useSession } from '../state/session';
 import { CashTrendChart } from '../ui/charts';
 import { Icon, type IconName } from '../ui/Icon';
-import { BigMoney, Card, cx, EmptyState, LinkButton, Loadable, Money, PageHeader, SkeletonRows } from '../ui/primitives';
+import { BigMoney, Card, cx, EmptyState, IconButton, LinkButton, Loadable, Money, PageHeader, SkeletonRows } from '../ui/primitives';
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -161,6 +163,7 @@ export function Home() {
           </Link>
         }
       />
+      <FromQuickBooks />
 
       <div className="home-top">
         <Card className="home-cash">
@@ -424,13 +427,54 @@ export function Home() {
   );
 }
 
-/** A brand-new company with nothing in it: offer the two ways to begin. */
+/** The import takes an owner or accountant, and US dollar books. */
+const useCanImportQuickBooks = () => {
+  const { canPost, currency } = useCompany();
+  return canPost && currency === 'USD';
+};
+
+/**
+ * For a company moving from QuickBooks. A new company always sees it; once a bank is connected it stays only for
+ * someone who took it up, until the import is done or they put it away.
+ */
+function FromQuickBooks({ fresh = false }: { fresh?: boolean }) {
+  const { company, path } = useCompany();
+  const allowed = useCanImportQuickBooks();
+  const [started, setStarted] = useState(() => quickBooksStarted(company.id));
+  if (!allowed || (!fresh && !started)) return null;
+  return (
+    <Card className="from-qb">
+      <img src={quickBooksLogo} alt="" width={34} height={34} />
+      <p className="from-qb-text">
+        <strong>{fresh ? 'Coming from QuickBooks?' : 'Finish moving from QuickBooks.'}</strong>{' '}
+        {fresh ? 'Connect your bank, then bring your categories and splits over.' : 'Bring your categories and splits over to your bank transactions.'}
+      </p>
+      <LinkButton to={path('transactions/quickbooks')} variant="primary" icon="arrowRight" onClick={() => setQuickBooksStarted(company.id, true)}>
+        Import from QuickBooks
+      </LinkButton>
+      {!fresh && (
+        <IconButton
+          icon="x"
+          label="Dismiss"
+          onClick={() => {
+            setQuickBooksStarted(company.id, false);
+            setStarted(false);
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+/** A brand-new company with nothing in it: offer the ways to begin. */
 function GetStarted() {
   const { company, path } = useCompany();
+  const offersQuickBooks = useCanImportQuickBooks();
 
   return (
     <>
       <PageHeader title={`Welcome to ${company.name}`} />
+      <FromQuickBooks fresh />
       <div className="grid grid-2 start-grid">
         <Card className="start-card">
           <span className="start-icon">
@@ -438,7 +482,8 @@ function GetStarted() {
           </span>
           <h2 className="start-title">Connect a bank</h2>
           <p className="muted">Link a bank, card or payment processor. Transactions arrive on their own and Ducat suggests a category for each.</p>
-          <LinkButton to={path('accounts')} variant="primary" icon="plug">
+          {/* one filled button to a page: the QuickBooks offer's, where there is one */}
+          <LinkButton to={path('accounts')} variant={offersQuickBooks ? 'secondary' : 'primary'} icon="plug">
             Connect a bank
           </LinkButton>
         </Card>

@@ -479,6 +479,32 @@ a.activity-item:hover {
   font-weight: 600;
 }
 
+/* the offer on Home to move from QuickBooks: the one place in the app that wears its green */
+.from-qb {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px 14px 20px;
+}
+.from-qb > img { flex: none; }
+.from-qb-text {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.from-qb-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+.from-qb .btn-primary { background: #108000; color: #fff; }
+.from-qb .btn-primary:hover:not(:disabled) { background: #0b6a00; }
+@media (max-width: 760px) {
+  .from-qb { flex-wrap: wrap; }
+  .from-qb-text { flex: 1 1 calc(100% - 100px); }
+  .from-qb .btn { flex: 1 1 auto; }
+}
+
 /* ---- transactions ---- */
 
 .table-card .empty {

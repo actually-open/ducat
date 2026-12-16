@@ -969,7 +969,7 @@ function describeOutcome(outcome: Outcome): string {
 }
 
 /** Connected, credentials accepted, and the first pull of its history not finished yet. */
-const firstSyncRunning = (c: Connection) => c.status === 'active' && !c.lastSyncedAt && !c.paused && c.provider !== 'csv';
+export const firstSyncRunning = (c: Connection) => c.status === 'active' && !c.lastSyncedAt && !c.paused && c.provider !== 'csv';
 
 /** setup: as a step of setting a company up, where nothing is connected yet and the providers come first. */
 /**
@@ -982,11 +982,14 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   const toast = useToast();
   const confirm = useConfirm();
   const [params] = useSearchParams();
+  const navigate = useNavigate();
+  // sent here by the QuickBooks import, which needs a bank first: the choices open at once, and connecting goes back to it
+  const forQuickBooks = page && params.get('for') === 'quickbooks';
   const query = useQuery(...queries.connections(api, versions));
   const [busy, setBusy] = useState<Record<string, 'sync' | 'disconnect'>>({});
   // links such as "Import a statement" on the home page arrive with ?import and open the pop-up straight away
   const [importing, setImporting] = useState(() => !!params.get('import'));
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState(forQuickBooks && canPost && !params.get('import'));
   const [search, setSearch] = useState('');
   // a choice that has opened its own steps, or handed over to the bank's window: the list steps aside for it
   const [inFlow, setInFlow] = useState<Record<string, boolean>>({});
@@ -1002,7 +1005,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   }, [syncing, invalidate]);
   usePolling(reload, 3000, syncing);
 
-  const done = (title: string, outcome: Outcome) => {
+  const report = (title: string, outcome: Outcome) => {
     setAdding(false);
     setInFlow({});
     invalidate('connections', 'transactions', 'entries', 'accounts');
@@ -1013,12 +1016,16 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
       action: outcome.queued?.length ? { label: 'Review', to: path('transactions') } : undefined,
     });
   };
+  const done = (title: string, outcome: Outcome) => {
+    report(title, outcome);
+    if (forQuickBooks) navigate(path('transactions/quickbooks'));
+  };
 
   const sync = async (c: Connection) => {
     setBusy((b) => ({ ...b, [c.id]: 'sync' }));
     quietInbox();
     try {
-      done(`${c.displayName} synced`, await api.sync(c.id));
+      report(`${c.displayName} synced`, await api.sync(c.id));
     } catch (err) {
       invalidate('connections');
       toast({
