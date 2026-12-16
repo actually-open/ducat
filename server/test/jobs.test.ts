@@ -26,6 +26,51 @@ describe('background jobs', () => {
     expect(DAILY_DAYS).toBe(30);
   });
 
+  it('reads a wallet once a day, and leaves one that fails alone for hours, while banks go on every few minutes', async () => {
+    let calls = 0;
+    let fails = false;
+    core.registerProvider({
+      id: 'wallet',
+      connect: async () => ({ displayName: 'Solana wallet' }),
+      sync: async () => {
+        calls++;
+        if (fails) throw Object.assign(new Error('Solscan is limiting how often we can ask.'), { retryable: true });
+        return { accounts: [], transactions: [], cursor: 'c' };
+      },
+    });
+    const ctx = core.systemCtx(db, companyId, 'Test');
+    const { id } = await core.createConnection({ ...ctx, actor: { kind: 'user', id: 'u', label: 'Owner', channel: 'web' } } as core.Ctx, { provider: 'wallet', credentials: {} });
+    const has = async (opts: { syncedBefore?: Date }) => (await core.connectionsToSync(db, opts)).some((c) => c.id === id);
+    const due = () => has({ syncedBefore: new Date(Date.now() - 5 * 60_000) });
+    const later = (hours: number) =>
+      db.query(
+        `update connections set last_synced_at = last_synced_at - make_interval(hours => $2), last_attempted_at = last_attempted_at - make_interval(hours => $2) where id = $1`,
+        [id, hours],
+      );
+
+    expect(await due()).toBe(true);
+    await core.syncConnection(ctx, id);
+    await later(23);
+    expect(await due()).toBe(false);
+    // the daily pass takes every connection
+    expect(await has({})).toBe(true);
+    await later(3);
+    expect(await due()).toBe(true);
+
+    // it is a day since it last worked, but it was asked for just now
+    fails = true;
+    await expect(core.syncConnection(ctx, id)).rejects.toThrow(/limiting/);
+    expect(await due()).toBe(false);
+    await later(7);
+    expect(await due()).toBe(true);
+    expect(calls).toBe(2);
+
+    // a bank synced as long ago as the wallet was is due
+    await db.query(`update connections set provider = 'meow', last_error = null, last_synced_at = now() - interval '10 minutes', last_attempted_at = now() where id = $1`, [id]);
+    expect(await due()).toBe(true);
+    await db.query(`delete from connections where id = $1`, [id]);
+  });
+
   it('syncs a connection one at a time in this process, folding a burst into one more sync', async () => {
     const calls: { from?: string }[] = [];
     let release: () => void = () => undefined;
