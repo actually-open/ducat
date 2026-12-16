@@ -664,6 +664,17 @@ export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'sh
 
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
+/** One coin or token in a wallet, as it was at the last sync. */
+export interface Holding {
+  /** 'native' for the chain's own coin, else the token's contract or mint. */
+  token: string;
+  symbol: string;
+  /** Whole tokens. */
+  amount: number;
+  /** What it was worth then, in minor units. */
+  value: number;
+}
+
 export interface SourceAccount {
   id: string;
   connectionId: string;
@@ -676,6 +687,8 @@ export interface SourceAccount {
   reportedBalanceAt: string | null;
   /** For a wallet: its address on the chain's block explorer. Null for anything else. */
   explorer: { url: string; name: string } | null;
+  /** For a wallet: what it held at the last sync, the most valuable first. Null until a sync has read it. */
+  holdings: Holding[] | null;
 }
 
 export interface Connection {

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { parseMoney } from '@florin/shared';
 import type { Rule, RuleConditions, SourceAccount } from '@florin/shared';
 import { errorMessage } from '../lib/api';
-import { day, describeConditions, plural } from '../lib/format';
+import { day, decimal, describeConditions, plural } from '../lib/format';
 import { useAction, useDebounced, useDocumentTitle, useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
 import { useCompany } from '../state/company';
@@ -34,6 +34,7 @@ export function Rules() {
   const toast = useToast();
   const confirm = useConfirm();
   const [creating, setCreating] = useState(false);
+  const [opened, setOpened] = useState<Rule | null>(null);
   const [busy, setBusy] = useState<Set<string>>(new Set());
 
   const query = useQuery(...q.rules(api, versions));
@@ -138,7 +139,15 @@ export function Rules() {
                 {rules.map((rule) => {
                   const target = accountById.get(rule.actions.accountId);
                   return (
-                    <tr key={rule.id} className={cx(!rule.isActive && 'is-inactive', busy.has(rule.id) && 'is-busy')}>
+                    <tr
+                      key={rule.id}
+                      className={cx('row-click', !rule.isActive && 'is-inactive', busy.has(rule.id) && 'is-busy')}
+                      tabIndex={0}
+                      onClick={() => setOpened(rule)}
+                      onKeyDown={(e) => {
+                        if (e.target === e.currentTarget && e.key === 'Enter') setOpened(rule);
+                      }}
+                    >
                       <td className="txn-desc">
                         <span className="txn-title">{rule.name}</span>
                         <span className="txn-sub">{describeConditions(rule.conditions, currency, sourceName(rule.conditions.sourceAccountId))}</span>
@@ -155,7 +164,7 @@ export function Rules() {
                       </td>
                       <td className="num">{rule.matchCount.toLocaleString('en-US')}</td>
                       <td className="col-created muted nowrap">{rule.createdBy}</td>
-                      <td className="col-switch">
+                      <td className="col-switch" onClick={(e) => e.stopPropagation()}>
                         <Switch
                           checked={rule.isActive}
                           disabled={!canPost}
@@ -163,7 +172,7 @@ export function Rules() {
                           label={rule.isActive ? `Disable ${rule.name}` : `Enable ${rule.name}`}
                         />
                       </td>
-                      <td className="col-actions">
+                      <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                         {canPost && <IconButton icon="trash" label={`Delete ${rule.name}`} className="row-action" disabled={busy.has(rule.id)} onClick={() => void remove(rule)} />}
                       </td>
                     </tr>
@@ -175,23 +184,25 @@ export function Rules() {
         )}
       </Card>
 
-      {creating && <NewRuleModal sourceAccounts={sourceAccounts} onClose={() => setCreating(false)} />}
+      {creating && <RuleModal sourceAccounts={sourceAccounts} onClose={() => setCreating(false)} />}
+      {opened && <RuleModal key={opened.id} rule={opened} sourceAccounts={sourceAccounts} onClose={() => setOpened(null)} />}
     </>
   );
 }
 
-function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccount[]; onClose: () => void }) {
-  const { api, accounts, invalidate, currency, path } = useCompany();
+/** A new rule, or an existing one's values: to change, or only to read for someone who cannot post. */
+function RuleModal({ rule, sourceAccounts, onClose }: { rule?: Rule; sourceAccounts: SourceAccount[]; onClose: () => void }) {
+  const { api, accounts, invalidate, canPost, currency, path } = useCompany();
   const toast = useToast();
-  const [name, setName] = useState('');
-  const [nameTouched, setNameTouched] = useState(false);
-  const [text, setText] = useState('');
-  const [direction, setDirection] = useState<'any' | 'out' | 'in'>('any');
-  const [min, setMin] = useState('');
-  const [max, setMax] = useState('');
-  const [sourceAccountId, setSourceAccountId] = useState('');
-  const [accountId, setAccountId] = useState<string | null>(null);
-  const [contact, setContact] = useState('');
+  const [name, setName] = useState(rule?.name ?? '');
+  const [nameTouched, setNameTouched] = useState(!!rule);
+  const [text, setText] = useState(rule?.conditions.textContains ?? '');
+  const [direction, setDirection] = useState<'any' | 'out' | 'in'>(rule?.conditions.direction ?? 'any');
+  const [min, setMin] = useState(rule?.conditions.amountMin != null ? decimal(rule.conditions.amountMin) : '');
+  const [max, setMax] = useState(rule?.conditions.amountMax != null ? decimal(rule.conditions.amountMax) : '');
+  const [sourceAccountId, setSourceAccountId] = useState(rule?.conditions.sourceAccountId ?? '');
+  const [accountId, setAccountId] = useState<string | null>(rule?.actions.accountId ?? null);
+  const [contact, setContact] = useState(rule?.actions.contactName ?? '');
   const action = useAction();
 
   const minCents = min.trim() ? parseMoney(min) : undefined;
@@ -248,29 +259,33 @@ function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccou
   }, [conditionsKey, api]);
 
   const effectiveName = nameTouched ? name : text.trim() ? text.trim().replace(/\b\w+/g, (w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase()) : '';
-  const ready = !!conditions && !!accountId && !!effectiveName.trim();
+  const ready = canPost && !!conditions && !!accountId && !!effectiveName.trim();
 
   const submit = () =>
     action.run(async () => {
-      const rule = await api.createRule({
+      const body = {
         name: effectiveName.trim(),
         conditions: conditions!,
-        actions: { accountId: accountId!, ...(contact.trim() ? { contactName: contact.trim() } : {}) },
-      });
+        // a rule made elsewhere can also set tags and a memo, which this form does not show: they stay
+        actions: { ...rule?.actions, accountId: accountId!, contactName: contact.trim() || undefined },
+      };
+      const saved = rule ? await api.updateRule(rule.id, body) : await api.createRule(body);
       invalidate('rules', 'transactions', 'entries');
-      const { suggested, posted } = rule.applied;
+      const { suggested, posted } = saved.applied;
       toast({
         tone: 'success',
-        title: `Rule “${rule.name}” created`,
+        title: `Rule “${saved.name}” ${rule ? 'saved' : 'created'}`,
         body:
-          posted + suggested === 0
-            ? 'Nothing waiting in the inbox matches it yet. It applies to new transactions as they arrive.'
-            : [
-                posted ? `Posted ${plural(posted, 'waiting transaction')}.` : '',
-                suggested ? `${plural(suggested, 'transaction')} in the inbox now ${suggested === 1 ? 'suggests' : 'suggest'} this category.` : '',
-              ]
-                .filter(Boolean)
-                .join(' '),
+          !saved.isActive
+            ? 'It is off, so it changes nothing until you enable it.'
+            : posted + suggested === 0
+              ? 'Nothing waiting in the inbox matches it yet. It applies to new transactions as they arrive.'
+              : [
+                  posted ? `Posted ${plural(posted, 'waiting transaction')}.` : '',
+                  suggested ? `${plural(suggested, 'transaction')} in the inbox now ${suggested === 1 ? 'suggests' : 'suggest'} this category.` : '',
+                ]
+                  .filter(Boolean)
+                  .join(' '),
         action: suggested ? { label: 'Open inbox', to: path('transactions') } : undefined,
       });
       onClose();
@@ -278,7 +293,7 @@ function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccou
 
   return (
     <Modal
-      title="New rule"
+      title={!rule ? 'New rule' : canPost ? 'Edit rule' : 'Rule'}
       onClose={onClose}
       width={880}
       busy={action.busy}
@@ -287,79 +302,83 @@ function NewRuleModal({ sourceAccounts, onClose }: { sourceAccounts: SourceAccou
           <FormError message={action.error} />
           <span className="spacer" />
           <Button onClick={onClose} disabled={action.busy}>
-            Cancel
+            {canPost ? 'Cancel' : 'Close'}
           </Button>
-          <Button variant="primary" type="submit" form="new-rule" busy={action.busy} disabled={!ready}>
-            Create rule
-          </Button>
+          {canPost && (
+            <Button variant="primary" type="submit" form="rule-form" busy={action.busy} disabled={!ready}>
+              {rule ? 'Save changes' : 'Create rule'}
+            </Button>
+          )}
         </>
       }
     >
       <div className="rule-layout">
         <form
-          id="new-rule"
-          className="form"
+          id="rule-form"
           onSubmit={(e) => {
             e.preventDefault();
             if (ready) void submit();
           }}
         >
-          <p className="section-label">When</p>
-          <Field label="Text contains" hint="Matched against the merchant name and the bank description, ignoring case.">
-            <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="AMAZON" data-autofocus />
-          </Field>
-          <Field label="Direction">
-            <Segmented
-              label="Direction"
-              value={direction}
-              onChange={setDirection}
-              items={[
-                { key: 'any', label: 'Either' },
-                { key: 'out', label: 'Money out' },
-                { key: 'in', label: 'Money in' },
-              ]}
-            />
-          </Field>
-          <div className="form-row">
-            <Field label="Amount at least" optional className="grow" error={amountError}>
-              <Input className="num" inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="0.00" />
+          <fieldset className="form" disabled={!canPost}>
+            <p className="section-label">When</p>
+            <Field label="Text contains" hint="Matched against the merchant name and the bank description, ignoring case.">
+              <Input value={text} onChange={(e) => setText(e.target.value)} placeholder="AMAZON" data-autofocus />
             </Field>
-            <Field label="Amount at most" optional className="grow">
-              <Input className="num" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="No limit" />
+            <Field label="Direction">
+              <Segmented
+                label="Direction"
+                value={direction}
+                onChange={setDirection}
+                items={[
+                  { key: 'any', label: 'Either' },
+                  { key: 'out', label: 'Money out' },
+                  { key: 'in', label: 'Money in' },
+                ]}
+              />
             </Field>
-          </div>
-          {sourceAccounts.length > 0 && (
-            <Field label="Only in this account" optional>
-              <Select value={sourceAccountId} onChange={(e) => setSourceAccountId(e.target.value)}>
-                <option value="">Any account</option>
-                {sourceAccounts.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                    {a.mask ? ` ••${a.mask}` : ''}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-          )}
+            <div className="form-row">
+              <Field label="Amount at least" optional className="grow" error={amountError}>
+                <Input className="num" inputMode="decimal" value={min} onChange={(e) => setMin(e.target.value)} placeholder="0.00" />
+              </Field>
+              <Field label="Amount at most" optional className="grow">
+                <Input className="num" inputMode="decimal" value={max} onChange={(e) => setMax(e.target.value)} placeholder="No limit" />
+              </Field>
+            </div>
+            {(sourceAccounts.length > 0 || sourceAccountId) && (
+              <Field label="Only in this account" optional>
+                <Select value={sourceAccountId} onChange={(e) => setSourceAccountId(e.target.value)}>
+                  <option value="">Any account</option>
+                  {sourceAccountId && !sourceAccounts.some((a) => a.id === sourceAccountId) && <option value={sourceAccountId}>An account no longer listed</option>}
+                  {sourceAccounts.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                      {a.mask ? ` ••${a.mask}` : ''}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            )}
 
-          <p className="section-label section-gap">Then</p>
-          <Field label="Categorize to">
-            <CategoryPicker accounts={accounts} value={accountId} onChange={(id) => setAccountId(id)} placeholder="Choose an account" />
-          </Field>
-          <Field label="Set the vendor or customer to" optional>
-            <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Amazon" />
-          </Field>
-          <Field label="Rule name">
-            <Input
-              value={effectiveName}
-              onChange={(e) => {
-                setNameTouched(true);
-                setName(e.target.value);
-              }}
-              placeholder="Amazon purchases"
-              maxLength={120}
-            />
-          </Field>
+            <p className="section-label section-gap">Then</p>
+            <Field label="Categorize to">
+              <CategoryPicker accounts={accounts} value={accountId} onChange={(id) => setAccountId(id)} placeholder="Choose an account" />
+            </Field>
+            <Field label="Set the vendor or customer to" optional>
+              <Input value={contact} onChange={(e) => setContact(e.target.value)} placeholder="Amazon" />
+            </Field>
+            <Field label="Rule name">
+              <Input
+                value={effectiveName}
+                onChange={(e) => {
+                  setNameTouched(true);
+                  setName(e.target.value);
+                }}
+                placeholder="Amazon purchases"
+                maxLength={120}
+              />
+            </Field>
+          </fieldset>
         </form>
 
         <aside className="rule-preview" aria-live="polite">

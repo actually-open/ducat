@@ -37,6 +37,12 @@ function stubFetch(handler: (url: URL) => { status?: number; body: unknown }): C
 
 const tx = (over: Record<string, string>) => ({ blockNumber: '100', timeStamp: String(DAY), hash: '0xaaa', from: ME, to: VENDOR, value: '0', isError: '0', gasUsed: '21000', gasPrice: '1000000000', ...over });
 
+/** What baseWallet holds, the most valuable first: the spam token has no price, so it is not listed. */
+const BASE_HOLDINGS = [
+  { token: 'native', symbol: 'ETH', amount: 0.6, value: 180_000 },
+  { token: USDC_BASE, symbol: 'USDC', amount: 1000, value: 100_000 },
+];
+
 /** A Base wallet that paid a vendor in USDC, received ETH, swapped USDC for ETH, and was sent a spam token. */
 function baseWallet(url: URL) {
   if (url.hostname === 'api.etherscan.io') {
@@ -134,7 +140,7 @@ describe('a Base wallet', () => {
     const got = rows(result);
 
     // what it holds today: 0.6 ETH at $3,000 and 1,000 USDC; the spam token has no price and counts for nothing
-    expect(result.accounts).toEqual([{ externalId: `base:${ME}`, name: 'Base wallet', mask: '1111', kind: 'wallet', currency: 'USD', balance: 280_000 }]);
+    expect(result.accounts).toEqual([{ externalId: `base:${ME}`, name: 'Base wallet', mask: '1111', kind: 'wallet', currency: 'USD', balance: 280_000, holdings: BASE_HOLDINGS }]);
     // 1,250 USDC paid out, at a dollar each
     expect(got.get('base:0xpay')).toMatchObject({ amount: -125_000, description: 'Sent 1,250 USDC to 0x2222…2222', network: 'base', txHash: '0xpay', postedDate: '2025-12-06' });
     // 0.5 ETH in at $3,000
@@ -152,7 +158,7 @@ describe('a Base wallet', () => {
     expect(got.has('base:0xin:fee')).toBe(false);
     // the spam token has no price and is left out
     expect(got.has('base:0xspam')).toBe(false);
-    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 104, tokens: { [USDC_BASE]: 6, [SPAM]: 18 } });
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 104, tokens: { [USDC_BASE]: 6, [SPAM]: 18 }, symbols: expect.objectContaining({ [USDC_BASE]: 'USDC' }) });
 
     // the key went only where it had to; the stablecoin needed no price, and the unpriced token no balance call
     const etherscan = calls.filter((c) => c.url.hostname === 'api.etherscan.io');
@@ -213,7 +219,7 @@ describe('a Base wallet', () => {
     stubFetch(() => ({ body: { status: '0', message: 'No transactions found', result: [] } }));
     const result = await walletProvider.sync({ network: 'hyperevm', address: ME }, null);
     expect(result.transactions).toEqual([]);
-    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 0, tokens: {} });
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, block: 0, tokens: {}, symbols: {} });
     // Etherscan gave no balance either: the account says nothing rather than zero
     expect(result.accounts[0]!.balance).toBeNull();
   });
@@ -256,6 +262,10 @@ describe('a Solana wallet', () => {
     expect(calls.some((c) => c.url.hostname.includes('coingecko'))).toBe(false);
     // 2 SOL worth $360, and 100 USDC at a dollar (not Solscan's $99.98); the unpriced token counts for nothing
     expect(result.accounts[0]!.balance).toBe(46_000);
+    expect(result.accounts[0]!.holdings).toEqual([
+      { token: 'native', symbol: 'SOL', amount: 2, value: 36_000 },
+      { token: USDC, symbol: 'USDC', amount: 100, value: 10_000 },
+    ]);
     const portfolio = calls.find((c) => c.url.pathname.endsWith('/account/portfolio'))!;
     expect(portfolio.url.searchParams.get('address')).toBe(WALLET);
     expect(portfolio.headers.get('token')).toBe('test-solscan-key');

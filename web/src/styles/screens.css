@@ -4787,7 +4787,7 @@ a.setup-step-link:hover .setup-step-dot {
   font-size: 13px;
 }
 
-/* ------------------------------------------------------------------ renaming and folding a connection */
+/* ------------------------------------------------------------------ renaming a connection */
 .connection-rename {
   margin-left: 2px;
   opacity: 0;
@@ -4803,11 +4803,94 @@ tr:hover .connection-rename {
     opacity: 1;
   }
 }
-.connection-fold {
+/* ---- the Accounts page: what is connected on the left, what is in the one picked on the right ---- */
+.connections-split {
+  display: grid;
+  grid-template-columns: 300px minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.connections-split .card {
+  margin-bottom: 0;
+}
+.connection-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+  transition: background 0.1s var(--ease);
+}
+.connection-row + .connection-row {
+  border-top: 1px solid var(--line);
+}
+.connection-row:hover {
+  background: var(--hover);
+}
+.connection-row.is-current {
+  background: var(--active);
+}
+.connection-row > .icon-btn {
   flex: none;
 }
-.connection-card.is-folded .connection-head {
-  border-bottom: 0;
+.connection-row-open {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 14px 4px 14px 16px;
+  text-align: left;
+}
+.connection-row-open:focus-visible {
+  outline-offset: -2px;
+}
+.connection-row-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.connection-row-name {
+  overflow: hidden;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.connection-row-sub {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+}
+.connections-back {
+  display: none;
+  margin-bottom: 10px;
+}
+/* no room for both: the list, then the one picked in its place */
+@media (max-width: 1320px) {
+  .connections-split {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .connections-split:not(.is-picked) .connections-detail,
+  .connections-split.is-picked .connections-list {
+    display: none;
+  }
+  .connections-back {
+    display: inline-flex;
+  }
+}
+.wallet-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+/* three short columns fit a phone, so the values are never scrolled out of sight */
+.connection-card .wallet-table {
+  min-width: 0;
+}
+.wallet-token td:first-child {
+  padding-left: 40px;
 }
 
 .closed-mark {

@@ -502,7 +502,7 @@ describe('feeds, categorization and reports', () => {
       sync: async (c) => {
         const addresses = c.addresses != null ? c.addresses.split('\n') : [c.address!];
         return {
-          accounts: addresses.map((a) => ({ externalId: `base:${a}`, name: 'Base wallet', mask: a.slice(-4), kind: 'wallet' as const, balance: 150_000 })),
+          accounts: addresses.map((a) => ({ externalId: `base:${a}`, name: 'Base wallet', mask: a.slice(-4), kind: 'wallet' as const, balance: 150_000, holdings: [{ token: 'native', symbol: 'ETH', amount: 0.05, value: 150_000 }] })),
           transactions: addresses.map((a) => ({
             accountExternalId: `base:${a}`,
             transaction: { externalId: `base:${a}:in`, postedDate: '2026-03-10', amount: 100_000, description: `Received 0.05 ETH (${a})` },
@@ -521,6 +521,7 @@ describe('feeds, categorization and reports', () => {
     // a wallet links to its address on the chain's explorer, but only when the address fits the chain
     const walletAccount = async () => (await listConnections(owner)).find((c) => c.id === single.id)!.accounts[0]!;
     expect((await walletAccount()).explorer).toBeNull();
+    expect((await walletAccount()).holdings).toEqual([{ token: 'native', symbol: 'ETH', amount: 0.05, value: 150_000 }]);
     const real = '0x833589fcd6edb6e08f4c7c32d4f71b54bda02913';
     await db.query(`update source_accounts set external_id = $2 where connection_id = $1`, [single.id, `base:${real}`]);
     expect((await walletAccount()).explorer).toEqual({ url: `https://basescan.org/address/${real}`, name: 'BaseScan' });
