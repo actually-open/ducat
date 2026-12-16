@@ -101,6 +101,7 @@ const deps: Deps = {
   research: createResearcher(createPageFetcher(), models.describe),
   model,
   placeAccount: models.place,
+  matchCategories: models.matchCategories,
   ask,
   checkModelKey: (provider, key, model) => checkModelKey(provider, key, model),
   defaultModels: DEFAULT_MODELS,

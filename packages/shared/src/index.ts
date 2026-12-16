@@ -64,6 +64,7 @@ import type {
   TrialBalance,
   TxnStatus,
   QbStatus,
+  QbSuggestions,
   QbDecision,
   QbMapping,
   QbReview,
@@ -717,6 +718,9 @@ export function createClient(options: ClientOptions = {}) {
         scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>
           post<QbRun>(`${c}/quickbooks/runs`, source),
         quickBooksRun: (id: string) => get<QbRun>(`${c}/quickbooks/runs/${id}`),
+        /** A first pass at which Ducat accounts a scan's banks and `categories` are. asked: a model answered. failed: it could not. */
+        suggestQuickBooksMapping: (id: string, categories: string[]) =>
+          post<QbSuggestions & { asked: boolean; failed: boolean }>(`${c}/quickbooks/runs/${id}/suggest`, { categories }),
         previewQuickBooks: (id: string, mapping: QbMapping) => post<QbReview>(`${c}/quickbooks/runs/${id}/preview`, mapping),
         /** `batch` is a new uuid for this batch; sending the same one again applies it once. */
         applyQuickBooks: (id: string, batch: string, mapping: QbMapping, decisions: QbDecision[]) =>

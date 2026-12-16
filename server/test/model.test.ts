@@ -1,7 +1,7 @@
 import * as core from '@florin/core';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import Anthropic from '@anthropic-ai/sdk';
-import { canAsk, checkModelKey, createAsk, createClient, createModels, createPlacer, createSuggester, DEFAULT_MODEL, DEFAULT_MODELS, describeError, ownerActionTools, worthRetrying } from '../src/model';
+import { canAsk, checkModelKey, createAsk, createCategoryMatcher, createClient, createModels, createPlacer, createSuggester, DEFAULT_MODEL, DEFAULT_MODELS, describeError, ownerActionTools, worthRetrying } from '../src/model';
 
 /**
  * These tests replace the network with canned Messages API responses. They
@@ -693,6 +693,33 @@ describe('AI integrations', () => {
     expect(await checkModelKey('anthropic', 'good', 'claude-opus-5-5', network)).toBeNull();
     expect(await checkModelKey('anthropic', 'bad', null, network)).toBe('Anthropic did not accept that key.');
     expect(await checkModelKey('openai', 'good', 'made-up', network)).toMatch(/OpenAI has no model named made-up/);
+  });
+});
+
+describe('matching QuickBooks categories', () => {
+  it('asks with how each category was used, and keeps only accounts an import may post to', async () => {
+    const accounts = await core.listAccounts(ctx);
+    const code = (c: string) => accounts.find((a) => a.code === c)!;
+    const csv = ['Date,Transaction Type,Account,Name,Category,Amount,Transaction ID',
+      '11/03/2026,Expense,Operating,Figma,Office:Subscriptions,-450,1', '11/04/2026,Expense,Operating,Slack,Office:Subscriptions,-20,2',
+      '11/05/2026,Expense,Operating,Delta,Trips,-300,3', '11/06/2026,Expense,Operating,Someone,Misc,-5,4', '11/07/2026,Expense,Operating,X,Ads,-5,5',
+    ].join('\n');
+    const run = await core.stageQuickBooks(ctx, core.quickBooksExport(csv, 'books.csv'));
+    requests.length = 0;
+    replies = [message([{ type: 'text', text: JSON.stringify({ matches: [
+      { category: 1, account: '6200' }, { category: 2, account: '6400' }, { category: 3, account: null },
+      // not in the chart, not asked about, and a bank account an import may never post to
+      { category: 4, account: '9999' }, { category: 12, account: '6200' }, { category: 4, account: '1000' },
+    ] }) }], 'end_turn')];
+    const found = await core.suggestQuickBooksMapping(ctx, run.id, ['Office:Subscriptions', 'Trips', 'Misc', 'Ads', 'Not in this scan'], createCategoryMatcher(client, config));
+    expect(found).toEqual({ banks: [], asked: true, categories: [
+      { name: 'Office:Subscriptions', id: code('6200').id }, { name: 'Trips', id: code('6400').id },
+    ] });
+    const sent = requests[0]!.body.messages[0].content as string;
+    expect(sent).toContain('1 | "Office:Subscriptions" | 2 | 0 | "Figma", "Slack"');
+    expect(sent).not.toContain('Not in this scan');
+    expect(sent).not.toContain('Cash and Bank');
+    expect(await core.suggestQuickBooksMapping(ctx, run.id, ['Trips'], null)).toEqual({ banks: [], categories: [], asked: false });
   });
 });
 

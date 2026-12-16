@@ -15,6 +15,7 @@ import {
   issueToken,
   listCompanies,
   type AccountPlacer,
+  type CategoryMatcher,
   type ModelSuggester,
   type ModelProvider,
   resolveToken,
@@ -52,6 +53,8 @@ export interface Deps {
   model: ModelSuggester | null;
   /** Says where a new account belongs in the chart, from its name. Unset, nothing is suggested. */
   placeAccount?: AccountPlacer;
+  /** Pairs QuickBooks categories with the chart, as a first pass. Unset, the person pairs them all. */
+  matchCategories?: CategoryMatcher;
   /** Syncs and website reading after a request is answered. Default: run inside this process. */
   jobs?: Jobs;
   /** Answers a question with the agent loop; null when no model is configured. */

@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { Account, Connection, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, SourceAccount, TrackingCategory } from '@florin/shared';
+import type { Account, Connection, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, QbSuggestions, SourceAccount, TrackingCategory } from '@florin/shared';
 import { toIso } from '../lib/dates';
 import { dateTime, fullDay, plural } from '../lib/format';
 import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
@@ -31,6 +31,8 @@ interface Plan {
   tracking: QbMapping['tracking'];
 }
 type Row = Item & { plan: QbMapping };
+/** The first pass at the plan: what it chose, so a choice can be marked until the person changes it. */
+type FirstPass = { state: 'working' | 'done' | 'off' | 'failed'; banks: QbSuggestions['banks']; categories: QbSuggestions['categories'] };
 type Batch = { batch: string; mapping: QbMapping; decisions: QbDecision[] };
 type Group = 'ready' | 'sole' | 'several' | 'separate' | 'missing' | 'done';
 
@@ -143,6 +145,10 @@ export function QuickBooks() {
   usePolling(data.reload, 3000, syncing);
   const [run, setRun] = useState<QbRun>();
   const [plan, setPlan] = useState<Plan>();
+  const [pass, setPass] = useState<FirstPass>();
+  const [openFirst, setOpenFirst] = useState(new Set<string>());
+  // moves on when a scan is opened or matched, so a late answer does not change choices already in use
+  const asking = useRef(0);
   const [rows, setRows] = useState<Row[]>([]);
   const [unmatched, setUnmatched] = useState<QbReview['unmatched']>([]);
   const [choices, setChoices] = useState<Choice>({});
@@ -180,6 +186,31 @@ export function QuickBooks() {
     setUndo(false);
     if (params.size) setParams({}, { replace: true });
   };
+  const suggest = async (next: QbRun, names: string[]) => {
+    setOpenFirst(new Set(names));
+    const turn = ++asking.current;
+    setPass({ state: 'working', banks: [], categories: [] });
+    try {
+      const found = await api.suggestQuickBooksMapping(next.id, names);
+      if (turn !== asking.current) return;
+      setPass({ state: found.failed ? 'failed' : found.asked || !names.length ? 'done' : 'off', banks: found.banks, categories: found.categories });
+      // fills the gaps only: whatever the person chose while it worked stays
+      setPlan(now => {
+        if (!now) return now;
+        const taken = new Set(now.banks.map(b => b.feed));
+        return {
+          ...now,
+          banks: now.banks.map(b => {
+            const hit = found.banks.find(f => f.name === b.name);
+            return b.feed || !hit || taken.has(hit.sourceAccountId) ? b : { ...b, feed: hit.sourceAccountId };
+          }),
+          categories: now.categories.map(c => c.id ? c : { ...c, id: found.categories.find(f => f.name === c.name)?.id ?? '' }),
+        };
+      });
+    } catch {
+      if (turn === asking.current) setPass({ state: 'failed', banks: [], categories: [] });
+    }
+  };
   const open = (next: QbRun) => {
     queue.current = null;
     setProgress(undefined);
@@ -187,8 +218,10 @@ export function QuickBooks() {
     setRun(next);
     setRows([]);
     setChoices({});
-    setPlan(planFor(next, status, chart, feeds, tracking));
+    const start = planFor(next, status, chart, feeds, tracking);
+    setPlan(start);
     go(1);
+    void suggest(next, start.categories.filter(c => !c.id).map(c => c.name));
   };
   const showResults = (batches: QbRun[]) => {
     setResults(batches);
@@ -216,6 +249,8 @@ export function QuickBooks() {
   const paired = plan?.banks.filter(b => b.feed) ?? [];
   const pairedTwice = new Set(paired.map(b => b.feed)).size < paired.length;
   const find = () => action.run(async () => {
+    asking.current++;
+    setPass(now => now?.state === 'working' ? undefined : now);
     queue.current = null;
     setProgress(undefined);
     const found: Row[] = [];
@@ -292,6 +327,11 @@ export function QuickBooks() {
   });
   const title = online ? (status.connection ? 'Scan QuickBooks' : 'Connect QuickBooks') : 'Read export';
   const mapped = plan?.categories.filter(c => c.id).length ?? 0;
+  const fits = (b: Plan['banks'][number]) => pass?.banks.find(f => f.name === b.name && f.sourceAccountId === b.feed);
+  // what AI left open comes first; the order holds still while the person fills them in
+  const guessed = new Set(pass?.categories.map(c => c.name));
+  const left = (name: string) => pass?.state === 'done' && guessed.size > 0 && openFirst.has(name) && !guessed.has(name) ? 0 : 1;
+  const order = (plan?.categories ?? []).map((c, i) => ({ c, i })).sort((a, b) => left(a.c.name) - left(b.c.name) || a.i - b.i);
   const unmapped = plan?.banks.filter(b => !b.feed) ?? [];
   const counts = new Map<Group, number>();
   for (const item of rows) counts.set(groupOf(item), (counts.get(groupOf(item)) ?? 0) + 1);
@@ -374,7 +414,8 @@ export function QuickBooks() {
       <Card title="Match your banks and cards" actions={<Badge>{paired.length} of {plan.banks.length} matched</Badge>}>
         <p className="qb-muted">Choose the Ducat account for each QuickBooks one. Check that each pair is the same bank or card.</p>
         {plan.banks.map((b, i) => <div className="qb-map" key={b.name}>
-          <span>{b.name}<span className="qb-muted"> · {plural(b.count, 'payment')}</span></span>
+          <span>{b.name}<span className="qb-muted"> · {plural(b.count, 'payment')}{fits(b) &&
+            ` · ${fits(b)!.matched.toLocaleString('en-US')} of ${fits(b)!.checked.toLocaleString('en-US')} found in this account`}</span></span>
           <Select disabled={action.busy} aria-label={`Ducat account for ${b.name}`} value={b.feed}
             onChange={e => setPlan({ ...plan, banks: plan.banks.map((v, j) => i === j ? { ...v, feed: e.target.value } : v) })}>
             <option value="">Leave out</option>
@@ -386,8 +427,14 @@ export function QuickBooks() {
       {pairedTwice && <Notice tone="warn">Two QuickBooks accounts point to the same Ducat account. Choose a different one, or leave one out.</Notice>}
       {plan.categories.length + plan.tracking.length > 0 && <Card title="Match categories" actions={<Badge>{mapped} of {plan.categories.length} matched</Badge>}>
         <p className="qb-muted">Payments whose category is not matched stay out of this import. Your choices are remembered for next time.</p>
-        {plan.categories.map((c,i) => <div className="qb-map" key={c.name}>
-          <span>{c.name}</span>
+        {pass?.state === 'working' && <Notice title="AI is matching your categories">This takes a few seconds. You can start on them yourself; it only fills in the empty ones.</Notice>}
+        {pass?.state === 'done' && pass.categories.length > 0 && <Notice title={`AI matched ${plural(pass.categories.length, 'category', 'categories')}`}>
+          Check the ones marked AI before you go on.{mapped < plan.categories.length && ` It left ${plan.categories.length - mapped} for you, listed first.`}</Notice>}
+        {pass?.state === 'failed' && <Notice tone="warn">AI could not match your categories this time. Match them yourself, or <button type="button" className="link" onClick={() =>
+          suggest(run, plan.categories.filter(c => !c.id).map(c => c.name))}>try again</button>.</Notice>}
+        {pass?.state === 'off' && <Notice>AI can match these for you with a plan that includes AI, or with your own AI key. <Link className="link" to={path('settings')}>Open Settings</Link></Notice>}
+        {order.map(({ c, i }) => <div className="qb-map" key={c.name}>
+          <span>{c.name}{c.id && pass?.categories.some(s => s.name === c.name && s.id === c.id) && <> <Badge>AI</Badge></>}</span>
           <Select disabled={action.busy} aria-label={`Ducat category for ${c.name}`} value={c.id}
             onChange={e => setPlan({ ...plan, categories: plan.categories.map((v,j) => i === j ? { ...v, id: e.target.value } : v) })}>
             <option value="">Leave unmatched</option>

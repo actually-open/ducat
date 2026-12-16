@@ -3,6 +3,7 @@ import { Router, type RequestHandler } from 'express';
 import { z } from 'zod';
 import * as core from '@florin/core';
 import { body, ctxOf, rateLimit, requireSession, type Deps } from './http';
+import { describeError } from './model';
 import { connection, connectUrl, disconnectQuickBooks, finishConnection, scanOnline } from './providers/quickbooks';
 
 export function quickBooksCallback(deps: Deps): RequestHandler {
@@ -77,6 +78,19 @@ export function quickBooksRoutes(deps: Deps) {
   });
   r.post('/runs/:id/preview', batches, async (req, res) => {
     res.json(await core.previewQuickBooks(ctxOf(req), uuid.parse(req.params.id), body(req, mapping)));
+  });
+  /** A first pass at the mapping, for the person to check. A model that is down is no reason to stop an import. */
+  r.post('/runs/:id/suggest', limit, async (req, res) => {
+    const ctx = ctxOf(req);
+    const run = uuid.parse(req.params.id);
+    const { categories } = body(req, z.object({ categories: z.array(z.string().min(1).max(1000)).max(1000) }));
+    let failed = false;
+    const ask: core.CategoryMatcher | null = deps.matchCategories ? request => deps.matchCategories!(request).catch(err => {
+      console.error('category matching failed', describeError(err));
+      failed = true;
+      return null;
+    }) : null;
+    res.json({ ...await core.suggestQuickBooksMapping(ctx, run, categories, ask), failed });
   });
   r.post('/runs/:id/apply', batches, async (req, res) => {
     const ctx = ctxOf(req);
