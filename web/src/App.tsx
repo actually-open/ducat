@@ -20,6 +20,7 @@ import { Transactions } from './screens/Transactions';
 import { Shell } from './shell/Shell';
 import { takeLinked } from './lib/linked';
 import { CompanyProvider } from './state/company';
+import { isSitePath } from './site/nav';
 import { useSession } from './state/session';
 import { Wordmark } from './ui/Icon';
 import { useToast } from './ui/overlay';
@@ -30,6 +31,7 @@ import { EmptyState, ErrorState, LinkButton } from './ui/primitives';
  * visitors, the rest for an occasional visit inside the app. The others come with the app itself.
  */
 const LandingPage = lazy(() => import('./screens/LandingPage').then((m) => ({ default: m.LandingPage })));
+const SiteRoute = lazy(() => import('./site/SiteRoute').then((m) => ({ default: m.SiteRoute })));
 const Privacy = lazy(() => import('./screens/Legal').then((m) => ({ default: m.Privacy })));
 const Terms = lazy(() => import('./screens/Legal').then((m) => ({ default: m.Terms })));
 const Reports = lazy(() => import('./screens/Reports').then((m) => ({ default: m.Reports })));
@@ -133,9 +135,10 @@ function NotFound({ inShell = false }: { inShell?: boolean }) {
 export function App() {
   const { loading, error, session, refresh, signedOut, signOut } = useSession();
   const { pathname } = useLocation();
-  if (loading && !PUBLIC_PAGE.test(pathname)) return <FullscreenSpinner />;
-  // Visitors can still read the landing page if the session service is unavailable.
-  if (error !== undefined && !session && pathname !== '/') {
+  const open = PUBLIC_PAGE.test(pathname) || isSitePath(pathname);
+  if (loading && !open) return <FullscreenSpinner />;
+  // Visitors can still read the public pages if the session service is unavailable.
+  if (error !== undefined && !session && pathname !== '/' && !isSitePath(pathname)) {
     return (
       <div className="fullscreen-state">
         {signedOut ? (
@@ -205,7 +208,8 @@ export function App() {
             <Route path="*" element={<NotFound inShell />} />
           </Route>
         </Route>
-        <Route path="*" element={<NotFound />} />
+        {/* The pages around the front page. A deploy serves these as files of their own (src/site/prerender.tsx). */}
+        <Route path="*" element={isSitePath(pathname) ? <SiteRoute missing={<NotFound />} /> : <NotFound />} />
       </Routes>
     </Suspense>
   );

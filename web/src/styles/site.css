@@ -1,0 +1,494 @@
+/* The public pages around the front page, and the header and footer they share with it. */
+
+/* ------------------------------------------------------------------ header */
+.lp .site-tabs {
+  gap: 4px;
+  margin-inline: auto;
+}
+.site-tab {
+  position: relative;
+}
+.lp .site-tabs > a,
+.site-tab > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 13px;
+  border-radius: 999px;
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  transition: background 0.18s;
+}
+.lp .site-tabs > a:hover,
+.site-tab:is(:hover, :focus-within) > button {
+  background: #efebdf;
+  color: var(--ink);
+}
+.site-tab > button .icon {
+  color: #8d8672;
+  transition: transform 0.18s;
+}
+.site-tab:is(:hover, :focus-within) > button .icon {
+  transform: rotate(180deg);
+}
+/* Opened by the pointer or the keyboard, with no script. Visibility keeps its links out of the tab order until then. */
+.site-menu {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  display: grid;
+  width: max-content;
+  min-width: 270px;
+  padding: 8px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: #fffdf8;
+  box-shadow: 0 18px 44px -14px rgb(46 35 15 / 0.28);
+  visibility: hidden;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.15s, transform 0.15s, visibility 0s 0.15s;
+}
+.site-tab:is(:hover, :focus-within) .site-menu {
+  visibility: visible;
+  opacity: 1;
+  transform: none;
+  transition-delay: 0s;
+}
+.lp nav .site-menu a {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  padding: 10px 12px;
+  border-radius: 10px;
+}
+.lp nav .site-menu a:hover {
+  background: #f4f0e5;
+  color: inherit;
+}
+.site-menu strong {
+  font-weight: 600;
+}
+.site-menu span {
+  color: #6d675b;
+  font-size: 13px;
+  font-weight: 400;
+}
+.lp .site-account {
+  gap: 20px;
+}
+.lp nav .site-sign-up {
+  padding: 10px 18px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+}
+.lp nav .site-sign-up:hover {
+  background: #3e3a31;
+  color: #fff;
+}
+.site-burger {
+  display: none;
+}
+
+/* ------------------------------------------------------------------ footer */
+.site-foot {
+  padding: 56px 0 38px;
+  border-top: 1px solid var(--rule);
+}
+.site-foot-cols {
+  display: grid;
+  grid-template-columns: 1.1fr repeat(5, 1fr);
+  gap: 36px 24px;
+}
+.site-foot .lp-brand {
+  align-self: start;
+  font-size: 31px;
+}
+.lp .site-foot nav {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  color: var(--body);
+  font-weight: 400;
+}
+.lp .site-foot h2 {
+  margin-bottom: 4px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.site-foot small {
+  display: block;
+  margin-top: 48px;
+  color: #706c62;
+  font-size: 12px;
+}
+
+/* ------------------------------------------------------------------ pages */
+.site-opening {
+  display: grid;
+  justify-items: center;
+  padding-block: 76px 64px;
+  text-align: center;
+}
+.lp.site h1 {
+  max-width: 15em;
+  margin-left: 0;
+  font-size: clamp(38px, 4.6vw, 62px);
+  text-wrap: balance;
+}
+.site-opening .lp-lede {
+  max-width: 34em;
+  text-wrap: balance;
+}
+.lp .site-crumbs {
+  flex-wrap: wrap;
+  gap: 0;
+  margin-bottom: 22px;
+  color: #706c62;
+  font-size: 13px;
+  font-weight: 400;
+}
+.lp .site-crumbs a {
+  gap: 0;
+}
+.site-crumbs > * + *::before {
+  content: '/';
+  margin-inline: 8px;
+  color: #b9b29f;
+}
+.site-shot {
+  padding-bottom: 72px;
+}
+.site-points {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 40px;
+  padding: 44px 0 84px;
+  border-top: 1px solid var(--rule);
+  list-style: none;
+}
+.lp .site-points h2,
+.site-items h3 {
+  margin-bottom: 8px;
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.35;
+}
+.site-points p,
+.site-section p,
+.site-closing p {
+  color: var(--body);
+  line-height: 1.6;
+  text-wrap: pretty;
+}
+.site-section {
+  display: grid;
+  grid-template-columns: 34% 1fr;
+  gap: 32px 6%;
+  padding-block: 64px;
+  border-top: 1px solid var(--rule);
+}
+.lp .site-section h2,
+.lp .site-related h2,
+.lp.site .lp-faq h2 {
+  font-size: clamp(28px, 2.6vw, 36px);
+  text-wrap: balance;
+}
+.site-items {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 32px 40px;
+}
+.site-fixes {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+.site-fixes th {
+  padding-bottom: 12px;
+  color: #706c62;
+  font-size: 13px;
+  font-weight: 500;
+}
+.site-fixes td {
+  width: 50%;
+  padding: 18px 0;
+  border-top: 1px solid var(--rule);
+  color: var(--body);
+  line-height: 1.55;
+  vertical-align: top;
+}
+.site-fixes :is(th, td):first-child {
+  padding-right: 36px;
+}
+.site-fixes td:last-child {
+  color: var(--ink);
+}
+.lp.site .lp-faq {
+  grid-template-columns: 34% 1fr;
+  column-gap: 6%;
+  padding-block: 64px;
+  border-top: 1px solid var(--rule);
+}
+.site-related {
+  padding-block: 64px;
+  border-top: 1px solid var(--rule);
+}
+.site-related h2 {
+  margin-bottom: 28px;
+}
+.site-hub {
+  padding-bottom: 84px;
+}
+.site-cards {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+  padding: 0;
+  list-style: none;
+}
+.site-cards a {
+  display: block;
+  height: 100%;
+  padding: 24px;
+  border: 1px solid var(--rule);
+  border-radius: 16px;
+  background: #fffdf880;
+  transition: border-color 0.18s;
+}
+.site-cards a:hover {
+  border-color: var(--gold);
+}
+.site-cards strong {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+}
+.site-cards span {
+  color: var(--body);
+  font-size: 15px;
+  line-height: 1.55;
+}
+.site-closing {
+  padding-block: 76px 88px;
+  border-top: 1px solid var(--rule);
+  text-align: center;
+}
+.site-closing p {
+  max-width: 32em;
+  margin: 14px auto 0;
+}
+.site .lp-pricing {
+  padding-bottom: 72px;
+}
+.site .lp-plans {
+  margin-top: 0;
+}
+
+/* ------------------------------------------------------------------ guides and definitions */
+.lp-wrap.site-article {
+  max-width: 720px;
+  padding-block: 64px 72px;
+}
+.lp.site .site-article h1 {
+  font-size: clamp(34px, 4vw, 50px);
+}
+.site-byline {
+  margin-top: 16px;
+  color: #706c62;
+  font-size: 14px;
+}
+.lp .site-article .site-answer {
+  margin-top: 22px;
+  color: var(--ink);
+  font-size: 20px;
+  line-height: 1.5;
+}
+.lp .site-article h2 {
+  margin: 44px 0 12px;
+  font-size: 27px;
+  letter-spacing: -0.035em;
+}
+.site-article p,
+.site-article li {
+  color: var(--body);
+  font-size: 17px;
+  line-height: 1.65;
+  text-wrap: pretty;
+}
+.site-article header + p {
+  margin-top: 22px;
+}
+.site-article p + p,
+.site-article p + ul,
+.site-article ul + p {
+  margin-top: 16px;
+}
+.site-article ul {
+  display: grid;
+  gap: 8px;
+  padding-left: 1.2em;
+  list-style: disc;
+}
+.site-article li::marker {
+  color: var(--gold);
+}
+.site-article p a {
+  color: #895529;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.site-article .site-formula {
+  padding: 18px 22px;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  background: #fffdf880;
+  color: var(--ink);
+}
+.site-article .site-note {
+  margin-top: 44px;
+  color: #706c62;
+  font-size: 13px;
+}
+
+/* ------------------------------------------------------------------ smaller screens */
+@media (max-width: 1020px) {
+  .site-tabs,
+  .lp .site-account {
+    display: none !important;
+  }
+  .site-burger {
+    display: block;
+  }
+  .site-burger summary {
+    list-style: none;
+    cursor: pointer;
+  }
+  .site-burger summary::-webkit-details-marker {
+    display: none;
+  }
+  .site-burger > summary {
+    display: grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-right: -10px;
+  }
+  .lp .site-burger > nav {
+    position: absolute;
+    top: 100%;
+    inset-inline: 0;
+    display: block;
+    max-height: calc(100svh - var(--nav-height));
+    padding: 8px max(5%, calc(50% - 320px)) 28px;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--rule);
+    background: var(--paper);
+    box-shadow: 0 24px 32px -20px rgb(46 35 15 / 0.25);
+    font-size: 17px;
+  }
+  .site-burger nav > a:not(.lp-start),
+  .site-burger nav > details {
+    border-bottom: 1px solid var(--rule);
+  }
+  .site-burger nav > a:not(.lp-start),
+  .site-burger nav summary {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 15px 0;
+  }
+  .site-burger nav details a {
+    padding: 9px 0;
+    color: var(--body);
+    font-size: 16px;
+  }
+  .site-burger nav details a:last-child {
+    margin-bottom: 12px;
+  }
+  .lp nav .lp-start,
+  .lp nav .lp-start:hover {
+    justify-content: center;
+    margin-top: 20px;
+    color: #fff;
+  }
+  .site-foot-cols {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .site-cards {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+@media (max-width: 800px) {
+  .site-opening {
+    padding-block: 44px 48px;
+  }
+  .site-points {
+    grid-template-columns: 100%;
+    gap: 26px;
+    padding-block: 36px 52px;
+  }
+  .site-shot {
+    padding-bottom: 48px;
+  }
+  .site .lp-preview {
+    width: 100%;
+    border: 1px solid #c8beab;
+    border-radius: 10px;
+    outline: 0;
+  }
+  .site-section,
+  .lp.site .lp-faq {
+    grid-template-columns: 100%;
+    gap: 24px;
+    padding-block: 48px;
+  }
+  .lp.site .lp-faq h2 {
+    margin: 0;
+    max-width: none;
+    text-align: left;
+  }
+  .site-related,
+  .site-closing {
+    padding-block: 48px;
+  }
+  .lp-wrap.site-article {
+    padding-block: 36px 48px;
+  }
+}
+@media (max-width: 600px) {
+  .site-items,
+  .site-cards {
+    grid-template-columns: 100%;
+  }
+  .site-foot-cols {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .site-foot .lp-brand {
+    grid-column: 1 / -1;
+  }
+  .site-fixes thead {
+    display: none;
+  }
+  .site-fixes td {
+    display: block;
+    width: auto;
+  }
+  .site-fixes td:first-child {
+    padding: 18px 0 6px;
+  }
+  .site-fixes td:last-child {
+    padding: 0 0 18px;
+    border-top: 0;
+  }
+}

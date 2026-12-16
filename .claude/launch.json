@@ -39,6 +39,15 @@
         "pnpm --filter @florin/web build && pnpm --filter @florin/web exec vite preview --port 4173 --strictPort"
       ],
       "port": 4173
+    },
+    {
+      "name": "web-host",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": [
+        "-c",
+        "pnpm --filter @florin/web build && FLORIN_WEB_PORT=4174 pnpm --filter @florin/server web"
+      ],
+      "port": 4174
     }
   ]
 }

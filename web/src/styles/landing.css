@@ -52,7 +52,6 @@
   margin-inline: auto;
 }
 .lp-nav,
-.lp-foot,
 .lp-brand,
 .lp nav,
 .lp nav a {
@@ -91,16 +90,6 @@
 }
 .lp nav a:hover {
   color: #895529;
-}
-.lp nav .lp-sign-in {
-  border-radius: 999px;
-  border: 1px solid #b9b29f;
-  padding: 9px 16px 9px 19px;
-}
-.lp nav .lp-sign-in:hover {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: white;
 }
 .lp-ornament {
   display: flex;
@@ -631,7 +620,11 @@
 .lp-plans article + article {
   border-left: 1px solid var(--rule);
 }
-.lp-plans h3 {
+.lp .lp-plans :is(h2, h3) {
+  text-align: left;
+  font-family: inherit;
+  letter-spacing: -0.015em;
+  line-height: 1.5;
   color: var(--ink);
   font-size: 18px;
   font-weight: 600;
@@ -723,24 +716,6 @@
 }
 .lp-faq p {
   margin: -5px 35px 22px 0;
-}
-.lp-foot {
-  border-top: 1px solid var(--rule);
-  padding: 32px 0 38px;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.lp-foot .lp-brand {
-  font-size: 31px;
-}
-.lp-foot nav {
-  margin-left: auto;
-  gap: 26px;
-}
-.lp-foot small {
-  color: #706c62;
-  flex-basis: 100%;
-  font-size: 12px;
 }
 
 @media (max-width: 1120px) {
@@ -884,27 +859,11 @@
   .lp-faq summary {
     font-size: 16px;
   }
-  .lp-foot nav {
-    flex-basis: 100%;
-    gap: 22px;
-    flex-wrap: wrap;
-  }
 }
 
 @media (max-width: 540px) {
   .lp-brand {
     font-size: 30px;
-  }
-  .lp-nav nav {
-    gap: 18px;
-    font-size: 13px;
-  }
-  .lp-nav nav a[href='#faq'] {
-    display: none;
-  }
-  .lp nav .lp-sign-in {
-    padding: 7px 12px 7px 14px;
-    gap: 4px;
   }
   .lp-ornament svg {
     width: 35px;
@@ -923,20 +882,8 @@
   .lp-channels {
     margin-bottom: 14px;
   }
-  .lp-foot nav {
-    font-size: 13px;
-    gap: 18px;
-  }
-}
-@media (max-width: 430px) {
-  .lp-nav nav a[href='#how'] {
-    display: none;
-  }
 }
 @media (max-width: 370px) {
-  .lp-nav nav {
-    gap: 12px;
-  }
   .lp-steps button {
     font-size: 13px;
   }
