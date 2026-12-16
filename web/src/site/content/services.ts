@@ -73,7 +73,6 @@ export const SERVICES: LandingPage[] = [
     description: 'Selling, buying or raising? Get books a buyer can check: reconciled months, locked periods and a source behind every number. See how Ducat helps.',
     h1: 'Books that hold up in due diligence',
     lede: 'A buyer will ask where each number came from. Ducat keeps the answer attached: the entry, the transaction, the receipt and who approved it.',
-    shot: 'review',
     points: [
       { title: 'Months that stay closed', text: 'Locked periods mean the figures you shared in March are the same in June.' },
       { title: 'Traceable numbers', text: 'Open any total to the transactions behind it, with receipts and an approval history.' },

@@ -9,7 +9,6 @@ export const INDUSTRIES: LandingPage[] = [
     description: 'Free bookkeeping for startups. Connect Mercury, Brex, Ramp and Stripe, see cash and burn from a real ledger, and answer investors without a spreadsheet.',
     h1: 'Startup books that answer investors',
     lede: 'Connect the bank, the card and Stripe. Ducat keeps the ledger, so cash, burn and margin are ready when someone asks.',
-    shot: 'home',
     points: [
       { title: 'Free while you are small', text: 'Bring your own AI agent and keep the books for $0, with up to 3 connections.' },
       { title: 'Works with your stack', text: 'Mercury, Brex, Ramp, Rho, Slash, Meow and Stripe connect directly, and other banks through Plaid.' },

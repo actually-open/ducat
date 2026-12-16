@@ -1,3 +1,5 @@
+import type { CalculatorId } from './calculators';
+
 /** The public pages around the front page: what each one says, as data. SitePage draws them. */
 
 export interface Faq {
@@ -21,6 +23,14 @@ interface Base {
   description: string;
   h1: string;
 }
+
+/** A worked example shown in a page's opening. */
+export type Demo = { title: string } & (
+  | { kind: 'table'; rows: { label: string; value: string }[]; total?: { label: string; value: string }; note?: string }
+  | { kind: 'steps'; steps: { text: string; note?: string; done: boolean }[] }
+  | { kind: 'trail'; steps: { label: string; value: string }[] }
+  | { kind: 'chat'; lines: { from: 'you' | 'ducat'; text: string }[] }
+);
 
 /** What one product area, service, kind of business or integration is. */
 export interface LandingPage extends Base {
@@ -70,10 +80,20 @@ export interface Term extends Base {
   related: string[];
 }
 
+export interface ToolPage extends Base {
+  kind: 'tool';
+  lede: string;
+  calculator: CalculatorId;
+  formula: string;
+  notes: string[];
+  faq: Faq[];
+  related: string[];
+}
+
 export interface PricingPage extends Base {
   kind: 'pricing';
   lede: string;
   faq: Faq[];
 }
 
-export type Page = LandingPage | HubPage | Guide | Term | PricingPage;
+export type Page = LandingPage | HubPage | Guide | Term | ToolPage | PricingPage;

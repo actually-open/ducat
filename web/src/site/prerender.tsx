@@ -80,7 +80,7 @@ const robots = () => `User-agent: *\nDisallow: /api/\nDisallow: /c/\nDisallow: /
 
 /** A plain index of the site for AI assistants (llmstxt.org). */
 const llms = () => {
-  const groups: [string, string][] = [['Product', '/product/'], ['Services', '/services/'], ['Industries', '/industries/'], ['Integrations', '/integrations/'], ['Guides', '/guides/'], ['Glossary', '/glossary/']];
+  const groups: [string, string][] = [['Product', '/product/'], ['Services', '/services/'], ['Industries', '/industries/'], ['Integrations', '/integrations/'], ['Guides', '/guides/'], ['Calculators', '/tools/'], ['Glossary', '/glossary/']];
   const line = (page: { name: string; path: string; description: string }) => `- [${page.name}](${ORIGIN}${page.path}): ${page.description}`;
   return [
     '# Ducat',
@@ -100,8 +100,8 @@ export interface Output {
   files: Record<string, string>;
 }
 
-/** @param shell the built index.html @param styles the addresses of the stylesheets these pages need */
-export function render(shell: string, styles: string[]): Output {
+/** @param shell the built index.html @param styles the addresses of the stylesheets these pages need @param calculators the calculators' script */
+export function render(shell: string, styles: string[], calculators: string): Output {
   const bodies = new Map(PAGES.map((page) => [page.path, renderToStaticMarkup(<SitePage page={page} />)]));
   check(bodies);
   const links = styles.map((href) => `<link rel="stylesheet" href="${href}" />`).join('\n    ');
@@ -121,7 +121,7 @@ export function render(shell: string, styles: string[]): Output {
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     ${headOf(page)}
     ${retry}
-    ${links}
+    ${links}${page.kind === 'tool' ? `\n    <script type="module" src="${calculators}"></script>` : ''}
   </head>
   <body>${bodies.get(page.path)}</body>
 </html>

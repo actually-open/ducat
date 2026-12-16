@@ -1,12 +1,15 @@
-import type { ReactNode } from 'react';
+import { type ReactNode, useEffect } from 'react';
 import portalHome from '../assets/landing/portal-home.webp';
 import portalReview from '../assets/landing/portal-review.webp';
 import portalTransactions from '../assets/landing/portal-transactions.webp';
 import { Icon } from '../ui/Icon';
+import { CALCULATORS, type Calculator, startCalculators, startingAnswer } from './calculators';
+import { DEMOS } from './content/demos';
+import { DemoCard } from './DemoCard';
 import { findPage, parentOf } from './pages';
 import { Plans } from './Plans';
 import { SiteFrame } from './SiteFrame';
-import type { Faq, Guide, HubPage, Item, LandingPage, Page, PricingPage, Term } from './types';
+import type { Faq, Guide, HubPage, Item, LandingPage, Page, PricingPage, Term, ToolPage } from './types';
 
 /** One public page, drawn from what pages.ts says about it. */
 
@@ -122,10 +125,18 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 }
 
 function Landing({ page }: { page: LandingPage }) {
+  const demo = DEMOS[page.path];
   const shot = page.shot && SHOTS[page.shot];
   return (
     <>
-      <Opening page={page} lede={page.lede} />
+      {demo ? (
+        <div className="site-split lp-wrap">
+          <Opening page={page} lede={page.lede} />
+          <DemoCard demo={demo} />
+        </div>
+      ) : (
+        <Opening page={page} lede={page.lede} />
+      )}
       {shot && (
         <div className="site-shot lp-wrap">
           <img className="lp-preview" src={shot.src} alt={shot.alt} width="2448" height="1560" />
@@ -255,6 +266,50 @@ function Definition({ page }: { page: Term }) {
   );
 }
 
+function Tool({ page }: { page: ToolPage }) {
+  const calculator: Calculator = CALCULATORS[page.calculator];
+  // A written-out page starts them itself (calculator-page.ts)
+  useEffect(startCalculators, [page.path]);
+  return (
+    <>
+      <Opening page={page} lede={page.lede} start={false} />
+      <form className="site-calculator lp-wrap" data-calculator={page.calculator}>
+        <div className="site-inputs">
+          {calculator.inputs.map((input) => (
+            <label key={input.key}>
+              {input.label}
+              <span data-unit={input.unit}>
+                <input name={input.key} type="number" inputMode="decimal" min="0" step="any" defaultValue={input.value} />
+              </span>
+            </label>
+          ))}
+        </div>
+        <dl className="site-answers" aria-live="polite">
+          {startingAnswer(page.calculator).map((line, i) => (
+            <div key={i}>
+              <dt data-label={i}>{line.label}</dt>
+              <dd data-answer={i}>{line.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </form>
+      <article className="site-article lp-wrap">
+        <h2>Formula</h2>
+        <p className="site-formula">{page.formula}</p>
+        <h2>Getting a useful answer</h2>
+        <ul>
+          {page.notes.map((note) => (
+            <li key={note}>{note}</li>
+          ))}
+        </ul>
+      </article>
+      <Questions faq={page.faq} />
+      <Related paths={page.related} />
+      <Closing />
+    </>
+  );
+}
+
 function Pricing({ page }: { page: PricingPage }) {
   return (
     <>
@@ -277,6 +332,8 @@ function Body({ page }: { page: Page }) {
       return <GuideArticle page={page} />;
     case 'term':
       return <Definition page={page} />;
+    case 'tool':
+      return <Tool page={page} />;
     case 'pricing':
       return <Pricing page={page} />;
   }
