@@ -34,11 +34,15 @@ export interface QbCandidate {
   blocked?: string;
   changed?: string;
   same: boolean;
+  /** Safe to choose without asking: the only match both ways, with the payee or reference to prove it. */
   suggested: boolean;
+  /** The only match both ways by amount and date, with nothing else to prove it. */
+  sole: boolean;
+  /** Everything about this pairing that an approval relies on. Applying checks it has not changed. */
+  revision: string;
 }
 
 export interface QbReview {
-  revision: string;
   rows: { row: QbRow; target: QbAllocation[]; candidates: QbCandidate[]; issue?: string }[];
   unmatched: { id: string; date: string; name: string; amount: number }[];
 }
@@ -49,6 +53,7 @@ export interface QbDecision {
   action: 'apply' | 'keep';
   usePayee: boolean;
   useMemo: boolean;
+  revision: string;
 }
 
 export interface QbLink {
@@ -63,9 +68,9 @@ export interface QbLink {
 export interface QbReceipt {
   mapping: QbMapping;
   decisions: QbDecision[];
-  revision: string;
   actor: string;
-  deferred: number;
+  /** The scan this came from. A long history is applied in batches, each with its own receipt, under one scan. */
+  scan?: string;
   changes: {
     transactionId: string;
     name: string;
@@ -91,7 +96,8 @@ export interface QbRun {
 export interface QbStatus {
   configured: boolean;
   connection: { id: string; name: string; realm: string; environment: string } | null;
-  runs: { id: string; label: string; created: string; applied: boolean; undone: boolean }[];
+  /** One per scan, with what was undone listed apart from what still stands. `batches` are the imports applied from it, oldest first; a scan still open has none. */
+  runs: { id: string; label: string; created: string; applied: boolean; undone: boolean; batches: string[]; matches: number }[];
   mappings: QbMapping[];
 }
 
@@ -104,23 +110,38 @@ export function requireQbUser(ctx: Ctx) {
 
 export async function quickBooksHistory(ctx: Ctx): Promise<Pick<QbStatus, 'runs' | 'mappings'>> {
   requireQbUser(ctx);
-  const rows = await ctx.db.query<QbStatus['runs'][number] & { mapping: QbMapping | null }>(
-    `select id, source->>'label' as label, created_at as created, receipt is not null as applied,
-            undone_at is not null as undone, receipt->'mapping' as mapping
-       from quickbooks_runs where company_id = $1 and (receipt is not null or
-         (user_id = $2 and created_at > now() - interval '24 hours'))
-       order by created_at desc limit 30`, [ctx.companyId, ctx.userId],
-  );
-  return {
-    runs: rows.map(({ mapping, ...run }) => run),
-    mappings: rows.flatMap(r => !r.undone && r.mapping ? [r.mapping] : []),
-  };
+  const [runs, mappings] = await Promise.all([
+    ctx.db.query<QbStatus['runs'][number]>(
+      `select coalesce(receipt->>'scan', id::text) as id, min(source->>'label') as label, min(created_at) as created,
+              receipt is not null as applied, undone_at is not null as undone,
+              coalesce(array_agg(id::text order by created_at, id) filter (where receipt is not null), '{}') as batches,
+              coalesce(sum(jsonb_array_length(receipt->'changes')), 0)::int as matches
+         from quickbooks_runs where company_id = $1 and (receipt is not null or
+           (user_id = $2 and created_at > now() - interval '24 hours'))
+         group by 1, receipt is not null, undone_at is not null order by 3 desc limit 30`, [ctx.companyId, ctx.userId],
+    ),
+    // the latest choices for each QuickBooks account, however many batches it took
+    ctx.db.query<{ mapping: QbMapping }>(
+      `select distinct on (receipt->'mapping'->>'bank') receipt->'mapping' as mapping
+         from quickbooks_runs where company_id = $1 and receipt is not null and undone_at is null
+         order by receipt->'mapping'->>'bank', created_at desc`, [ctx.companyId],
+    ),
+  ]);
+  return { runs, mappings: mappings.map(r => r.mapping) };
 }
+
+const MAX_SOURCE_BYTES = 16_000_000;
+const MAX_ROWS = 20_000;
+const MAX_BANK_ROWS = 50_000;
+const DAYS_APART = 3;
+const MAX_EQUAL = 25;
 
 export async function stageQuickBooks(ctx: Ctx, source: QbSource): Promise<QbRun> {
   requireQbUser(ctx);
   if (!source.rows.length) fail('validation', 'No purchases or deposits found for this period.');
-  if (Buffer.byteLength(JSON.stringify(source)) > 4_000_000) fail('validation', 'Please select a shorter period.');
+  if (source.rows.length > MAX_ROWS || Buffer.byteLength(JSON.stringify(source)) > MAX_SOURCE_BYTES) {
+    fail('validation', 'That is more than 20,000 payments at once. Import a few years at a time.');
+  }
   await ctx.db.query(`delete from quickbooks_runs where company_id = $1 and receipt is null
     and created_at < now() - interval '24 hours'`, [ctx.companyId]);
   const [r] = await ctx.db.query<{ id: string }>(
@@ -179,7 +200,7 @@ async function bankRows(ctx: Ctx, sourceId: string, from: string, to: string, id
            p.payload->>'transactionIdB'=t.id::text or p.payload->>'entryId'=t.entry_id::text)) as proposal
        from source_transactions t where t.company_id=$1 and t.source_account_id=$2 and t.currency='USD'
        and (($5::uuid[] is null and t.posted_date between $3 and $4) or t.id=any($5::uuid[]))
-       order by t.posted_date, t.id limit 10001`, [ctx.companyId, sourceId, from, to, ids ?? null],
+       order by t.posted_date, t.id limit ${MAX_BANK_ROWS + 1}`, [ctx.companyId, sourceId, from, to, ids ?? null],
   );
 }
 
@@ -249,15 +270,17 @@ function sameLines(old: QbAllocation[], next: QbAllocation[]): boolean {
 
 const fingerprint = (row: QbRow, target: QbAllocation[]) => qbDigest([row, target]);
 
-async function inspect(ctx: Ctx, run: QbRun, mapping: QbMapping, lock = false) {
+/** `only` narrows it to the rows being applied. What a pairing's revision covers does not depend on the rest. */
+async function inspect(ctx: Ctx, run: QbRun, mapping: QbMapping, only?: Set<string>) {
+  const lock = !!only;
   if (run.receipt) fail('conflict', 'This import has already been applied.');
-  const source = run.source.rows.filter(r => r.bank === mapping.bank);
-  if (!source.length || source.length > 1000) fail('validation', 'Select one QuickBooks account with 1–1,000 movements.');
+  const source = run.source.rows.filter(r => r.bank === mapping.bank && (!only || only.has(r.key)));
+  if (!source.length) fail('validation', 'Select a QuickBooks account from this scan.');
   const bank = await bankContext(ctx, mapping.sourceAccountId, lock);
   const dates = source.map(r => r.date).sort();
   const from = dates[0]!, to = dates[dates.length - 1]!;
-  const rows = await bankRows(ctx, mapping.sourceAccountId, addDays(from, -3), addDays(to, 3));
-  if (rows.length > 10000) fail('validation', 'Too many bank records. Choose a shorter period.');
+  const rows = await bankRows(ctx, mapping.sourceAccountId, addDays(from, -DAYS_APART), addDays(to, DAYS_APART));
+  if (rows.length > MAX_BANK_ROWS) fail('validation', 'Too many bank records. Choose a shorter period.');
   const accounts = await chart(ctx);
   const categories = new Map(mapping.categories.map(c => [c.name, c.id]));
   if (mapping.categories.some(c => !accounts.has(c.id))) fail('validation', 'Select active category accounts in this company.');
@@ -274,12 +297,20 @@ async function inspect(ctx: Ctx, run: QbRun, mapping: QbMapping, lock = false) {
   const byTxn = new Map(links.map(l => [l.transactionId, l]));
   const candidates = new Map<string, BankRow[]>();
   const competition = new Map<string, number>();
+  const crowded = new Set<string>();
+  const byAmount = new Map<number, BankRow[]>();
+  for (const t of rows) {
+    const equal = byAmount.get(t.amount);
+    if (equal) equal.push(t);
+    else byAmount.set(t.amount, [t]);
+  }
   for (const row of source) {
     const link = byKey.get(row.key);
-    const hits = rows.filter(t => t.amount === row.amount && Math.abs(Date.parse(t.date) - Date.parse(row.date)) <= 3 * 86400000 &&
+    const hits = (byAmount.get(row.amount) ?? []).filter(t => Math.abs(Date.parse(t.date) - Date.parse(row.date)) <= DAYS_APART * 86400000 &&
       (!link || link.transactionId === t.id));
-    if (hits.length > 100) fail('validation', 'Too many equal transactions. Narrow the export or period.');
-    candidates.set(row.key, hits);
+    // dozens of equal payments within a few days cannot be told apart by anyone: leave the row out, not the whole import
+    if (hits.length > MAX_EQUAL) crowded.add(row.key);
+    candidates.set(row.key, hits.length > MAX_EQUAL ? [] : hits);
     for (const t of hits) competition.set(t.id, (competition.get(t.id) ?? 0) + 1);
   }
   const entries = new Map((await getEntries(ctx, rows.flatMap(t => t.entryId && competition.has(t.id) ? [t.entryId] : []))).map(e => [e.id, e]));
@@ -288,6 +319,7 @@ async function inspect(ctx: Ctx, run: QbRun, mapping: QbMapping, lock = false) {
     const hits = candidates.get(row.key)!;
     let issue = row.issue;
     if (row.bankKind && (bank.kind === 'credit_card') !== (row.bankKind === 'credit_card')) issue = 'Bank and card account types differ';
+    if (crowded.has(row.key)) issue = 'Too many equal payments that week';
     if (link && !hits.length) issue = 'Linked amount, date or account changed';
     const target: QbAllocation[] = row.lines.map(l => ({
       accountId: categories.get(l.category) ?? '', amount: l.amount,
@@ -319,18 +351,22 @@ async function inspect(ctx: Ctx, run: QbRun, mapping: QbMapping, lock = false) {
       const payee = normalize(row.name);
       const strong = (payee && t.date === row.date && [t.merchant, t.description, e?.lines[0]?.contactName ?? ''].some(s => normalize(s) === payee)) ||
         (row.reference === t.reference && !/^Row \d+$/.test(row.reference));
-      const suggested = !!strong && !issue && !blocked && !changed && hits.length === 1 && competition.get(t.id) === 1 &&
+      const sole = !issue && !blocked && !changed && hits.length === 1 && competition.get(t.id) === 1 &&
         (!e || same || e.actorKind !== 'user') && t.date.slice(0,7) === row.date.slice(0,7);
-      return {
+      const candidate = {
         id: t.id, date: t.date, description: t.description, merchant: t.merchant, reference: t.reference, status: t.status,
-        entryId: t.entryId, contact: e?.lines[0]?.contactName ?? '', memo: e?.memo ?? '', current, blocked, changed, same, suggested,
+        entryId: t.entryId, contact: e?.lines[0]?.contactName ?? '', memo: e?.memo ?? '', current, blocked, changed, same,
+      };
+      return {
+        ...candidate, sole, suggested: sole && !!strong,
+        revision: qbDigest([run.id, mapping.sourceAccountId, bank, row, target, issue ?? null, candidate]),
       };
     };
     return { row, target, candidates: hits.map(match), issue };
   });
   const unmatched = rows.filter(t => t.date >= from && t.date <= to && !competition.has(t.id))
     .map(t => ({ id: t.id, date: t.date, name: t.merchant || t.description, amount: t.amount }));
-  const review: QbReview = { rows: items, unmatched, revision: qbDigest([run.id, mapping, bank, items, links]) };
+  const review: QbReview = { rows: items, unmatched };
   return { review, bank, byKey, entries };
 }
 
@@ -371,33 +407,42 @@ async function saveLink(ctx: Ctx, link: QbLink) {
   );
 }
 
-export async function applyQuickBooks(ctx: Ctx, id: string, mapping: QbMapping, revision: string, decisions: QbDecision[]): Promise<QbRun> {
+/**
+ * Apply up to 100 approved matches from a scan as one batch: all of them, or none. The scan stays open, so a long
+ * history goes in batch after batch, and each batch is undone on its own. `batch` is the caller's id for this one,
+ * so sending it twice applies it once.
+ */
+export async function applyQuickBooks(ctx: Ctx, id: string, batch: string, mapping: QbMapping, decisions: QbDecision[]): Promise<QbRun> {
   requireQbUser(ctx);
   return ctx.db.tx(async db => {
     const c = { ...ctx, db };
     const run = await quickBooksRun(c, id, true);
-    if (run.receipt) {
-      if (run.receipt.revision === revision && !run.undone && run.receipt.decisions.length === decisions.length &&
-          decisions.every((d,i) => {
-            const prev = run.receipt!.decisions[i]!;
-            return d.key === prev.key && d.transactionId === prev.transactionId && d.action === prev.action &&
-              d.usePayee === prev.usePayee && d.useMemo === prev.useMemo;
-          })) return run;
+    if (run.receipt) fail('conflict', 'This import has already been applied.');
+    const [done] = await db.query<QbRun>(`select id, source, receipt, undone_at is not null as undone
+      from quickbooks_runs where company_id=$1 and id=$2`, [c.companyId, batch]);
+    if (done) {
+      if (done.receipt?.scan === id && !done.undone && qbDigest(decisions.map(d => [d.key, d.revision, d.action, d.usePayee, d.useMemo])) ===
+          qbDigest(done.receipt.decisions.map(d => [d.key, d.revision, d.action, d.usePayee, d.useMemo]))) return done;
       fail('conflict', 'This import has already been applied.');
     }
-    if (new Set(decisions.map(d => d.key)).size !== decisions.length) fail('validation', 'Select a document only once.');
+    const keys = new Set(decisions.map(d => d.key));
+    if (keys.size !== decisions.length) fail('validation', 'Select a document only once.');
     await lockSelection(c, decisions.map(d => d.transactionId));
     if (run.source.online && !(await db.query('select id from quickbooks_connections where company_id=$1 and id=$2 for share',
       [c.companyId, run.source.online.connectionId])).length) fail('conflict', 'The QuickBooks connection changed.');
-    const { review, bank, byKey, entries } = await inspect(c, run, mapping, true);
-    if (review.revision !== revision) fail('conflict', 'The books or matches changed. Find matches again before applying.');
+    const { review, bank, byKey, entries } = await inspect(c, run, mapping, keys);
+    const applied: QbSource = { ...run.source, warnings: [], rows: review.rows.map(r => r.row) };
+    await db.query(`insert into quickbooks_runs (id, company_id, user_id, source) values ($1,$2,$3,$4::jsonb)`,
+      [batch, c.companyId, c.userId, JSON.stringify(applied)]);
     const receipt: QbReceipt = {
-      mapping, decisions, revision, actor: c.actor.label, deferred: review.rows.length - decisions.length, changes: [],
+      mapping, decisions, actor: c.actor.label, scan: id, changes: [],
     };
     for (const decision of decisions) {
       const item = review.rows.find(r => r.row.key === decision.key);
       const t = item?.candidates.find(t => t.id === decision.transactionId);
-      if (!item || item.issue || !t || t.blocked) fail('conflict', 'This match is no longer eligible.');
+      if (!item || item.issue || !t || t.blocked || t.revision !== decision.revision) {
+        fail('conflict', 'The books or matches changed. Find matches again before applying.');
+      }
       const { row, target } = item;
       const old = entries.get(t.entryId ?? '');
       const keep = decision.action === 'keep';
@@ -434,7 +479,7 @@ export async function applyQuickBooks(ctx: Ctx, id: string, mapping: QbMapping, 
         await setPosted(c, t.id, entryId);
       }
       if (!entryId) fail('validation', 'A link must point to a posted entry.');
-      await saveLink(c, { sourceKey: row.key, transactionId: t.id, runId: id, entryId, payeeId, fingerprint: fingerprint(row, target) });
+      await saveLink(c, { sourceKey: row.key, transactionId: t.id, runId: batch, entryId, payeeId, fingerprint: fingerprint(row, target) });
       receipt.changes.push({
         transactionId: t.id, name: row.name || t.merchant || t.description, date: t.date, amount: row.amount,
         before: t.current, after: posted ? target : t.current, beforeId: t.entryId, entryId,
@@ -442,9 +487,9 @@ export async function applyQuickBooks(ctx: Ctx, id: string, mapping: QbMapping, 
       });
     }
     await db.query('update quickbooks_runs set receipt=$3::jsonb, applied_at=now() where company_id=$1 and id=$2',
-      [c.companyId, id, JSON.stringify(receipt)]);
-    await audit(c, 'quickbooks.applied', 'quickbooks_run', id, { changes: receipt.changes });
-    return { ...run, receipt };
+      [c.companyId, batch, JSON.stringify(receipt)]);
+    await audit(c, 'quickbooks.applied', 'quickbooks_run', batch, { changes: receipt.changes });
+    return { id: batch, source: applied, receipt, undone: false };
   });
 }
 

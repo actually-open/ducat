@@ -20,7 +20,7 @@ function workbook(bytes: Uint8Array) {
     file.ondata = (error, data, done) => {
       if (error) throw error;
       total += data.length;
-      if (total > 12_000_000) throw new Error('Workbook too large. Export a shorter period.');
+      if (total > 40_000_000) throw new Error('Workbook too large. Export a shorter period.');
       text += decoder.decode(data, { stream: !done });
       if (done) files.set(file.name, text);
     };
@@ -34,7 +34,7 @@ function workbook(bytes: Uint8Array) {
   const use1904 = /^(1|true)$/.test(xml(files.get('xl/workbook.xml') ?? '<workbook/>').querySelector('workbookPr')?.getAttribute('date1904') ?? '');
   const sheet = xml(files.get(sheets[0]!)!);
   const rows = sheet.querySelectorAll('row');
-  if (rows.length > 5000) throw new Error('Export a shorter period with at most 5,000 rows.');
+  if (rows.length > 20_000) throw new Error('Export at most 20,000 rows at a time, a few years per file.');
   let dateColumn = -1;
   const output: string[] = [];
   for (const row of rows) {
@@ -62,6 +62,6 @@ function workbook(bytes: Uint8Array) {
 export async function readQuickBooksFile(file: File) {
   if (!file.size || file.size > 4_000_000) throw new Error('Select a non-empty CSV or XLSX file up to 4 MB.');
   const csv = /\.xlsx$/i.test(file.name) ? workbook(new Uint8Array(await file.arrayBuffer())) : await file.text();
-  if (csv.length > 2_000_000) throw new Error('Report too large. Export a shorter period.');
+  if (csv.length > 3_000_000) throw new Error('Report too large. Export a shorter period.');
   return { label: file.name, csv };
 }

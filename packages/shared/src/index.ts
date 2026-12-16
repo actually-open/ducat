@@ -718,8 +718,9 @@ export function createClient(options: ClientOptions = {}) {
           post<QbRun>(`${c}/quickbooks/runs`, source),
         quickBooksRun: (id: string) => get<QbRun>(`${c}/quickbooks/runs/${id}`),
         previewQuickBooks: (id: string, mapping: QbMapping) => post<QbReview>(`${c}/quickbooks/runs/${id}/preview`, mapping),
-        applyQuickBooks: (id: string, mapping: QbMapping, revision: string, decisions: QbDecision[]) =>
-          post<QbRun>(`${c}/quickbooks/runs/${id}/apply`, { mapping, revision, decisions }),
+        /** `batch` is a new uuid for this batch; sending the same one again applies it once. */
+        applyQuickBooks: (id: string, batch: string, mapping: QbMapping, decisions: QbDecision[]) =>
+          post<QbRun>(`${c}/quickbooks/runs/${id}/apply`, { batch, mapping, decisions }),
         undoQuickBooks: (id: string) => post<QbRun>(`${c}/quickbooks/runs/${id}/undo`, { confirm: true }),
         importCsv: (body: { accountName: string; kind?: 'checking' | 'savings' | 'credit_card'; csv: string }) =>
           post<CsvImportOutcome>(`${c}/import/csv`, body),

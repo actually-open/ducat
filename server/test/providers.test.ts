@@ -1120,7 +1120,7 @@ describe('plaid', () => {
     expect(calls[0]!.body).toMatchObject({
       user: { client_user_id: 'user-1' },
       products: ['transactions'],
-      transactions: { days_requested: 365 },
+      transactions: { days_requested: 730 },
       webhook: 'https://api.florin.example/webhooks/plaid',
     });
     vi.stubEnv('PUBLIC_API_URL', 'http://localhost:4000');
@@ -1149,7 +1149,7 @@ describe('plaid', () => {
 
     const syncs = calls.filter((c) => c.path === '/transactions/sync');
     expect(syncs).toHaveLength(2);
-    expect(syncs[0]!.body).toMatchObject({ access_token: 'access-sandbox-1', count: 500, options: { days_requested: 365 } });
+    expect(syncs[0]!.body).toMatchObject({ access_token: 'access-sandbox-1', count: 500, options: { days_requested: 730 } });
     expect(syncs[0]!.body.cursor).toBeUndefined();
     expect(syncs[1]!.body.cursor).toBe('c1');
     expect(result.cursor).toBe('c2');

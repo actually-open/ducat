@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { Account, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, SourceAccount, TrackingCategory } from '@florin/shared';
-import { addDays, addMonths, startOfMonth, toIso } from '../lib/dates';
+import type { Account, Connection, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, SourceAccount, TrackingCategory } from '@florin/shared';
+import { toIso } from '../lib/dates';
 import { dateTime, fullDay, plural } from '../lib/format';
 import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
 import { setQuickBooksStarted } from '../lib/quickbooks-start';
@@ -20,34 +20,62 @@ const steps = ['Source','Map','Review','Confirm','Results'];
 const normal = (s: string) => s.trim().toLowerCase().replace(/\s+/g, ' ');
 const unique = (a: string[]) => [...new Set(a)].sort();
 const pick = (item: Item, t: QbCandidate, keep = false): QbDecision => ({
-  key: item.row.key, transactionId: t.id, action: keep ? 'keep' : 'apply', usePayee: false, useMemo: false,
+  key: item.row.key, transactionId: t.id, action: keep ? 'keep' : 'apply', usePayee: false, useMemo: false, revision: t.revision,
 });
+const isFeed = (f: SourceAccount) => ['checking','savings','credit_card'].includes(f.kind);
 
-function suggestions(preview: QbReview): Choice {
-  const choices: Choice = {};
-  let count = 0;
-  for (const item of preview.rows) {
-    const candidate = item.candidates.find(c => c.suggested);
-    if (!candidate) continue;
-    choices[item.row.key] = pick(item, candidate);
-    if (++count === 100) break;
-  }
-  return choices;
+/** The choices for one scan: every QuickBooks bank or card paired with a Ducat one, and one set of categories for all of them. */
+interface Plan {
+  banks: { name: string; count: number; feed: string }[];
+  categories: QbMapping['categories'];
+  tracking: QbMapping['tracking'];
 }
+type Row = Item & { plan: QbMapping };
+type Batch = { batch: string; mapping: QbMapping; decisions: QbDecision[] };
+type Group = 'ready' | 'sole' | 'several' | 'separate' | 'missing' | 'done';
 
-function mappingFor(run: QbRun, bank: string, status: QbStatus, accounts: Account[], feeds: SourceAccount[], tracking: TrackingCategory[]): QbMapping {
-  const previous = status.mappings.find(m => m.bank === bank && feeds.some(f => f.id === m.sourceAccountId));
-  const lines = run.source.rows.filter(r => r.bank === bank && !r.issue).flatMap(r => r.lines);
+const BATCH = 100;
+const PAGE = 50;
+const groups: { key: Group; label: string; about: string }[] = [
+  { key: 'ready', label: 'Ready', about: 'One bank transaction fits, with the same payee and date or the same reference. These are selected for you.' },
+  { key: 'sole', label: 'One possible match', about: 'Only one bank transaction has this amount within three days, but the payee or date differs. Check them, or select them all.' },
+  { key: 'several', label: 'Needs your pick', about: 'More than one transaction fits, or someone already changed it in Ducat. Choose each one yourself.' },
+  { key: 'separate', label: 'Left out', about: 'Transfers, linked or taxed payments, closed months and payments with no mapped category. The import does not change these.' },
+  { key: 'missing', label: 'No bank match', about: 'In QuickBooks, with no transaction in Ducat for that amount within three days.' },
+  { key: 'done', label: 'Already imported', about: 'Brought in by an earlier import, with nothing changed since.' },
+];
+const groupOf = ({ candidates, issue }: Item): Group => {
+  if (candidates.some(c => c.blocked === 'Already reviewed')) return 'done';
+  if (issue) return 'separate';
+  if (!candidates.length) return 'missing';
+  if (candidates.every(c => c.blocked)) return 'separate';
+  if (candidates.some(c => c.suggested)) return 'ready';
+  return candidates.some(c => c.sole) ? 'sole' : 'several';
+};
+const choose = (rows: Row[], flag: 'suggested' | 'sole'): Choice => Object.fromEntries(rows.flatMap(item => {
+  const candidate = item.candidates.find(c => c[flag]);
+  return candidate ? [[item.row.key, pick(item, candidate)]] : [];
+}));
+
+function planFor(run: QbRun, status: QbStatus, accounts: Account[], feeds: SourceAccount[], tracking: TrackingCategory[]): Plan {
+  const counts = new Map<string, number>();
+  for (const r of run.source.rows) counts.set(r.bank, (counts.get(r.bank) ?? 0) + 1);
+  const lines = run.source.rows.filter(r => !r.issue).flatMap(r => r.lines);
   const tags = (kind: 'class' | 'department') => unique(lines.map(l => (kind === 'class' ? l.className : l.department) ?? '').filter(Boolean))
     .map(name => {
-      const saved = previous?.tracking.find(t => t.name === name && t.kind === kind);
+      const saved = status.mappings.flatMap(m => m.tracking).find(t => t.name === name && t.kind === kind);
       const match = tracking.find(t => t.kind === kind && (saved ? saved.id === t.id : normal(t.name) === normal(name)));
       return { name, kind, id: match?.id ?? '' };
     });
   return {
-    bank, sourceAccountId: previous?.sourceAccountId ?? '',
+    banks: [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, count]) => {
+      const saved = feeds.find(f => status.mappings.some(m => m.bank === name && m.sourceAccountId === f.id));
+      // the account's last digits in its QuickBooks name are a good guess, shown for the person to confirm
+      const numbered = feeds.filter(f => f.mask && new RegExp(`(?<!\\d)${f.mask.replace(/\D/g, '') || '$^'}(?!\\d)`).test(name));
+      return { name, count, feed: (saved ?? (numbered.length === 1 ? numbered[0] : undefined))?.id ?? '' };
+    }),
     categories: unique(lines.map(l => l.category)).map(name => {
-      const saved = previous?.categories.find(c => c.name === name);
+      const saved = status.mappings.flatMap(m => m.categories).find(c => c.name === name);
       const matches = accounts.filter(a => saved ? a.id === saved.id :
         [a.name, a.code, a.code + ' ' + a.name].some(s => normal(s) === normal(name)));
       return { name, id: matches.length === 1 ? matches[0]!.id : '' };
@@ -55,6 +83,50 @@ function mappingFor(run: QbRun, bank: string, status: QbStatus, accounts: Accoun
     tracking: [...tags('class'), ...tags('department')],
   };
 }
+
+/** What one account needs from the plan. An empty selection stays editable in the form but is not an account to post to. */
+function mappingFor(run: QbRun, plan: Plan, bank: Plan['banks'][number]): QbMapping {
+  const lines = run.source.rows.filter(r => r.bank === bank.name).flatMap(r => r.lines);
+  const categories = new Set(lines.map(l => l.category));
+  const tags = new Set(lines.flatMap(l => ['class:' + l.className, 'department:' + l.department]));
+  return {
+    bank: bank.name, sourceAccountId: bank.feed,
+    categories: plan.categories.filter(c => c.id && categories.has(c.name)),
+    tracking: plan.tracking.filter(t => t.id && tags.has(t.kind + ':' + t.name)),
+  };
+}
+
+function Feeds({ connections, reload }: { connections: Connection[]; reload: () => void }) {
+  const { api, path } = useCompany();
+  const action = useAction();
+  const banks = connections.map(c => ({ c, accounts: c.accounts.filter(isFeed) })).filter(b => b.accounts.length || firstSyncRunning(b.c));
+  const older = banks.filter(({ c }) => c.historyPending && c.lastSyncedAt && c.status === 'active' && !c.paused).map(b => b.c);
+  return <Card title={banks.length ? 'Banks and cards in Ducat' : 'First, connect your banks and cards'}>
+    <p>Ducat brings in the transactions from your banks, then QuickBooks fills in their categories and splits. Add every bank and card you used in QuickBooks.</p>
+    {banks.map(({ c, accounts }) => <div className="qb-between qb-rule" key={c.id}>
+      <div><strong>{c.displayName}</strong>
+        <div className="qb-muted">{accounts.map(a => a.name).join(' · ') || 'Reading your accounts'}</div></div>
+      {firstSyncRunning(c) ? <Badge>Bringing in transactions</Badge> : c.paused ? <Badge tone="warn">Paused</Badge> :
+        c.status === 'error' ? <Badge tone="warn">Needs reconnecting</Badge> :
+        c.historyPending ? <Badge tone="warn">Last 12 months only</Badge> : <Badge tone="pos">Ready</Badge>}
+    </div>)}
+    {older.length > 0 && <Notice title="Older transactions are still to come">
+      Ducat reads the last 12 months first. Bring in the rest now so your older QuickBooks years have something to match.
+      <div className="qb-first"><Button size="sm" busy={action.busy} onClick={() => action.run(async () => {
+        for (const c of older) await api.sync(c.id);
+        reload();
+      })}>Bring in older transactions</Button></div>
+    </Notice>}
+    <FormError message={action.error} />
+    <div className="qb-inline qb-first">
+      <LinkButton variant={banks.length ? 'secondary' : 'primary'} icon="plug" to={path('accounts?for=quickbooks')}>
+        {banks.length ? 'Connect another' : 'Connect a bank'}</LinkButton>
+      <LinkButton to={path('accounts?for=quickbooks&import=1')}>Import a statement</LinkButton>
+    </div>
+  </Card>;
+}
+
+const periods = [['all', 'All history'], ['this', 'This year'], ['last', 'Last year'], ['custom', 'Choose dates']] as const;
 
 export function QuickBooks() {
   const { canPost, currency, api, path, company, accounts, versions, invalidate, money } = useCompany();
@@ -70,38 +142,57 @@ export function QuickBooks() {
   const syncing = (data.data?.connections.connections ?? []).some(firstSyncRunning);
   usePolling(data.reload, 3000, syncing);
   const [run, setRun] = useState<QbRun>();
-  const [mapping, setMapping] = useState<QbMapping>();
-  const [review, setReview] = useState<QbReview>();
+  const [plan, setPlan] = useState<Plan>();
+  const [rows, setRows] = useState<Row[]>([]);
+  const [unmatched, setUnmatched] = useState<QbReview['unmatched']>([]);
   const [choices, setChoices] = useState<Choice>({});
+  const [group, setGroup] = useState<Group>('ready');
+  const [shown, setShown] = useState(PAGE);
+  // the batches still to send, kept after a failure so trying again repeats none of them
+  const queue = useRef<Batch[] | null>(null);
+  const [progress, setProgress] = useState<{ done: number; total: number }>();
+  const [results, setResults] = useState<QbRun[]>([]);
   const [step, setStep] = useState(0);
   const [undo, setUndo] = useState(false);
-  const first = startOfMonth(toIso(new Date()));
-  const [from, setFrom] = useState(addMonths(first, -1));
-  const [to, setTo] = useState(addDays(first, -1));
+  const today = toIso(new Date());
+  const year = Number(today.slice(0, 4));
+  const [period, setPeriod] = useState<(typeof periods)[number][0]>('all');
+  const [custom, setCustom] = useState({ from: `${year - 1}-01-01`, to: today });
+  const { from, to } = {
+    all: { from: '2000-01-01', to: today }, this: { from: `${year}-01-01`, to: today },
+    last: { from: `${year - 1}-01-01`, to: `${year - 1}-12-31` }, custom,
+  }[period];
   const [file, setFile] = useState<File>();
   const [method, setMethod] = useState<'file' | 'online' | null>(null);
   const heading = <PageHeader title="Import from QuickBooks" back={{ to: path('transactions'), label: 'Transactions' }}
     subtitle={`${company.name} · Update existing transactions`} />;
   if (!canPost || currency !== 'USD') return <>{heading}<Notice>Imports require an owner or accountant and USD books.</Notice></>;
   if (!data.data) return <>{heading}{data.error ? <ErrorState error={data.error} onRetry={data.reload} /> : <SkeletonRows />}</>;
-  const { status, connections, tracking } = data.data;
+  const { status, connections: { connections }, tracking } = data.data;
   const online = (method ?? (status.connection ? 'online' : 'file')) === 'online';
-  const feeds = connections.connections.flatMap(c => c.accounts).filter(f => ['checking','savings','credit_card'].includes(f.kind));
+  const feeds = connections.flatMap(c => c.accounts).filter(isFeed);
   const chart = accounts.filter(a => a.isActive && !['bank','credit_card','clearing','processor'].includes(a.subtype ?? '') &&
     !feeds.some(f => f.ledgerAccountId === a.id));
   const go = (where: number) => {
     action.setError(null);
     setStep(where);
+    setShown(PAGE);
     setUndo(false);
     if (params.size) setParams({}, { replace: true });
   };
   const open = (next: QbRun) => {
+    queue.current = null;
+    setProgress(undefined);
+    setResults([]);
     setRun(next);
-    setReview(undefined);
+    setRows([]);
     setChoices({});
-    const banks = unique(next.source.rows.map(r => r.bank));
-    setMapping(next.receipt?.mapping ?? mappingFor(next, banks.length === 1 ? banks[0]! : '', status, chart, feeds, tracking));
-    go(next.receipt ? 4 : 1);
+    setPlan(planFor(next, status, chart, feeds, tracking));
+    go(1);
+  };
+  const showResults = (batches: QbRun[]) => {
+    setResults(batches);
+    go(4);
   };
   const connect = async () => {
     const { url } = await api.connectQuickBooks();
@@ -122,43 +213,96 @@ export function QuickBooks() {
       void action.run(async () => { await api.disconnectQuickBooks(); setMethod('file'); await data.reload(); });
     }
   };
-  // Empty selections stay editable in the form but must not become account IDs in a review.
-  const mappedAccounts = mapping && {
-    ...mapping, categories: mapping.categories.filter(c => c.id), tracking: mapping.tracking.filter(t => t.id),
-  };
+  const paired = plan?.banks.filter(b => b.feed) ?? [];
+  const pairedTwice = new Set(paired.map(b => b.feed)).size < paired.length;
   const find = () => action.run(async () => {
-    const preview = await api.previewQuickBooks(run!.id, mappedAccounts!);
-    setReview(preview);
-    setChoices(suggestions(preview));
+    queue.current = null;
+    setProgress(undefined);
+    const found: Row[] = [];
+    const bankOnly: QbReview['unmatched'] = [];
+    for (const bank of paired) {
+      const mapping = mappingFor(run!, plan!, bank);
+      const review = await api.previewQuickBooks(run!.id, mapping);
+      found.push(...review.rows.map(item => ({ ...item, plan: mapping })));
+      bankOnly.push(...review.unmatched);
+    }
+    setRows(found);
+    setUnmatched(bankOnly);
+    setChoices(choose(found, 'suggested'));
+    const first = groups.find(g => found.some(item => groupOf(item) === g.key));
+    setGroup(first?.key ?? 'ready');
     go(2);
   });
-  const selected = (review?.rows ?? []).flatMap(item => {
+  const selected = rows.flatMap(item => {
     const d = choices[item.row.key];
     const t = item.candidates.find(c => c.id === d?.transactionId);
     if (!d || !t) return [];
     const posted = d.action === 'apply' && (!t.same || d.useMemo || d.usePayee);
     return [{ item, d, t, posted, before: t.current, after: posted ? item.target : t.current, amount: item.row.amount }];
   });
-  const decisions = selected.map(r => r.d);
   const updates = selected.filter(r => r.posted).length;
-  const duplicated = new Set(decisions.map(d => d.transactionId)).size < decisions.length;
-  const apply = () => action.run(async () => {
-    open(await api.applyQuickBooks(run!.id, mappedAccounts!, review!.revision, decisions));
-    setQuickBooksStarted(company.id, false);
+  const duplicated = new Set(selected.map(r => r.d.transactionId)).size < selected.length;
+  const changed = () => {
     invalidate('transactions','entries','accounts','proposals','connections','periods');
     void data.reload();
+  };
+  const apply = () => action.run(async () => {
+    if (!queue.current) {
+      queue.current = paired.flatMap(bank => {
+        const mine = selected.filter(r => r.item.row.bank === bank.name).sort((a, b) => a.item.row.date.localeCompare(b.item.row.date));
+        return Array.from({ length: Math.ceil(mine.length / BATCH) }, (_, i) => ({
+          batch: crypto.randomUUID(), mapping: mine[0]!.item.plan, decisions: mine.slice(i * BATCH, (i + 1) * BATCH).map(r => r.d),
+        }));
+      });
+    }
+    const batches = queue.current;
+    const finished = [...results];
+    let done = finished.reduce((n, r) => n + (r.receipt?.changes.length ?? 0), 0);
+    const total = done + batches.reduce((n, b) => n + b.decisions.length, 0);
+    setProgress({ done, total });
+    try {
+      while (batches.length) {
+        const next = batches[0]!;
+        finished.push(await api.applyQuickBooks(run!.id, next.batch, next.mapping, next.decisions));
+        batches.shift();
+        done += next.decisions.length;
+        setProgress({ done, total });
+      }
+    } catch (error) {
+      setResults(finished);
+      if (finished.length) changed();
+      throw error;
+    }
+    setQuickBooksStarted(company.id, false);
+    changed();
+    showResults(finished);
   });
   const revert = () => action.run(async () => {
-    open(await api.undoQuickBooks(run!.id));
-    invalidate('transactions','entries','accounts','proposals','connections','periods');
-    void data.reload();
+    const left = [...results];
+    try {
+      // the newest batch first, each one whole
+      for (let i = left.length - 1; i >= 0; i--) {
+        if (!left[i]!.undone) left[i] = await api.undoQuickBooks(left[i]!.id);
+      }
+      setUndo(false);
+    } finally {
+      setResults(left);
+      changed();
+    }
   });
-  const receipt = run?.receipt;
-  const banks = unique(run?.source.rows.map(r => r.bank) ?? []);
-  const feed = feeds.find(f => f.id === mapping?.sourceAccountId);
-  const back = () => go(step - 1);
   const title = online ? (status.connection ? 'Scan QuickBooks' : 'Connect QuickBooks') : 'Read export';
-  const mapped = mappedAccounts?.categories.length ?? 0;
+  const mapped = plan?.categories.filter(c => c.id).length ?? 0;
+  const unmapped = plan?.banks.filter(b => !b.feed) ?? [];
+  const counts = new Map<Group, number>();
+  for (const item of rows) counts.set(groupOf(item), (counts.get(groupOf(item)) ?? 0) + 1);
+  const visible = rows.filter(item => groupOf(item) === group);
+  const sole = choose(rows, 'sole');
+  const partly = step === 3 && results.length > 0;
+  const changes = results.flatMap(r => r.undone ? [] : r.receipt?.changes ?? []);
+  const allChanges = results.flatMap(r => r.receipt?.changes ?? []);
+  const undone = results.length > 0 && results.every(r => r.undone);
+  const more = (total: number) => total > shown && <div className="qb-first">
+    <Button size="sm" onClick={() => setShown(shown + PAGE)}>Show {Math.min(PAGE, total - shown)} more of {(total - shown).toLocaleString('en-US')}</Button></div>;
   return <div className="qb">
     {heading}
     <ol className="qb-steps" aria-label="Import progress">{steps.map((name, i) =>
@@ -166,17 +310,8 @@ export function QuickBooks() {
     {step === 0 && <>
       {params.get('connection') === 'failed' && <Notice tone="warn">Could not connect. Verify this is a USD company and disconnect any other linked company first.</Notice>}
       {params.get('connection') === 'cancelled' && <Notice>QuickBooks authorization cancelled.</Notice>}
-      {syncing && <Notice title="Bringing in your bank transactions">
-        Wait for this to finish before you import, so QuickBooks has everything to match against.
-      </Notice>}
-      {!feeds.length && !syncing && <Card title="First, connect your bank or card">
-        <p>Ducat brings in the transactions from your bank, then QuickBooks fills in their categories and splits. Connect the same bank or card you used in QuickBooks.</p>
-        <div className="qb-inline qb-first">
-          <LinkButton variant="primary" icon="plug" to={path('accounts?for=quickbooks')}>Connect a bank</LinkButton>
-          <LinkButton to={path('accounts?for=quickbooks&import=1')}>Import a statement</LinkButton>
-        </div>
-      </Card>}
-      {feeds.length > 0 && <Card title="Import source">
+      <Feeds connections={connections} reload={() => { invalidate('transactions', 'connections'); void data.reload(); }} />
+      <Card title="Import source">
         <div className="qb-inline">
           <Button variant={!online ? 'primary' : 'secondary'} aria-pressed={!online} disabled={action.busy}
             onClick={() => { action.setError(null); setMethod('file'); }}>Upload an export</Button>
@@ -194,112 +329,120 @@ export function QuickBooks() {
                 <Button size="sm" disabled={action.busy} onClick={disconnect}>Disconnect</Button>
               </div>
             </div>
-            <div className="qb-fields">
-              <Field label="From"><Input type="date" value={from} onChange={e => setFrom(e.target.value)} /></Field>
-              <Field label="Through"><Input type="date" value={to} onChange={e => setTo(e.target.value)} /></Field>
-            </div>
-            <p className="qb-muted">Scan purchases, checks, card charges and direct deposits for up to 93 days. No writes to QuickBooks.</p>
+            <Field label="Period"><Select value={period} onChange={e => setPeriod(e.target.value as typeof period)}>
+              {periods.map(([key, label]) => <option key={key} value={key}>{label}</option>)}
+            </Select></Field>
+            {period === 'custom' && <div className="qb-fields">
+              <Field label="From"><Input type="date" value={from} onChange={e => setCustom({ ...custom, from: e.target.value })} /></Field>
+              <Field label="Through"><Input type="date" value={to} onChange={e => setCustom({ ...custom, to: e.target.value })} /></Field>
+            </div>}
+            <p className="qb-muted">Reads purchases, checks, card charges and direct deposits from all your QuickBooks banks and cards. Nothing is written to QuickBooks.</p>
           </> : <p>Sign in to Intuit and choose the QuickBooks company for {company.name}. Ducat only reads your accounting data.</p>}
         </> : <>
           <Field label="QuickBooks report" hint="One worksheet · CSV or XLSX · Up to 4 MB">
             <Input type="file" accept=".csv,.xlsx" onChange={e => { setFile(e.target.files?.[0]); action.setError(null); }} />
           </Field>
-          <p className="qb-muted">Export a General Ledger or transaction register in USD. Include Date, Account, Name, Split or Category, and Debit and Credit or signed Amount. Money out must be negative. Use MM/DD/YYYY or YYYY-MM-DD.</p>
+          <p className="qb-muted">In QuickBooks, open Reports, then General Ledger, set the dates to All, and export. One file can cover several years and all your banks and cards. Include Date, Account, Name, Split or Category, and Debit and Credit or signed Amount, in USD. Money out must be negative.</p>
           <details><summary>Split payments and example file</summary>
             <p>Use one row per category with the same Transaction ID for a split. Include the account and date on each line. A summary labeled “Split” stays out of the books.</p>
             <a className="link" download="quickbooks-example.csv" href="data:text/csv;charset=utf-8,Date%2CAccount%2CName%2CCategory%2CAmount%2CTransaction%20ID%2CMemo%0A2026-11-09%2CChecking%2CHarbor%20Supply%2COffice%20Supplies%2C-180.00%2C203%2COffice%0A2026-11-09%2CChecking%2CHarbor%20Supply%2CSoftware%2C-60.00%2C203%2COffice">Download example CSV</a>
           </details>
         </>}
-        <div className="qb-between"><span className="qb-muted">Nothing posts until you confirm.</span>
-          <Button variant="primary" busy={action.busy} disabled={!feeds.length || (online ? !status.configured || !from || !to || from > to : !file)}
-            onClick={scan}>{title}</Button>
+        <div className="qb-between"><span className="qb-muted">{syncing ? 'Wait for your bank transactions to finish coming in.' :
+          !feeds.length && (!online || status.connection) ? 'Connect a bank or card first.' : 'Nothing posts until you confirm.'}</span>
+          <Button variant="primary" busy={action.busy} onClick={scan} disabled={online && !status.connection ? !status.configured :
+            !feeds.length || syncing || (online ? !status.configured || !from || !to || from > to : !file)}>{title}</Button>
         </div>
-      </Card>}
+      </Card>
       {status.runs.length > 0 && <Card title="Recent imports">
-        {status.runs.map(r => <div className="qb-between qb-rule" key={r.id}>
-          <div><strong>{r.label}</strong><div className="qb-muted">{dateTime(r.created)} · {r.undone ? 'Undone' : r.applied ? 'Applied' : 'Draft · available for 24 hours'}</div></div>
-          <Button size="sm" disabled={action.busy} onClick={() => action.run(async () => open(await api.quickBooksRun(r.id)))}>
+        {status.runs.map(r => <div className="qb-between qb-rule" key={r.id + r.applied + r.undone}>
+          <div><strong>{r.label}</strong><div className="qb-muted">{dateTime(r.created)} · {r.undone ? 'Undone' :
+            r.applied ? plural(r.matches, 'match', 'matches') + ' imported' : 'Scan · available for 24 hours'}</div></div>
+          <Button size="sm" disabled={action.busy} onClick={() => action.run(async () => r.applied ?
+            showResults(await Promise.all(r.batches.map(id => api.quickBooksRun(id)))) : open(await api.quickBooksRun(r.id)))}>
             {r.applied ? 'View results' : 'Resume'}</Button>
         </div>)}
       </Card>}
     </>}
-    {step > 0 && run && <div className="qb-between qb-source">
-      <span>{run.source.label}{mapping?.bank && step > 1 ? ` · ${mapping.bank} → ${feed?.name ?? 'Disconnected account'}` : ''}</span>
+    {step > 0 && step < 4 && run && <div className="qb-between qb-source">
+      <span>{run.source.label} · {plural(run.source.rows.length, 'payment')}</span>
       <Button size="sm" variant="ghost" disabled={action.busy} onClick={() => { go(0); setFile(undefined); }}>Start over</Button>
     </div>}
-    {step === 1 && run && mapping && <>
-      {run.source.warnings.length > 0 && <Notice tone="warn"><details><summary>{run.source.warnings.length} rows left out</summary>
-        {run.source.warnings.map((w,i) => <div key={i}>{w}</div>)}</details></Notice>}
-      <Card title="Match one bank or credit card">
-        <div className="qb-fields">
-          <Field label="QuickBooks account">
-            <Select disabled={action.busy} value={mapping.bank} onChange={e => setMapping(mappingFor(run, e.target.value, status, chart, feeds, tracking))}>
-              <option value="">Choose an account</option>
-              {banks.map(b => <option value={b} key={b}>{b} ({run.source.rows.filter(r => r.bank === b).length})</option>)}
-            </Select>
-          </Field>
-          <Field label="Ducat account">
-            <Select disabled={action.busy} value={mapping.sourceAccountId} onChange={e => setMapping({ ...mapping, sourceAccountId: e.target.value })}>
-              <option value="">Choose an account</option>
-              {feeds.map(f => <option key={f.id} value={f.id}>{f.name} {f.mask && '· ' + f.mask} · {f.kind.replace('_',' ')}</option>)}
-            </Select>
-          </Field>
-        </div>
-        {mapping.bank && <p className="qb-muted">Confirm this is the same payment account. The scan compares existing USD transactions within three days of each QuickBooks date.</p>}
+    {step === 1 && run && plan && <>
+      {run.source.warnings.length > 0 && <Notice tone="warn"><details><summary>{plural(run.source.warnings.length, 'row')} left out</summary>
+        {run.source.warnings.slice(0, 200).map((w,i) => <div key={i}>{w}</div>)}</details></Notice>}
+      <Card title="Match your banks and cards" actions={<Badge>{paired.length} of {plan.banks.length} matched</Badge>}>
+        <p className="qb-muted">Choose the Ducat account for each QuickBooks one. Check that each pair is the same bank or card.</p>
+        {plan.banks.map((b, i) => <div className="qb-map" key={b.name}>
+          <span>{b.name}<span className="qb-muted"> · {plural(b.count, 'payment')}</span></span>
+          <Select disabled={action.busy} aria-label={`Ducat account for ${b.name}`} value={b.feed}
+            onChange={e => setPlan({ ...plan, banks: plan.banks.map((v, j) => i === j ? { ...v, feed: e.target.value } : v) })}>
+            <option value="">Leave out</option>
+            {feeds.map(f => <option key={f.id} value={f.id}>{f.name}{f.mask && !f.name.includes(f.mask) ? ' · ' + f.mask : ''} · {f.kind.replace('_',' ')}</option>)}
+          </Select>
+        </div>)}
+        {unmapped.length > 0 && <p className="qb-muted">Is one missing from the list? <Link className="link" to={path('accounts?for=quickbooks')}>Connect it to Ducat</Link>, then resume this scan.</p>}
       </Card>
-      {mapping.bank && <Card title="Map categories and tracking" actions={<Badge>{mapped} of {mapping.categories.length} categories</Badge>}>
-        <p className="qb-muted">Confirm the suggestions. Transactions with missing mappings will stay out of this import.</p>
-        {mapping.categories.map((c,i) => <div className="qb-map" key={c.name}>
+      {pairedTwice && <Notice tone="warn">Two QuickBooks accounts point to the same Ducat account. Choose a different one, or leave one out.</Notice>}
+      {plan.categories.length + plan.tracking.length > 0 && <Card title="Match categories" actions={<Badge>{mapped} of {plan.categories.length} matched</Badge>}>
+        <p className="qb-muted">Payments whose category is not matched stay out of this import. Your choices are remembered for next time.</p>
+        {plan.categories.map((c,i) => <div className="qb-map" key={c.name}>
           <span>{c.name}</span>
           <Select disabled={action.busy} aria-label={`Ducat category for ${c.name}`} value={c.id}
-            onChange={e => setMapping({ ...mapping, categories: mapping.categories.map((v,j) => i === j ? { ...v, id: e.target.value } : v) })}>
-            <option value="">Leave unmapped</option>
+            onChange={e => setPlan({ ...plan, categories: plan.categories.map((v,j) => i === j ? { ...v, id: e.target.value } : v) })}>
+            <option value="">Leave unmatched</option>
             {chart.map(a => <option key={a.id} value={a.id}>{a.code} · {a.name}</option>)}
           </Select>
         </div>)}
-        {mapping.tracking.map((c,i) => <div className="qb-map" key={c.kind + c.name}>
+        {plan.tracking.map((c,i) => <div className="qb-map" key={c.kind + c.name}>
           <span>{c.kind === 'class' ? 'Class' : 'Location'} · {c.name}</span>
           <Select disabled={action.busy} aria-label={`Ducat ${c.kind} for ${c.name}`} value={c.id}
-            onChange={e => setMapping({ ...mapping, tracking: mapping.tracking.map((v,j) => i === j ? { ...v, id: e.target.value } : v) })}>
-            <option value="">Leave unmapped</option>
+            onChange={e => setPlan({ ...plan, tracking: plan.tracking.map((v,j) => i === j ? { ...v, id: e.target.value } : v) })}>
+            <option value="">Leave unmatched</option>
             {tracking.filter(t => t.kind === c.kind).map(t => <option key={t.id} value={t.id}>{t.name}</option>)}
           </Select>
         </div>)}
       </Card>}
-      <div className="qb-between"><Button onClick={() => { back(); setFile(undefined); }} disabled={action.busy}>Back</Button>
-        <Button variant="primary" disabled={!mapping.bank || !feed} busy={action.busy} onClick={find}>Find matches</Button></div>
+      <div className="qb-between"><Button onClick={() => { go(0); setFile(undefined); }} disabled={action.busy}>Back</Button>
+        <Button variant="primary" disabled={!paired.length || pairedTwice} busy={action.busy} onClick={find}>Find matches</Button></div>
     </>}
 
-    {step === 2 && review && <>
-      <Card title={`Review ${plural(review.rows.length, 'payment')}`} actions={
+    {step === 2 && <>
+      <Card title={`Review ${plural(rows.length, 'payment')}`} actions={
         selected.length ? <Button size="sm" onClick={() => setChoices({})}>Clear selection</Button> :
-          <Button size="sm" onClick={() => setChoices(suggestions(review))}>Select suggested</Button>
+          <Button size="sm" onClick={() => setChoices(choose(rows, 'suggested'))}>Select ready</Button>
       }>
-        <p className="qb-muted">Up to 100 unique matches with the same payee and date or reference are selected. Choose other matches individually. The original bank dates and amounts stay unchanged.</p>
-        {review.rows.map(item => <MatchRow key={item.row.key} item={item} value={choices[item.row.key]} tracking={tracking}
+        <div className="qb-inline qb-groups">{groups.filter(g => counts.get(g.key)).map(g =>
+          <Button key={g.key} size="sm" variant={group === g.key ? 'primary' : 'secondary'} aria-pressed={group === g.key}
+            onClick={() => { setGroup(g.key); setShown(PAGE); }}>{g.label} · {counts.get(g.key)!.toLocaleString('en-US')}</Button>)}</div>
+        <p className="qb-muted">{groups.find(g => g.key === group)!.about} Bank dates and amounts never change.</p>
+        {group === 'sole' && <div><Button size="sm" onClick={() => setChoices({ ...choose(visible, 'sole'), ...choices })}>
+          Select all {visible.filter(item => sole[item.row.key]).length.toLocaleString('en-US')}</Button></div>}
+        {visible.slice(0, shown).map(item => <MatchRow key={item.row.key} item={item} value={choices[item.row.key]} tracking={tracking}
           onChange={value => setChoices(before => {
             const next = { ...before };
             if (value) next[item.row.key] = value;
             else delete next[item.row.key];
             return next;
           })} />)}
+        {more(visible.length)}
       </Card>
-      {!!review.unmatched.length && <Card><details><summary>{review.unmatched.length} bank rows with no QuickBooks match</summary>
-        {review.unmatched.map(t => <div className="qb-between qb-rule" key={t.id}>
+      {!!unmatched.length && <Card><details><summary>{plural(unmatched.length, 'bank transaction')} with no QuickBooks match</summary>
+        {unmatched.slice(0, 200).map(t => <div className="qb-between qb-rule" key={t.id}>
           <Link target="_blank" className="link" to={path('transactions?txn=' + t.id)}>{fullDay(t.date)} · {t.name}</Link><span>{money(t.amount)}</span>
         </div>)}
+        {unmatched.length > 200 && <p className="qb-muted">Showing the first 200.</p>}
       </details></Card>}
       {duplicated && <Notice tone="warn">One bank transaction was selected twice. Choose a different match or skip a row.</Notice>}
-      {selected.length > 100 && <Notice tone="warn">Apply up to 100 matches at a time. Clear the selection and choose a smaller batch.</Notice>}
       <div className="qb-between qb-bar">
-        <Button onClick={back}>Back</Button>
-        <span aria-live="polite">{plural(updates,'update')} · {plural(selected.length - updates,'link')} · {review.rows.length - selected.length} deferred</span>
-        <Button variant="primary" disabled={!selected.length || selected.length > 100 || duplicated} onClick={() => go(3)}>Review impact</Button>
+        <Button onClick={() => go(1)}>Back</Button>
+        <span aria-live="polite">{plural(updates,'update')} · {plural(selected.length - updates,'link')} · {(rows.length - selected.length).toLocaleString('en-US')} unchanged</span>
+        <Button variant="primary" disabled={!selected.length || duplicated} onClick={() => go(3)}>Review impact</Button>
       </div>
     </>}
-    {step === 3 && review && <>
+    {step === 3 && <>
       <Card title="Confirm selected changes" actions={<Badge tone="pos">0 new bank rows</Badge>}>
-        {selected.map(({ item, t, d, posted }) => <div className="qb-between qb-rule" key={d.key}>
+        {selected.slice(0, shown).map(({ item, t, d, posted }) => <div className="qb-between qb-rule" key={d.key}>
           <div><strong>{t.merchant || t.description}</strong><div className="qb-muted">{fullDay(t.date)} · {money(item.row.amount)} · {item.row.reference}</div></div>
           <div>{posted ? <>{t.entryId ? 'Replace entry' : 'Post'} · <Allocation lines={item.target} tracking={tracking} /></> :
             d.action === 'keep' ? 'Keep Ducat and link' : 'Link only'}
@@ -307,17 +450,27 @@ export function QuickBooks() {
             {d.useMemo && <div className="qb-muted">Use memo · {item.row.memo}</div>}
           </div>
         </div>)}
+        {more(selected.length)}
       </Card>
       <Impact changes={selected} />
-      <p className="qb-muted">Ducat rechecks these matches before applying them together. The other {review.rows.length - selected.length} rows stay unchanged.</p>
-      <div className="qb-between"><Button disabled={action.busy} onClick={back}>Back</Button>
-        <Button variant="primary" busy={action.busy} onClick={apply}>Apply {plural(updates,'update')} and {plural(selected.length - updates,'link')}</Button></div>
+      <p className="qb-muted">Ducat checks each match again, then applies them {BATCH} at a time. You can undo the import afterwards.</p>
+      {progress && <Notice title={`${progress.done.toLocaleString('en-US')} of ${progress.total.toLocaleString('en-US')} imported`}>
+        {action.busy ? 'Keep this page open until it finishes.' : 'The import stopped partway. What was imported is saved.'}</Notice>}
+      <div className="qb-between">
+        {partly ? <Button disabled={action.busy} onClick={() => { setResults([]); void find(); }}>Find matches again</Button> :
+          <Button disabled={action.busy} onClick={() => { queue.current = null; setProgress(undefined); go(2); }}>Back</Button>}
+        <div className="qb-inline">
+          {partly && <Button disabled={action.busy} onClick={() => showResults(results)}>View results</Button>}
+          <Button variant="primary" busy={action.busy} onClick={apply}>{partly ? 'Continue' :
+            `Apply ${plural(updates,'update')} and ${plural(selected.length - updates,'link')}`}</Button>
+        </div>
+      </div>
     </>}
-    {step === 4 && receipt && run && <>
-      <Card title={undo ? 'Preview undo' : run.undone ? 'Import undone' : 'Import complete'}
-        actions={<Badge tone={undo ? 'warn' : 'pos'}>{plural(receipt.changes.length,'match','matches')} · {receipt.deferred} deferred</Badge>}>
-        <p className="qb-muted">Approved by {receipt.actor} · {receipt.mapping.bank}</p>
-        {receipt.changes.map(change => <div className="qb-between qb-rule" key={change.transactionId}>
+    {step === 4 && results.length > 0 && <>
+      <Card title={undo ? 'Preview undo' : undone ? 'Import undone' : 'Import complete'}
+        actions={<Badge tone={undo ? 'warn' : 'pos'}>{plural(allChanges.length,'match','matches')}</Badge>}>
+        <p className="qb-muted">Approved by {results[0]!.receipt!.actor} · {unique(results.map(r => r.receipt!.mapping.bank)).join(', ')}</p>
+        {allChanges.slice(0, shown).map(change => <div className="qb-between qb-rule" key={change.transactionId}>
           <div><Link className="link" to={path('transactions?txn=' + change.transactionId)}>{change.name}</Link>
             <div className="qb-muted">{fullDay(change.date)} · {money(change.amount)}</div></div>
           <div>{undo ? (change.posted ? change.beforeId ? <>Restore <Allocation lines={change.before} tracking={tracking} /></> : 'Return to review' : 'Restore prior link state')
@@ -325,17 +478,19 @@ export function QuickBooks() {
             {!undo && change.reversalId && <> · <Link className="link" to={path('ledger/' + change.reversalId)}>Reversal</Link></>}
           </div>
         </div>)}
+        {more(allChanges.length)}
       </Card>
-      {!run.undone && <Impact changes={receipt.changes} undo={undo} />}
-      {undo && <Notice tone="warn">This reverses imported postings, restores prior categories and removes new links. If anything changed or the period is protected, the whole undo stops.</Notice>}
+      {!undone && <Impact changes={changes} undo={undo} />}
+      {undo && <Notice tone="warn">This reverses imported postings, restores prior categories and removes new links, {BATCH} matches at a time. If something in a batch changed or its period is protected, that batch stays as it is and the undo stops there.</Notice>}
       <div className="qb-between">
         {undo ? <><Button onClick={() => setUndo(false)} disabled={action.busy}>Cancel</Button>
           <Button variant="danger" busy={action.busy} onClick={revert}>Undo import</Button></> : <>
-          {!run.undone && <Button onClick={() => setUndo(true)}>Preview undo</Button>}
+          {!undone && <Button disabled={action.busy} onClick={() => setUndo(true)}>Preview undo</Button>}
           <Button variant="primary" busy={action.busy} onClick={() => action.run(async () => {
-            if (run.source.online) open(await api.scanQuickBooks(run.source.online));
-            else { setFile(undefined); setMethod('file'); go(0); }
-          })}>{run.source.online ? 'Check for changes' : 'Import another export'}</Button>
+            const source = results[0]!.source.online;
+            if (source && status.connection) open(await api.scanQuickBooks({ ...source, connectionId: status.connection.id }));
+            else { setFile(undefined); go(0); }
+          })}>{results[0]!.source.online && status.connection ? 'Check for changes' : 'Back to imports'}</Button>
         </>}
       </div>
     </>}

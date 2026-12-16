@@ -13,7 +13,7 @@ const basic = (app: Config) => 'Basic ' + Buffer.from(app.clientId + ':' + app.s
 async function request(url: string, init: RequestInit) {
   let response: Response;
   try {
-    response = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) });
+    response = await fetch(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(30_000) });
   } catch {
     return core.fail('unavailable', 'QuickBooks could not be reached. Please retry.');
   }
@@ -131,12 +131,12 @@ const account = z.object({ Id: z.string(), FullyQualifiedName: z.string(), Accou
 export async function scanOnline(deps: Deps, ctx: core.Ctx, scope: NonNullable<core.QbSource['online']>): Promise<core.QbSource> {
   const app = config(deps);
   const from = core.qbDate(scope.from), to = core.qbDate(scope.to);
-  if (from > to || core.addDays(from, 92) < to) core.fail('validation', 'Choose a period of 93 days or fewer.');
+  if (from > to) core.fail('validation', 'The first day must come before the last.');
   const { realm, name, token } = await access(ctx, app, scope.connectionId);
   const source: core.QbSource = { label: `${name} · ${from} – ${to}`, online: scope, warnings: [], rows: [] };
   const query = async <T>(entity: 'Account' | 'Purchase' | 'Deposit', shape: z.ZodType<T>) => {
     const records: T[] = [];
-    for (let start = 1; start <= 3001; start += 1000) {
+    for (let start = 1; start <= 20_001; start += 1000) {
       const where = entity === 'Account' ? 'Active IN (true,false)' : `TxnDate >= '${from}' AND TxnDate <= '${to}'`;
       const q = `SELECT * FROM ${entity} WHERE ${where} STARTPOSITION ${start} MAXRESULTS 1000`;
       const data = await read(app, realm, token, 'query?' + new URLSearchParams({ query: q }));
@@ -146,13 +146,14 @@ export async function scanOnline(deps: Deps, ctx: core.Ctx, scope: NonNullable<c
       records.push(...batch.data);
       if (batch.data.length < 1000) return records;
     }
-    return core.fail('validation', 'Too many QuickBooks records. Use a shorter period or an export.');
+    return core.fail('validation', 'That is more than 20,000 QuickBooks records at once. Import a few years at a time.');
   };
-  const accounts = new Map((await query('Account', account)).map(a => [a.Id, a]));
+  const [chart, purchases, deposits] = await Promise.all([query('Account', account), query('Purchase', doc), query('Deposit', doc)]);
+  const accounts = new Map(chart.map(a => [a.Id, a]));
   const seen = new Set<string>();
   for (const type of ['Purchase', 'Deposit'] as const) {
     const debit = type === 'Deposit';
-    for (const d of await query(type, doc)) {
+    for (const d of debit ? deposits : purchases) {
       const key = `${app.environment}:${realm}:${type}:${d.Id}`;
       if (seen.has(key)) core.fail('conflict', 'The QuickBooks data changed while scanning. Retry the period.');
       seen.add(key);

@@ -75,7 +75,7 @@ const aliases = {
 export function quickBooksExport(csv: string, label: string): QbSource {
   if (csv.includes('\0') || csv.includes('\ufffd')) fail('validation', 'Save the export as UTF-8 CSV or XLSX.');
   const rows = parseCsv(csv);
-  if (rows.length > 5000) fail('validation', 'Export a shorter period with at most 5,000 rows.');
+  if (rows.length > 20_000) fail('validation', 'Export at most 20,000 rows at a time, a few years per file.');
   const header = rows.findIndex(r => r.some(v => aliases.date.includes(headerName(v))) &&
     r.some(v => [...aliases.debit, ...aliases.amount, ...aliases.credit].includes(headerName(v))));
   if (header < 0) fail('validation', 'Include Date, Account, Split or Category, and Amount or Debit and Credit in the export.');
