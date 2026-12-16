@@ -1,9 +1,9 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Popover } from '../ui/AccountPicker';
 import { TrackingBlock } from './Tracking';
-import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
-import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SyncOutcome } from '@florin/shared';
+import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SourceAccount, SyncOutcome } from '@florin/shared';
 import { client, errorMessage } from '../lib/api';
 import { dateTime, day, decimal, plural, sourceKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
@@ -981,7 +981,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   const banks = company.features.banks;
   const toast = useToast();
   const confirm = useConfirm();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
   const navigate = useNavigate();
   // sent here by the QuickBooks import, which needs a bank first: the choices open at once, and connecting goes back to it
   const forQuickBooks = page && params.get('for') === 'quickbooks';
@@ -1176,6 +1176,16 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
         <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
           {(data) => {
             const active = data.connections.filter((c) => c.status !== 'disconnected');
+            // the one open on the right: the one clicked, else the first. On a narrow screen there is only the list until one is
+            const picked = active.find((c) => c.id === params.get('connection'));
+            const shown = picked ?? active[0];
+            const pick = (id: string | null) =>
+              setParams((was) => {
+                const next = new URLSearchParams(was);
+                if (id) next.set('connection', id);
+                else next.delete('connection');
+                return next;
+              }, { replace: true });
             const asked = search.trim().toLowerCase();
             const has = (text: string) => !asked || text.toLowerCase().includes(asked);
             const found = choices(data, active.length > 0, true, (choice) => has(`${choice.name} ${choice.description}`));
@@ -1193,19 +1203,38 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                     </EmptyState>
                   </Card>
                 ) : (
-                  <div className="stack">
-                    {active.map((c) => (
+                  <div className={cx('connections-split', picked && 'is-picked')}>
+                    <Card flush className="connections-list">
+                      <ul>
+                        {active.map((c) => (
+                          <ConnectionRow
+                            key={c.id}
+                            connection={c}
+                            current={c.id === shown!.id}
+                            busy={busy[c.id]}
+                            canEdit={canPost}
+                            onOpen={() => pick(c.id)}
+                            onSync={() => void sync(c)}
+                          />
+                        ))}
+                      </ul>
+                    </Card>
+                    <div className="connections-detail">
+                      <Button size="sm" variant="ghost" icon="chevronLeft" className="connections-back" onClick={() => pick(null)}>
+                        All accounts
+                      </Button>
                       <ConnectionCard
-                        key={c.id}
-                        connection={c}
-                        provider={data.providerInfo.find((p) => p.id === c.provider)}
+                        key={shown!.id}
+                        detail
+                        connection={shown!}
+                        provider={data.providerInfo.find((p) => p.id === shown!.provider)}
                         balances={data.balances}
-                        busy={busy[c.id]}
+                        busy={busy[shown!.id]}
                         canEdit={canPost}
-                        onSync={() => void sync(c)}
-                        onDisconnect={() => void disconnect(c)}
+                        onSync={() => void sync(shown!)}
+                        onDisconnect={() => void disconnect(shown!)}
                       />
-                    ))}
+                    </div>
                   </div>
                 )}
 
@@ -1437,11 +1466,93 @@ function useReconnect(connection: Connection, provider: ProviderInfo | undefined
   return { available, start, busy: action.busy, error: open ? null : action.error, dialog };
 }
 
+function ConnectionStatus({ connection }: { connection: Connection }) {
+  const failed = connection.status === 'error';
+  const syncing = firstSyncRunning(connection);
+  return (
+    <Badge tone={connection.paused ? 'neutral' : failed ? 'neg' : syncing ? 'neutral' : 'pos'}>
+      {connection.paused ? 'Paused' : failed ? 'Needs attention' : syncing ? 'Syncing' : 'Active'}
+    </Badge>
+  );
+}
+
+function LastSynced({ connection }: { connection: Connection }) {
+  const syncing = firstSyncRunning(connection);
+  return (
+    <>
+      {connection.lastSyncedAt ? (
+        <>
+          Last synced{' '}
+          <time dateTime={connection.lastSyncedAt} title={dateTime(connection.lastSyncedAt)}>
+            {timeAgo(connection.lastSyncedAt)}
+          </time>
+        </>
+      ) : connection.provider === 'csv' ? (
+        'Updated when you import a file'
+      ) : syncing ? (
+        <span className="connection-syncing">
+          <Spinner size={12} /> Bringing in your transactions
+        </span>
+      ) : (
+        'Not synced yet'
+      )}
+    </>
+  );
+}
+
+/** Nothing for a CSV import, which has nowhere to sync from, or a connection past the plan. */
+function SyncButton({ connection, busy, onSync }: { connection: Connection; busy: 'sync' | 'disconnect' | undefined; onSync: () => void }) {
+  if (connection.provider === 'csv' || connection.paused) return null;
+  if (busy === 'sync')
+    return (
+      <span className="icon-btn">
+        <Spinner size={14} />
+      </span>
+    );
+  return <IconButton icon="refresh" label={`Sync ${connection.displayName}`} disabled={!!busy || firstSyncRunning(connection)} onClick={onSync} />;
+}
+
+/** One connection in the list on the left of the Accounts page; clicking it opens what is in it on the right. */
+function ConnectionRow({
+  connection,
+  current,
+  busy,
+  canEdit,
+  onOpen,
+  onSync,
+}: {
+  connection: Connection;
+  current: boolean;
+  busy: 'sync' | 'disconnect' | undefined;
+  canEdit: boolean;
+  onOpen: () => void;
+  onSync: () => void;
+}) {
+  return (
+    <li className={cx('connection-row', current && 'is-current')}>
+      <button type="button" className="connection-row-open" aria-current={current || undefined} onClick={onOpen}>
+        <ProviderMark provider={markFor(connection.provider, connection.displayName)} failed={connection.status === 'error'} />
+        <span className="connection-row-text">
+          <span className="connection-row-name" title={connection.displayName}>{connection.displayName}</span>
+          <span className="connection-row-sub">
+            <ConnectionStatus connection={connection} />
+            <span className="muted small">
+              <LastSynced connection={connection} />
+            </span>
+          </span>
+        </span>
+      </button>
+      {canEdit && <SyncButton connection={connection} busy={busy} onSync={onSync} />}
+    </li>
+  );
+}
+
 function ConnectionCard({
   connection,
   provider,
   balances,
   compact,
+  detail,
   busy,
   canEdit,
   onSync,
@@ -1453,6 +1564,8 @@ function ConnectionCard({
   balances: BalanceCheck[];
   /** Only the connection's own row, without the balance of each account under it. */
   compact?: boolean;
+  /** Beside the list, whose row already says when it last synced and syncs it. */
+  detail?: boolean;
   busy: 'sync' | 'disconnect' | undefined;
   canEdit: boolean;
   onSync: () => void;
@@ -1461,25 +1574,17 @@ function ConnectionCard({
   const { api, currency, money, path, invalidate } = useCompany();
   const navigate = useNavigate();
   // an account opens its own transactions, every status, so nothing it holds is hidden behind a tab
-  const openAccount = (accountId: string) => navigate(path(`transactions?tab=all&account=${encodeURIComponent(accountId)}`));
+  const transactionsOf = (accountId: string) => path(`transactions?tab=all&account=${encodeURIComponent(accountId)}`);
+  const openAccount = (accountId: string) => navigate(transactionsOf(accountId));
   const failed = connection.status === 'error';
   const syncing = firstSyncRunning(connection);
-  // folded away by whoever is looking, and remembered on this device
-  const foldKey = `ducat.connection.${connection.id}.folded`;
-  const [folded, setFolded] = useState(() => localStorage.getItem(foldKey) === '1');
-  const fold = () => {
-    setFolded((was) => {
-      localStorage.setItem(foldKey, was ? '0' : '1');
-      return !was;
-    });
-  };
   const [renaming, setRenaming] = useState<{ kind: 'connection' | 'account'; id: string; name: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLSpanElement>(null);
   const reconnect = useReconnect(connection, provider);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   return (
-    <Card flush className={cx('connection-card', folded && 'is-folded')}>
+    <Card flush className="connection-card">
       {reconnect.dialog}
       {renaming && (
         <RenameDialog
@@ -1509,37 +1614,16 @@ function ConnectionCard({
                 onClick={() => setRenaming({ kind: 'connection', id: connection.id, name: connection.displayName })}
               />
             )}
-            <Badge tone={connection.paused ? 'neutral' : failed ? 'neg' : syncing ? 'neutral' : 'pos'}>
-              {connection.paused ? 'Paused' : failed ? 'Needs attention' : syncing ? 'Syncing' : 'Active'}
-            </Badge>
+            {!detail && <ConnectionStatus connection={connection} />}
           </p>
           <p className="muted small">
-            {connection.lastSyncedAt ? (
-              <>
-                Last synced{' '}
-                <time dateTime={connection.lastSyncedAt} title={dateTime(connection.lastSyncedAt)}>
-                  {timeAgo(connection.lastSyncedAt)}
-                </time>
-              </>
-            ) : connection.provider === 'csv' ? (
-              'Updated when you import a file'
-            ) : syncing ? (
-              <span className="connection-syncing">
-                <Spinner size={12} /> Bringing in your transactions
-              </span>
-            ) : (
-              'Not synced yet'
-            )}
+            {detail ? plural(connection.accounts.length, 'account') : <LastSynced connection={connection} />}
             {compact && connection.accounts.length > 0 && <> · {plural(connection.accounts.length, 'account')}</>}
           </p>
         </div>
         {canEdit && (
           <div className="connection-actions">
-            {connection.provider !== 'csv' && !connection.paused && (
-              <Button size="sm" icon="refresh" onClick={onSync} busy={busy === 'sync'} disabled={!!busy || syncing}>
-                Sync
-              </Button>
-            )}
+            {!detail && <SyncButton connection={connection} busy={busy} onSync={onSync} />}
             <span ref={menuRef} className="connection-more">
             <IconButton
               icon="more"
@@ -1600,15 +1684,6 @@ function ConnectionCard({
             )}
           </div>
         )}
-        {!compact && connection.accounts.length > 0 && (
-          <IconButton
-            icon={folded ? 'chevronDown' : 'chevronUp'}
-            label={folded ? `Show ${plural(connection.accounts.length, 'account')}` : 'Hide the accounts'}
-            className="connection-fold"
-            aria-expanded={!folded}
-            onClick={fold}
-          />
-        )}
       </div>
       {failed && !connection.paused && connection.lastError && (
         <div className="connection-error">
@@ -1625,7 +1700,15 @@ function ConnectionCard({
           </Notice>
         </div>
       )}
-      {!compact && !folded && connection.accounts.length > 0 && (
+      {!compact && connection.accounts.length > 0 && connection.provider === 'wallet' && (
+        <WalletAccounts
+          accounts={connection.accounts}
+          currency={currency}
+          transactionsPath={transactionsOf}
+          onRename={canEdit ? (a) => setRenaming({ kind: 'account', id: a.id, name: a.name }) : undefined}
+        />
+      )}
+      {!compact && connection.accounts.length > 0 && connection.provider !== 'wallet' && (
         <div className="table-scroll">
           <table className="table table-compact">
             <thead>
@@ -1671,25 +1754,7 @@ function ConnectionCard({
                         )}
                       </span>
                       <span className="txn-sub">
-                        {a.explorer ? (
-                          // a wallet: just where to see it, which stays visible on a narrow screen
-                          <a
-                            className="chain-link"
-                            href={a.explorer.url}
-                            target="_blank"
-                            rel="noreferrer noopener"
-                            title={`See this address on ${a.explorer.name}`}
-                            onClick={(e) => e.stopPropagation()}
-                            onKeyDown={(e) => e.stopPropagation()}
-                          >
-                            View on {a.explorer.name}
-                            <Icon name="external" size={12} />
-                          </a>
-                        ) : (
-                          <>
-                            {sourceKindLabel(a.kind)} · posts to {a.ledgerAccountName}
-                          </>
-                        )}
+                        {sourceKindLabel(a.kind)} · posts to {a.ledgerAccountName}
                       </span>
                     </td>
                     <td className="num">{check?.reported == null ? <span className="faint" title="The institution has not reported a balance">—</span> : <Money value={check.reported} currency={currency} />}</td>
@@ -1717,6 +1782,122 @@ function ConnectionCard({
         </div>
       )}
     </Card>
+  );
+}
+
+const tokenAmount = (n: number): string => n.toLocaleString('en-US', n >= 1 ? { maximumFractionDigits: 4 } : { maximumSignificantDigits: 4 });
+
+/**
+ * A wallet's accounts, each opening to the tokens in it. There is no bank to agree with here: the books keep
+ * each token at its price on the day it moved and this is today's, so the two are not set side by side.
+ */
+function WalletAccounts({
+  accounts,
+  currency,
+  transactionsPath,
+  onRename,
+}: {
+  accounts: SourceAccount[];
+  currency: string;
+  transactionsPath: (accountId: string) => string;
+  onRename?: (account: SourceAccount) => void;
+}) {
+  const [open, setOpen] = useState<Set<string>>(new Set(accounts.length === 1 ? [accounts[0]!.id] : []));
+  const toggle = (id: string) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  return (
+    <div className="table-scroll">
+      <table className="table table-compact wallet-table">
+        <thead>
+          <tr>
+            <th>Account</th>
+            <th className="num">Amount</th>
+            <th className="num">Value</th>
+          </tr>
+        </thead>
+        {accounts.map((a) => {
+          const expanded = open.has(a.id);
+          return (
+            <tbody key={a.id}>
+              <tr
+                className="row-click"
+                tabIndex={0}
+                aria-expanded={expanded}
+                title={expanded ? 'Hide the tokens' : 'Show the tokens'}
+                onClick={() => toggle(a.id)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget || (e.key !== 'Enter' && e.key !== ' ')) return;
+                  e.preventDefault();
+                  toggle(a.id);
+                }}
+              >
+                <td className="txn-desc" colSpan={2}>
+                  <span className="txn-title">
+                    <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={13} /> {a.name}
+                    {a.mask && !a.name.includes(a.mask) && <span className="faint"> ••{a.mask}</span>}
+                    {onRename && (
+                      <IconButton
+                        icon="pencil"
+                        size={13}
+                        label={`Rename ${a.name}`}
+                        className="connection-rename"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onRename(a);
+                        }}
+                      />
+                    )}
+                  </span>
+                  <span className="txn-sub wallet-links">
+                    <Link className="chain-link" to={transactionsPath(a.id)} onClick={(e) => e.stopPropagation()}>
+                      See transactions
+                    </Link>
+                    {a.explorer && (
+                      <a
+                        className="chain-link"
+                        href={a.explorer.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        title={`See this address on ${a.explorer.name}`}
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        View on {a.explorer.name}
+                        <Icon name="external" size={12} />
+                      </a>
+                    )}
+                  </span>
+                </td>
+                <td className="num">
+                  {a.reportedBalance == null ? <span className="faint" title="The balance has not been read yet">—</span> : <Money value={a.reportedBalance} currency={currency} />}
+                </td>
+              </tr>
+              {expanded &&
+                (a.holdings?.length ? (
+                  a.holdings.map((h) => (
+                    <tr key={h.token} className="wallet-token">
+                      <td title={h.token === 'native' ? undefined : h.token}>{h.symbol}</td>
+                      <td className="num muted">{tokenAmount(h.amount)}</td>
+                      <td className="num">
+                        <Money value={h.value} currency={currency} />
+                      </td>
+                    </tr>
+                  ))
+                ) : (
+                  <tr className="wallet-token">
+                    <td colSpan={3} className="muted">
+                      {a.holdings ? 'No tokens with a value in this wallet.' : 'Its tokens show here after the next sync.'}
+                    </td>
+                  </tr>
+                ))}
+            </tbody>
+          );
+        })}
+      </table>
+    </div>
   );
 }
 

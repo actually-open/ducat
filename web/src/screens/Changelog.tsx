@@ -19,6 +19,8 @@ const RELEASES: Release[] = [
       { title: 'History', detail: 'Every change to the books, with who made it. Undo any one of them, or one thing in it, and everything since stays. Or put the whole books back to a time you pick. You see the effect first, nothing is deleted, and an undo can be undone.' },
       { title: 'Save points', detail: 'Name a moment before a large change, so it is easy to go back to.' },
       { title: 'Change sets', detail: 'Ask Claude to move a vendor, or many posted transactions at once, and it proposes one change set. See its effect on net income and every account, then approve or reject all of it.' },
+      { title: 'Accounts, side by side', detail: 'Your connections are listed on the left. Click one to see what is in it on the right. A crypto wallet shows each token it holds and what it is worth.' },
+      { title: 'Rules open', detail: 'Click a rule to see everything it checks and sets, and change it.' },
     ],
   },
   {
@@ -33,7 +35,7 @@ const RELEASES: Release[] = [
       { title: 'A daily sync', detail: 'Every morning Ducat reads the last 30 days of each bank connection again, to pick up anything a bank sent late or changed. Syncs also carry on through updates, and a bank reconnected is never stored twice.' },
       { title: 'Fix the books', detail: 'Ducat checks the books for what is wrong (a bank that disagrees, a card showing you are owed money, money left in Uncategorized, transfers never matched) and the assistant fixes what it can in one go. Press Fix it on Home, or text Ducat "fix my books". Anything only you can do, such as connecting a card, it tells you.' },
       { title: 'Closing the books', detail: 'Close a month on the Close page and it is final: nothing dated in it changes, and the assistant, Fix and rules stop working on it. Anything that arrives late, or needs correcting, is posted in the first open month. Reopening a month takes a reason and reopens the months after it.' },
-      { title: 'Rename accounts', detail: 'Rename a connection or any account under it on the Accounts page, and fold a connection away when you do not need its accounts. The ledger account it posts to takes the same name.' },
+      { title: 'Rename accounts', detail: 'Rename a connection or any account under it on the Accounts page. The ledger account it posts to takes the same name.' },
       { title: 'Payroll logos', detail: 'Gusto, ADP, Workday, Paylocity, Paychex, Rippling and other payroll and benefits providers show their logos.' },
       { title: 'Allowed IPs', detail: 'For a bank connected with an API key, the connect form lists the addresses Ducat calls from, for a key you want to limit to them.' },
       { title: 'A steadier transactions list', detail: 'While a sync or fix run is working, lists update in place instead of flashing.' },

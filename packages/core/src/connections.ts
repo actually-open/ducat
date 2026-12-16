@@ -16,6 +16,17 @@ import { currentSecretsKey, secretsKey } from './secretkeys';
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
+/** One coin or token in a wallet, as it was at the last sync. */
+export interface Holding {
+  /** 'native' for the chain's own coin, else the token's contract or mint. */
+  token: string;
+  symbol: string;
+  /** Whole tokens. */
+  amount: number;
+  /** What it was worth then, in minor units. */
+  value: number;
+}
+
 export interface ProviderAccount {
   externalId: string;
   name: string;
@@ -27,6 +38,8 @@ export interface ProviderAccount {
    * this is the amount owed, as a positive number.
    */
   balance?: number | null;
+  /** For a wallet: what makes up the balance. Read together with it, and kept only when the balance is. */
+  holdings?: Holding[] | null;
 }
 
 export interface SyncResult {
@@ -212,6 +225,8 @@ export interface SourceAccount {
   reportedBalanceAt: string | null;
   /** For a wallet: its address on the chain's block explorer. Null for anything else. */
   explorer: { url: string; name: string } | null;
+  /** For a wallet: what it held at the last sync, the most valuable first. Null until a sync has read it. */
+  holdings: Holding[] | null;
 }
 
 /** A wallet account is kept as "chain:address": its page on that chain's explorer. */
@@ -268,6 +283,7 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
         reportedBalance: a.reported_balance,
         reportedBalanceAt: a.reported_balance_at ? new Date(a.reported_balance_at).toISOString() : null,
         explorer: walletExplorer(a.kind, a.external_id),
+        holdings: a.holdings ?? null,
       })),
   }));
 }
@@ -469,15 +485,17 @@ export async function ensureSourceAccount(
   connectionId: string,
   account: ProviderAccount,
 ): Promise<string> {
+  const holdings = account.balance != null && account.holdings ? JSON.stringify(account.holdings) : null;
   const [existing] = await db.query<{ id: string }>(
     `select id from source_accounts where connection_id = $1 and external_id = $2`,
     [connectionId, account.externalId],
   );
   if (existing) {
     if (account.balance != null) {
-      await db.query(`update source_accounts set reported_balance = $2, reported_balance_at = now() where id = $1`, [
+      await db.query(`update source_accounts set reported_balance = $2, reported_balance_at = now(), holdings = $3::jsonb where id = $1`, [
         existing.id,
         account.balance,
+        holdings,
       ]);
     }
     return existing.id;
@@ -499,9 +517,10 @@ export async function ensureSourceAccount(
       `update source_accounts
           set connection_id = $2,
               reported_balance = coalesce($3::bigint, reported_balance),
-              reported_balance_at = case when $3::bigint is null then reported_balance_at else now() end
+              reported_balance_at = case when $3::bigint is null then reported_balance_at else now() end,
+              holdings = case when $3::bigint is null then holdings else $4::jsonb end
         where id = $1`,
-      [earlier.id, connectionId, account.balance ?? null],
+      [earlier.id, connectionId, account.balance ?? null, holdings],
     );
     return earlier.id;
   }
@@ -527,8 +546,8 @@ export async function ensureSourceAccount(
   const [row] = await db.query<{ id: string }>(
     `insert into source_accounts
        (company_id, connection_id, external_id, name, mask, kind, currency, ledger_account_id,
-        reported_balance, reported_balance_at)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, case when $9::bigint is null then null else now() end)
+        reported_balance, reported_balance_at, holdings)
+     values ($1, $2, $3, $4, $5, $6, $7, $8, $9, case when $9::bigint is null then null else now() end, $10::jsonb)
      returning id`,
     [
       companyId,
@@ -540,6 +559,7 @@ export async function ensureSourceAccount(
       account.currency ?? 'USD',
       ledger!.id,
       account.balance ?? null,
+      holdings,
     ],
   );
   return row!.id;

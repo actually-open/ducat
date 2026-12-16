@@ -43,6 +43,7 @@ import { AddPlans1800600000000 } from './1800600000000-AddPlans';
 import { SyncAttempts1800700000000 } from './1800700000000-SyncAttempts';
 import { QuickBooksPlans1800800000000 } from './1800800000000-QuickBooksPlans';
 import { BookVersions1800900000000 } from './1800900000000-BookVersions';
+import { WalletHoldings1801000000000 } from './1801000000000-WalletHoldings';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -93,4 +94,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   SyncAttempts1800700000000,
   QuickBooksPlans1800800000000,
   BookVersions1800900000000,
+  WalletHoldings1801000000000,
 ];

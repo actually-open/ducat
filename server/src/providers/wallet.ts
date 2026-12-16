@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { IncomingTransaction, Provider, SyncResult } from '@florin/core';
+import type { Holding, IncomingTransaction, Provider, SyncResult } from '@florin/core';
 import { ProviderError, readCursor, requestJson } from './http';
 
 /**
@@ -29,7 +29,7 @@ import { ProviderError, readCursor, requestJson } from './http';
  *   GET https://api.etherscan.io/v2/api ?chainid &module=account &action=balance|tokenbalance &address
  *       [&contractaddress] &tag=latest &apikey -> { status: '1', result: '<base units>' }
  *   GET https://pro-api.solscan.io/v2.0/account/portfolio ?address, header `token`
- *       -> { success, data: { total_value, native_balance, tokens: [{ token_address, amount, balance, token_decimals, token_price, value }] } }
+ *       -> { success, data: { total_value, native_balance, tokens: [{ token_address, token_symbol, amount, balance, token_decimals, token_price, value }] } }
  *   GET coingecko /simple/price ?ids &vs_currencies=usd and /simple/token_price/{platform} ?contract_addresses &vs_currencies=usd
  * The ledger adds up what went in and out at each day's price, so for anything but stablecoins the two differ
  * by the gain or loss since: that difference is shown, never booked as an opening balance.
@@ -566,41 +566,64 @@ async function etherscanValue(chain: WalletChain, query: Record<string, string>)
   return reply.result;
 }
 
-/** Every token contract the wallet has ever sent or received, with its decimals. For a wallet synced before these were kept. */
-async function tokensSeen(chain: WalletChain, address: string): Promise<Record<string, number>> {
+/** What a wallet holds now: the total in cents, and the tokens that make it up (null when only a total is known). */
+interface Held {
+  balance: number;
+  holdings: Holding[] | null;
+}
+
+/** No more than this many tokens are listed for a wallet. */
+const MAX_HOLDINGS = 100;
+
+/** The most valuable first, without what is worth less than a cent. */
+const listed = (held: { token: string; symbol: string; amount: number; usd: number }[]): Holding[] =>
+  held
+    .map((h) => ({ token: h.token, symbol: h.symbol, amount: h.amount, value: Math.round(h.usd * 100) }))
+    .filter((h) => h.value > 0)
+    .sort((a, b) => b.value - a.value)
+    .slice(0, MAX_HOLDINGS);
+
+/** Every token contract the wallet has ever sent or received, with its decimals and symbol. For a wallet synced before these were kept. */
+async function tokensSeen(chain: WalletChain, address: string): Promise<{ tokens: Record<string, number>; symbols: Record<string, string> }> {
   const { rows } = await etherscanList<EtherscanTx>(chain, 'tokentx', address, 0);
-  const out: Record<string, number> = {};
+  const tokens: Record<string, number> = {};
+  const symbols: Record<string, string> = {};
   for (const row of rows) {
-    if (row.contractAddress && Object.keys(out).length < MAX_TOKENS) out[row.contractAddress.toLowerCase()] = Number(row.tokenDecimal ?? 18);
+    if (!row.contractAddress || Object.keys(tokens).length >= MAX_TOKENS) continue;
+    const contract = row.contractAddress.toLowerCase();
+    tokens[contract] = Number(row.tokenDecimal ?? 18);
+    if (row.tokenSymbol) symbols[contract] = row.tokenSymbol.slice(0, 16);
   }
-  return out;
+  return { tokens, symbols };
 }
 
 /**
- * What an EVM wallet holds today, in cents: its coin from Etherscan's balance, and each token it has held
+ * What an EVM wallet holds today: its coin from Etherscan's balance, and each token it has held
  * that CoinGecko prices (or that is a stablecoin) from tokenbalance. A token with no price is left out, as in
  * the history. Null when the wallet holds its coin and there is no price for it: a figure without it would be wrong.
  */
-async function evmBalance(chain: WalletChain, address: string, tokens: Record<string, number>): Promise<number | null> {
+async function evmBalance(chain: WalletChain, address: string, tokens: Record<string, number>, symbols: Record<string, string>): Promise<Held | null> {
   const prices = await currentPrices(chain, Object.keys(tokens));
-  let usd = 0;
+  const held: { token: string; symbol: string; amount: number; usd: number }[] = [];
   const coin = units(await etherscanValue(chain, { action: 'balance', address }), chain.native.decimals);
   if (coin > 0) {
     const p = prices.get('native');
     if (p == null) return null;
-    usd += coin * p;
+    held.push({ token: 'native', symbol: chain.native.symbol, amount: coin, usd: coin * p });
   }
   for (const [contract, decimals] of Object.entries(tokens)) {
     const p = prices.get(contract);
     if (p == null) continue;
     await sleep(ETHERSCAN_GAP_MS);
-    usd += units(await etherscanValue(chain, { action: 'tokenbalance', contractaddress: contract, address }), decimals) * p;
+    const amount = units(await etherscanValue(chain, { action: 'tokenbalance', contractaddress: contract, address }), decimals);
+    held.push({ token: contract, symbol: chain.stable[contract] ?? symbols[contract] ?? short(contract), amount, usd: amount * p });
   }
-  return Math.round(usd * 100);
+  return { balance: Math.round(held.reduce((sum, h) => sum + h.usd, 0) * 100), holdings: listed(held) };
 }
 
 interface SolscanHolding {
   token_address?: string;
+  token_symbol?: string;
   amount?: number | string;
   balance?: number | string;
   token_decimals?: number;
@@ -614,10 +637,10 @@ interface SolscanPortfolio {
 }
 
 /**
- * What a Solana wallet holds today, in cents, from Solscan's portfolio: its SOL and tokens at Solscan's
+ * What a Solana wallet holds today, from Solscan's portfolio: its SOL and tokens at Solscan's
  * prices, stablecoins at a dollar. Null when the answer has nothing that can be put in dollars.
  */
-async function solanaBalance(chain: WalletChain, address: string): Promise<number | null> {
+async function solanaBalance(chain: WalletChain, address: string): Promise<Held | null> {
   const key = solscanKey();
   const reply = await requestJson<SolscanPortfolio>('Solscan', 'https://pro-api.solscan.io/v2.0/account/portfolio', {
     query: { address },
@@ -630,28 +653,35 @@ async function solanaBalance(chain: WalletChain, address: string): Promise<numbe
     const n = typeof v === 'string' ? Number(v) : v;
     return typeof n === 'number' && Number.isFinite(n) ? n : null;
   };
+  const wholeOf = (h: SolscanHolding): number | null =>
+    num(h.balance) ?? (num(h.amount) != null && h.token_decimals != null ? num(h.amount)! / 10 ** h.token_decimals : null);
   const worth = (h: SolscanHolding): number | null => {
-    const whole = num(h.balance) ?? (num(h.amount) != null && h.token_decimals != null ? num(h.amount)! / 10 ** h.token_decimals : null);
+    const whole = wholeOf(h);
     if (h.token_address && chain.stable[h.token_address] && whole != null) return whole;
     const value = num(h.value);
     if (value != null) return value;
     const price = num(h.token_price);
     return whole != null && price != null ? whole * price : null;
   };
-  let usd = 0;
-  let known = false;
-  for (const h of [reply.data.native_balance, ...(reply.data.tokens ?? [])]) {
+  const held: { token: string; symbol: string; amount: number; usd: number }[] = [];
+  // a token worth something whose amount cannot be read counts towards the total, but then the list is not the whole of it
+  let complete = true;
+  const { native_balance: coin, tokens = [] } = reply.data;
+  for (const h of [coin, ...tokens]) {
     if (!h) continue;
-    const v = worth(h);
-    if (v == null) continue;
-    usd += v;
-    known = true;
+    const usd = worth(h);
+    if (usd == null) continue;
+    const amount = wholeOf(h);
+    if (amount == null) complete = false;
+    const token = h === coin ? 'native' : (h.token_address ?? '');
+    const symbol = h === coin ? chain.native.symbol : (chain.stable[token] ?? (h.token_symbol?.trim().slice(0, 16) || (token ? short(token) : 'Token')));
+    held.push({ token, symbol, amount: amount ?? 0, usd });
   }
-  if (!known) {
+  if (held.length === 0) {
     const total = num(reply.data.total_value);
-    return total == null ? null : Math.round(total * 100);
+    return total == null ? null : { balance: Math.round(total * 100), holdings: null };
   }
-  return Math.round(usd * 100);
+  return { balance: Math.round(held.reduce((sum, h) => sum + h.usd, 0) * 100), holdings: complete ? listed(held) : null };
 }
 
 // ---------------------------------------------------------------- one wallet
@@ -662,6 +692,8 @@ interface WalletCursor {
   time?: number;
   /** EVM token contracts the wallet has held, with their decimals, to read their balances. */
   tokens?: Record<string, number>;
+  /** What those tokens are called, to list them. */
+  symbols?: Record<string, string>;
 }
 
 /** A single wallet keeps its position at the top; a portfolio keeps one a wallet under `wallets`. */
@@ -678,17 +710,18 @@ interface Target {
 
 const keyOf = (t: Target): string => `${t.chain.id}:${t.address}`;
 
-const accountOf = (t: Target, balance: number | null) => ({
+const accountOf = (t: Target, held: Held | null) => ({
   externalId: keyOf(t),
   name: `${t.chain.name} wallet`,
   mask: t.address.slice(-4),
   kind: 'wallet' as const,
   currency: 'USD',
-  balance,
+  balance: held?.balance ?? null,
+  holdings: held?.holdings ?? null,
 });
 
 /** A wallet's new rows, where to start next time, and what it holds now (null when that could not be read). */
-async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ rows: IncomingTransaction[]; next: WalletCursor; balance: number | null }> {
+async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ rows: IncomingTransaction[]; next: WalletCursor; held: Held | null }> {
   const { chain, address } = t;
   let legs: Leg[];
   let fees: Fee[] = [];
@@ -697,11 +730,18 @@ async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ 
     const read = await readEvm(chain, address, prev?.block ?? 0);
     legs = read.legs;
     fees = read.fees;
-    const tokens = { ...(prev?.tokens ?? ((prev?.block ?? 0) > 0 ? await tokensSeen(chain, address) : {})) };
+    const past = prev?.tokens == null && (prev?.block ?? 0) > 0 ? await tokensSeen(chain, address) : null;
+    const tokens = { ...(prev?.tokens ?? past?.tokens) };
+    let symbols: Record<string, string> | undefined = { ...(prev?.symbols ?? past?.symbols) };
+    if (prev?.tokens && !prev.symbols && Object.keys(tokens).some((c) => !chain.stable[c])) {
+      // synced before symbols were kept: read them once. A name is not worth failing the sync for, so the next one tries again
+      symbols = await tokensSeen(chain, address).then((seen) => seen.symbols, () => undefined);
+    }
     for (const leg of legs) {
       if (leg.token !== 'native' && leg.decimals != null && (leg.token in tokens || Object.keys(tokens).length < MAX_TOKENS)) tokens[leg.token] = leg.decimals;
+      if (symbols && leg.token in tokens) symbols[leg.token] = leg.symbol;
     }
-    next = { block: read.lastBlock, tokens };
+    next = { block: read.lastBlock, tokens, ...(symbols && { symbols }) };
   } else {
     const read = await readSolana(chain, address, prev?.time ?? 0);
     legs = read.legs;
@@ -710,13 +750,13 @@ async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ 
   const price = await pricer(chain, legs, fees);
   const rows = toRows(chain, legs, fees, price);
   // the balance is worth having but not worth failing the sync for: the history still comes in without it
-  let balance: number | null = null;
+  let held: Held | null = null;
   try {
-    balance = chain.via === 'etherscan' ? await evmBalance(chain, address, next.tokens ?? {}) : await solanaBalance(chain, address);
+    held = chain.via === 'etherscan' ? await evmBalance(chain, address, next.tokens ?? {}, next.symbols ?? {}) : await solanaBalance(chain, address);
   } catch {
-    balance = null;
+    held = null;
   }
-  return { rows, next, balance };
+  return { rows, next, held };
 }
 
 // ---------------------------------------------------------------- a portfolio
@@ -777,9 +817,9 @@ async function syncPortfolio(credentials: Record<string, string>, from: Cursor |
       continue;
     }
     // an address is only an account on the chains it has been used on
-    if (!before[key] && got.rows.length === 0 && !(got.balance && got.balance > 0)) continue;
+    if (!before[key] && got.rows.length === 0 && !(got.held && got.held.balance > 0)) continue;
     wallets[key] = got.next;
-    result.accounts.push(accountOf(t, got.balance));
+    result.accounts.push(accountOf(t, got.held));
     for (const transaction of got.rows) result.transactions.push({ accountExternalId: key, transaction });
   }
   if (read === 0) throw new ProviderError('None of these wallets can be read on this server. It needs ETHERSCAN_API_KEY or SOLSCAN_API_KEY.');
@@ -832,9 +872,9 @@ export const walletProvider: Provider = {
     const ready = chainReadiness(chain);
     if (!ready.available) throw new ProviderError(`${chain.name} wallets are not set up on this server. ${ready.note}`);
     const t = { chain, address };
-    const { rows, next, balance } = await readWallet(t, from ?? undefined);
+    const { rows, next, held } = await readWallet(t, from ?? undefined);
     return {
-      accounts: [accountOf(t, balance)],
+      accounts: [accountOf(t, held)],
       transactions: rows.map((transaction) => ({ accountExternalId: keyOf(t), transaction })),
       cursor: JSON.stringify({ v: 1, ...next } satisfies Cursor),
     };
