@@ -681,6 +681,18 @@ export function companyRoutes(deps: Deps): Router {
     const { name } = body(req, z.object({ name: z.string().min(1).max(120) }));
     res.status(201).json(await core.createSavePoint(ctxOf(req), name));
   });
+  /** The separate things one step of the history did, and undoing it or some of them. */
+  r.get('/history/changes/:key', async (req, res) => {
+    res.json(await core.historyChanges(ctxOf(req), String(req.params.key)));
+  });
+  r.post('/history/changes/:key/preview', async (req, res) => {
+    const { only } = body(req, z.object({ only: z.array(z.string()).max(1000).optional() }));
+    res.json(await core.previewUndo(ctxOf(req), String(req.params.key), only));
+  });
+  r.post('/history/changes/:key/undo', heavyLimit, async (req, res) => {
+    const { revision, only } = body(req, z.object({ revision: z.string().min(1), only: z.array(z.string()).max(1000).optional() }));
+    res.json(await core.undoChange(ctxOf(req), String(req.params.key), revision, only));
+  });
   r.get('/history/restore', async (req, res) => {
     res.json(await core.previewRestore(ctxOf(req), str(req.query.point) ?? ''));
   });

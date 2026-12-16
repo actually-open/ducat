@@ -375,6 +375,42 @@ describe('QuickBooks transaction updates', () => {
     expect({ links: await links(), trial: await trial() }).toEqual(imported);
     await use('restore_books', { restore_to: back.restore_to, approval: (await use('preview_restore', { restore_to: back.restore_to })).approval });
 
+    // undoing only the import, from before versions were kept: its links go with it, and come back when it is redone
+    const rerun = (await call(base + '/runs', { label: 'again.csv', csv: text })).json.id as string;
+    await use('quickbooks_map', { run_id: rerun });
+    await use('quickbooks_map', { run_id: rerun, categories: [
+      { name: 'Software', account_id: account('6200') }, { name: 'Supplies', account_id: account('6510') },
+      { name: 'Meals', account_id: account('6410') }, { name: 'Payroll Liability', account_id: account('2200') },
+    ] });
+    const plan2 = await use('quickbooks_preview', { run_id: rerun, keep_account_ids: [account('5100')] });
+    const trialBefore = await trial();
+    const second2 = await use('quickbooks_apply', { run_id: rerun, approval: plan2.approval });
+    const done2 = { links: await links(), trial: await trial() };
+    expect(done2.links).toHaveLength(second2.applied);
+    await db.query(`delete from book_versions where company_id = $1`, [ctx.companyId]);
+    // as the migration leaves it: only how things are now
+    await db.query(`insert into book_versions (company_id, kind, object_id, state) select company_id, 'transaction', id, jsonb_build_object('status', status, 'entry_id', entry_id) from source_transactions`);
+    await db.query(`insert into book_versions (company_id, kind, object_id, state) select company_id, 'link', transaction_id, to_jsonb(q) from quickbooks_links q`);
+    await db.query(`insert into book_versions (company_id, kind, object_id, state) select company_id, 'import', id, jsonb_build_object('undone', undone_at is not null) from quickbooks_runs where applied_at is not null`);
+    const change = (await step('import')).change_id;
+    const view = await use('preview_undo', { change_id: change });
+    expect(view).toMatchObject({ skipped: [], bank_change: '240.00' });
+    expect(view.parts).toHaveLength(view.changes_undone);
+    expect((await use('undo_change', { change_id: change, approval: 'made-up' })).error).toContain('preview');
+    expect(await use('undo_change', { change_id: change, approval: view.approval })).toMatchObject({ undone: true });
+    expect({ links: await links(), trial: await trial() }).toEqual({ links: [], trial: trialBefore });
+    const redo = (await step('undo')).change_id;
+    await use('undo_change', { change_id: redo, approval: (await use('preview_undo', { change_id: redo })).approval });
+    expect({ links: (await links()).length, trial: await trial() }).toEqual({ links: done2.links.length, trial: done2.trial });
+    const last = (await call(`/api/c/${ctx.companyId}/history`)).json.items[0] as core.HistoryItem;
+    expect(last.title).toBe('Redid: QuickBooks import');
+    const web = `/api/c/${ctx.companyId}/history/changes/${last.key}`;
+    const one = (await call(web)).json[0] as core.HistoryChange;
+    const alone = (await call(web + '/preview', { only: [one.id] })).json as core.UndoPreview;
+    expect(alone).toMatchObject({ changes: 1, skipped: [] });
+    expect((await call(web + '/undo', { only: [one.id], revision: alone.revision })).status).toBe(200);
+    expect((await links()).length).toBe(done2.links.length - 1);
+
     // the same over the web API, and a change set proposed across posted transactions
     const api = `/api/c/${ctx.companyId}`;
     expect((await call(api + '/history/save-points', { name: 'Clean' })).status).toBe(201);

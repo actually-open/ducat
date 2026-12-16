@@ -37,7 +37,8 @@ import {
 } from './quickbooks-plan';
 import { changeSetImpact, proposeBulkChange } from './change-sets';
 import type { LedgerImpact } from './impact';
-import { bookHistory, createSavePoint, previewRestore, restoreBooks, type RestorePreview } from './restore';
+import { bookHistory, createSavePoint, historyChanges, previewUndo, undoChange, type UndoPreview } from './history';
+import { previewRestore, restoreBooks, type RestorePreview } from './restore';
 import { quickBooksHistory, requireQbUser, type QbRun, type QbStatus } from './quickbooks';
 import type { CategoryMatcher } from './quickbooks-suggest';
 import { createRule, listRules, previewRule } from './rules';
@@ -104,6 +105,18 @@ const impactView = (p: LedgerImpact) => ({
   net_income_change: money(p.netIncomeChange),
   bank_change: money(p.bankChange),
   account_changes: p.accounts.slice(0, 40).map((a) => ({ account: `${a.code} ${a.name}`, change: money(a.change) })),
+});
+const undoView = (p: UndoPreview, env: ToolEnv, ctx: Ctx) => ({
+  change_id: p.key,
+  change: p.title,
+  approval: p.revision,
+  changes_undone: p.changes,
+  skipped: p.skipped,
+  entries_reversed: p.reversals,
+  entries_reposted: p.reposts,
+  closed_month_corrections_dated_in: p.postedIn ?? undefined,
+  ...impactView(p),
+  url: link(env, ctx, '/history'),
 });
 const restoreView = (p: RestorePreview, env: ToolEnv, ctx: Ctx) => ({
   restore_to: p.point,
@@ -656,7 +669,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'book_history',
     title: 'What changed the books',
     description:
-      'The history of the books, newest first: each run of entries someone posted, imports, restores and named save points. Each has a restore_to moment for preview_restore, which puts the books back to just before that change, or to the save point.',
+      'The history of the books, newest first: each run of entries someone posted, imports, restores and named save points. To take one change back and leave the rest, pass its change_id to preview_undo, however old it is. restore_to is for putting the whole books back to just before it, or to a save point, with preview_restore.',
     scope: 'read',
     input: {
       before: z.string().optional().describe('next from an earlier call, for older changes.'),
@@ -667,8 +680,8 @@ export const TOOLS: ToolDef<any>[] = [
       return {
         earliest_restore: h.since,
         changes: h.items.map((c) => ({
-          what: c.title, kind: c.kind, by: c.actorLabel, channel: c.channel, started_at: c.startedAt, ended_at: c.endedAt,
-          entries_posted: c.posted, entries_reversed: c.reversed, restore_to: c.point,
+          change_id: c.kind === 'save_point' ? undefined : c.key, what: c.title, kind: c.kind, by: c.actorLabel, channel: c.channel, started_at: c.startedAt, ended_at: c.endedAt,
+          entries_posted: c.posted, entries_reversed: c.reversed, separate_changes: c.changes, can_undo: c.undoable, restore_to: c.point,
         })),
         next: h.next,
         url: link(env, ctx, '/history'),
@@ -1705,6 +1718,39 @@ export const TOOLS: ToolDef<any>[] = [
       const p = await createSavePoint(ctx, i.name);
       return { name: p.name, restore_to: p.point };
     },
+  }),
+  tool({
+    name: 'preview_undo',
+    title: 'Preview undoing one change',
+    description:
+      'What undoing one change from book_history would do, leaving everything done since alone: each separate thing it changed with what it goes back to, and the effect on net income and each account. Nothing posts. A thing that was changed again since is skipped; undo the later change first.',
+    scope: 'post',
+    input: {
+      change_id: z.string().describe('A change_id from book_history.'),
+      only: z.array(z.string()).max(500).optional().describe('To undo only some of it: ids from parts in an earlier preview.'),
+    },
+    run: async (ctx, i, env) => {
+      const [p, parts] = [await previewUndo(ctx, i.change_id, i.only), await historyChanges(ctx, i.change_id, 100)];
+      return {
+        ...undoView(p, env, ctx),
+        parts: parts
+          .filter((c) => !i.only?.length || i.only.includes(c.id))
+          .map((c) => ({ id: c.id, date: c.date, description: c.description, amount: money(c.amount), now: c.to ?? 'in review', goes_back_to: c.from ?? 'in review', cannot_undo: c.blocked ?? undefined })),
+      };
+    },
+  }),
+  tool({
+    name: 'undo_change',
+    title: 'Undo one change',
+    description:
+      'Undo one change from book_history exactly as preview_undo showed, all or nothing, and leave everything done since alone. Nothing is deleted, and the undo can be undone. Only call it once a person has agreed to the preview.',
+    scope: 'post',
+    input: {
+      change_id: z.string(),
+      approval: z.string().min(1).describe('The approval from the latest preview_undo, with the same only.'),
+      only: z.array(z.string()).max(500).optional(),
+    },
+    run: async (ctx, i, env) => ({ undone: true, ...undoView(await undoChange(ctx, i.change_id, i.approval, i.only), env, ctx), approval: undefined }),
   }),
   tool({
     name: 'preview_restore',

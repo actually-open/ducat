@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { HistoryItem } from '@florin/shared';
+import { Link } from 'react-router-dom';
+import type { HistoryChange, HistoryItem, RestoreTransactionChange } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { channelLabel, dateTime, day, plural } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
@@ -9,7 +10,7 @@ import { ImpactTable } from '../ui/Impact';
 import { Modal, useToast } from '../ui/overlay';
 import { Button, Card, EmptyState, ErrorState, Field, FormError, Input, Money, Notice, PageHeader, SkeletonRows } from '../ui/primitives';
 
-const ICON: Record<HistoryItem['kind'], IconName> = { change: 'ledger', import: 'download', restore: 'history', save_point: 'check' };
+const ICON: Record<HistoryItem['kind'], IconName> = { change: 'ledger', import: 'download', restore: 'history', undo: 'history', save_point: 'check' };
 
 /** A moment to put the books back to, and how to say it. */
 interface Target {
@@ -17,13 +18,22 @@ interface Target {
   label: string;
 }
 
-/** What changed the books and when, and putting them back to how they were. */
+/** A change to undo, or only some of the things in it. */
+interface Undoing {
+  key: string;
+  title: string;
+  only?: string[];
+}
+
+/** What changed the books and when, undoing any one of them, and putting everything back to a moment. */
 export function History() {
   useDocumentTitle('History');
   const { api, versions, canPost } = useCompany();
   const [older, setOlder] = useState<HistoryItem[]>([]);
   const [next, setNext] = useState<string | null>(null);
   const [target, setTarget] = useState<Target | null>(null);
+  const [undoing, setUndoing] = useState<Undoing | null>(null);
+  const [open, setOpen] = useState<string | null>(null);
   const [asking, setAsking] = useState<'save' | 'time' | null>(null);
   const more = useAction();
   const history = useQuery(() => api.history(), [api], true, [versions.entries]);
@@ -48,7 +58,7 @@ export function History() {
         }
       />
       <p className="muted history-intro">
-        Every change to the books. Restore to put them back to how they were: nothing is deleted, and a restore can be undone here too.
+        Undo any change on its own, and everything since stays as it is. Nothing is deleted, so an undo can be undone too.
       </p>
       <Card flush>
         {history.loading ? (
@@ -60,26 +70,42 @@ export function History() {
         ) : (
           <ul className="history-list">
             {items.map((item) => (
-              <li key={item.key} className="history-row">
-                <span className={`history-icon is-${item.kind}`}><Icon name={ICON[item.kind]} size={15} /></span>
-                <div className="history-main">
-                  <p className="history-title">{item.title}</p>
-                  <p className="muted history-meta">
-                    {[
-                      dateTime(item.startedAt),
-                      item.actorLabel,
-                      item.kind === 'save_point' ? 'save point' : item.actorKind === 'system' ? null : `via ${channelLabel(item.channel)}`,
-                      item.posted + item.reversed > 1 ? `${item.posted.toLocaleString()} posted, ${item.reversed.toLocaleString()} reversed` : null,
-                    ].filter(Boolean).join(' · ')}
-                  </p>
+              <li key={item.key} className="history-item">
+                <div className="history-row">
+                  <span className={`history-icon is-${item.kind}`}><Icon name={ICON[item.kind]} size={15} /></span>
+                  <div className="history-main">
+                    <p className="history-title">{item.title}</p>
+                    <p className="muted history-meta">
+                      {[
+                        dateTime(item.startedAt),
+                        item.actorLabel,
+                        item.kind === 'save_point' ? 'save point' : item.actorKind === 'system' ? null : `via ${channelLabel(item.channel)}`,
+                        item.changes > 1 ? plural(item.changes, 'change') : null,
+                      ].filter(Boolean).join(' · ')}
+                    </p>
+                  </div>
+                  {item.kind === 'save_point' ? (
+                    canPost && item.point && <Button size="sm" onClick={() => setTarget({ point: item.point!, label: `“${item.title}”` })}>Restore</Button>
+                  ) : (
+                    <div className="history-actions">
+                      <Button size="sm" variant="ghost" aria-expanded={open === item.key} onClick={() => setOpen((k) => (k === item.key ? null : item.key))}>
+                        {open === item.key ? 'Hide' : 'Details'}
+                      </Button>
+                      {canPost &&
+                        (item.undoable > 0 ? (
+                          <Button size="sm" onClick={() => setUndoing({ key: item.key, title: item.title })}>Undo</Button>
+                        ) : (
+                          <span className="faint history-done">Can’t undo</span>
+                        ))}
+                    </div>
+                  )}
                 </div>
-                {canPost && item.point && (
-                  <Button
-                    size="sm"
-                    onClick={() => setTarget({ point: item.point!, label: item.kind === 'save_point' ? `“${item.title}”` : `just before “${item.title}”` })}
-                  >
-                    {item.kind === 'save_point' ? 'Restore' : item.kind === 'restore' ? 'Undo restore' : 'Restore to before'}
-                  </Button>
+                {open === item.key && (
+                  <ChangeList
+                    item={item}
+                    onUndo={(c) => setUndoing({ key: item.key, title: c.description, only: [c.id] })}
+                    onRestore={item.point && canPost ? () => setTarget({ point: item.point!, label: `just before “${item.title}”` }) : undefined}
+                  />
                 )}
               </li>
             ))}
@@ -104,7 +130,7 @@ export function History() {
       )}
       <FormError message={more.error} />
       {history.data && (
-        <p className="faint history-intro">Versions are kept since {dateTime(history.data.since)}. Changes before that are listed but cannot be restored to.</p>
+        <p className="faint history-intro">The whole books can be put back to any moment since {dateTime(history.data.since)}. Single changes can be undone however old they are.</p>
       )}
       {asking === 'save' && <SavePointDialog onClose={() => setAsking(null)} onSaved={() => void history.reload()} />}
       {asking === 'time' && (
@@ -117,8 +143,105 @@ export function History() {
           }}
         />
       )}
+      {undoing && <UndoDialog undoing={undoing} onClose={() => setUndoing(null)} onDone={() => void history.reload()} />}
       {target && <RestoreDialog target={target} onClose={() => setTarget(null)} onDone={() => void history.reload()} />}
     </>
+  );
+}
+
+/** The separate things one step did, each of which can be undone alone. */
+function ChangeList({ item, onUndo, onRestore }: { item: HistoryItem; onUndo: (c: HistoryChange) => void; onRestore?: () => void }) {
+  const { api, currency, canPost, path, versions } = useCompany();
+  const changes = useQuery(() => api.historyChanges(item.key), [api, item.key], true, [versions.entries]);
+  return (
+    <div className="history-detail">
+      {changes.loading ? (
+        <SkeletonRows rows={Math.min(item.changes, 3)} />
+      ) : changes.error !== undefined ? (
+        <ErrorState error={changes.error} onRetry={() => void changes.reload()} />
+      ) : (
+        <ul>
+          {changes.data!.map((c) => (
+            <li key={c.id}>
+              <span className="history-change">
+                <Link to={path(`ledger/${c.entryId}`)}>{c.description}</Link>
+                <span className="muted">
+                  {day(c.date)} · {c.from || c.to ? `${c.from ?? (c.transactionId ? 'In review' : 'Not in the books')} → ${c.to ?? (c.transactionId ? 'In review' : 'Reversed')}` : 'No category'}
+                </span>
+              </span>
+              <Money value={c.amount} currency={currency} />
+              {canPost && (c.blocked ? <span className="faint history-done">{c.blocked}</span> : <Button size="sm" onClick={() => onUndo(c)}>Undo</Button>)}
+            </li>
+          ))}
+        </ul>
+      )}
+      {changes.data && changes.data.length < item.changes && <p className="faint">The largest {changes.data.length} of {item.changes.toLocaleString()} are shown.</p>}
+      {onRestore && <Button size="sm" variant="ghost" icon="history" onClick={onRestore}>Put the whole books back to before this</Button>}
+    </div>
+  );
+}
+
+function UndoDialog({ undoing, onClose, onDone }: { undoing: Undoing; onClose: () => void; onDone: () => void }) {
+  const { api, currency, invalidate, refreshCompany } = useCompany();
+  const toast = useToast();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const preview = useQuery(() => api.previewUndo(undoing.key, undoing.only), [api, undoing.key, undoing.only]);
+  const p = preview.data;
+
+  const undo = async () => {
+    if (!p) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const done = await api.undoChange(undoing.key, p.revision, undoing.only);
+      toast({ tone: 'success', title: done.changes === 1 ? 'Change undone' : `${plural(done.changes, 'change')} undone`, body: 'You can undo this from History too.' });
+      invalidate('transactions', 'entries', 'proposals', 'accounts');
+      onDone();
+      onClose();
+      void refreshCompany();
+    } catch (err) {
+      setError(errorMessage(err));
+      void preview.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal
+      title={`Undo “${undoing.title}”`}
+      description="Only this is taken back. Nothing has changed yet."
+      onClose={onClose}
+      busy={busy}
+      width={620}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={busy}>Cancel</Button>
+          <Button variant="primary" icon="history" busy={busy} disabled={!p || p.changes === 0 || preview.refreshing} onClick={() => void undo()}>
+            {p && p.changes > 1 ? `Undo ${p.changes.toLocaleString()} changes` : 'Undo'}
+          </Button>
+        </>
+      }
+    >
+      {preview.loading ? (
+        <SkeletonRows rows={4} />
+      ) : preview.error !== undefined ? (
+        <ErrorState error={preview.error} onRetry={() => void preview.reload()} />
+      ) : (
+        <div className="stack">
+          {p!.skipped.length > 0 && (
+            <Notice tone="warn" icon="alert" title={p!.changes ? 'Some of it stays as it is' : 'There is nothing left to undo here'}>
+              {p!.skipped.map((s) => `${s.reason}: ${s.count.toLocaleString()}`).join('. ')}.
+            </Notice>
+          )}
+          {p!.postedIn && <Notice icon="close">The month is closed, so the correction is dated in {p!.postedIn}.</Notice>}
+          {p!.changes > 0 && <ImpactTable impact={p!} currency={currency} />}
+          {p!.transactions.length > 0 && <TransactionChanges transactions={p!.transactions} total={p!.transactionsChanged} />}
+        </div>
+      )}
+      <FormError message={error} />
+    </Modal>
   );
 }
 
@@ -249,25 +372,30 @@ function RestoreDialog({ target, onClose, onDone }: { target: Target; onClose: (
             {p!.keptTransactions > 0 && ` ${plural(p!.keptTransactions, 'bank transaction')} that arrived since ${p!.keptTransactions === 1 ? 'stays' : 'stay'}.`}
           </p>
           <ImpactTable impact={p!} currency={currency} />
-          {p!.transactions.length > 0 && (
-            <details className="history-changes">
-              <summary>{p!.transactions.length < p!.transactionsChanged ? `Largest ${p!.transactions.length} of ${p!.transactionsChanged.toLocaleString()} transactions` : 'Transactions'}</summary>
-              <ul>
-                {p!.transactions.map((t) => (
-                  <li key={t.transactionId}>
-                    <span className="history-change">
-                      <span>{t.description}</span>
-                      <span className="muted">{day(t.date)} · {t.from ?? 'In review'} → {t.to ?? 'In review'}</span>
-                    </span>
-                    <Money value={t.amount} currency={currency} />
-                  </li>
-                ))}
-              </ul>
-            </details>
-          )}
+          {p!.transactions.length > 0 && <TransactionChanges transactions={p!.transactions} total={p!.transactionsChanged} />}
         </div>
       )}
       <FormError message={error} />
     </Modal>
+  );
+}
+
+function TransactionChanges({ transactions, total }: { transactions: RestoreTransactionChange[]; total: number }) {
+  const { currency } = useCompany();
+  return (
+    <details className="history-changes">
+      <summary>{transactions.length < total ? `Largest ${transactions.length} of ${total.toLocaleString()} transactions` : 'Transactions'}</summary>
+      <ul>
+        {transactions.map((t) => (
+          <li key={t.transactionId}>
+            <span className="history-change">
+              <span>{t.description}</span>
+              <span className="muted">{day(t.date)} · {t.from ?? 'In review'} → {t.to ?? 'In review'}</span>
+            </span>
+            <Money value={t.amount} currency={currency} />
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
