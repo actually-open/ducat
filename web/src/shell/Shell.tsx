@@ -19,6 +19,7 @@ import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
 import { type NavEntry, SidebarNav } from './SidebarNav';
 import { ConfirmEmailNotice } from './ConfirmEmail';
+import { GraceNotice } from './GraceNotice';
 
 interface ShellActions {
   /** Open the assistant, optionally sending a question straight away. */
@@ -360,6 +361,7 @@ export function Shell() {
           <main className="main" ref={mainRef} id="main">
             <div className="main-inner">
               <ConfirmEmailNotice />
+              <GraceNotice />
               {company.support && (
                 <Notice tone="warn" icon="shield" title={`You are viewing ${company.name} as customer service`} action={<LinkButton to="/support" size="sm">Other companies</LinkButton>}>
                   Its owner allows this. You can read these books and change nothing, and this visit is in their audit log.

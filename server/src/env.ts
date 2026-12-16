@@ -81,6 +81,14 @@ export const env = {
     secretKey: process.env.TURNSTILE_SECRET_KEY || undefined,
     off: process.env.TURNSTILE === 'off',
   },
+  /**
+   * What customers pay for Ducat, through Ducat's own Stripe account. With a key, companies are held to their
+   * plan; without one nobody can pay, so nothing is held back. Not the STRIPE_* values bank feeds use.
+   */
+  billing: {
+    secretKey: process.env.STRIPE_BILLING_SECRET_KEY || undefined,
+    webhookSecret: process.env.STRIPE_BILLING_WEBHOOK_SECRET || undefined,
+  },
   /** iMessage through Photon Stable (Spectrum). The names are the ones Photon's SDK and dashboard use. */
   photon: {
     projectId: process.env.SPECTRUM_PROJECT_ID || undefined,

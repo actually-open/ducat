@@ -35,6 +35,7 @@ export * from './messaging';
 export * from './email-verification';
 export * from './password-reset';
 export * from './model-settings';
+export * from './plans';
 export * from './files';
 export * from './filecrypt';
 export * from './kms';

@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { connect, demoProvider, initEncryption, keyWrapper, masterKeys, migrate, registerProvider, rewrapFileKeys } from '@florin/core';
+import { connect, demoProvider, initEncryption, keyWrapper, masterKeys, migrate, registerProvider, rewrapFileKeys, startEnforcingPlans } from '@florin/core';
 import { createApp } from './app';
 import { DEMO_USER, seedDemo } from './demo';
 import { env } from './env';
@@ -20,6 +20,8 @@ import { socialRouter } from './social';
 import { createJobs } from './jobs';
 import { createExaLookup, createExaSiteFinder } from './exa';
 import { consoleMailer, resendMailer } from './email';
+import { createBilling } from './billing';
+import { stripeApi } from './stripe-api';
 
 // What only a developer's machine may do (unsigned Inngest calls, the demo bank, a fixed key for credentials)
 // is keyed off NODE_ENV. A host that forgot to set it would quietly do all of it, so refuse to start instead.
@@ -30,12 +32,18 @@ if (env.production && env.inngest.dev) {
   throw new Error('INNGEST_DEV turns off the signature check on /api/inngest. Unset it in production.');
 }
 
+if (env.production && env.billing.secretKey && !env.billing.webhookSecret) {
+  throw new Error('STRIPE_BILLING_WEBHOOK_SECRET must be set with STRIPE_BILLING_SECRET_KEY: without it a cancelled plan would never end.');
+}
+
 const db = await connect({ databaseUrl: env.databaseUrl, dataDir: env.dataDir });
 const applied = await migrate(db);
 // the secrets key comes from KMS before anything can seal or open a credential; failing here stops the deploy
 const encryption = await initEncryption(db);
 if (applied.length) console.log(`Applied migrations: ${applied.join(', ')}`);
 
+// companies are held to their plan only where there is a way to pay for a bigger one
+if (env.billing.secretKey) await startEnforcingPlans(db);
 if (!env.production) registerProvider(demoProvider);
 registerProviders();
 
@@ -74,7 +82,12 @@ if (env.production && !humanChecks && (env.turnstile.siteKey || env.turnstile.se
   console.warn('Turnstile is off: TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY must both be set.');
 }
 
+const billing = env.billing.secretKey
+  ? createBilling({ db, stripe: stripeApi(env.billing.secretKey), webhookSecret: env.billing.webhookSecret, webUrl: env.webUrl })
+  : undefined;
+
 const deps: Deps = {
+  billing,
   db,
   files,
   webUrl: env.webUrl,
@@ -120,7 +133,7 @@ if (!env.production && process.env.FLORIN_SEED_DEMO !== 'off') {
 const webDir = env.production && existsSync(join(env.webDir, 'index.html')) ? env.webDir : undefined;
 
 const app = createApp(deps, {
-  root: [oauthRouter(deps), mcpRouter(deps), providerWebhooks(deps), socialRouter(deps, env.social)],
+  root: [oauthRouter(deps), mcpRouter(deps), providerWebhooks(deps), ...(billing ? [billing.webhooks] : []), socialRouter(deps, env.social)],
   api: [oauthConsentRouter(deps)],
   webDir,
 });
@@ -132,6 +145,7 @@ const server = app.listen(env.port, () => {
   console.log(`Ducat API on ${env.apiUrl}`);
   console.log(`  database: ${env.databaseUrl ? 'Postgres (DATABASE_URL)' : `embedded PGlite at ${env.dataDir}`}`);
   console.log(`  model:    ${serverKey ? config.model : 'no server key (only companies with their own AI integration)'}`);
+  console.log(`  plans:    ${billing ? 'paid through Stripe, and enforced' : 'not enforced (no STRIPE_BILLING_SECRET_KEY)'}`);
   console.log(`  merchant lookup: ${merchantLookup ? 'Exa web search, and vendor logos' : 'off (no EXA_API_KEY)'}`);
   console.log(`  iMessage: ${photon.configured ? 'through Photon' : 'not configured (no SPECTRUM_PROJECT_ID and SPECTRUM_PROJECT_SECRET)'}`);
   console.log(`  files:    ${r2Missing.length === 0 ? 'Cloudflare R2' : files ? `this machine's disk (R2 needs ${r2Missing.join(', ')})` : `off (R2 needs ${r2Missing.join(', ')})`}`);

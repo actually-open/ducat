@@ -1,3 +1,4 @@
+import { CONNECTION_COVERED, mayAddConnection, plansEnforced, requireCoveredConnection, requireRoomForConnection } from './plans';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { accountByCode, nextChildCode, SYSTEM } from './accounts';
 import { audit, emit } from './audit';
@@ -178,6 +179,8 @@ export interface Connection {
   status: 'active' | 'error' | 'disconnected';
   lastSyncedAt: string | null;
   lastError: string | null;
+  /** Past what the company's plan includes: it is kept, with its history, and does not sync. */
+  paused: boolean;
   accounts: SourceAccount[];
   /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
   logo: MerchantLogo | null;
@@ -220,8 +223,9 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
   requireRead(ctx);
   const [rows, accounts] = await Promise.all([
     ctx.db.query<Record<string, any>>(
-      `select * from connections where company_id = $1 and status <> 'disconnected' order by created_at`,
-      [ctx.companyId],
+      `select n.*, ($2::boolean and not ${CONNECTION_COVERED}) as paused
+         from connections n where n.company_id = $1 and n.status <> 'disconnected' order by n.created_at, n.id`,
+      [ctx.companyId, plansEnforced()],
     ),
     ctx.db.query<Record<string, any>>(
       `select sa.*, a.name as ledger_account_name
@@ -247,6 +251,7 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
     status: r.status,
     lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
     lastError: r.last_error,
+    paused: r.paused === true,
     accounts: accounts
       .filter((a) => a.connection_id === r.id)
       .map((a) => ({
@@ -269,6 +274,12 @@ export async function createConnection(
   input: { provider: ProviderId; credentials?: Record<string, string>; displayName?: string },
 ): Promise<{ id: string }> {
   requireHumanAdmin(ctx);
+  const counted = input.provider !== 'csv' && input.provider !== 'demo';
+  if (counted && !(await mayAddConnection(ctx.db, ctx.companyId))) {
+    // refused before anything is asked of the provider, unless this may be a broken login being replaced
+    const [broken] = await ctx.db.query(`select 1 from connections where company_id = $1 and provider = $2 and status = 'error' limit 1`, [ctx.companyId, input.provider]);
+    if (!broken) await requireRoomForConnection(ctx);
+  }
   let credentials = input.credentials ?? {};
   let displayName = input.displayName ?? input.provider;
   let externalId: string | null = null;
@@ -293,6 +304,7 @@ export async function createConnection(
   if (same?.status === 'active') {
     fail('conflict', `${same.display_name} is already connected. Sync it instead, or disconnect it first to connect it again.`);
   }
+  if (counted && !same) await requireRoomForConnection(ctx);
   // One wallet read by two connections (on its own and in a portfolio) would count every transaction twice.
   if (claims.length) {
     const [held] = await ctx.db.query<{ external_id: string; name: string; mask: string | null; display_name: string }>(
@@ -312,9 +324,10 @@ export async function createConnection(
     }
   }
   const [row] = await ctx.db.query<{ id: string }>(
-    `insert into connections (company_id, provider, display_name, external_id, credentials)
-     values ($1, $2, $3, $4, $5) returning id`,
-    [ctx.companyId, input.provider, displayName, externalId, encryptCredentials(credentials)],
+    // one that replaces another takes its place in line, which is what the free plan goes by
+    `insert into connections (company_id, provider, display_name, external_id, credentials, created_at)
+     values ($1, $2, $3, $4, $5, coalesce((select created_at from connections where id = $6::uuid), now())) returning id`,
+    [ctx.companyId, input.provider, displayName, externalId, encryptCredentials(credentials), same?.id ?? null],
   );
   if (same) {
     // its accounts move to the new connection on its first sync (ensureSourceAccount)
@@ -384,6 +397,7 @@ export async function reconnectConnection(
     [ctx.companyId, connectionId],
   );
   if (!row || row.status === 'disconnected') fail('not_found', 'No such connection.');
+  await requireCoveredConnection(ctx.db, connectionId);
   if (credentials) {
     const info = await getProvider(row!.provider).connect(credentials);
     // a key for a different login would bring in someone else's accounts under these
@@ -575,6 +589,8 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   );
   if (!conn) fail('not_found', `No connection ${connectionId}.`);
   if (conn!.status === 'disconnected') fail('conflict', 'This connection has been disconnected.');
+  // a company that went back to the free plan keeps every connection and its history; those past its limit stop syncing
+  await requireCoveredConnection(ctx.db, connectionId);
   const provider = getProvider(conn!.provider);
   // after the first sync, once: everything the provider has from before the first year
   const history = conn!.history_synced_at == null && conn!.sync_cursor != null;
@@ -650,19 +666,20 @@ export async function finishSync(ctx: Ctx, fetched: FetchedSync, posted: number)
 
 /**
  * Connections a scheduled pass should sync: every live feed (not file imports), oldest first. `syncedBefore`
- * leaves out the ones synced since then.
+ * leaves out the ones synced since then. Where plans are enforced, the ones past a company's limit are left out.
  */
 export async function connectionsToSync(
   db: Db,
   opts: { syncedBefore?: Date; limit?: number } = {},
 ): Promise<{ id: string; company_id: string; display_name: string }[]> {
   return db.query(
-    `select id, company_id, display_name from connections
+    `select id, company_id, display_name from connections n
       where provider <> 'csv' and status in ('active', 'error')
         and ($1::timestamptz is null or last_synced_at is null or last_synced_at < $1::timestamptz)
+        and (not $3::boolean or ${CONNECTION_COVERED})
       order by last_synced_at nulls first
       limit $2`,
-    [opts.syncedBefore?.toISOString() ?? null, opts.limit ?? 500],
+    [opts.syncedBefore?.toISOString() ?? null, opts.limit ?? 500, plansEnforced()],
   );
 }
 

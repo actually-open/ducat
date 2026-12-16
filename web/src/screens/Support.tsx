@@ -47,7 +47,7 @@ export function Support() {
             {companies.data.map((c) => (
               <Link key={c.id} to={`/c/${c.id}`} className="support-row">
                 <span className="support-row-name">{c.name}</span>
-                <span className="muted small">{c.owners.join(', ') || 'No owner'}</span>
+                <span className="muted small">{c.owners.join(', ') || 'No owner'}{c.plan === 'verified' ? ' · Verified plan, reviewed by us' : ''}</span>
               </Link>
             ))}
           </div>

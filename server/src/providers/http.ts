@@ -32,7 +32,7 @@ export class ProviderError extends FlorinError {
 }
 
 export interface RequestOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'DELETE';
   headers?: Record<string, string>;
   /** Appended to the URL. Never put a credential here. */
   query?: Record<string, string | number | string[] | null | undefined>;

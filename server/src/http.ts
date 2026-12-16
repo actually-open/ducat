@@ -23,6 +23,7 @@ import {
 } from '@florin/core';
 import { ZodError, type ZodType } from 'zod';
 import type { Ask } from './model';
+import type { Billing } from './billing';
 import type { SendMail } from './email';
 import type { Turnstile } from './turnstile';
 
@@ -64,6 +65,8 @@ export interface Deps {
   defaultModels?: Record<ModelProvider, string>;
   /** Whether the server has a key of its own, for companies that bring none. */
   serverModelKey?: boolean;
+  /** Paying for a plan, through Stripe. Unset, there is nothing to buy and nothing is held back. */
+  billing?: Billing;
   /** Optional delivery for confirmation links. Invitations always require a verified address. */
   sendMail?: SendMail;
   /** Where files are kept: R2, or this machine's disk in development. Unset, nothing can be uploaded. */

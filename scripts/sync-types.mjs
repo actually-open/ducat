@@ -35,6 +35,7 @@ const WANTED = {
   'views.ts': ['ViewBlock', 'ChartData', 'ViewBlockOut', 'View', 'ViewSummary'],
   'fixes.ts': ['ProblemCode', 'Problem', 'FixRunStatus', 'FixRun'],
   'model-settings.ts': ['ModelProvider', 'ModelSettings'],
+  'plans.ts': ['Plan', 'PlanStatus'],
   'account.ts': ['AccountDeletionCompany'],
   'amortization.ts': ['AmortizationMonth', 'AmortizationEntryRef', 'AmortizationSchedule'],
 };

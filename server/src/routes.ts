@@ -132,12 +132,14 @@ export function companyRoutes(deps: Deps): Router {
 
   // ------------------------------------------------------------ company
   const companyView = async (ctx: core.Ctx) => {
-    const [company, counts, openProposals, claude, ask] = await Promise.all([
+    const [company, counts, openProposals, claude, ask, banks, plan] = await Promise.all([
       core.getCompany(ctx),
       core.reviewCounts(ctx),
       core.countProposals(ctx, { status: 'open' }),
       core.modelAvailable(deps.model, ctx.companyId),
       canAsk(deps.ask, ctx.companyId),
+      core.mayAddConnection(ctx.db, ctx.companyId),
+      core.planStatus(ctx.db, ctx.companyId),
     ]);
     return {
       ...company,
@@ -145,8 +147,9 @@ export function companyRoutes(deps: Deps): Router {
       // someone from customer service looking in, not a member: the apps say so
       ...(ctx.support ? { support: true } : {}),
       counts: { ...counts, openProposals },
-      // what this server is set up to do, so the apps can say so before someone tries
-      features: { claude, ask, messaging: deps.messaging.configured, telegram: !!deps.messaging.telegram?.configured },
+      plan,
+      // what this server is set up to do, and the plan allows, so the apps can say so before someone tries
+      features: { claude, ask, banks, messaging: deps.messaging.configured, telegram: !!deps.messaging.telegram?.configured },
     };
   };
   r.get('/company', async (req, res) => {
@@ -188,11 +191,31 @@ export function companyRoutes(deps: Deps): Router {
     if (about !== undefined) await core.setCompanyAbout(ctx, about);
     res.json(await companyView(ctx));
   });
+  // ------------------------------------------------------------ plan and billing
+  const billing = () => deps.billing ?? core.fail('conflict', 'Payments are not set up on this server.');
+  /** Where to go to pay for a plan, or to confirm a change of plan: a page of Stripe's. */
+  r.post('/billing/checkout', requireSession, heavyLimit, async (req, res) => {
+    const { plan } = body(req, z.object({ plan: z.enum(['pro', 'verified']) }));
+    res.json(await billing().checkout(ctxOf(req), plan));
+  });
+  /** Stripe's page for the card, the invoices and cancelling. */
+  r.post('/billing/portal', requireSession, heavyLimit, async (req, res) => {
+    const { cancel } = body(req, z.object({ cancel: z.boolean().optional() }));
+    res.json(await billing().portal(ctxOf(req), { cancel }));
+  });
+  /** Back from Stripe: ask it what the company pays for now, rather than wait for its webhook. */
+  r.post('/billing/refresh', requireSession, heavyLimit, async (req, res) => {
+    const ctx = ctxOf(req);
+    core.requireRead(ctx);
+    await billing().refresh(ctx.companyId);
+    res.json(await companyView(ctx));
+  });
   // ------------------------------------------------------------ AI integrations
   const modelView = async (ctx: core.Ctx) => ({
     ...(await core.getModelSettings(ctx)),
     defaultModels: deps.defaultModels ?? null,
-    serverHasKey: !!deps.serverModelKey,
+    // Ducat's own account, where the plan includes it
+    serverHasKey: !!deps.serverModelKey && (await core.mayUseDucatAi(ctx.db, ctx.companyId)),
   });
   /** The company's own AI integration: which provider, whether there is a key (never the key), and the model. */
   r.get('/company/model', requireSession, async (req, res) => {
@@ -911,6 +934,7 @@ export function companyRoutes(deps: Deps): Router {
     const ctx = ctxOf(req);
     core.requireHumanAdmin(ctx);
     const { connectionId } = body(req, z.object({ connectionId: uuid.optional() }));
+    await (connectionId ? core.requireCoveredConnection(ctx.db, connectionId) : core.requireRoomForConnection(ctx));
     const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
     res.json({ linkToken: await plaidLinkToken(ctx.userId!, accessToken) });
   });
@@ -929,6 +953,7 @@ export function companyRoutes(deps: Deps): Router {
         redirectUri: z.string().max(300).regex(/^(florin|ducat|exp|exps):\/\/[^\s]*$/, 'Not an address in the app.'),
       }),
     );
+    await (connectionId ? core.requireCoveredConnection(ctx.db, connectionId) : core.requireRoomForConnection(ctx));
     const accessToken = connectionId ? await core.plaidAccessToken(ctx, connectionId) : undefined;
     res.json(await plaidHostedLink(ctx.userId!, redirectUri, accessToken));
   });

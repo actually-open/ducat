@@ -589,6 +589,10 @@ export function describeError(err: unknown): string {
 
 // ------------------------------------------------------------------ whose key
 
+/** Told to a person when their company has no AI to run on. */
+export const NO_MODEL =
+  'Ducat has no AI to answer with. An owner can connect Claude, ChatGPT or OpenRouter in Settings, under AI Integrations, or choose a plan that includes AI, under Plan.';
+
 export interface ModelSource {
   client: Anthropic;
   config: ModelConfig;
@@ -608,7 +612,8 @@ export interface Models {
 
 /**
  * Picks the model for each company. A company that brought its own OpenRouter key runs on it, with the model
- * it chose; the rest run on the server's key and model, and have none when the server has none.
+ * it chose; the rest run on the server's key and model, and have none when the server has none or their plan
+ * does not include it.
  */
 export function createModels(
   db: core.Db,
@@ -637,7 +642,10 @@ export function createModels(
         own: true,
       };
     }
-    if (serverClient) return { client: serverClient, config: { model: server.model, webUrl: server.webUrl }, own: false };
+    // Ducat's own account is for the plans that include it; on the free plan a company brings its key or its agent
+    if (serverClient && (await core.mayUseDucatAi(from, companyId))) {
+      return { client: serverClient, config: { model: server.model, webUrl: server.webUrl }, own: false };
+    }
     return null;
   };
 
@@ -653,7 +661,7 @@ export function createModels(
   const ask: Ask = Object.assign(
     async (ctx: core.Ctx, question: string, opts?: AskOptions) => {
       const source = await resolve(ctx.db, ctx.companyId);
-      if (!source) core.fail('conflict', 'Ducat has no model to answer with. An owner can connect Claude, ChatGPT or OpenRouter in Settings, under AI Integrations.');
+      if (!source) core.fail('conflict', NO_MODEL);
       return createAsk(source!.client, source!.config, suggester)(ctx, question, opts);
     },
     { available: async (companyId: string) => !!(await resolve(db, companyId)) },

@@ -476,7 +476,7 @@ export function createPhoton(deps: PhotonDeps) {
   /** A useful answer when no model is configured. */
   async function plainAnswer(ctx: core.Ctx): Promise<string> {
     const [cash, counts] = await Promise.all([core.cashSummary(ctx, {}), core.reviewCounts(ctx)]);
-    return `Cash: ${core.formatMoney(cash.totalCash)}. ${counts.needs_review} transactions waiting for review. The assistant is not set up on this server yet, so I can only send this summary.`;
+    return `Cash: ${core.formatMoney(cash.totalCash)}. ${counts.needs_review} transactions waiting for review. No AI is connected for this company, so I can only send this summary. An owner can connect one or choose a plan with AI in Settings.`;
   }
 
   const unlinkedReplies = new Map<string, number>();

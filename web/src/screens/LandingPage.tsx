@@ -13,6 +13,7 @@ import phoneHome from '../assets/landing/phone-home.webp';
 import phoneTransactions from '../assets/landing/phone-transactions.webp';
 import phoneReview from '../assets/landing/phone-approvals.webp';
 import { useDocumentTitle } from '../lib/hooks';
+import { PLANS } from '../lib/plans';
 import { Icon, Wordmark } from '../ui/Icon';
 import { LandingChat } from './LandingChat';
 import '../styles/landing.css';
@@ -47,7 +48,7 @@ const STEPS = [
 const QUESTIONS = [
   {
     question: 'What’s free?',
-    answer: 'Ducat’s bookkeeping is free, from importing transactions to closing the month. Your AI provider may charge separately.',
+    answer: 'The books themselves, when you bring your own AI agent or API key. Connect up to 3 banks, cards or crypto wallets, categorize everything and close the month for $0. Your AI provider may charge separately. Ducat’s own AI and unlimited connections come with Pro.',
   },
   {
     question: 'Which AI agents work with Ducat?',
@@ -124,6 +125,35 @@ function ProductTour() {
   );
 }
 
+function Pricing() {
+  return (
+    <section className="lp-pricing lp-wrap" id="pricing" aria-labelledby="pricing-title">
+      <h2 id="pricing-title">Pricing</h2>
+      <div className="lp-plans">
+        {PLANS.map((plan) => (
+          <article key={plan.key} aria-labelledby={`plan-${plan.key}`}>
+            <h3 id={`plan-${plan.key}`}>{plan.name}</h3>
+            <p className="lp-price">
+              <strong>{plan.price}</strong> {plan.key !== 'free' && 'a month'}
+            </p>
+            <p>{plan.summary}</p>
+            <ul>
+              {plan.features.map((feature) => (
+                <li key={feature}>
+                  <Icon name="check" size={17} /> {feature}
+                </li>
+              ))}
+            </ul>
+            <Link className="lp-choose" to="/signup" aria-label={`Get started with ${plan.name}`}>
+              Get started
+            </Link>
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 export function LandingPage() {
   useDocumentTitle('Get your books done for free');
 
@@ -134,6 +164,7 @@ export function LandingPage() {
           <Brand />
           <nav aria-label="Main">
             <a href="#how">How it works</a>
+            <a href="#pricing">Pricing</a>
             <a href="#faq">FAQ</a>
             <Link className="lp-sign-in" to="/login">
               Sign in <Icon name="arrowUpRight" size={17} strokeWidth={1.9} />
@@ -168,6 +199,7 @@ export function LandingPage() {
         </section>
 
         <ProductTour />
+        <Pricing />
 
         <section className="lp-faq lp-wrap" id="faq" aria-labelledby="faq-title">
           <FlorentineLily />

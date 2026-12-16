@@ -121,6 +121,17 @@ The server holds one connection to Photon for texts in both directions (Photon h
 
 Mercury, Brex and Stripe connect with an API token or key entered in Settings, Connections. Other banks go through Plaid (`PLAID_CLIENT_ID`, `PLAID_SECRET`). CSV import works for anything else. Connections are polled every five minutes and synced immediately when a provider webhook arrives.
 
+## Plans and payments
+
+Free is the books with a company's own agent or AI key, and up to 3 live connections (banks, cards, processors, wallets). Pro ($50 a month) adds Ducat's AI and unlimited connections; a company that leaves it keeps its first 3 syncing and the rest are paused. Verified ($250) adds a person's review of the books before they are closed. Stripe holds the subscriptions; [server/src/billing.ts](server/src/billing.ts) copies what each one pays for onto the company, and [packages/core/src/plans.ts](packages/core/src/plans.ts) is where the limits are.
+
+1. Put a Stripe secret key in `STRIPE_BILLING_SECRET_KEY`.
+2. Run `pnpm stripe:setup`. It creates the two plans, the customer portal and the webhook in that Stripe account, and prints the webhook's secret for `STRIPE_BILLING_WEBHOOK_SECRET` and a 100% off code for a test account. Running it again changes nothing; `--new-code` replaces the code.
+
+**Companies are held to their plan as soon as the server has the key**, and a new company is on Free until it pays. Companies that were there before have what Pro has for 30 days, counted from the first start with a key (a test key counts too); the app shows owners the date. Without a key nothing is held back. On localhost there is no webhook: Ducat asks Stripe when someone comes back from checkout.
+
+The review on the Verified plan is done by hand. Staff see which companies are on it in the customer service list, for companies that let customer service see their books.
+
 ## Migrations
 
 The schema is changed only by TypeORM migrations: classes in [packages/core/src/migrations](packages/core/src/migrations), recorded in the `migrations` table. TypeORM is used for migrations only; the application runs plain SQL. The server applies anything pending when it starts, and the same thing is available from the command line:

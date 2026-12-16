@@ -27,7 +27,7 @@ export function mediaReader(models: Models, serverKey: string | null, fetcher: t
     async transcribe(ctx, bytes, format) {
       const own = await core.companyModelKey(ctx.db, ctx.companyId);
       const openai = own?.provider === 'openai';
-      const key = own ? own.key : serverKey;
+      const key = own ? own.key : (await core.mayUseDucatAi(ctx.db, ctx.companyId)) ? serverKey : null;
       if (!key || own?.provider === 'anthropic') {
         throw new MediaError('Voice notes need an OpenAI or OpenRouter connection. Please type this one.');
       }
@@ -46,7 +46,7 @@ export function mediaReader(models: Models, serverKey: string | null, fetcher: t
     },
     async receipt(ctx, bytes, type, categories) {
       const source = await models.resolve(ctx.db, ctx.companyId);
-      if (!source) throw new MediaError('Connect a model that can read pictures in Settings → AI Integrations to match receipts.');
+      if (!source) throw new MediaError('Connect a model that can read pictures in Settings → AI Integrations, or choose a plan that includes AI, to match receipts.');
       const result = await source.client.beta.messages.parse(
         {
           model: source.config.model,

@@ -161,7 +161,7 @@ function IntegrationsForm({ data, onSaved, disabled }: { data: CompanyModelSetti
             ) : (
               <>
                 <strong>No AI connected</strong> <Badge tone="warn">Off</Badge>
-                <p className="muted small">Ask Ducat and AI categorizing are off until an owner connects one. Rules and history still categorize.</p>
+                <p className="muted small">Ask Ducat and AI categorizing are off until an owner connects one or chooses a plan that includes AI. Rules and history still categorize.</p>
               </>
             )}
           </div>

@@ -1,3 +1,4 @@
+import type { Plan } from './plans';
 import { createHash, randomBytes, scrypt as scryptCb, type ScryptOptions, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { seedChart } from './accounts';
@@ -715,6 +716,8 @@ export interface SupportCompany {
   icon: string | null;
   /** Its owners' addresses, to tell one "Acme" from another. */
   owners: string[];
+  /** What it pays for: a company on 'verified' has its books reviewed by a person before they are closed. */
+  plan: Plan;
 }
 
 /**
@@ -724,7 +727,7 @@ export interface SupportCompany {
 export async function listSupportCompanies(db: Db, userId: string, search?: string): Promise<SupportCompany[]> {
   const q = search?.trim().toLowerCase() || null;
   const rows = await db.query<Record<string, any>>(
-    `select c.id, c.name, c.settings->>'website' as website, c.settings->>'icon' as icon,
+    `select c.id, c.name, c.plan, c.settings->>'website' as website, c.settings->>'icon' as icon,
             coalesce((select array_agg(u.email order by m.created_at)
                         from memberships m join users u on u.id = m.user_id
                        where m.company_id = c.id and m.role = 'owner'), '{}') as owners
@@ -739,7 +742,7 @@ export async function listSupportCompanies(db: Db, userId: string, search?: stri
       limit 50`,
     [userId, q],
   );
-  return rows.map((r) => ({ id: r.id, name: r.name, website: r.website ?? null, icon: r.icon ?? null, owners: r.owners ?? [] }));
+  return rows.map((r) => ({ id: r.id, name: r.name, website: r.website ?? null, icon: r.icon ?? null, owners: r.owners ?? [], plan: r.plan }));
 }
 
 export async function isSuperuser(db: Db, userId: string): Promise<boolean> {
