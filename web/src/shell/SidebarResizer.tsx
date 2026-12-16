@@ -74,6 +74,8 @@ export function SidebarResizer({ width, onChange }: { width: number | null; onCh
       aria-valuemax={MAX}
       aria-valuenow={width ?? 264}
       tabIndex={0}
+      // a press must not leave it focused, or the next key pressed anywhere lights the line up and it stays
+      onMouseDown={(e) => e.preventDefault()}
       onPointerDown={start}
       onPointerMove={move}
       onPointerUp={end}
