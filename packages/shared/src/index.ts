@@ -516,8 +516,12 @@ export function createClient(options: ClientOptions = {}) {
             from?: string;
             to?: string;
             sourceAccountId?: string;
+            /** The text a rule looks for, matched as a rule matches it. */
+            ruleText?: string;
+            direction?: 'in' | 'out';
             /** In minor units, against the size of the amount either way. */
             minAmount?: number;
+            maxAmount?: number;
             limit?: number;
             offset?: number;
           } = {},
