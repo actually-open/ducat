@@ -738,6 +738,30 @@ describe('feeds, categorization and reports', () => {
     expect(calls).toEqual([undefined, HISTORY_FROM, undefined]);
   });
 
+  it('gives a wallet no opening balance when its older history arrives', async () => {
+    const line = (externalId: string, postedDate: string) => ({ accountExternalId: 'btc', transaction: { externalId, postedDate, amount: 50_000, description: 'Received 0.01 BTC' } });
+    registerProvider({
+      id: 'coinbase',
+      history: true,
+      connect: async () => ({ displayName: 'Coinbase' }),
+      sync: async (_credentials, _cursor, opts) => ({
+        accounts: [{ externalId: 'btc', name: 'Coinbase BTC', kind: 'wallet', balance: 180_000 }],
+        transactions: opts?.from ? [line('old', '2025-03-01'), line('new', '2026-06-01')] : [line('new', '2026-06-01')],
+        cursor: 'c',
+      }),
+    });
+    const { owner } = await newCompany('Coinbase Co');
+    const { id } = await createConnection(owner, { provider: 'coinbase', credentials: { keyName: 'x' } });
+    await syncConnection(owner, id);
+    // once something is in the ledger for it, older lines would move an opening balance
+    const [first] = (await listTransactions(owner, { limit: 10 })).transactions;
+    const sales = (await listAccounts(owner)).find((a) => a.code === '4000')!;
+    if (first!.status !== 'posted') await categorizeTransaction(owner, first!.id, { accountId: sales.id });
+    await syncConnection(owner, id);
+    expect((await listTransactions(owner, { limit: 10 })).transactions).toHaveLength(2);
+    expect(await db.query(`select 1 from journal_entries where company_id = $1 and source_type = 'opening'`, [owner.companyId])).toHaveLength(0);
+  });
+
   it('marks history as read for a provider that cannot go further back', async () => {
     const calls: (string | undefined)[] = [];
     registerProvider({
