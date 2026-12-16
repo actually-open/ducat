@@ -58,7 +58,7 @@ export interface JobDeps {
   db: core.Db;
   model: core.ModelSuggester | null;
   research?: Researcher;
-  /** Scheduled syncs: a connection synced less than this long ago is left alone. Default five minutes. */
+  /** Scheduled syncs: a connection synced less than this long ago is left alone. Default six hours. */
   syncEveryMs?: number;
   /** Set once Photon exists. */
   replier?: Replier;
@@ -69,6 +69,12 @@ export interface JobDeps {
 
 /** How many times an answer is tried before the person is told it failed. */
 export const REPLY_RETRIES = 3;
+
+/**
+ * How often a connection is read without being told to. Plaid, Mercury and Stripe say when there is something new, and
+ * anyone can press Sync, so this only catches what those miss, and the providers that never say.
+ */
+export const SYNC_EVERY_MS = 6 * 60 * 60_000;
 
 /** How many days a daily pass reads again. */
 export const DAILY_DAYS = 30;
@@ -232,7 +238,7 @@ export function inlineJobs(deps: JobDeps): Jobs {
       return next;
     },
     start() {
-      const everyMs = deps.syncEveryMs ?? 5 * 60_000;
+      const everyMs = deps.syncEveryMs ?? SYNC_EVERY_MS;
       // the polling fallback: webhooks make most syncs immediate; this catches providers without them
       const poll = setInterval(() => void sweep('Scheduled sync', { syncedBefore: new Date(Date.now() - everyMs) }), Math.min(everyMs, 60_000));
       poll.unref?.();
@@ -317,8 +323,9 @@ export function inngestJobs(
     { id: 'scheduled-sync', name: 'Sync connections due a sync', triggers: [{ cron: '*/5 * * * *' }] },
     async ({ step }) => {
       const due = await step.run('find connections due', () =>
-        // a little under five minutes, so a connection synced by the last pass is due again on this one
-        core.connectionsToSync(deps.db, { syncedBefore: new Date(Date.now() - (deps.syncEveryMs ?? 5 * 60_000) + 30_000) }),
+        // looked at every five minutes, for new connections still arriving; the rest are due every few hours.
+        // a little under the interval, so one synced on time by an earlier pass is due again on time
+        core.connectionsToSync(deps.db, { syncedBefore: new Date(Date.now() - (deps.syncEveryMs ?? SYNC_EVERY_MS) + 30_000) }),
       );
       if (due.length) {
         await step.sendEvent(

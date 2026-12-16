@@ -3,7 +3,7 @@ import * as core from '@florin/core';
 import { InngestTestEngine } from '@inngest/test';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createApp } from '../src/app';
-import { DAILY_DAYS, inlineJobs, inngestJobs, nextDailyRun, type Replier, type ReplyRequest } from '../src/jobs';
+import { DAILY_DAYS, inlineJobs, inngestJobs, nextDailyRun, SYNC_EVERY_MS, type Replier, type ReplyRequest } from '../src/jobs';
 
 let db: core.Db;
 let companyId: string;
@@ -67,8 +67,29 @@ describe('background jobs', () => {
 
     // a bank synced as long ago as the wallet was is due
     await db.query(`update connections set provider = 'meow', last_error = null, last_synced_at = now() - interval '10 minutes', last_attempted_at = now() where id = $1`, [id]);
+    await db.query(`update connections set last_attempted_at = last_synced_at where id = $1`, [id]);
     expect(await due()).toBe(true);
     await db.query(`delete from connections where id = $1`, [id]);
+  });
+
+  it('reads a bank every few hours, but a new one every few minutes until its history is in', async () => {
+    const [row] = await db.query<{ id: string }>(
+      `insert into connections (company_id, provider, display_name, sync_cursor, last_synced_at, last_attempted_at, history_synced_at)
+       values ($1, 'brex', 'Brex', 'c', now() - interval '1 hour', now() - interval '1 hour', now()) returning id`, [companyId]);
+    const due = async () => (await core.connectionsToSync(db, { syncedBefore: new Date(Date.now() - SYNC_EVERY_MS) })).some((c) => c.id === row!.id);
+    const set = (sql: string) => db.query(`update connections set ${sql} where id = $1`, [row!.id]);
+    expect(await due()).toBe(false);
+    // its older years are still to be read
+    await set(`history_synced_at = null`);
+    expect(await due()).toBe(true);
+    await set(`last_attempted_at = now()`);
+    expect(await due()).toBe(false);
+    // one that keeps failing is not asked again every few minutes
+    await set(`last_error = 'Sign in again.', last_attempted_at = now() - interval '1 hour'`);
+    expect(await due()).toBe(false);
+    await set(`last_attempted_at = now() - interval '7 hours', last_synced_at = now() - interval '7 hours'`);
+    expect(await due()).toBe(true);
+    await db.query(`delete from connections where id = $1`, [row!.id]);
   });
 
   it('syncs a connection one at a time in this process, folding a burst into one more sync', async () => {

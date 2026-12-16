@@ -119,7 +119,7 @@ The server holds one connection to Photon for texts in both directions (Photon h
 
 ## Bank and payment feeds
 
-Mercury, Brex and Stripe connect with an API token or key entered in Settings, Connections. Other banks go through Plaid (`PLAID_CLIENT_ID`, `PLAID_SECRET`). CSV import works for anything else. Connections are polled every five minutes and synced immediately when a provider webhook arrives. Crypto wallets are the exception: Solscan and Etherscan limit how many calls a plan has, so a wallet is read once a day, in the daily pass, or when someone presses Sync; after a failure it waits six hours.
+Mercury, Brex and Stripe connect with an API token or key entered in Settings, Connections. Other banks go through Plaid (`PLAID_CLIENT_ID`, `PLAID_SECRET`). CSV import works for anything else. Connections are read every six hours, when a provider webhook arrives, or when someone presses Sync. A new connection carries on every few minutes until its older history is in. Crypto wallets are read less: Solscan and Etherscan limit how many calls a plan has, so a wallet is read once a day, in the daily pass, or when someone presses Sync; after a failure it waits six hours.
 
 ## Plans and payments
 
