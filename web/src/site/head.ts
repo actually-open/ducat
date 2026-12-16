@@ -70,6 +70,12 @@ function structuredData(page: Page): object[] {
   if (page.kind === 'term') {
     data.push({ '@type': 'DefinedTerm', name: page.term, description: page.lede, url: url(page.path), inDefinedTermSet: url('/glossary') });
   }
+  if (page.kind === 'tool') {
+    data.push({
+      '@type': 'WebApplication', name: page.name, description: page.description, url: url(page.path), applicationCategory: 'FinanceApplication',
+      operatingSystem: 'Any', offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' }, publisher: { '@id': ORGANIZATION['@id'] },
+    });
+  }
   if ('faq' in page) data.push(faqPage(page.faq));
   return data;
 }

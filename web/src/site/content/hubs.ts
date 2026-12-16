@@ -5,6 +5,7 @@ import { INTEGRATIONS } from './integrations';
 import { PRODUCT } from './product';
 import { SERVICES } from './services';
 import { TERMS } from './glossary';
+import { TOOLS } from './tools';
 
 const paths = (pages: { path: string }[]) => pages.map((p) => p.path);
 
@@ -48,6 +49,14 @@ export const HUBS: HubPage[] = [
     h1: 'Bookkeeping guides',
     lede: 'Short answers first, then the detail, with numbers worked through.',
     children: paths(GUIDES),
+  },
+  {
+    kind: 'hub', path: '/tools', name: 'Calculators',
+    title: 'Free Business Finance Calculators',
+    description: 'Free calculators for small businesses: startup runway and burn, break-even point, gross margin and markup, and Stripe fees. No sign-up.',
+    h1: 'Free business calculators',
+    lede: 'Quick answers with the formula shown. No sign-up, and what you type stays in your browser.',
+    children: paths(TOOLS),
   },
   {
     kind: 'hub', path: '/glossary', name: 'Glossary',

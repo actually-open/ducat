@@ -183,7 +183,7 @@ The API can also serve the web app itself, as one service: build the web app bef
 
 ## Public pages and SEO
 
-The pages around the front page (product, services, industries, integrations, guides, glossary, pricing) are data in [web/src/site/content](web/src/site/content), drawn by [SitePage.tsx](web/src/site/SitePage.tsx). The tabs are in [nav.ts](web/src/site/nav.ts).
+The pages around the front page (product, services, industries, integrations, guides, calculators, glossary, pricing) are data in [web/src/site/content](web/src/site/content), drawn by [SitePage.tsx](web/src/site/SitePage.tsx). The tabs are in [nav.ts](web/src/site/nav.ts).
 
 `pnpm --filter @florin/web build` also writes each one as a plain HTML file in `web/dist/pages`, with its own title, description, canonical address and structured data, and makes `sitemap.xml`, `robots.txt` and `llms.txt`. The web host serves those files, so search engines and AI assistants can read them without running the app. In `pnpm dev:web` the app draws the same pages.
 

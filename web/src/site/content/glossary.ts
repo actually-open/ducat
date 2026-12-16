@@ -326,6 +326,15 @@ const ENTRIES: Entry[] = [
   },
 ];
 
+/** The calculator that works a term out, offered first among its links. */
+const CALCULATOR: Record<string, string> = {
+  runway: '/tools/runway-calculator',
+  'burn-rate': '/tools/runway-calculator',
+  'break-even-point': '/tools/break-even-calculator',
+  'gross-margin': '/tools/gross-margin-calculator',
+  'cost-of-goods-sold': '/tools/gross-margin-calculator',
+};
+
 /** A search result's text has room for 160 characters; a longer definition is cut at its last whole sentence. */
 function describe(short: string): string {
   if (short.length <= 160) return short;
@@ -346,5 +355,5 @@ export const TERMS: Term[] = ENTRIES.map((e) => ({
   formula: e.formula,
   example: e.example,
   inDucat: e.inDucat,
-  related: e.related.map((slug) => `/glossary/${slug}`),
+  related: [...(CALCULATOR[e.slug] ? [CALCULATOR[e.slug]!] : []), ...e.related.map((slug) => `/glossary/${slug}`)].slice(0, 3),
 }));

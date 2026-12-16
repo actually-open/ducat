@@ -182,7 +182,6 @@ export const PRODUCT: LandingPage[] = [
     description: 'Months behind on your books? Pull in your bank history, categorize it in bulk with AI and close each month in order. Start free with Ducat.',
     h1: 'Months behind? Catch up in bulk',
     lede: 'Connect your accounts, bring in the history and work through it by merchant instead of line by line.',
-    shot: 'transactions',
     points: [
       { title: 'The history comes in', text: 'A new connection shows recent activity first, then fetches what came before, as far back as the bank provides.' },
       { title: 'Sort by merchant', text: 'Decide once for a vendor and apply it to every matching transaction.' },

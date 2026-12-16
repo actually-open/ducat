@@ -50,13 +50,14 @@ export const NAV: NavGroup[] = [
     links: [
       { path: '/guides', label: 'Guides', text: 'Bookkeeping, explained plainly' },
       { path: '/glossary', label: 'Glossary', text: 'Accounting terms with examples' },
+      { path: '/tools', label: 'Calculators', text: 'Runway, break-even, margin, fees' },
       { path: '/integrations', label: 'Integrations', text: 'Banks, cards, processors, wallets' },
       { path: '/integrations/quickbooks', label: 'Coming from QuickBooks', text: 'Bring your categories along' },
     ],
   },
 ];
 
-const SITE = /^\/(product|services|industries|integrations|guides|glossary|pricing)(\/|$)/;
+const SITE = /^\/(product|services|industries|integrations|guides|glossary|tools|pricing)(\/|$)/;
 
 /** Whether an address is one of the public pages, and not the app's. */
 export const isSitePath = (pathname: string): boolean => SITE.test(pathname);
