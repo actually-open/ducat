@@ -19,6 +19,7 @@ const RELEASES: Release[] = [
       { title: 'Coinbase Business', detail: 'Cash and crypto held at Coinbase, each coin as an account of its own in dollars. Ducat refuses a key that can trade or move money.' },
       { title: 'Slash', detail: 'Checking and Global USD, and the balance owed on a Slash charge card, with a read-only API key.' },
       { title: 'Rho', detail: 'Checking, savings, treasury and corporate cards, with an access token from Rho.' },
+      { title: 'See what a rule matches', detail: 'Open a rule and press View transactions to see everything it matches on the Transactions page.' },
     ],
   },
   {

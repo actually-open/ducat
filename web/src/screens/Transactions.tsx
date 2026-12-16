@@ -192,9 +192,14 @@ export function Transactions() {
   const account = params.get('account') ?? '';
   // in whole currency units, as a link from the assistant gives it: ?min=10000
   const min = Number(params.get('min')) > 0 ? Number(params.get('min')) : 0;
+  const max = Number(params.get('max')) > 0 ? Number(params.get('max')) : 0;
+  // what a rule looks for, as the link from its preview gives it
+  const contains = params.get('contains') ?? '';
+  const dir = params.get('dir');
+  const direction = dir === 'in' || dir === 'out' ? dir : undefined;
   const page = Math.max(1, Number(params.get('page')) || 1);
   const openId = params.get('txn');
-  const filtered = !!(q || from || to || account || min);
+  const filtered = !!(q || from || to || account || min || max || contains || direction);
 
   const list = useQuery(
     ...queries.transactions(api, versions, {
@@ -203,7 +208,10 @@ export function Transactions() {
       from: from || undefined,
       to: to || undefined,
       sourceAccountId: account || undefined,
+      ruleText: contains || undefined,
+      direction,
       minAmount: min ? Math.round(min * 100) : undefined,
+      maxAmount: max ? Math.round(max * 100) : undefined,
       page,
     }),
   );
@@ -223,7 +231,7 @@ export function Transactions() {
   const tableRef = useRef<HTMLTableSectionElement>(null);
 
   // a different view starts fresh
-  const viewKey = `${tab}|${q}|${from}|${to}|${account}|${min}|${page}`;
+  const viewKey = `${tab}|${q}|${from}|${to}|${account}|${min}|${max}|${contains}|${direction}|${page}`;
   useEffect(() => {
     setCursor(0);
     setSelected(new Set());
@@ -344,7 +352,10 @@ export function Transactions() {
         from: from || undefined,
         to: to || undefined,
         sourceAccountId: account || undefined,
+        ruleText: contains || undefined,
+        direction,
         minAmount: min ? Math.round(min * 100) : undefined,
+        maxAmount: max ? Math.round(max * 100) : undefined,
         limit: 1000,
         offset,
       });
@@ -531,6 +542,10 @@ export function Transactions() {
   // the suggested transfers follow the search and filters like the rows below them
   const shows = (t: SourceTransaction): boolean =>
     (!q || `${t.quickBooksPayee ?? ''} ${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(q.toLowerCase())) &&
+    (!contains || `${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(contains.toLowerCase())) &&
+    (!direction || (direction === 'in' ? t.amount > 0 : t.amount < 0)) &&
+    (!min || Math.abs(t.amount) >= Math.round(min * 100)) &&
+    (!max || Math.abs(t.amount) <= Math.round(max * 100)) &&
     (!account || t.sourceAccountId === account) &&
     (!from || t.date >= from) &&
     (!to || t.date <= to);
@@ -623,13 +638,12 @@ export function Transactions() {
             <Icon name="arrowRight" size={14} className="faint" />
             <Input type="date" value={to} min={from || undefined} onChange={(e) => setParams({ to: e.target.value, page: null })} aria-label="To date" />
           </span>
-          {min > 0 && (
-            <Badge>
-              {money(min * 100)} or more
-            </Badge>
-          )}
+          {contains && <Badge>Text contains “{contains}”</Badge>}
+          {direction && <Badge>{direction === 'in' ? 'Money in' : 'Money out'}</Badge>}
+          {min > 0 && <Badge>{money(Math.round(min * 100))} or more</Badge>}
+          {max > 0 && <Badge>{money(Math.round(max * 100))} or less</Badge>}
           {filtered && (
-            <Button variant="ghost" size="sm" icon="x" onClick={() => setParams({ q: null, from: null, to: null, account: null, min: null, page: null })}>
+            <Button variant="ghost" size="sm" icon="x" onClick={() => setParams({ q: null, from: null, to: null, account: null, min: null, max: null, contains: null, dir: null, page: null })}>
               Clear
             </Button>
           )}

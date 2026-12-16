@@ -17,6 +17,8 @@ import {
   createConnection,
   createProposal,
   createRule,
+  previewRule,
+  ruleMatches,
   type Ctx,
   type Db,
   demoProvider,
@@ -866,6 +868,27 @@ describe('feeds, categorization and reports', () => {
     // taking a rule's suggestion counts as the rule matching
     await categorizeTransaction(owner, uber.id, { accountId: acct('6300') });
     expect((await listRules(owner)).find((r) => r.id === rule.id)!.matchCount).toBe(1);
+  });
+
+  it('previews a rule with exactly what it matches', async () => {
+    const { owner } = await newCompany();
+    const csv = ['Date,Description,Amount', '03/01/2026,STRIPE payout,100.00', '03/02/2026,Stripe fee,-5.00', '03/03/2026,stripe payout,900.00', '03/04/2026,Rent 100%,-900.00'].join('\n');
+    const { sourceAccountId } = await importCsv(owner, { csv, accountName: 'Checking' });
+    const all = (await listTransactions(owner, { limit: 1000 })).transactions;
+    for (const c of [
+      { textContains: 'stripe' },
+      { textContains: 'stripe', direction: 'in' as const },
+      { textContains: '0%' },
+      { direction: 'out' as const, amountMin: 500 },
+      { amountMin: 10000, amountMax: 90000 },
+      { textContains: 'stripe', amountMax: 10000, sourceAccountId },
+    ]) {
+      const ids = all.filter((t) => ruleMatches(c, t)).map((t) => t.id);
+      expect(ids.length).toBeGreaterThan(0);
+      const preview = await previewRule(owner, c);
+      expect(preview.matchCount).toBe(ids.length);
+      expect(preview.sample.map((x) => x.id).sort()).toEqual([...ids].sort());
+    }
   });
 
   it('keeps quiet hours in the phone owner\'s time zone', () => {
