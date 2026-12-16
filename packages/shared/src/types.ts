@@ -578,6 +578,8 @@ export interface QbCandidate {
   current: QbAllocation[];
   blocked?: string;
   changed?: string;
+  /** Why using QuickBooks here would misstate profit on its own. Never chosen without asking. */
+  caution?: string;
   same: boolean;
   /** Safe to choose without asking: the only match both ways, with the payee or reference to prove it. */
   suggested: boolean;

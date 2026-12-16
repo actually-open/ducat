@@ -44,6 +44,40 @@ const selection = z.object({
   })).min(1).max(100),
 });
 
+/** Apply one approved batch, after reading the days it covers from QuickBooks Online again. */
+async function applyBatch(deps: Deps, ctx: core.Ctx, id: string, input: core.QbBatch): Promise<core.QbRun> {
+  const run = await core.quickBooksRun(ctx, id);
+  if (run.source.online && !run.receipt) {
+    const keys = new Set(input.decisions.map(d => d.key));
+    const byKey = (rows: core.QbRow[]) => rows.filter(row => keys.has(row.key)).sort((a, b) => a.key.localeCompare(b.key));
+    const approved = byKey(run.source.rows);
+    const days = approved.map(row => row.date).sort();
+    if (!days.length) core.fail('conflict', 'This match is no longer eligible.');
+    const latest = await scanOnline(deps, ctx, { ...run.source.online, from: days[0]!, to: days.at(-1)! });
+    if (!isDeepStrictEqual(JSON.parse(JSON.stringify(byKey(latest.rows))), approved)) {
+      core.fail('conflict', 'QuickBooks changed since this preview. Start a new scan.');
+    }
+  }
+  return core.applyQuickBooks(ctx, run.id, input.batch, input.mapping, input.decisions);
+}
+
+/** What the MCP import tools need from the server: QuickBooks Online and the model. */
+export function quickBooksTools(deps: Deps): NonNullable<core.ToolEnv['quickBooks']> {
+  return {
+    status: async ctx => ({ configured: !!deps.quickBooks, connection: await connection(ctx) }),
+    scan: async (ctx, from, to) => {
+      const linked = await connection(ctx);
+      if (!linked) return core.fail('conflict', 'Connect QuickBooks Online first, in Ducat under Transactions, Import from QuickBooks.');
+      return core.stageQuickBooks(ctx, await scanOnline(deps, ctx, { connectionId: linked.id, from, to }));
+    },
+    apply: (ctx, id, batch) => applyBatch(deps, ctx, id, batch),
+    match: deps.matchCategories ? request => deps.matchCategories!(request).catch(err => {
+      console.error('category matching failed', describeError(err));
+      return null;
+    }) : null,
+  };
+}
+
 export function quickBooksRoutes(deps: Deps) {
   const r = Router();
   const limit = rateLimit(20, 60_000, req => req.auth!.user.id);
@@ -94,21 +128,7 @@ export function quickBooksRoutes(deps: Deps) {
   });
   r.post('/runs/:id/apply', batches, async (req, res) => {
     const ctx = ctxOf(req);
-    const run = await core.quickBooksRun(ctx, uuid.parse(req.params.id));
-    const input = body(req, selection);
-    if (run.source.online && !run.receipt) {
-      // read again only the days this batch covers
-      const keys = new Set(input.decisions.map(d => d.key));
-      const byKey = (rows: core.QbRow[]) => rows.filter(row => keys.has(row.key)).sort((a, b) => a.key.localeCompare(b.key));
-      const approved = byKey(run.source.rows);
-      const days = approved.map(row => row.date).sort();
-      if (!days.length) core.fail('conflict', 'This match is no longer eligible.');
-      const latest = await scanOnline(deps, ctx, { ...run.source.online, from: days[0]!, to: days.at(-1)! });
-      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(byKey(latest.rows))), approved)) {
-        core.fail('conflict', 'QuickBooks changed since this preview. Start a new scan.');
-      }
-    }
-    res.json(await core.applyQuickBooks(ctx, run.id, input.batch, input.mapping, input.decisions));
+    res.json(await applyBatch(deps, ctx, uuid.parse(req.params.id), body(req, selection)));
   });
   r.post('/runs/:id/undo', batches, async (req, res) => {
     body(req, z.object({ confirm: z.literal(true) }));

@@ -30,6 +30,7 @@ export * from './connections';
 export * from './quickbooks-source';
 export * from './quickbooks';
 export * from './quickbooks-suggest';
+export * from './quickbooks-plan';
 export * from './demo';
 export * from './tools';
 export * from './messaging';

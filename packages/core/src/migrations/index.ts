@@ -41,6 +41,7 @@ import { QuickBooksImport1800400000000 } from './1800400000000-QuickBooksImport'
 import { HealSweepIndexes1800500000000 } from './1800500000000-HealSweepIndexes';
 import { AddPlans1800600000000 } from './1800600000000-AddPlans';
 import { SyncAttempts1800700000000 } from './1800700000000-SyncAttempts';
+import { QuickBooksPlans1800800000000 } from './1800800000000-QuickBooksPlans';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -89,4 +90,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   HealSweepIndexes1800500000000,
   AddPlans1800600000000,
   SyncAttempts1800700000000,
+  QuickBooksPlans1800800000000,
 ];
