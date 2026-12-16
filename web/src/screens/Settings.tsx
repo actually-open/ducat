@@ -53,6 +53,9 @@ import bankLogo from '../assets/providers/bank.svg';
 import rampLogo from '../assets/providers/ramp.svg';
 import shopifyLogo from '../assets/providers/shopify.svg';
 import stripeLogo from '../assets/providers/stripe.svg';
+import coinbaseLogo from '../assets/providers/coinbase.svg';
+import rhoLogo from '../assets/providers/rho.svg';
+import slashLogo from '../assets/providers/slash.png';
 import whopLogo from '../assets/providers/whop.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
@@ -572,6 +575,9 @@ const PROVIDER_ICON: Record<string, IconName> = {
   stripe_treasury: 'bank',
   shopify: 'swap',
   whop: 'swap',
+  coinbase: 'key',
+  slash: 'bank',
+  rho: 'bank',
   meow: 'bank',
   ramp: 'card',
   plaid: 'bank',
@@ -590,6 +596,9 @@ const PROVIDER_LOGO: Record<string, string> = {
   stripe_treasury: stripeLogo,
   shopify: shopifyLogo,
   whop: whopLogo,
+  coinbase: coinbaseLogo,
+  slash: slashLogo,
+  rho: rhoLogo,
   // any bank through Plaid: a bank, not Plaid's own mark
   plaid: bankLogo,
   chase: chaseLogo,
@@ -627,10 +636,10 @@ const PROVIDER_GROUPS = [
 type ProviderGroup = (typeof PROVIDER_GROUPS)[number]['id'];
 /** Which section a choice goes in, by its key: a provider, a named bank, or a wallet's chain. */
 function groupOf(key: string): ProviderGroup {
-  if (key.startsWith('chain-')) return 'chains';
+  if (key.startsWith('chain-') || key === 'coinbase') return 'chains';
   if (key === 'brex' || key === 'ramp' || key === 'amex') return 'cards';
   if (key === 'stripe' || key === 'shopify' || key === 'whop') return 'processors';
-  if (key === 'mercury' || key === 'meow' || key === 'stripe_treasury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
+  if (key === 'mercury' || key === 'meow' || key === 'slash' || key === 'rho' || key === 'stripe_treasury' || key === 'plaid' || BANKS.some((b) => b.mark === key)) return 'banks';
   return 'other';
 }
 /**
@@ -798,6 +807,50 @@ const GUIDES: Record<string, Guide> = {
         withdrawals and never move money.
       </>,
       <>Copy the key.</>,
+    ],
+  },
+  slash: {
+    open: { label: 'Open Slash', href: 'https://app.slash.com/global-settings/api-keys' },
+    steps: [
+      <>
+        In Slash, open <b>Settings</b>, then <b>API keys</b>, and create a key named Ducat. Make it here, not on a company's own API page: Slash does not accept
+        those keys for this.
+      </>,
+      <>
+        Choose <b>Read-only</b>. Ducat can then see your accounts and transactions and never move money.
+      </>,
+      <>Copy the key. If your Slash login covers more than one company, paste the legal entity ID of the one to connect as well.</>,
+    ],
+  },
+  rho: {
+    open: { label: 'Open Rho', href: 'https://app.rho.co/settings/access-tokens' },
+    steps: [
+      <>
+        As an account owner or admin in Rho, go to <b>Settings</b>, then <b>API</b>, then <b>Access Tokens</b>, and create a token named Ducat.
+      </>,
+      <>
+        Turn on only the read scopes below. Ducat tries each one before it saves the token and says which are missing.
+      </>,
+      <>Set the expiration as far out as Rho allows, which is one year. When it expires, reconnect with a new token; nothing is lost.</>,
+      <>Finish the two-factor check and copy the token. Rho shows it only once.</>,
+    ],
+    permissionsAt: 1,
+  },
+  coinbase: {
+    open: { label: 'Open Coinbase API keys', href: 'https://portal.cdp.coinbase.com/api-keys/secret' },
+    steps: [
+      <>
+        Sign in to the Coinbase Developer Platform with your Coinbase Business login. Under <b>Secret API keys</b>, click <b>Create secret API key</b> and name
+        it Ducat.
+      </>,
+      <>
+        Expand <b>API restrictions</b>, pick the portfolio to read and turn on only <b>View</b>. Ducat can then see your balances and transactions; it refuses a
+        key that can trade or transfer.
+      </>,
+      <>
+        Expand <b>Advanced Settings</b>, change the signature algorithm to <b>ECDSA</b> and click <b>Create</b>.
+      </>,
+      <>Copy the key name and the private key.</>,
     ],
   },
   stripe_treasury: {
@@ -1576,6 +1629,9 @@ function ConnectionCard({
   // an account opens its own transactions, every status, so nothing it holds is hidden behind a tab
   const transactionsOf = (accountId: string) => path(`transactions?tab=all&account=${encodeURIComponent(accountId)}`);
   const openAccount = (accountId: string) => navigate(transactionsOf(accountId));
+  // coins have no bank to agree with, so they are listed apart from the cash an exchange may hold beside them
+  const wallets = connection.accounts.filter((a) => a.kind === 'wallet');
+  const banked = connection.accounts.filter((a) => a.kind !== 'wallet');
   const failed = connection.status === 'error';
   const syncing = firstSyncRunning(connection);
   const [renaming, setRenaming] = useState<{ kind: 'connection' | 'account'; id: string; name: string } | null>(null);
@@ -1700,15 +1756,15 @@ function ConnectionCard({
           </Notice>
         </div>
       )}
-      {!compact && connection.accounts.length > 0 && connection.provider === 'wallet' && (
+      {!compact && wallets.length > 0 && (
         <WalletAccounts
-          accounts={connection.accounts}
+          accounts={wallets}
           currency={currency}
           transactionsPath={transactionsOf}
           onRename={canEdit ? (a) => setRenaming({ kind: 'account', id: a.id, name: a.name }) : undefined}
         />
       )}
-      {!compact && connection.accounts.length > 0 && connection.provider !== 'wallet' && (
+      {!compact && banked.length > 0 && (
         <div className="table-scroll">
           <table className="table table-compact">
             <thead>
@@ -1721,7 +1777,7 @@ function ConnectionCard({
               </tr>
             </thead>
             <tbody>
-              {connection.accounts.map((a) => {
+              {banked.map((a) => {
                 const check = balances.find((b) => b.sourceAccountId === a.id);
                 const agrees = check?.difference === 0;
                 return (

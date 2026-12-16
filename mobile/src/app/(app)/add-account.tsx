@@ -88,10 +88,10 @@ const GROUPS = [
 type GroupId = (typeof GROUPS)[number]['id'];
 
 function groupOf(mark: string): GroupId {
-  if (mark.startsWith('chain-')) return 'chains';
+  if (mark.startsWith('chain-') || mark === 'coinbase') return 'chains';
   if (mark === 'brex' || mark === 'ramp' || mark === 'amex') return 'cards';
   if (mark === 'stripe' || mark === 'shopify' || mark === 'whop') return 'processors';
-  if (mark === 'mercury' || mark === 'meow' || mark === 'stripe_treasury' || mark === 'plaid' || BANKS.some((b) => b.mark === mark)) return 'banks';
+  if (mark === 'mercury' || mark === 'meow' || mark === 'slash' || mark === 'rho' || mark === 'stripe_treasury' || mark === 'plaid' || BANKS.some((b) => b.mark === mark)) return 'banks';
   return 'other';
 }
 
@@ -303,7 +303,7 @@ export default function AddAccount() {
                   ) : (
                     <Field
                       key={f.key}
-                      label={f.optional ? `${f.label} (optional)` : f.label}
+                      label={f.optional && !f.label.endsWith('(optional)') ? `${f.label} (optional)` : f.label}
                       help={f.help}
                       placeholder={f.placeholder}
                       value={values[f.key] ?? ''}
