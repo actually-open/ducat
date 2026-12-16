@@ -965,34 +965,12 @@ export interface BulkChangeResult {
   skipped: { reason: string; count: number }[];
 }
 
-// ---- from core/restore.ts
+// ---- from core/rewind.ts
 
-/** A moment, to the microsecond as the database wrote it. The books go back to everything strictly before it. */
-export type RestorePoint = string;
-
-export interface HistoryItem {
-  key: string;
-  kind: 'change' | 'import' | 'restore' | 'save_point';
-  title: string;
-  actorKind: string;
-  actorLabel: string;
-  channel: string;
-  startedAt: string;
-  endedAt: string;
-  /** Entries posted and reversed in it; both zero for a save point. */
-  posted: number;
-  reversed: number;
-  /** Restoring here puts the books back to just before it, or to the save point itself. Null when it is too old. */
-  point: RestorePoint | null;
-}
-
-export interface BookHistory {
-  /** The earliest moment the books can go back to. */
-  since: string;
-  items: HistoryItem[];
-  /** Pass as `before` for older ones; null at the end. */
-  next: string | null;
-}
+/**
+ * Carrying out a change to what is already posted, all at once: entries to reverse, entries to post again, and
+ * what points at them. Restoring the books to a moment and undoing one change both work out a plan and hand it here.
+ */
 
 export interface RestoreTransactionChange {
   transactionId: string;
@@ -1004,9 +982,9 @@ export interface RestoreTransactionChange {
   to: string | null;
 }
 
-export interface RestorePreview extends LedgerImpact {
-  point: RestorePoint;
-  /** Hand this back to restore exactly what was previewed; it stops matching once the books change. */
+/** What a plan would do, shown before it is carried out. */
+export interface BooksChange extends LedgerImpact {
+  /** Hand this back to do exactly what was previewed; it stops matching once the books change. */
   revision: string;
   nothing: boolean;
   reversals: number;
@@ -1021,12 +999,85 @@ export interface RestorePreview extends LedgerImpact {
   closedMonths: string[];
 }
 
+// ---- from core/restore.ts
+
+/** A moment, to the microsecond as the database wrote it. The books go back to everything strictly before it. */
+export type RestorePoint = string;
+
+export interface RestorePreview extends BooksChange {
+  point: RestorePoint;
+}
+
+// ---- from core/history.ts
+
+/**
+ * What changed the books, and taking any one change back.
+ *
+ * Undoing a change reverses the entries it posted and posts again the ones it reversed, and leaves everything done
+ * since alone. It is worked out from the ledger itself, which keeps every entry and what each one reversed, so it
+ * works for changes made before versions were kept. A change that was changed again since has nothing of its own
+ * left to take back; the later one has to be undone first.
+ */
+
+export interface HistoryItem {
+  key: string;
+  kind: 'change' | 'import' | 'restore' | 'undo' | 'save_point';
+  title: string;
+  actorKind: string;
+  actorLabel: string;
+  channel: string;
+  startedAt: string;
+  endedAt: string;
+  /** Entries posted and reversed in it; both zero for a save point. */
+  posted: number;
+  reversed: number;
+  /** The separate changes in it, and how many of them can still be taken back on their own. */
+  changes: number;
+  undoable: number;
+  /** Restoring here puts the books back to just before it, or to the save point itself. Null when it is too old. */
+  point: RestorePoint | null;
+}
+
+export interface BookHistory {
+  /** The earliest moment the books can go back to. */
+  since: string;
+  items: HistoryItem[];
+  /** Pass as `before` for older ones; null at the end. */
+  next: string | null;
+}
+
 export interface SavePoint {
   id: string;
   name: string;
   actorLabel: string;
   createdAt: string;
   point: RestorePoint;
+}
+
+/** One thing a step did: to a bank transaction, the two sides of a transfer, or a journal entry of its own. */
+export interface HistoryChange {
+  /** Pass to undo only this one. */
+  id: string;
+  transactionId: string | null;
+  entryId: string;
+  date: string;
+  description: string;
+  amount: number;
+  /** What it was booked to before and after; null when it was waiting for review, or was not there. */
+  from: string | null;
+  to: string | null;
+  /** Why it cannot be undone on its own, or null. */
+  blocked: string | null;
+}
+
+export interface UndoPreview extends BooksChange {
+  key: string;
+  title: string;
+  /** Changes taken back, and the ones left as they are because they cannot be. */
+  changes: number;
+  skipped: { reason: string; count: number }[];
+  /** The month corrections to closed months are dated in, when there are any. */
+  postedIn: string | null;
 }
 
 // ---- from core/audit.ts

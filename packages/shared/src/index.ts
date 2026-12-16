@@ -12,6 +12,8 @@ import type {
   AccountType,
   AuditEvent,
   BookHistory,
+  HistoryChange,
+  UndoPreview,
   BulkChangeFilter,
   BulkChangeResult,
   ChangeSetImpact,
@@ -625,6 +627,9 @@ export function createClient(options: ClientOptions = {}) {
           post<BulkChangeResult>(`${c}/change-sets/bulk`, body),
 
         history: (query: { before?: string; limit?: number } = {}) => get<BookHistory>(`${c}/history`, query),
+        historyChanges: (key: string) => get<HistoryChange[]>(`${c}/history/changes/${key}`),
+        previewUndo: (key: string, only?: string[]) => post<UndoPreview>(`${c}/history/changes/${key}/preview`, { only }),
+        undoChange: (key: string, revision: string, only?: string[]) => post<UndoPreview>(`${c}/history/changes/${key}/undo`, { revision, only }),
         createSavePoint: (name: string) => post<SavePoint>(`${c}/history/save-points`, { name }),
         previewRestore: (point: string) => get<RestorePreview>(`${c}/history/restore`, { point }),
         restoreBooks: (point: string, revision: string) => post<RestorePreview>(`${c}/history/restore`, { point, revision }),

@@ -5000,10 +5000,34 @@ tr:hover .connection-rename {
   align-items: center;
   gap: 14px;
   padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
 }
-.history-row:last-child {
-  border-bottom: 0;
+.history-item + .history-item {
+  border-top: 1px solid var(--line);
+}
+.history-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.history-done {
+  font-size: 12.5px;
+}
+.history-detail {
+  padding: 0 20px 12px 64px;
+}
+.history-detail ul {
+  max-height: 420px;
+  overflow-y: auto;
+}
+.history-detail li {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.history-detail .history-change {
+  flex: 1;
 }
 .history-icon {
   display: grid;
@@ -5085,7 +5109,18 @@ tr:hover .connection-rename {
   .history-main {
     flex-basis: calc(100% - 44px);
   }
-  .history-row > .btn {
+  .history-row > .btn,
+  .history-actions {
     margin-left: 44px;
+  }
+  .history-actions .btn-ghost {
+    order: 1;
+  }
+  .history-detail {
+    padding-left: 16px;
+    padding-right: 16px;
+  }
+  .history-detail li {
+    flex-wrap: wrap;
   }
 }

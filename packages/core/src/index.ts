@@ -34,6 +34,8 @@ export * from './quickbooks-plan';
 export * from './impact';
 export * from './change-sets';
 export * from './restore';
+export * from './history';
+export type { BooksChange, RestoreTransactionChange } from './rewind';
 export * from './demo';
 export * from './tools';
 export * from './messaging';

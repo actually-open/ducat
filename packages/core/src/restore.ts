@@ -1,9 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { audit, emit } from './audit';
-import { type Ctx, fail, requireHumanAdmin, requirePost, requireRead } from './ctx';
+import { type Ctx, fail } from './ctx';
 import type { Db } from './db';
-import { ledgerImpact, type LedgerImpact } from './impact';
 import { closedThrough, monthName } from './periods';
+import { applyPlan, type BooksChange, describe, digest, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget } from './rewind';
 
 /**
  * Putting the books back to how they were at an earlier moment.
@@ -20,211 +19,12 @@ import { closedThrough, monthName } from './periods';
 /** A moment, to the microsecond as the database wrote it. The books go back to everything strictly before it. */
 export type RestorePoint = string;
 
-export interface HistoryItem {
-  key: string;
-  kind: 'change' | 'import' | 'restore' | 'save_point';
-  title: string;
-  actorKind: string;
-  actorLabel: string;
-  channel: string;
-  startedAt: string;
-  endedAt: string;
-  /** Entries posted and reversed in it; both zero for a save point. */
-  posted: number;
-  reversed: number;
-  /** Restoring here puts the books back to just before it, or to the save point itself. Null when it is too old. */
-  point: RestorePoint | null;
-}
-
-export interface BookHistory {
-  /** The earliest moment the books can go back to. */
-  since: string;
-  items: HistoryItem[];
-  /** Pass as `before` for older ones; null at the end. */
-  next: string | null;
-}
-
-export interface RestoreTransactionChange {
-  transactionId: string;
-  date: string;
-  description: string;
-  amount: number;
-  /** The category now and the one it goes back to; null when it is waiting for review. */
-  from: string | null;
-  to: string | null;
-}
-
-export interface RestorePreview extends LedgerImpact {
-  point: RestorePoint;
-  /** Hand this back to restore exactly what was previewed; it stops matching once the books change. */
-  revision: string;
-  nothing: boolean;
-  reversals: number;
-  reposts: number;
-  transactionsChanged: number;
-  backToReview: number;
-  /** Bank transactions that arrived since and are left alone. */
-  keptTransactions: number;
-  /** The largest changed transactions, up to 100. */
-  transactions: RestoreTransactionChange[];
-  /** Closed months it would change. While there are any it cannot be applied. */
-  closedMonths: string[];
-}
-
-export interface SavePoint {
-  id: string;
-  name: string;
-  actorLabel: string;
-  createdAt: string;
+export interface RestorePreview extends BooksChange {
   point: RestorePoint;
 }
 
-const MICROS = (column: string) => `to_char(${column} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"')`;
-const POINT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:\d{2})$/;
-/** Changes by one actor closer together than this are one step in the history. */
-const STEP_GAP = '10 minutes';
-const ROWS = 1000;
-
-/** A signed-in person, or an agent connected over MCP that shows the preview first. Not a text message. */
-function requireRestore(ctx: Ctx): void {
-  if (ctx.actor.kind !== 'agent' || ctx.actor.channel !== 'mcp') requireHumanAdmin(ctx);
-  requireRead(ctx);
-  requirePost(ctx);
-}
-
-// ------------------------------------------------------------------ the history
-
-/** What changed the books, newest first: each run of entries one actor posted, restores and save points. */
-export async function bookHistory(ctx: Ctx, opts: { before?: string; limit?: number } = {}): Promise<BookHistory> {
-  requireRead(ctx);
-  if (opts.before && !POINT.test(opts.before)) fail('validation', 'before must be a time such as 2026-12-15T09:30:00Z.');
-  const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
-  const rows = await ctx.db.query<Record<string, any>>(
-    `with posting as (
-       -- one database transaction at a time: everything in it carries the same created_at
-       select e.created_at, e.actor_kind, e.actor_label, e.channel, min(p.change_set) as change_set,
-              count(*) filter (where reverses_entry_id is null)::int as posted,
-              count(*) filter (where reverses_entry_id is not null)::int as reversed,
-              case when bool_or(explanation like 'Restore · %') then 'restore'
-                   when bool_or(explanation like 'QuickBooks · %') then 'import' else 'change' end as kind,
-              min(entry_number) as first_number,
-              (array_agg(e.memo order by entry_number) filter (where reverses_entry_id is null))[1] as memo
-         from journal_entries e
-         left join proposals p on p.company_id = e.company_id and p.resulting_entry_id = e.id
-        where e.company_id = $1
-        group by e.created_at, e.actor_kind, e.actor_label, e.channel
-     ), sized as (
-       -- A correction posts two entries. More than that at once was done as one thing, a change set or a schedule,
-       -- and is its own step, so it can be taken back without what was done around it. An import is many batches.
-       select *, kind = 'change' and posted + reversed > 2 as bulk from posting
-     ), marked as (
-       select *, case when bulk or lag(bulk) over w or lag(change_set) over w is distinct from change_set or lag(actor_label) over w is distinct from actor_label or lag(channel) over w is distinct from channel
-                        or lag(kind) over w is distinct from kind or kind = 'restore'
-                        or created_at - lag(created_at) over w > interval '${STEP_GAP}' then 1 else 0 end as starts
-         from sized window w as (order by created_at, first_number)
-     ), step as (
-       select *, sum(starts) over (order by created_at, first_number) as n from marked
-     ), item as (
-       select 'step-' || min(first_number) as key, min(kind) as kind, min(change_set) as name, min(actor_kind) as actor_kind,
-              min(actor_label) as actor_label, min(channel) as channel, min(created_at) as started, max(created_at) as ended,
-              sum(posted)::int as posted, sum(reversed)::int as reversed,
-              (array_agg(memo order by created_at, first_number))[1] as memo
-         from step group by n
-       union all
-       select id::text, 'save_point', name, 'user', actor_label, 'web', created_at, created_at, 0, 0, null
-         from save_points where company_id = $1
-     )
-     select i.*, ${MICROS('i.started')} as point, i.started > c.versions_since as can, ${MICROS('c.versions_since')} as since
-       from item i join companies c on c.id = $1
-      where $2::timestamptz is null or i.started < $2::timestamptz
-      order by i.started desc, i.key desc limit $3`,
-    [ctx.companyId, opts.before ?? null, limit + 1],
-  );
-  const [company] = await ctx.db.query<{ since: string }>(
-    `select ${MICROS('versions_since')} as since from companies where id = $1`,
-    [ctx.companyId],
-  );
-  const page = rows.slice(0, limit);
-  return {
-    since: company!.since,
-    items: page.map((r) => ({
-      key: r.key,
-      kind: r.kind,
-      title: titleOf(r),
-      actorKind: r.actor_kind,
-      actorLabel: r.actor_label,
-      channel: r.channel,
-      startedAt: new Date(r.started).toISOString(),
-      endedAt: new Date(r.ended).toISOString(),
-      posted: r.posted,
-      reversed: r.reversed,
-      point: r.can ? r.point : null,
-    })),
-    next: rows.length > limit ? page[page.length - 1]!.point : null,
-  };
-}
-
-function titleOf(r: Record<string, any>): string {
-  if (r.kind === 'save_point') return r.name;
-  if (r.kind === 'restore') return 'Restored an earlier version';
-  if (r.kind === 'import') return 'QuickBooks import';
-  if (r.name) return `Change set: ${r.name}`;
-  const n = (count: number) => `${count.toLocaleString('en-US')} ${count === 1 ? 'entry' : 'entries'}`;
-  // a correction is a reversal and the entry that replaces it, so as many of each is that many changes
-  if (r.posted === 1 && r.reversed === 0) return r.memo || 'Posted an entry';
-  if (r.posted > 0 && r.posted === r.reversed) return `Changed ${n(r.posted)}`;
-  if (r.posted === 0) return `Reversed ${n(r.reversed)}`;
-  return r.reversed ? `Posted ${n(r.posted)}, reversed ${r.reversed.toLocaleString('en-US')}` : `Posted ${n(r.posted)}`;
-}
-
-/** Name this moment, so it can be found again in the history. */
-export async function createSavePoint(ctx: Ctx, name: string): Promise<SavePoint> {
-  requirePost(ctx);
-  const trimmed = name?.trim();
-  if (!trimmed || trimmed.length > 120) fail('validation', 'Give the save point a name of up to 120 characters.');
-  return ctx.db.tx(async (tx) => {
-    const [row] = await tx.query<{ id: string; created_at: string; point: string }>(
-      `insert into save_points (company_id, name, actor_label) values ($1, $2, $3)
-       returning id, created_at, ${MICROS('created_at')} as point`,
-      [ctx.companyId, trimmed, ctx.actor.label],
-    );
-    await audit(ctx, 'save_point.created', 'save_point', row!.id, { name: trimmed }, tx);
-    return { id: row!.id, name: trimmed, actorLabel: ctx.actor.label, createdAt: new Date(row!.created_at).toISOString(), point: row!.point };
-  });
-}
 
 // ------------------------------------------------------------------ working out the way back
-
-interface PlannedEntry {
-  id: string;
-  number: number;
-  sourceType: string;
-  sourceId: string | null;
-  memo: string;
-  /** The date the reversal or the repost carries. */
-  date: string;
-}
-
-interface TransactionTarget {
-  id: string;
-  status: string;
-  /** The entry it pointed at then; the repost of it when that one has been reversed since. */
-  entryId: string | null;
-}
-
-interface Plan {
-  undo: PlannedEntry[];
-  redo: PlannedEntry[];
-  /** An entry that stood then, and the identical one standing now that takes its place. */
-  same: Map<string, string>;
-  transactions: TransactionTarget[];
-  schedules: { id: string; status: string }[];
-  links: { transactionId: string; row: Record<string, any> | null }[];
-  imports: { id: string; undone: boolean }[];
-  kept: number;
-  closedMonths: string[];
-  revision: string;
-}
 
 async function checkPoint(ctx: Ctx, db: Db, point: string): Promise<void> {
   if (!POINT.test(point ?? '')) fail('validation', 'Choose a moment to go back to, such as 2026-12-15T09:30:00Z.');
@@ -377,8 +177,6 @@ async function planRestore(ctx: Ctx, db: Db, point: string): Promise<Plan> {
   };
 }
 
-const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-
 /** What makes two entries the same to a reader: the date, the memo, what it came from and every line. */
 async function fingerprints(ctx: Ctx, db: Db, entries: PlannedEntry[]): Promise<Map<string, string>> {
   const lines = await db.query<{ entry_id: string; body: string }>(
@@ -396,51 +194,10 @@ async function fingerprints(ctx: Ctx, db: Db, entries: PlannedEntry[]): Promise<
 
 /** What going back to a moment would change. Nothing is written. */
 export async function previewRestore(ctx: Ctx, point: RestorePoint): Promise<RestorePreview> {
-  requireRestore(ctx);
+  requireRewind(ctx);
   await checkPoint(ctx, ctx.db, point);
-  return describe(ctx, ctx.db, point, await planRestore(ctx, ctx.db, point));
+  return { point, ...(await describe(ctx, ctx.db, await planRestore(ctx, ctx.db, point))) };
 }
-
-async function describe(ctx: Ctx, db: Db, point: string, plan: Plan): Promise<RestorePreview> {
-  const accounts = await db.query<Record<string, any>>(
-    `select a.id, a.code, a.name, a.type, a.subtype,
-            sum((l.debit - l.credit) * case when l.entry_id = any($2::uuid[]) then -1 else 1 end) as net
-       from entry_lines l join accounts a on a.company_id = l.company_id and a.id = l.account_id
-      where l.company_id = $1 and (l.entry_id = any($2::uuid[]) or l.entry_id = any($3::uuid[]))
-      group by a.id having sum((l.debit - l.credit) * case when l.entry_id = any($2::uuid[]) then -1 else 1 end) <> 0
-      order by a.code`,
-    [ctx.companyId, plan.undo.map((e) => e.id), plan.redo.map((e) => e.id)],
-  );
-  const sample = plan.transactions.length
-    ? await db.query<Record<string, any>>(
-        `select t.id, t.posted_date::text as date, coalesce(nullif(t.merchant_name, ''), t.description) as description, t.amount,
-                ${categoryOf('t.entry_id')} as now, ${categoryOf('w.entry_id')} as then
-           from unnest($2::uuid[], $3::uuid[]) as w(id, entry_id)
-           join source_transactions t on t.company_id = $1 and t.id = w.id
-           join source_accounts sa on sa.id = t.source_account_id
-          order by abs(t.amount) desc, t.id limit 100`,
-        [ctx.companyId, plan.transactions.map((t) => t.id), plan.transactions.map((t) => t.entryId)],
-      )
-    : [];
-  return {
-    point,
-    revision: plan.revision,
-    nothing: !plan.undo.length && !plan.redo.length && !plan.transactions.length && !plan.schedules.length,
-    reversals: plan.undo.length,
-    reposts: plan.redo.length,
-    transactionsChanged: plan.transactions.length,
-    backToReview: plan.transactions.filter((t) => t.status === 'needs_review').length,
-    keptTransactions: plan.kept,
-    ...ledgerImpact(accounts as Parameters<typeof ledgerImpact>[0]),
-    transactions: sample.map((t) => ({
-      transactionId: t.id, date: t.date, description: t.description, amount: Number(t.amount), from: t.now ?? null, to: t.then ?? null,
-    })),
-    closedMonths: plan.closedMonths,
-  };
-}
-
-const categoryOf = (entry: string) => `(select string_agg(distinct a.name, ', ') from entry_lines l join accounts a on a.id = l.account_id
-                   where l.entry_id = ${entry} and l.account_id <> sa.ledger_account_id)`;
 
 // ------------------------------------------------------------------ doing it
 
@@ -453,7 +210,7 @@ const categoryOf = (entry: string) => `(select string_agg(distinct a.name, ', ')
  * append-only.
  */
 export async function restoreBooks(ctx: Ctx, point: RestorePoint, revision: string): Promise<RestorePreview> {
-  requireRestore(ctx);
+  requireRewind(ctx);
   const posted: { id: string; type: string }[] = [];
   const done = await ctx.db.tx(async (tx) => {
     await checkPoint(ctx, tx, point);
@@ -466,66 +223,14 @@ export async function restoreBooks(ctx: Ctx, point: RestorePoint, revision: stri
     if (plan.closedMonths.length) {
       fail('period_locked', `This would change ${listed(plan.closedMonths)}, which ${plan.closedMonths.length === 1 ? 'is' : 'are'} closed. Reopen first, then restore.`);
     }
-    const preview = await describe(ctx, tx, point, plan);
+    const preview = { point, ...(await describe(ctx, tx, plan)) };
     if (preview.nothing) fail('conflict', 'The books are already as they were then.');
 
-    const explanation = `Restore · Books as of ${point.slice(0, 16).replace('T', ' ')} UTC`;
-    const rows = [
-      ...plan.undo.map((e) => ({
-        id: randomUUID(), of: e.id, flip: true, date: e.date, memo: `Reversal of #${e.number}: ${e.memo}`.trim(), type: 'reversal', source: e.id, reverses: e.id, explanation,
-      })),
-      ...plan.redo.map((e) => ({
-        id: randomUUID(), of: e.id, flip: false, date: e.date, memo: e.memo, type: e.sourceType, source: e.sourceId, reverses: null,
-        explanation: `${explanation} · Restores entry #${e.number}`,
-      })),
-    ];
-    await insertEntries(ctx, tx, rows);
-    const repostOf = new Map(rows.filter((r) => !r.flip).map((r) => [r.of, r.id]));
-    const current = (id: string | null) => (id ? (repostOf.get(id) ?? id) : null);
-
-    // marked as looked at, so the assistant does not set about redoing what was just taken back
-    await tx.query(
-      `update source_transactions t
-          set status = w.status, entry_id = w.entry_id, categorized_at = coalesce(t.categorized_at, now()), heal_checked_at = now()
-         from unnest($2::uuid[], $3::text[], $4::uuid[]) as w(id, status, entry_id)
-        where t.company_id = $1 and t.id = w.id`,
-      [ctx.companyId, plan.transactions.map((t) => t.id), plan.transactions.map((t) => t.status), plan.transactions.map((t) => current(t.entryId))],
-    );
-    await tx.query(
-      `update proposals set status = 'superseded', updated_at = now()
-        where company_id = $1 and status = 'open' and source_transaction_id = any($2::uuid[])`,
-      [ctx.companyId, plan.transactions.map((t) => t.id)],
-    );
-    // undone ones first: a payment has one active schedule at a time
-    for (const status of ['undone', 'active']) {
-      await tx.query(
-        `update amortization_schedules set status = $3, undone_at = case when $3 = 'undone' then now() end
-          where company_id = $1 and id = any($2::uuid[])`,
-        [ctx.companyId, plan.schedules.filter((s) => s.status === status).map((s) => s.id), status],
-      );
-    }
-    if (plan.links.length) {
-      await tx.query(`delete from quickbooks_links where company_id = $1 and transaction_id = any($2::uuid[])`, [
-        ctx.companyId,
-        plan.links.map((l) => l.transactionId),
-      ]);
-      const back = plan.links.flatMap((l) => (l.row ? [{ ...l.row, entry_id: current(l.row.entry_id) }] : []));
-      await tx.query(
-        `insert into quickbooks_links select * from jsonb_populate_recordset(null::quickbooks_links, $1::jsonb) on conflict do nothing`,
-        [JSON.stringify(back)],
-      );
-    }
-    for (const undone of [true, false]) {
-      await tx.query(
-        `update quickbooks_runs set undone_at = case when $3::boolean then now() end where company_id = $1 and id = any($2::uuid[])`,
-        [ctx.companyId, plan.imports.filter((r) => r.undone === undone).map((r) => r.id), undone],
-      );
-    }
+    posted.push(...(await applyPlan(ctx, tx, plan, `Restore · Books as of ${point.slice(0, 16).replace('T', ' ')} UTC`)));
     const detail = { point, reversals: preview.reversals, reposts: preview.reposts, transactions: preview.transactionsChanged, netIncomeChange: preview.netIncomeChange };
     await audit(ctx, 'books.restored', 'company', ctx.companyId, detail, tx);
     // one event for the whole restore: an entry.posted for each would be a thousand refreshes of every open screen
     await emit(tx, ctx.companyId, 'books.restored', { ...detail, actor: ctx.actor.label, channel: ctx.actor.channel });
-    for (const r of rows) posted.push({ id: r.id, type: r.type });
     return preview;
   });
   for (const p of posted) ctx.onEntryPosted?.(p.id, p.type);
@@ -534,50 +239,3 @@ export async function restoreBooks(ctx: Ctx, point: RestorePoint, revision: stri
 
 const listed = (names: string[]): string =>
   names.length < 2 ? (names[0] ?? '') : names.length > 4 ? `${names.slice(0, 3).join(', ')} and ${names.length - 3} other months` : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
-
-interface NewRow {
-  id: string;
-  /** The entry whose lines it carries, swapped when flip is set. */
-  of: string;
-  flip: boolean;
-  date: string;
-  memo: string;
-  type: string;
-  source: string | null;
-  reverses: string | null;
-  explanation: string;
-}
-
-async function insertEntries(ctx: Ctx, tx: Db, rows: NewRow[]): Promise<void> {
-  if (!rows.length) return;
-  const [numbered] = await tx.query<{ n: number }>(
-    `update companies set next_entry_number = next_entry_number + $2 where id = $1 returning next_entry_number - $2 as n`,
-    [ctx.companyId, rows.length],
-  );
-  const first = Number(numbered!.n);
-  for (let at = 0; at < rows.length; at += ROWS) {
-    const chunk = rows.slice(at, at + ROWS).map((r, i) => ({ ...r, number: first + at + i }));
-    const body = JSON.stringify(chunk);
-    const shape = `jsonb_to_recordset($2::jsonb) as r(id uuid, "of" uuid, flip boolean, number bigint, date date, memo text, type text, source uuid, reverses uuid, explanation text)`;
-    await tx.query(
-      `insert into journal_entries (id, company_id, entry_number, entry_date, memo, source_type, source_id, reverses_entry_id,
-                                    actor_kind, actor_id, actor_label, channel, explanation)
-       select r.id, $1, r.number, r.date, r.memo, r.type, r.source, r.reverses, $3, $4, $5, $6, r.explanation from ${shape} order by r.number`,
-      [ctx.companyId, body, ctx.actor.kind, ctx.actor.id ?? null, ctx.actor.label, ctx.actor.channel],
-    );
-    await tx.query(
-      `insert into entry_lines (company_id, entry_id, line_no, account_id, debit, credit, currency, contact_id, memo, tags, class_id, department_id)
-       select l.company_id, r.id, l.line_no, l.account_id, case when r.flip then l.credit else l.debit end,
-              case when r.flip then l.debit else l.credit end, l.currency, l.contact_id, l.memo, l.tags, l.class_id, l.department_id
-         from ${shape} join entry_lines l on l.company_id = $1 and l.entry_id = r."of"`,
-      [ctx.companyId, body],
-    );
-    await tx.query(
-      `insert into audit_events (company_id, actor_kind, actor_id, actor_label, channel, action, object_type, object_id, detail)
-       select $1, $3, $4, $5, $6, case when r.reverses is null then 'entry.posted' else 'entry.reversed' end, 'entry', r.id::text,
-              jsonb_build_object('entryNumber', r.number, 'date', r.date, 'sourceType', r.type, 'restore', true)
-         from ${shape}`,
-      [ctx.companyId, body, ctx.actor.kind, ctx.actor.id ?? null, ctx.actor.label, ctx.actor.channel],
-    );
-  }
-}
