@@ -30,8 +30,8 @@ const question = (p: Pending) => {
   return `Attach the receipt to ${label(t)} for ${amount}${booking}? Reply “yes”${category ? ', “attach only”' : ''} or “cancel”.`;
 };
 
+/** Null when the picture is not a receipt at all. */
 export async function stageReceipt(ctx: core.Ctx, link: core.MessagingLink, turn: Turn, photo: Photo, reader: MediaReader) {
-  core.requirePropose(ctx);
   const company = await core.getCompany(ctx);
   const categories = (await core.listAccounts(ctx)).filter((a) => ['expense', 'cogs', 'other_expense'].includes(a.type));
   const item = await reader.receipt(
@@ -40,6 +40,8 @@ export async function stageReceipt(ctx: core.Ctx, link: core.MessagingLink, turn
     photo.type,
     categories.map((a) => `${a.code} ${a.name}`),
   );
+  if (!item.isReceipt) return null;
+  core.requirePropose(ctx);
   if (!item.date || !item.total || !item.merchant || !/^\d+(\.\d{1,2})?$/.test(item.total)) {
     throw new MediaError('I couldn’t read the date, merchant and total. Please send a clearer photo of the whole receipt.');
   }

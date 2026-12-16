@@ -119,8 +119,9 @@ function file(buf: Buffer, type = 'image/png'): NonNullable<Inbound['media']> {
 const photo = file(Buffer.from([137, 80, 78, 71, 1, 2, 3]));
 const voice = file(Buffer.from('....ftypM4A ....'), 'audio/mp4');
 const media: MediaReader = {
-  receipt: async () => ({ merchant: 'Blue Oak', total: '84.00', currency: 'USD', date: '2026-01-02', categoryCode: '6410' }),
+  receipt: async () => ({ isReceipt: true, merchant: 'Blue Oak', total: '84.00', currency: 'USD', date: '2026-01-02', categoryCode: '6410' }),
   transcribe: async () => 'approve all',
+  describe: async () => 'Stripe dashboard. Gross volume $149K, Oct 16 to Dec 15, 2026.',
 };
 
 describe('texting Ducat', () => {
@@ -403,7 +404,7 @@ describe('media', () => {
     const id = await txn('Coffee', -1250, '2026-02-10');
     const reader = {
       ...media,
-      receipt: async () => ({ merchant: 'Coffee', total: '12.50', currency: 'USD', date: '2026-02-10', categoryCode: '6410' }),
+      receipt: async () => ({ isReceipt: true, merchant: 'Coffee', total: '12.50', currency: 'USD', date: '2026-02-10', categoryCode: '6410' }),
     };
     const { say, sent, link } = await thread(
       async () => {
@@ -432,7 +433,7 @@ describe('media', () => {
     await txn('Bagel', -590, '2026-02-11');
     const reader = {
       ...media,
-      receipt: async () => ({ merchant: 'Bagel', total: '5.90', currency: 'USD', date: '2026-02-11', categoryCode: '6410' }),
+      receipt: async () => ({ isReceipt: true, merchant: 'Bagel', total: '5.90', currency: 'USD', date: '2026-02-11', categoryCode: '6410' }),
     };
     const sent: string[] = [];
     const { say, photon } = await thread(undefined, {
@@ -473,7 +474,7 @@ describe('media', () => {
     const id = await txn('Tea House', -721, '2026-02-12');
     const reader = {
       ...media,
-      receipt: async () => ({ merchant: 'Tea House', total: '7.21', currency: 'USD', date: '2026-02-12', categoryCode: '6410' }),
+      receipt: async () => ({ isReceipt: true, merchant: 'Tea House', total: '7.21', currency: 'USD', date: '2026-02-12', categoryCode: '6410' }),
     };
     const { say, sent, log } = await thread(undefined, { files, media: reader });
     await say('', { media: photo });
@@ -482,6 +483,42 @@ describe('media', () => {
     expect(log.join(' ')).toContain('storage offline');
     expect(await core.listAttachments(ctx, id)).toHaveLength(0);
     expect((await core.getTransaction(ctx, id)).status).toBe('needs_review');
+  });
+
+  it('answers a question about a chart, from the copy that arrived or after asking for it again', async () => {
+    const jobs: ReplyRequest[] = [];
+    const ask = vi.fn<Ask>(async () => 'Ducat has $148,900 for the same dates.');
+    const reader = { ...media, receipt: async () => ({ isReceipt: false, merchant: null, total: null, currency: null, date: null, categoryCode: null }) };
+    let asked = 0;
+    const { say, photon, link } = await thread(ask, {
+      files: memoryStore(),
+      media: reader,
+      queue: async (r) => {
+        jobs.push(r);
+      },
+      line: {
+        send: async () => {},
+        sendImage: async () => {},
+        // the message comes back without its picture at first
+        mediaFor: async () => (++asked > 1 ? photo : undefined),
+        assign: async () => null,
+        listen() {},
+        stop: async () => {},
+      },
+    });
+    await say('Show me the transactions from last year. Stripe says this', { media: photo });
+    await photon.replier.answer(jobs[0]!, runNow);
+    expect(asked).toBe(0);
+    expect(ask.mock.calls[0]![1]).toMatch(/^Show me the transactions.*\n\n\[They sent a picture.*\]\nStripe dashboard/);
+    expect(ask.mock.calls[0]![2]!.readOnly).toBe(true);
+    expect(await db.query('select 1 from message_receipts where link_id=$1', [link.id])).toHaveLength(0);
+
+    // a job picked up by another process has only the id, and the first copy it is given is broken
+    const broken = { ...photo, stream: async () => { throw new Error('connection reset'); } } as typeof photo;
+    await say('and this one?', { media: broken });
+    await photon.replier.answer(jobs[1]!, runNow);
+    expect(asked).toBe(2);
+    expect(ask).toHaveBeenCalledTimes(2);
   });
 
   it('transcribes a queued voice note as a read-only question and never as a command', async () => {
