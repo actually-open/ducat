@@ -679,8 +679,14 @@ const WALLET_DUE = `coalesce(greatest(n.last_attempted_at, n.last_synced_at) < n
   else interval '25 hours' end, true)`;
 
 /**
+ * A new connection that is not finished arriving: its first sync was cut off, or its older history is still to be
+ * read. It goes on every few minutes until it is all in. One that failed waits like any other.
+ */
+const STILL_ARRIVING = `(n.last_error is null and (n.last_synced_at is null or (n.history_synced_at is null and n.sync_cursor is not null)))`;
+
+/**
  * Connections a scheduled pass should sync: every live feed (not file imports), oldest first. `syncedBefore`
- * leaves out the ones synced since then, and wallets read in the last day. Where plans are enforced, the ones past a company's limit are left out.
+ * leaves out the ones synced or tried since then, except one still arriving, and wallets read in the last day. Where plans are enforced, the ones past a company's limit are left out.
  */
 export async function connectionsToSync(
   db: Db,
@@ -691,7 +697,8 @@ export async function connectionsToSync(
       where provider <> 'csv' and status in ('active', 'error')
         and ($1::timestamptz is null
              or case when provider = 'wallet' then ${WALLET_DUE}
-                     else last_synced_at is null or last_synced_at < $1::timestamptz end)
+                     else coalesce(greatest(n.last_attempted_at, n.last_synced_at)
+                       < case when ${STILL_ARRIVING} then greatest($1::timestamptz, now() - interval '4 minutes') else $1::timestamptz end, true) end)
         and (not $3::boolean or ${CONNECTION_COVERED})
       order by last_synced_at nulls first
       limit $2`,

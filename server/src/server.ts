@@ -17,7 +17,7 @@ import { telegramLine } from './telegram';
 import { diskStore, r2Missing as storageMissing, r2Store } from './storage';
 import { registerProviders, providerWebhooks } from './providers';
 import { socialRouter } from './social';
-import { createJobs } from './jobs';
+import { createJobs, SYNC_EVERY_MS } from './jobs';
 import { createExaLookup, createExaSiteFinder } from './exa';
 import { consoleMailer, resendMailer } from './email';
 import { createBilling } from './billing';
@@ -114,7 +114,7 @@ deps.jobs = createJobs(
     model,
     research: deps.research,
     replier: photon.replier,
-    syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS ?? 5 * 60_000),
+    syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS || SYNC_EVERY_MS),
     findVendorSite: process.env.EXA_API_KEY ? createExaSiteFinder(process.env.EXA_API_KEY) : undefined,
   },
   env.inngest,
