@@ -94,3 +94,4 @@
 }
 .qb .card > .qb-first { margin-top: 16px; }
 .qb .qb-groups { margin-bottom: 12px; }
+.qb .card > p + .notice { margin-top: 14px; }

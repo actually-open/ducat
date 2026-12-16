@@ -200,6 +200,15 @@ describe('QuickBooks transaction updates', () => {
     const upload = await call(base + '/runs', { label: 'years.csv', csv: 'Date,Transaction Type,Account,Name,Category,Amount,Transaction ID,Memo\n' + lines.join('\n') });
     expect(upload.status, JSON.stringify(upload.json?.error)).toBe(201);
     const path = base + '/runs/' + upload.json.id;
+    // told apart by their payments alone when the names say nothing
+    await db.query('update source_transactions set amount = amount - 5000 where source_account_id = $1 and external_id like $2', [card, 'old-%']);
+    const other = await call(base + '/runs', { label: 'x.csv', csv: 'Date,Transaction Type,Account,Name,Category,Amount,Transaction ID,Memo\n' +
+      lines.slice(0, 120).map(l => l.replace('Operating,', 'Bank A,')).join('\n') + '\n' + lines.slice(120).map(l => l.replace('Card,', 'Bank B,').replace(/-(\d+)(\.\d\d)/, (_m, n, c) => `-${Number(n) + 50}${c}`)).join('\n') });
+    expect((await call(`${base}/runs/${other.json.id}/suggest`, { categories: ['Software'] })).json).toEqual({
+      banks: [{ name: 'Bank A', sourceAccountId: bank, matched: 120, checked: 120 }, { name: 'Bank B', sourceAccountId: card, matched: 120, checked: 120 }],
+      categories: [], asked: false, failed: false,
+    });
+    await db.query('update source_transactions set amount = amount + 5000 where source_account_id = $1 and external_id like $2', [card, 'old-%']);
     const applied: string[] = [];
     for (const [name, id] of [['Operating', bank], ['Card', card]] as const) {
       const choice = { ...mapping, bank: name, sourceAccountId: id };

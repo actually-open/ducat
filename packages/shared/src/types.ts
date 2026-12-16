@@ -646,6 +646,16 @@ export interface QbStatus {
   mappings: QbMapping[];
 }
 
+// ---- from core/quickbooks-suggest.ts
+
+/** A first pass at pairing a scan with Ducat's accounts, for a person to check. Nothing here is saved or applied. */
+export interface QbSuggestions {
+  /** Banks and cards, told apart by their payments: `matched` of `checked` have the same amount and date in that Ducat account. */
+  banks: { name: string; sourceAccountId: string; matched: number; checked: number }[];
+  /** Categories the model is confident about. The rest are left for the person. */
+  categories: { name: string; id: string }[];
+}
+
 // ---- from core/connections.ts
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
