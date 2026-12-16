@@ -240,6 +240,52 @@ describe('QuickBooks transaction updates', () => {
     expect((await db.query('select 1 from quickbooks_links'))).toHaveLength(0);
   }, 60000);
 
+  it('matches deposits into a treasury account kept as a current asset, and not ones into undeposited funds', async () => {
+    const [connection] = await db.query<{ id: string }>('select id from connections where company_id=$1', [ctx.companyId]);
+    const treasury = await core.ensureSourceAccount(db, ctx.companyId, connection!.id, { name: 'Mercury Treasury', externalId: 'treasury', kind: 'other' });
+    const months = ['07', '08', '09', '10'];
+    await core.ingestTransactions(ctx, treasury, months.map((m, i) => ({
+      externalId: 'div-' + m, postedDate: `2026-${m}-01`, description: 'Dividend posted', merchantName: null, amount: 164849 + i,
+    })));
+    const remote = vi.spyOn(globalThis, 'fetch').mockImplementation(async url => {
+      const query = new URL(String(url)).searchParams.get('query') ?? '';
+      if (query.includes('FROM Account')) return Response.json({ QueryResponse: { Account: [
+        { Id: '1', FullyQualifiedName: 'Treasury bills', AccountType: 'Other Current Asset', AccountSubType: 'OtherCurrentAssets' },
+        { Id: '2', FullyQualifiedName: 'Undeposited Funds', AccountType: 'Other Current Asset', AccountSubType: 'UndepositedFunds' },
+        { Id: '3', FullyQualifiedName: 'Dividends', AccountType: 'Other Income' },
+      ] } });
+      if (query.includes('FROM Deposit')) return Response.json({ QueryResponse: { Deposit: [...months, '11'].map((m, i) => ({
+        Id: 'd' + m, DepositToAccountRef: { value: m === '11' ? '2' : '1' }, TxnDate: `2026-${m}-01`, TotalAmt: (164849 + i) / 100,
+        Line: [{ Amount: (164849 + i) / 100, DetailType: 'DepositLineDetail', DepositLineDetail: { AccountRef: { value: '3' } } }],
+      })) } });
+      return Response.json({ QueryResponse: {} });
+    });
+    try {
+      const [linked] = await db.query<{ id: string }>(
+        `insert into quickbooks_connections (company_id, realm, environment, name, credentials) values ($1, '1', 'sandbox', 'Books', $2) returning id`,
+        [ctx.companyId, core.encryptCredentials({ access: 'a', refresh: 'r', expires: String(Date.now() + 3_600_000) })]);
+      const scan = await call(base + '/runs', { from: '2026-01-01', to: '2026-12-01', connectionId: linked!.id });
+      expect(scan.status, JSON.stringify(scan.json?.error)).toBe(201);
+      expect(scan.json.source.rows).toHaveLength(4);
+      expect(scan.json.source.warnings).toHaveLength(1);
+      const path = base + '/runs/' + scan.json.id;
+      expect((await call(path + '/suggest', { categories: [] })).json.banks).toEqual([{ name: 'Treasury bills', sourceAccountId: treasury, matched: 4, checked: 4 }]);
+      const interest = (await core.listAccounts(ctx)).find(a => a.code === '7000')!.id;
+      const choice = { bank: 'Treasury bills', sourceAccountId: treasury, tracking: [], categories: [{ name: 'Dividends', id: interest }] };
+      const review = (await call(path + '/preview', choice)).json as core.QbReview;
+      const { row, candidates } = review.rows[0]!;
+      expect(candidates[0]).toMatchObject({ sole: true });
+      const result = await call(path + '/apply', { batch: crypto.randomUUID(), mapping: choice, decisions: [
+        { key: row.key, transactionId: candidates[0]!.id, action: 'apply', useMemo: false, usePayee: false, revision: candidates[0]!.revision },
+      ] });
+      expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
+      const entry = await core.getEntry(ctx, result.json.receipt.changes[0].entryId);
+      expect(entry.lines.map(l => [l.accountCode === '7000', l.debit, l.credit])).toEqual([[false, 164849, 0], [true, 0, 164849]]);
+    } finally {
+      remote.mockRestore();
+    }
+  });
+
   it('reads section headings and exact cents and rejects invalid split rows', () => {
     const rows = core.quickBooksExport('General Ledger\n,Date,Split,Debit,Credit\nChecking\n,11/03/2026,Meals,,18.50\nTotal for Checking,,,18.50', 'GL');
     expect(rows.rows[0]).toMatchObject({ bank: 'Checking', amount: -1850, date: '2026-11-03' });
