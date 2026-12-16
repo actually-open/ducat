@@ -5,7 +5,8 @@ import type { Deps } from '../http';
 
 type Config = NonNullable<Deps['quickBooks']>;
 type Connection = NonNullable<core.QbStatus['connection']>;
-const callback = (deps: Deps) => deps.apiUrl + '/api/quickbooks/callback';
+// on the web app's address, which hands /api on: the session cookie the callback checks exists only there
+const callback = (deps: Deps) => deps.webUrl.replace(/\/$/, '') + '/api/quickbooks/callback';
 const config = (deps: Deps) => deps.quickBooks ?? core.fail('unavailable', 'QuickBooks Online is not configured. Upload an export instead.');
 const basic = (app: Config) => 'Basic ' + Buffer.from(app.clientId + ':' + app.secret).toString('base64');
 

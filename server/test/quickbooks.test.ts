@@ -214,6 +214,8 @@ describe('QuickBooks transaction updates', () => {
     try {
       const start = await call(base + '/connect',{});
       const state = new URL(start.json.url).searchParams.get('state');
+      // Intuit sends the person back to the web app's address, the only one their session cookie is on
+      expect(new URL(start.json.url).searchParams.get('redirect_uri')).toBe('http://web.test/api/quickbooks/callback');
       const cb = '/api/quickbooks/callback?state=' + state + '&code=abc&realmId=1234';
       expect((await call(cb)).headers.get('location')).toContain('connection=connected');
       expect((await call(cb)).status).toBe(403);
