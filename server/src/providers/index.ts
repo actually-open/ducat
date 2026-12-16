@@ -2,10 +2,13 @@ import * as core from '@florin/core';
 import type { Router } from 'express';
 import type { Deps } from '../http';
 import { BREX_PERMISSIONS, brexProvider } from './brex';
+import { coinbaseProvider } from './coinbase';
 import { meowProvider } from './meow';
 import { mercuryProvider } from './mercury';
 import { createHostedLink, createLinkToken, hostedLinkResult, plaidConfig, plaidProvider } from './plaid';
 import { rampProvider } from './ramp';
+import { RHO_PERMISSIONS, rhoProvider } from './rho';
+import { slashProvider } from './slash';
 import { stripeProvider } from './stripe';
 import { shopifyProvider } from './shopify';
 import { stripeTreasuryProvider } from './stripe-treasury';
@@ -42,7 +45,7 @@ const OUTBOUND_IPS = (process.env.OUTBOUND_IPS ?? '74.220.48.0/24,74.220.56.0/24
   .map((ip) => ip.trim())
   .filter(Boolean);
 /** Providers connected with an API key, which may be limited to the addresses that use it. */
-const KEYED = new Set<string>(['mercury', 'meow', 'stripe_treasury', 'brex', 'ramp', 'stripe']);
+const KEYED = new Set<string>(['mercury', 'meow', 'stripe_treasury', 'brex', 'ramp', 'stripe', 'coinbase', 'slash', 'rho']);
 
 const INFO: Omit<ProviderInfo, 'available'>[] = [
   {
@@ -72,6 +75,39 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
         help: 'Create one in the Meow dashboard with the accounts:read, accounts:balances and accounts:transactions scopes.',
       },
     ],
+  },
+  {
+    id: 'slash',
+    name: 'Slash',
+    description: 'Business checking, charge cards and Global USD.',
+    flow: 'credentials',
+    fields: [
+      { key: 'apiKey', label: 'API key', secret: true, help: 'In Slash: Settings, then API keys. Create it as Read-only.' },
+      {
+        key: 'legalEntity',
+        label: 'Legal entity ID (optional)',
+        secret: false,
+        optional: true,
+        placeholder: 'le_...',
+        help: 'Only if your Slash login covers more than one company.',
+      },
+    ],
+  },
+  {
+    id: 'rho',
+    name: 'Rho',
+    description: 'Checking, savings, treasury and corporate cards.',
+    flow: 'credentials',
+    fields: [
+      {
+        key: 'apiToken',
+        label: 'Access token',
+        secret: true,
+        placeholder: 'rhobat_...',
+        help: 'In Rho: Settings, then API, then Access Tokens. Give it only read scopes.',
+      },
+    ],
+    permissions: RHO_PERMISSIONS.map((p) => ({ scope: p.scope, label: p.label })),
   },
   {
     id: 'stripe_treasury',
@@ -170,6 +206,22 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
     ],
   },
   {
+    id: 'coinbase',
+    name: 'Coinbase Business',
+    description: 'Cash and crypto held at Coinbase, with deposits, payments and trades.',
+    flow: 'credentials',
+    fields: [
+      { key: 'keyName', label: 'API key name', secret: false, placeholder: 'organizations/…/apiKeys/…' },
+      {
+        key: 'privateKey',
+        label: 'Private key',
+        secret: true,
+        placeholder: '-----BEGIN EC PRIVATE KEY-----',
+        help: 'In the Coinbase Developer Platform: API keys, then Secret API keys. Choose ECDSA and only the View permission.',
+      },
+    ],
+  },
+  {
     id: 'plaid',
     name: 'Other banks',
     description: 'Thousands of banks and cards through Plaid.',
@@ -214,7 +266,7 @@ export function providerInfo(): ProviderInfo[] {
 
 /**
  * Register the adapters whose requirements are met. Mercury, Meow, Brex, Ramp,
- * Stripe, Stripe Treasury, Shopify and Whop need nothing from the server (each connection
+ * Stripe, Stripe Treasury, Shopify, Whop, Coinbase, Slash and Rho need nothing from the server (each connection
  * brings its own key); Plaid
  * needs PLAID_CLIENT_ID and PLAID_SECRET.
  */
@@ -227,6 +279,9 @@ export function registerProviders(): void {
   core.registerProvider(stripeProvider);
   core.registerProvider(shopifyProvider);
   core.registerProvider(whopProvider);
+  core.registerProvider(coinbaseProvider);
+  core.registerProvider(slashProvider);
+  core.registerProvider(rhoProvider);
   // always there: each chain says for itself whether its explorer key is set
   core.registerProvider(walletProvider);
   if (plaidConfig()) core.registerProvider(plaidProvider);

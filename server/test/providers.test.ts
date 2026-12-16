@@ -1,16 +1,19 @@
-import { createHash, createHmac, generateKeyPairSync, sign } from 'node:crypto';
+import { createHash, createHmac, createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
 import type { IncomingTransaction, SyncResult } from '@florin/core';
 import express from 'express';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Deps } from '../src/http';
 import { brexProvider } from '../src/providers/brex';
+import { coinbaseJwt, coinbaseKey, coinbaseProvider } from '../src/providers/coinbase';
 import { ProviderError, requestJson, retryDelayMs, toMinor } from '../src/providers/http';
 import { meowProvider } from '../src/providers/meow';
 import { mercuryProvider } from '../src/providers/mercury';
 import { createLinkToken, plaidProvider } from '../src/providers/plaid';
 import { rampProvider } from '../src/providers/ramp';
+import { rhoProvider } from '../src/providers/rho';
 import { shopHost, shopifyProvider } from '../src/providers/shopify';
+import { slashProvider } from '../src/providers/slash';
 import { stripeProvider } from '../src/providers/stripe';
 import { stripeTreasuryProvider } from '../src/providers/stripe-treasury';
 import { providerWebhooks, verifyPlaidWebhook, verifySignatureHeader } from '../src/providers/webhooks';
@@ -738,6 +741,322 @@ describe('whop', () => {
   it('refuses a company ID that is not one', async () => {
     stubWhop();
     await expect(whopProvider.connect({ apiKey: 'whop_key', accountId: 'acme' })).rejects.toThrow(/starts with biz_/);
+  });
+});
+
+describe('coinbase', () => {
+  const pair = generateKeyPairSync('ec', { namedCurve: 'P-256' });
+  const PEM = pair.privateKey.export({ type: 'sec1', format: 'pem' }) as string;
+  const KEY = 'organizations/org-1/apiKeys/key-1';
+  const decode = (token: string) => token.split('.').slice(0, 2).map((p) => JSON.parse(Buffer.from(p, 'base64url').toString()));
+
+  const account = (id: string, code: string, type: string, amount: string) => ({ id, name: `${code} Wallet`, type, currency: { code, type: type === 'fiat' ? 'fiat' : 'crypto' }, balance: { amount, currency: code } });
+  const listed = [account('acc-usd', 'USD', 'fiat', '900.00'), account('acc-usdc', 'USDC', 'wallet', '350.5'), account('acc-btc', 'BTC', 'wallet', '0.01'), account('DOGE', 'DOGE', 'wallet', '0')];
+  const tx = (id: string, type: string, amount: string, currency: string, created_at: string, extra: Record<string, unknown> = {}) => ({
+    id,
+    type,
+    status: 'completed',
+    amount: { amount, currency },
+    native_amount: { amount, currency: 'USD' },
+    description: null,
+    created_at,
+    ...extra,
+  });
+  const HASH = `0x${'ab'.repeat(32)}`;
+  const history: Record<string, ReturnType<typeof tx>[]> = {
+    'acc-usd': [
+      tx('u3', 'fiat_withdrawal', '-50.00', 'USD', '2026-12-07T10:00:00Z', { status: 'pending' }),
+      tx('u2', 'sell', '100.00', 'USD', '2026-12-06T10:00:00Z'),
+      tx('u1', 'fiat_deposit', '800.00', 'USD', '2026-12-01T10:00:00Z'),
+      tx('u0', 'fiat_deposit', '5.00', 'USD', '2024-01-01T10:00:00Z'),
+    ],
+    'acc-usdc': [
+      tx('c2', 'sell', '-100', 'USDC', '2026-12-06T10:00:00Z', { native_amount: { amount: '-99.98', currency: 'USD' } }),
+      tx('c1', 'send', '450.5', 'USDC', '2026-12-05T22:00:00-07:00', {
+        description: 'Invoice 12',
+        from: { address: '0x1234567890123456789012345678901234567890' },
+        network: { hash: HASH, network_name: 'base' },
+      }),
+    ],
+    'acc-btc': [
+      tx('b2', 'send', '-0.001', 'BTC', '2026-12-04T10:00:00Z', { native_amount: { amount: '-85', currency: 'EUR' }, to: { email: 'pat@example.com' } }),
+      tx('b1', 'receive', '0.011', 'BTC', '2026-12-03T10:00:00Z', { native_amount: { amount: '990.00', currency: 'USD' } }),
+    ],
+    DOGE: [],
+  };
+
+  const VIEW_ONLY: Reply = { body: { can_view: true, can_trade: false, can_transfer: false, portfolio_uuid: 'port-1' } };
+  function stubCoinbase(permissions: Reply = VIEW_ONLY): Call[] {
+    return stubFetch((call) => {
+      if (call.path === '/api/v3/brokerage/key_permissions') return permissions;
+      if (call.path === '/v2/accounts') return { body: { pagination: { next_uri: null }, data: listed } };
+      if (call.path === '/v2/exchange-rates') return { body: { data: { currency: 'USD', rates: { BTC: '0.00001' } } } };
+      if (call.path === '/v2/prices/BTC-USD/spot') return { body: { data: { amount: '90000', currency: 'USD' } } };
+      const id = /^\/v2\/accounts\/([^/]+)\/transactions$/.exec(call.path)?.[1];
+      const rows = id ? history[id] : undefined;
+      if (!rows) return { status: 404, body: { errors: [{ id: 'not_found', message: 'Not found' }] } };
+      // two to a page, so reading on is exercised
+      const after = call.url.searchParams.get('starting_after');
+      const start = after ? rows.findIndex((r) => r.id === after) + 1 : 0;
+      const more = start + 2 < rows.length;
+      return { body: { pagination: { next_uri: more ? `${call.path}?starting_after=${rows[start + 1]!.id}` : null }, data: rows.slice(start, start + 2) } };
+    });
+  }
+  const credentials = { keyName: KEY, privateKey: PEM, owner: 'port-1' };
+
+  it('signs each request with its own short-lived token, which leaves the query out', async () => {
+    const calls = stubCoinbase();
+    await coinbaseProvider.sync(credentials, null);
+    const signed = calls.filter((c) => c.headers.has('authorization')).map((c) => ({ path: c.path, token: c.headers.get('authorization')!.replace('Bearer ', '') }));
+    expect(signed.length).toBeGreaterThan(3);
+    expect(new Set(signed.map((t) => t.token)).size).toBe(signed.length);
+    for (const { path, token } of signed) {
+      const [header, claims] = decode(token);
+      expect(header).toMatchObject({ alg: 'ES256', typ: 'JWT', kid: KEY });
+      expect(claims).toEqual({ iss: 'cdp', sub: KEY, nbf: NOW_SECONDS, exp: NOW_SECONDS + 120, uri: `GET api.coinbase.com${path}` });
+      const [h, p, s] = token.split('.');
+      expect(verify('sha256', Buffer.from(`${h}.${p}`), { key: pair.publicKey, dsaEncoding: 'ieee-p1363' }, Buffer.from(s!, 'base64url'))).toBe(true);
+    }
+    // prices are public: the key is not sent where it is not needed
+    expect(calls.find((c) => c.path === '/v2/exchange-rates')!.headers.has('authorization')).toBe(false);
+  });
+
+  it('reads a private key however it was pasted', () => {
+    const publicOf = (k: ReturnType<typeof coinbaseKey>) => createPublicKey(k.export({ type: 'pkcs8', format: 'pem' })).export({ type: 'spki', format: 'pem' });
+    const want = pair.publicKey.export({ type: 'spki', format: 'pem' });
+    const pkcs8 = pair.privateKey.export({ type: 'pkcs8', format: 'pem' }) as string;
+    for (const pasted of [PEM, PEM.replace(/\n/g, ''), PEM.replace(/\n/g, ' '), `"${PEM.replace(/\n/g, '\\n')}"`, pkcs8]) {
+      expect(publicOf(coinbaseKey(pasted))).toBe(want);
+    }
+
+    const ed = generateKeyPairSync('ed25519');
+    const jwk = ed.privateKey.export({ format: 'jwk' });
+    const secret = Buffer.concat([Buffer.from(jwk.d!, 'base64url'), Buffer.from(jwk.x!, 'base64url')]).toString('base64');
+    const token = coinbaseJwt('k', coinbaseKey(secret), 'GET', '/v2/accounts');
+    const [h, p, s] = token.split('.');
+    expect(decode(token)[0].alg).toBe('EdDSA');
+    expect(verify(null, Buffer.from(`${h}.${p}`), ed.publicKey, Buffer.from(s!, 'base64url'))).toBe(true);
+
+    const p384 = generateKeyPairSync('ec', { namedCurve: 'P-384' }).privateKey.export({ type: 'sec1', format: 'pem' }) as string;
+    for (const bad of ['not a key', PEM.slice(0, 60), p384]) expect(() => coinbaseKey(bad)).toThrow(/not a Coinbase private key/);
+  });
+
+  it('connects under the portfolio the key is for, and refuses a key that can move money', async () => {
+    const given = { keyName: ` ${KEY} `, privateKey: PEM };
+    stubCoinbase();
+    expect(await coinbaseProvider.connect(given)).toEqual({
+      displayName: 'Coinbase',
+      externalId: 'port-1',
+      credentials: { keyName: KEY, privateKey: PEM.trim(), owner: 'port-1' },
+    });
+    stubCoinbase({ body: { can_view: true, can_trade: false, can_transfer: true, portfolio_uuid: 'port-1' } });
+    await expect(coinbaseProvider.connect(given)).rejects.toThrow(/only the View permission/);
+    // a key Coinbase will not describe goes by its organization
+    stubCoinbase({ status: 404, body: {} });
+    expect((await coinbaseProvider.connect(given)).externalId).toBe('org-1');
+    stubCoinbase({ status: 401, body: {} });
+    await expect(coinbaseProvider.connect(given)).rejects.toThrow(/did not accept this key.*ECDSA/);
+  });
+
+  it('keeps cash and each coin as accounts of their own, in dollars', async () => {
+    stubCoinbase();
+    const result = await coinbaseProvider.sync(credentials, null);
+    expect(result.accounts).toEqual([
+      { externalId: 'port-1/acc-usd', name: 'Coinbase USD', mask: null, kind: 'other', currency: 'USD', balance: 90_000 },
+      { externalId: 'port-1/acc-usdc', name: 'Coinbase USDC', mask: null, kind: 'wallet', currency: 'USD', balance: 35_050, holdings: [{ token: 'native', symbol: 'USDC', amount: 350.5, value: 35_050 }] },
+      { externalId: 'port-1/acc-btc', name: 'Coinbase BTC', mask: null, kind: 'wallet', currency: 'USD', balance: 100_000, holdings: [{ token: 'native', symbol: 'BTC', amount: 0.01, value: 100_000 }] },
+    ]);
+    const lines = byId(result);
+    // not the withdrawal still pending, nor the deposit from before the first year
+    expect([...lines.keys()].sort()).toEqual(['b1', 'b2', 'c1', 'c2', 'u1', 'u2']);
+    expect(lines.get('u1')).toMatchObject({ amount: 80_000, ownTransfer: true, description: 'Deposit from bank: 800 USD' });
+    // a sale's two sides are equal and opposite, so they are matched with each other
+    expect(lines.get('u2')).toMatchObject({ amount: 10_000, ownTransfer: true });
+    expect(lines.get('c2')).toMatchObject({ amount: -10_000, ownTransfer: true });
+    expect(lines.get('c1')).toMatchObject({ amount: 45_050, postedDate: '2026-12-06', description: 'Received 450.5 USDC from 0x1234…7890: Invoice 12', network: 'base', txHash: HASH });
+    expect(lines.get('c1')!.ownTransfer).toBeUndefined();
+    expect(lines.get('b1')!.amount).toBe(99_000);
+    // no dollar value from Coinbase: that day's price
+    expect(lines.get('b2')).toMatchObject({ amount: -9_000, description: 'Sent 0.001 BTC to pat@example.com' });
+  });
+
+  it('goes back two weeks for what has cleared since, and to the start when asked', async () => {
+    const calls = stubCoinbase();
+    const cursor = JSON.stringify({ v: 1, owner: 'port-1', read: '2026-12-18T00:00:00Z', accounts: ['acc-usd', 'DOGE'] });
+    const recent = await coinbaseProvider.sync(credentials, cursor);
+    expect([...byId(recent).keys()].sort()).toEqual(['b2', 'c1', 'c2', 'u2']);
+    // one that was emptied still has its balance read, so the books see it reach zero
+    expect(calls.some((c) => c.path === '/v2/accounts/DOGE/transactions')).toBe(true);
+    expect(recent.accounts.find((a) => a.name === 'Coinbase DOGE')).toMatchObject({ balance: 0, holdings: [] });
+    const all = await coinbaseProvider.sync(credentials, cursor, { from: '2010-01-01' });
+    expect(byId(all).has('u0')).toBe(true);
+  });
+});
+
+describe('slash', () => {
+  const ACCOUNT = 'sa_group_1';
+  const usd = (amount: number) => ({ amount, currency: 'USD' });
+  const listed = [
+    { id: ACCOUNT, name: 'Slash Platinum', type: 'secured_charge_card', status: 'open', currency: 'USD', accountNumber: '123456789' },
+    { id: 'sa_group_2', name: 'Global USD', type: 'global_usd', status: 'open', currency: 'USD' },
+    { id: 'sa_group_3', name: 'Old', type: 'checking', status: 'closed', currency: 'USD' },
+  ];
+  const parts: Record<string, unknown[]> = {
+    [ACCOUNT]: [
+      { type: 'transactional', available: usd(25_000), posted: usd(20_000) },
+      { type: 'collateral', balance: usd(100_000) },
+      { type: 'credit', creditLimit: usd(100_000), availableToSpend: usd(75_000), pendingBalance: usd(5_000), settledBalance: usd(20_000) },
+    ],
+    sa_group_2: [{ type: 'global_usd', available: usd(700), posted: usd(500) }],
+  };
+  const tx = (id: string, amountCents: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    date: '2026-12-05T07:53:34.848Z',
+    description: 'VENDOR PAYMENT',
+    amountCents,
+    status: 'posted',
+    detailedStatus: 'settled',
+    accountId: ACCOUNT,
+    accountSubtype: 'cash',
+    category: 'ach',
+    ...extra,
+  });
+  const rows = [
+    tx('card', -4_250, { accountSubtype: 'credit', category: 'card', description: 'ACME SUPPLY SF', details: { merchant: { description: 'Acme Supply' }, authorizedAt: '2026-12-03T21:17:47.867Z' } }),
+    tx('wait', -900, { accountSubtype: 'credit', category: 'card', status: 'pending', detailedStatus: 'pending' }),
+    tx('ach', -1_250, { memo: 'Invoice 1042' }),
+    tx('declined', -777, { status: 'failed', detailedStatus: 'declined', category: 'card' }),
+    tx('reversed', -888, { detailedStatus: 'reversed' }),
+    // between two virtual accounts of the same account: nothing changed
+    tx('v1', -300, { category: 'book', transferId: 't1' }),
+    tx('v2', 300, { category: 'book', transferId: 't1' }),
+    // from checking to Global USD: an account each
+    tx('g1', -500, { category: 'book', transferId: 't2' }),
+    tx('g2', 500, { category: 'book', transferId: 't2', accountId: 'sa_group_2' }),
+  ];
+  function stubSlash(entities = [{ id: 'le_1', name: 'Acme Inc.' }]): Call[] {
+    return stubFetch((call) => {
+      if (call.path === '/v2/legal-entities') return { body: { items: entities, metadata: { count: entities.length } } };
+      if (!call.headers.get('x-legal-entity')) return { status: 400, body: { code: 'invalid_request', message: 'x-legal-entity is required' } };
+      if (call.path === '/v2/accounts') return { body: { items: listed, metadata: { count: listed.length } } };
+      const id = /^\/v2\/accounts\/(.+)$/.exec(call.path)?.[1];
+      if (id) return { body: { ...listed.find((a) => a.id === id), balanceComponents: parts[id] } };
+      if (call.path === '/v2/transactions') {
+        // an empty page may still have another after it
+        const cursor = call.url.searchParams.get('cursor');
+        if (!cursor) return { body: { items: rows.slice(0, 4), metadata: { count: 4, nextCursor: 'p2' } } };
+        if (cursor === 'p2') return { body: { items: [], metadata: { count: 0, nextCursor: 'p3' } } };
+        return { body: { items: rows.slice(4), metadata: { count: 5 } } };
+      }
+      return { status: 404, body: { code: 'not_found', message: 'Not found' } };
+    });
+  }
+
+  it('finds the company the key belongs to, and asks which when there are several', async () => {
+    const calls = stubSlash();
+    expect(await slashProvider.connect({ apiKey: ' key_1234 ', legalEntity: '' })).toEqual({
+      displayName: 'Slash (Acme Inc.)',
+      externalId: 'le_1',
+      credentials: { apiKey: 'key_1234', legalEntity: 'le_1' },
+    });
+    expect(calls[0]!.headers.get('x-api-key')).toBe('key_1234');
+    const two = [{ id: 'le_1', name: 'Acme Inc.' }, { id: 'le_2', name: 'Beta LLC' }];
+    stubSlash(two);
+    await expect(slashProvider.connect({ apiKey: 'key_1234' })).rejects.toThrow(/several companies.*Beta LLC \(le_2\)/);
+    expect((await slashProvider.connect({ apiKey: 'key_1234', legalEntity: 'le_2' })).externalId).toBe('le_2');
+    await expect(slashProvider.connect({ apiKey: 'key_1234', legalEntity: 'le_9' })).rejects.toThrow(/cannot see le_9/);
+  });
+
+  it('keeps the cash and the card balance of a charge card account apart', async () => {
+    const calls = stubSlash();
+    const result = await slashProvider.sync({ apiKey: 'key_1234', legalEntity: 'le_1' }, null);
+    expect(result.accounts).toEqual([
+      { externalId: ACCOUNT, name: 'Slash Platinum', mask: '6789', kind: 'checking', currency: 'USD', balance: 20_000 },
+      { externalId: `${ACCOUNT}:credit`, name: 'Slash Platinum card balance', mask: null, kind: 'credit_card', currency: 'USD', balance: 20_000 },
+      { externalId: 'sa_group_2', name: 'Global USD', mask: null, kind: 'other', currency: 'USD', balance: 500 },
+    ]);
+    const lines = byId(result);
+    expect([...lines.keys()].sort()).toEqual(['ach', 'card', 'g1', 'g2', 'wait']);
+    expect(lines.get('card')).toMatchObject({ amount: -4_250, account: `${ACCOUNT}:credit`, merchantName: 'Acme Supply', description: 'ACME SUPPLY SF', pending: false });
+    expect(lines.get('wait')!.pending).toBe(true);
+    expect(lines.get('ach')).toMatchObject({ amount: -1_250, account: ACCOUNT, description: 'VENDOR PAYMENT: Invoice 1042' });
+    expect(lines.get('g1')).toMatchObject({ account: ACCOUNT, ownTransfer: true });
+    expect(lines.get('g2')).toMatchObject({ account: 'sa_group_2', ownTransfer: true });
+    // a later page is asked for by its cursor alone
+    const later = calls.filter((c) => c.path === '/v2/transactions').slice(1);
+    expect(later.map((c) => c.url.search)).toEqual(['?cursor=p2', '?cursor=p3']);
+  });
+});
+
+describe('rho', () => {
+  const account = (id: string, account_type: string, amount: number, extra: Record<string, unknown> = {}) => ({ id, account_type, account_name: `${account_type} account`, balance: { amount, currency: 'USD' }, ...extra });
+  const listed = [
+    account('chk', 'checking', 876_138, { account_name: 'Operating Checking', account_number_last_4: '0915' }),
+    account('crd', 'credit', -5_000),
+    account('crd2', 'credit', 0),
+    account('sav', 'savings', 0),
+    account('rwd', 'rewards', 1_200),
+  ];
+  const tx = (id: string, account_id: string, transaction_type: string, amount: number, extra: Record<string, unknown> = {}) => ({
+    id,
+    account_id,
+    account_type: listed.find((a) => a.id === account_id)!.account_type,
+    transaction_type,
+    status: 'settled',
+    amount: { amount, currency: 'USD' },
+    initiated_at: '2026-12-04T10:00:00Z',
+    posted_at: '2026-12-05T10:00:00Z',
+    counterparty_name: 'Lyft',
+    ...extra,
+  });
+  const rows = [
+    tx('c1', 'crd', 'card_debit', -1_539, { bank_description: 'LYFT *RIDE' }),
+    tx('c2', 'crd', 'card_debit', -2_000, { status: 'pending', posted_at: null, initiated_at: '2026-11-20T10:00:00Z' }),
+    tx('r1', 'crd', 'credit_repayment', 9_000, { counterparty_name: 'Operating Checking' }),
+    tx('r2', 'chk', 'credit_repayment', -9_000, { counterparty_name: 'Credit Account' }),
+    tx('a1', 'chk', 'ach_credit', 12_550, { counterparty_name: '' }),
+    tx('f1', 'chk', 'wire_out', -8_100, { status: 'failed' }),
+    tx('h1', 'chk', 'ach_debit', -1_250, { status: 'awaiting_approval', posted_at: null }),
+    tx('w1', 'rwd', 'rewards_accrual', 1_200),
+  ];
+  function stubRho(refused: string[] = []): Call[] {
+    return stubFetch((call) => {
+      const path = call.path.replace('/api/v1', '');
+      if (refused.includes(path)) return { status: 403, body: { title: 'Forbidden', status: 403 } };
+      if (path === '/business') return { body: { id: 'biz-1', legal_name: 'Acme Corporation', dba: 'Acme Labs' } };
+      if (path === '/accounts') return { body: { accounts: listed, page: { next_page_token: null } } };
+      const second = call.url.searchParams.get('page_token') === 'p2';
+      return { body: { transactions: second ? rows.slice(4) : rows.slice(0, 4), page: { next_page_token: second ? null : 'p2' } } };
+    });
+  }
+
+  it('checks each scope, and needs no scope for the company name', async () => {
+    const calls = stubRho();
+    expect(await rhoProvider.connect({ apiToken: 'rhobat_1234' })).toEqual({ displayName: 'Rho (Acme Labs)', externalId: 'biz-1' });
+    expect(calls[0]!.headers.get('authorization')).toBe('Bearer rhobat_1234');
+    stubRho(['/business']);
+    expect(await rhoProvider.connect({ apiToken: 'rhobat_1234' })).toEqual({ displayName: 'Rho', externalId: null });
+    stubRho(['/transactions']);
+    await expect(rhoProvider.connect({ apiToken: 'rhobat_1234' })).rejects.toThrow(/View transactions \(transactions:read\)/);
+  });
+
+  it('reads cash and cards, marks card payments as transfers, and leaves out what moved nothing', async () => {
+    stubRho();
+    const result = await rhoProvider.sync({ apiToken: 'rhobat_1234' }, null);
+    // not the card and savings accounts never used, nor the rewards not yet paid out
+    expect(result.accounts).toEqual([
+      { externalId: 'chk', name: 'Operating Checking', mask: '0915', kind: 'checking', currency: 'USD', balance: 876_138 },
+      { externalId: 'crd', name: 'Rho Card', mask: null, kind: 'credit_card', currency: 'USD', balance: 5_000 },
+    ]);
+    const lines = byId(result);
+    expect([...lines.keys()].sort()).toEqual(['a1', 'c1', 'c2', 'r1', 'r2']);
+    expect(lines.get('c1')).toMatchObject({ amount: -1_539, postedDate: '2026-12-05', merchantName: 'Lyft', description: 'Lyft: LYFT *RIDE', pending: false });
+    expect(lines.get('c2')).toMatchObject({ pending: true, postedDate: '2026-11-20' });
+    expect(lines.get('r1')).toMatchObject({ amount: 9_000, ownTransfer: true, merchantName: null, description: 'Credit repayment: Operating Checking' });
+    expect(lines.get('r2')).toMatchObject({ amount: -9_000, ownTransfer: true });
+    expect(lines.get('a1')).toMatchObject({ description: 'ACH credit', merchantName: null });
+    // the next sync goes back to the oldest one still pending
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, from: '2026-11-20', accounts: ['chk', 'crd'] });
   });
 });
 

@@ -12,6 +12,16 @@ interface Release {
 /** Newest first. One entry per release people would notice; fixes nobody saw are left out. */
 const RELEASES: Release[] = [
   {
+    date: '2026-12-16',
+    title: 'Coinbase Business, Slash and Rho',
+    summary: 'Three more places your money lives, read with a key that can only look.',
+    items: [
+      { title: 'Coinbase Business', detail: 'Cash and crypto held at Coinbase, each coin as an account of its own in dollars. Ducat refuses a key that can trade or move money.' },
+      { title: 'Slash', detail: 'Checking and Global USD, and the balance owed on a Slash charge card, with a read-only API key.' },
+      { title: 'Rho', detail: 'Checking, savings, treasury and corporate cards, with an access token from Rho.' },
+    ],
+  },
+  {
     date: '2026-12-15',
     title: 'History and restore',
     summary: 'Put the whole books back to an earlier moment, and see what a large change adds up to before you approve it.',
