@@ -36,16 +36,18 @@ const mapping = z.object({
   tracking: z.array(named.extend({ kind: z.enum(['class', 'department']) })).max(1000),
 });
 const selection = z.object({
-  mapping, revision: z.string().length(64),
+  mapping, batch: uuid,
   decisions: z.array(z.object({
     key: z.string().min(1).max(300), transactionId: uuid, action: z.enum(['apply', 'keep']),
-    usePayee: z.boolean(), useMemo: z.boolean(),
+    usePayee: z.boolean(), useMemo: z.boolean(), revision: z.string().length(64),
   })).min(1).max(100),
 });
 
 export function quickBooksRoutes(deps: Deps) {
   const r = Router();
   const limit = rateLimit(20, 60_000, req => req.auth!.user.id);
+  // a long history goes in, and comes back out, a hundred matches at a time
+  const batches = rateLimit(120, 60_000, req => req.auth!.user.id);
   r.use(requireSession, (req, _res, next) => {
     core.requireQbUser(ctxOf(req));
     next();
@@ -63,7 +65,7 @@ export function quickBooksRoutes(deps: Deps) {
   });
   r.post('/runs', limit, async (req, res) => {
     const input = body(req, z.union([
-      z.object({ label: z.string().trim().min(1).max(250), csv: z.string().min(1).max(2_000_000) }),
+      z.object({ label: z.string().trim().min(1).max(250), csv: z.string().min(1).max(3_000_000) }),
       z.object({ connectionId: uuid, from: z.iso.date(), to: z.iso.date() }),
     ]));
     const ctx = ctxOf(req);
@@ -73,23 +75,28 @@ export function quickBooksRoutes(deps: Deps) {
   r.get('/runs/:id', async (req, res) => {
     res.json(await core.quickBooksRun(ctxOf(req), uuid.parse(req.params.id)));
   });
-  r.post('/runs/:id/preview', limit, async (req, res) => {
+  r.post('/runs/:id/preview', batches, async (req, res) => {
     res.json(await core.previewQuickBooks(ctxOf(req), uuid.parse(req.params.id), body(req, mapping)));
   });
-  r.post('/runs/:id/apply', limit, async (req, res) => {
+  r.post('/runs/:id/apply', batches, async (req, res) => {
     const ctx = ctxOf(req);
     const run = await core.quickBooksRun(ctx, uuid.parse(req.params.id));
     const input = body(req, selection);
     if (run.source.online && !run.receipt) {
-      const latest = await scanOnline(deps, ctx, run.source.online);
-      const order = (a: core.QbRow, b: core.QbRow) => a.key.localeCompare(b.key);
-      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(latest.rows.sort(order))), run.source.rows.sort(order))) {
+      // read again only the days this batch covers
+      const keys = new Set(input.decisions.map(d => d.key));
+      const byKey = (rows: core.QbRow[]) => rows.filter(row => keys.has(row.key)).sort((a, b) => a.key.localeCompare(b.key));
+      const approved = byKey(run.source.rows);
+      const days = approved.map(row => row.date).sort();
+      if (!days.length) core.fail('conflict', 'This match is no longer eligible.');
+      const latest = await scanOnline(deps, ctx, { ...run.source.online, from: days[0]!, to: days.at(-1)! });
+      if (!isDeepStrictEqual(JSON.parse(JSON.stringify(byKey(latest.rows))), approved)) {
         core.fail('conflict', 'QuickBooks changed since this preview. Start a new scan.');
       }
     }
-    res.json(await core.applyQuickBooks(ctx, run.id, input.mapping, input.revision, input.decisions));
+    res.json(await core.applyQuickBooks(ctx, run.id, input.batch, input.mapping, input.decisions));
   });
-  r.post('/runs/:id/undo', limit, async (req, res) => {
+  r.post('/runs/:id/undo', batches, async (req, res) => {
     body(req, z.object({ confirm: z.literal(true) }));
     res.json(await core.undoQuickBooks(ctxOf(req), uuid.parse(req.params.id)));
   });

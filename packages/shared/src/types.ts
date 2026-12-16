@@ -579,11 +579,15 @@ export interface QbCandidate {
   blocked?: string;
   changed?: string;
   same: boolean;
+  /** Safe to choose without asking: the only match both ways, with the payee or reference to prove it. */
   suggested: boolean;
+  /** The only match both ways by amount and date, with nothing else to prove it. */
+  sole: boolean;
+  /** Everything about this pairing that an approval relies on. Applying checks it has not changed. */
+  revision: string;
 }
 
 export interface QbReview {
-  revision: string;
   rows: { row: QbRow; target: QbAllocation[]; candidates: QbCandidate[]; issue?: string }[];
   unmatched: { id: string; date: string; name: string; amount: number }[];
 }
@@ -594,6 +598,7 @@ export interface QbDecision {
   action: 'apply' | 'keep';
   usePayee: boolean;
   useMemo: boolean;
+  revision: string;
 }
 
 export interface QbLink {
@@ -608,9 +613,9 @@ export interface QbLink {
 export interface QbReceipt {
   mapping: QbMapping;
   decisions: QbDecision[];
-  revision: string;
   actor: string;
-  deferred: number;
+  /** The scan this came from. A long history is applied in batches, each with its own receipt, under one scan. */
+  scan?: string;
   changes: {
     transactionId: string;
     name: string;
@@ -636,7 +641,8 @@ export interface QbRun {
 export interface QbStatus {
   configured: boolean;
   connection: { id: string; name: string; realm: string; environment: string } | null;
-  runs: { id: string; label: string; created: string; applied: boolean; undone: boolean }[];
+  /** One per scan, with what was undone listed apart from what still stands. `batches` are the imports applied from it, oldest first; a scan still open has none. */
+  runs: { id: string; label: string; created: string; applied: boolean; undone: boolean; batches: string[]; matches: number }[];
   mappings: QbMapping[];
 }
 
@@ -669,6 +675,8 @@ export interface Connection {
   lastError: string | null;
   /** Past what the company's plan includes: it is kept, with its history, and does not sync. */
   paused: boolean;
+  /** Its last year is in, or coming; everything before that is still to be read, by the sync after the first. */
+  historyPending: boolean;
   accounts: SourceAccount[];
   /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
   logo: MerchantLogo | null;

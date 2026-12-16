@@ -44,7 +44,7 @@ import { credential, currencyCode, dateOf, ProviderError, requestJson, toMinor }
 
 const NAME = 'Plaid';
 const PAGE = 500;
-const BACKFILL_DAYS = 365;
+const BACKFILL_DAYS = 730;
 const MUTATION = 'TRANSACTIONS_SYNC_MUTATION_DURING_PAGINATION';
 
 interface Config {

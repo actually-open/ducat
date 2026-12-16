@@ -81,9 +81,9 @@ async function scan(text = csv) {
   expect(preview.status, JSON.stringify(preview.json?.error)).toBe(200);
   const review: core.QbReview = preview.json;
   const decisions: core.QbDecision[] = review.rows.slice(0,3).map(({ row, candidates }) => ({
-    key: row.key, transactionId: candidates[0]!.id, action: 'apply', useMemo: false, usePayee: false,
+    key: row.key, transactionId: candidates[0]!.id, action: 'apply', useMemo: false, usePayee: false, revision: candidates[0]!.revision,
   }));
-  return { path, review, body: { decisions, revision: review.revision, mapping } };
+  return { path, review, body: { batch: crypto.randomUUID(), decisions, mapping } };
 }
 
 describe('QuickBooks transaction updates', () => {
@@ -103,15 +103,17 @@ describe('QuickBooks transaction updates', () => {
     expect(entry.memo).toBe('Local memo');
     const split = await core.getEntry(ctx, result.json.receipt.changes[2].entryId);
     expect(split.lines.map(l => l.debit)).toEqual([0,18000,6000]);
-    expect((await call(path + '/apply', body)).status).toBe(200);
+    const batch = base + '/runs/' + body.batch;
+    expect((await call(path + '/apply', body)).json.id).toBe(body.batch);
+    expect((await call(path + '/apply', { ...body, batch: crypto.randomUUID() })).status).toBe(409);
     expect((await core.searchEntries(ctx)).total).toBe(5);
     expect((await db.query('select id from source_transactions where company_id=$1',[ctx.companyId]))).toHaveLength(5);
     const again = await scan();
     expect(again.review.rows.slice(0,3).every(r => r.candidates[0]?.blocked === 'Already reviewed')).toBe(true);
     expect((await call(again.path + '/apply', again.body)).status).toBe(409);
-    const undo = await call(path + '/undo', { confirm: true });
+    const undo = await call(batch + '/undo', { confirm: true });
     expect(undo.status, JSON.stringify(undo.json?.error)).toBe(200);
-    expect((await call(path + '/undo', { confirm: true })).status).toBe(200);
+    expect((await call(batch + '/undo', { confirm: true })).status).toBe(200);
     expect((await core.searchEntries(ctx)).total).toBe(8);
     expect((await core.getTransaction(ctx, body.decisions[1]!.transactionId)).category[0]!.accountCode).toBe('6300');
     expect((await core.getTransaction(ctx, body.decisions[2]!.transactionId)).status).toBe('needs_review');
@@ -124,10 +126,10 @@ describe('QuickBooks transaction updates', () => {
     expect(review.rows[2]!.issue).toContain('Missing category');
     const { row, candidates } = review.rows[1]!;
     const transactionId = candidates[0]!.id;
-    const decision = { key: row.key, transactionId, action: 'apply', usePayee: true, useMemo: true };
-    const result = await call(path + '/apply', { mapping: partial, revision: review.revision, decisions: [decision] });
+    const decision = { key: row.key, transactionId, action: 'apply', usePayee: true, useMemo: true, revision: candidates[0]!.revision };
+    const result = await call(path + '/apply', { mapping: partial, batch: crypto.randomUUID(), decisions: [decision] });
     expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
-    expect(result.json.receipt.deferred).toBe(4);
+    expect(result.json.source.rows).toHaveLength(1);
     const found = await core.listTransactions(ctx, { text: 'Technologies' });
     expect(found.total).toBe(1);
     expect(found.transactions[0]).toMatchObject({
@@ -136,7 +138,7 @@ describe('QuickBooks transaction updates', () => {
     const entry = await core.getEntry(ctx, found.transactions[0]!.entryId!);
     expect(entry.memo).toBe('Team seats');
     expect(entry.lines[1]!.tags).toEqual(['retained']);
-    expect((await call(path + '/undo', { confirm: true })).status).toBe(200);
+    expect((await call(base + '/runs/' + result.json.id + '/undo', { confirm: true })).status).toBe(200);
     const restored = await core.getTransaction(ctx, transactionId);
     expect(restored.quickBooksPayee).toBeNull();
     expect((await core.getEntry(ctx, restored.entryId!)).memo).toBe('Local memo');
@@ -170,7 +172,7 @@ describe('QuickBooks transaction updates', () => {
     } finally {
       vi.useRealTimers();
     }
-    expect((await call(path + '/undo', { confirm: true })).status).toBe(409);
+    expect((await call(base + '/runs/' + body.batch + '/undo', { confirm: true })).status).toBe(409);
     expect((await core.getTransaction(ctx, id)).entryId).toBe(txn.entryId);
     expect(await db.query('select * from quickbooks_links')).toHaveLength(3);
     vi.useFakeTimers({ toFake: ['Date'], now: new Date('2026-12-02T00:00:00Z') });
@@ -183,6 +185,51 @@ describe('QuickBooks transaction updates', () => {
     expect(closed.review.rows[1]!.candidates[0]!.blocked).toBe('Closed period');
     expect((await call(closed.path + '/apply', { ...closed.body, decisions: [closed.body.decisions[1]] })).status).toBe(409);
   });
+
+  it('brings in years of two accounts from one scan, batch by batch, and lists them as one import', async () => {
+    const [connection] = await db.query<{ id: string }>('select id from connections where company_id=$1', [ctx.companyId]);
+    const card = await core.ensureSourceAccount(db, ctx.companyId, connection!.id, { name: 'Card', externalId: 'card', kind: 'credit_card' });
+    const day = (i: number) => core.addDays('2022-02-01', i * 7);
+    const lines: string[] = [];
+    for (const [name, id] of [['Operating', bank], ['Card', card]] as const) {
+      await core.ingestTransactions(ctx, id, Array.from({ length: 120 }, (_, i) => ({
+        externalId: `old-${i}`, postedDate: day(i), description: 'Vendor ' + i, merchantName: 'Vendor ' + i, amount: -(1000 + i),
+      })));
+      for (let i = 0; i < 120; i++) lines.push(`${day(i)},Expense,${name},Vendor ${i},Software,-${((1000 + i) / 100).toFixed(2)},${name}${i},`);
+    }
+    const upload = await call(base + '/runs', { label: 'years.csv', csv: 'Date,Transaction Type,Account,Name,Category,Amount,Transaction ID,Memo\n' + lines.join('\n') });
+    expect(upload.status, JSON.stringify(upload.json?.error)).toBe(201);
+    const path = base + '/runs/' + upload.json.id;
+    const applied: string[] = [];
+    for (const [name, id] of [['Operating', bank], ['Card', card]] as const) {
+      const choice = { ...mapping, bank: name, sourceAccountId: id };
+      const review = (await call(path + '/preview', choice)).json as core.QbReview;
+      expect(review.rows).toHaveLength(120);
+      expect(review.rows.every(r => r.candidates[0]!.suggested)).toBe(true);
+      const decisions = review.rows.map(({ row, candidates }) => ({
+        key: row.key, transactionId: candidates[0]!.id, action: 'apply', useMemo: false, usePayee: false, revision: candidates[0]!.revision,
+      }));
+      // approved once, applied in two batches: the first does not make the second stale
+      for (const part of [decisions.slice(0, 100), decisions.slice(100)]) {
+        const batch = crypto.randomUUID();
+        const result = await call(path + '/apply', { batch, mapping: choice, decisions: part });
+        expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
+        applied.push(batch);
+      }
+    }
+    expect((await db.query('select 1 from quickbooks_links'))).toHaveLength(240);
+    const status = (await call(base)).json as core.QbStatus;
+    expect(status.runs.filter(r => r.applied)).toMatchObject([{ id: upload.json.id, batches: applied, matches: 240, undone: false }]);
+    expect(status.mappings.map(m => m.bank).sort()).toEqual(['Card', 'Operating']);
+    for (const batch of [...applied].reverse()) {
+      const undone = await call(`${base}/runs/${batch}/undo`, { confirm: true });
+      expect(undone.status, JSON.stringify(undone.json?.error)).toBe(200);
+      if (batch === applied[3]) {
+        expect(((await call(base)).json as core.QbStatus).runs.filter(r => r.applied).map(r => [r.undone, r.matches]).sort()).toEqual([[false, 220], [true, 20]]);
+      }
+    }
+    expect((await db.query('select 1 from quickbooks_links'))).toHaveLength(0);
+  }, 60000);
 
   it('reads section headings and exact cents and rejects invalid split rows', () => {
     const rows = core.quickBooksExport('General Ledger\n,Date,Split,Debit,Credit\nChecking\n,11/03/2026,Meals,,18.50\nTotal for Checking,,,18.50', 'GL');
@@ -221,7 +268,7 @@ describe('QuickBooks transaction updates', () => {
       expect((await call(cb)).status).toBe(403);
       const status = (await call(base)).json;
       expect(JSON.stringify(status)).not.toContain('private-value');
-      const scan = await call(base + '/runs', { from:'2026-11-01', to:'2026-11-30', connectionId:status.connection.id });
+      const scan = await call(base + '/runs', { from:'2022-02-01', to:'2026-11-30', connectionId:status.connection.id });
       expect(scan.status, JSON.stringify(scan.json?.error)).toBe(201);
       const path = base + '/runs/' + scan.json.id;
       const response = await call(path + '/preview', mapping);
@@ -230,13 +277,14 @@ describe('QuickBooks transaction updates', () => {
       const row = preview.rows[0]!;
       expect(row.row.amount).toBe(-87500);
       version = '2';
-      const decision = { key:row.row.key, transactionId:row.candidates[0]!.id, action:'apply', useMemo:false, usePayee:false };
-      expect((await call(path + '/apply', { revision:preview.revision, mapping, decisions:[decision] })).status).toBe(409);
+      const decision = { key:row.row.key, transactionId:row.candidates[0]!.id, action:'apply', useMemo:false, usePayee:false, revision:row.candidates[0]!.revision };
+      const batch = crypto.randomUUID();
+      expect((await call(path + '/apply', { batch, mapping, decisions:[decision] })).status).toBe(409);
       version = '1';
-      const result = await call(path + '/apply', { revision:preview.revision, mapping, decisions:[decision] });
+      const result = await call(path + '/apply', { batch, mapping, decisions:[decision] });
       expect(result.status, JSON.stringify(result.json?.error)).toBe(200);
       expect(result.json.receipt.changes[0].posted).toBe(true);
-      expect((await call(path + '/undo', { confirm: true })).status).toBe(200);
+      expect((await call(base + '/runs/' + batch + '/undo', { confirm: true })).status).toBe(200);
       expect((await call(base + '/connection',undefined,'DELETE')).status).toBe(204);
       expect((await call(base)).json.connection).toBeNull();
     } finally {

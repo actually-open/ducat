@@ -181,6 +181,8 @@ export interface Connection {
   lastError: string | null;
   /** Past what the company's plan includes: it is kept, with its history, and does not sync. */
   paused: boolean;
+  /** Its last year is in, or coming; everything before that is still to be read, by the sync after the first. */
+  historyPending: boolean;
   accounts: SourceAccount[];
   /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
   logo: MerchantLogo | null;
@@ -252,6 +254,7 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
     lastSyncedAt: r.last_synced_at ? new Date(r.last_synced_at).toISOString() : null,
     lastError: r.last_error,
     paused: r.paused === true,
+    historyPending: !r.history_synced_at && providers.get(r.provider)?.history === true,
     accounts: accounts
       .filter((a) => a.connection_id === r.id)
       .map((a) => ({
