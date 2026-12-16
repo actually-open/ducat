@@ -26,6 +26,7 @@ import {
   createProposal,
   getProposal,
   listProposals,
+  rejectChangeSet,
   rejectProposal,
   updateProposal,
   type Proposal,
@@ -34,6 +35,9 @@ import { balanceSheet, cashSummary, generalLedger, profitAndLoss, spendByVendor,
 import {
   applyQuickBooksPlan, mapQuickBooks, planQuickBooks, undoQuickBooksScan, type QbBatch, type QbDraft,
 } from './quickbooks-plan';
+import { changeSetImpact, proposeBulkChange } from './change-sets';
+import type { LedgerImpact } from './impact';
+import { bookHistory, createSavePoint, previewRestore, restoreBooks, type RestorePreview } from './restore';
 import { quickBooksHistory, requireQbUser, type QbRun, type QbStatus } from './quickbooks';
 import type { CategoryMatcher } from './quickbooks-suggest';
 import { createRule, listRules, previewRule } from './rules';
@@ -96,6 +100,27 @@ const scanId = uuid('The scan, from quickbooks_scan or quickbooks_status.');
 
 const money = toDecimal;
 const link = (env: ToolEnv, ctx: Ctx, path: string) => `${env.webUrl}/c/${ctx.companyId}${path}`;
+const impactView = (p: LedgerImpact) => ({
+  net_income_change: money(p.netIncomeChange),
+  bank_change: money(p.bankChange),
+  account_changes: p.accounts.slice(0, 40).map((a) => ({ account: `${a.code} ${a.name}`, change: money(a.change) })),
+});
+const restoreView = (p: RestorePreview, env: ToolEnv, ctx: Ctx) => ({
+  restore_to: p.point,
+  approval: p.revision,
+  nothing_to_change: p.nothing,
+  entries_reversed: p.reversals,
+  entries_reposted: p.reposts,
+  transactions_changed: p.transactionsChanged,
+  back_to_review: p.backToReview,
+  newer_transactions_kept: p.keptTransactions,
+  ...impactView(p),
+  transactions: p.transactions.slice(0, 30).map((t) => ({
+    id: t.transactionId, date: t.date, description: t.description, amount: money(t.amount), from: t.from ?? 'in review', to: t.to ?? 'in review',
+  })),
+  closed_months_in_the_way: p.closedMonths,
+  url: link(env, ctx, '/history'),
+});
 const amortizationView = (s: AmortizationSchedule) => ({
   schedule_id: s.id,
   transaction_id: s.transactionId,
@@ -609,6 +634,48 @@ export const TOOLS: ToolDef<any>[] = [
   }),
 
   tool({
+    name: 'preview_change_set',
+    title: 'Preview a change set',
+    description:
+      'What approving every open proposal in a change set would do to the books: the change in net income and in each account, and how many transactions move from where to where. Nothing posts.',
+    scope: 'read',
+    input: { change_set: z.string() },
+    run: async (ctx, i, env) => {
+      const p = await changeSetImpact(ctx, i.change_set);
+      return {
+        change_set: p.changeSet,
+        open_proposals: p.open,
+        ...impactView(p),
+        moves: p.moves.slice(0, 40).map((m) => ({ ...m, amount: money(m.amount) })),
+        other_changes: p.other,
+        url: link(env, ctx, '/proposals'),
+      };
+    },
+  }),
+  tool({
+    name: 'book_history',
+    title: 'What changed the books',
+    description:
+      'The history of the books, newest first: each run of entries someone posted, imports, restores and named save points. Each has a restore_to moment for preview_restore, which puts the books back to just before that change, or to the save point.',
+    scope: 'read',
+    input: {
+      before: z.string().optional().describe('next from an earlier call, for older changes.'),
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const h = await bookHistory(ctx, { before: i.before, limit: i.limit });
+      return {
+        earliest_restore: h.since,
+        changes: h.items.map((c) => ({
+          what: c.title, kind: c.kind, by: c.actorLabel, channel: c.channel, started_at: c.startedAt, ended_at: c.endedAt,
+          entries_posted: c.posted, entries_reversed: c.reversed, restore_to: c.point,
+        })),
+        next: h.next,
+        url: link(env, ctx, '/history'),
+      };
+    },
+  }),
+  tool({
     name: 'build_chart',
     title: 'Make a chart',
     description:
@@ -824,6 +891,36 @@ export const TOOLS: ToolDef<any>[] = [
         env,
         ctx,
       ),
+  }),
+  tool({
+    name: 'propose_bulk_change',
+    title: 'Propose changing many posted transactions',
+    description:
+      'Propose one change across every posted transaction that matches: another account, another vendor, or both, such as "everything from Acme Inc is Acme LLC" or "move GitHub from Hosting to Software". ' +
+      'They go into one change set for a person to review and approve together; splits, memos, tags and classes stay. Up to 500 at once. Follow with preview_change_set and tell the person what it adds up to. ' +
+      'For transactions still in the review queue use propose_bulk_categorization.',
+    scope: 'propose',
+    input: {
+      vendor: z.string().optional().describe('Only transactions with this vendor or customer now, by exact name (see list_contacts).'),
+      from_account_id: uuid('Only transactions in this account now. In a split one, only that part moves.').optional(),
+      text: z.string().optional().describe('Matches the bank description or merchant.'),
+      from: date('Earliest date.').optional(),
+      to: date('Latest date.').optional(),
+      new_account_id: uuid('The account to move them to.').optional(),
+      new_vendor: z.string().max(200).optional().describe('The vendor or customer to put them under.'),
+      reasoning: z.string().describe('Why, in a sentence the reviewer will read.'),
+      change_set: z.string().min(1).max(80).describe('A short name for this set of changes, e.g. "github-to-software".'),
+      limit: z.number().int().min(1).max(500).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const r = await proposeBulkChange(
+        ctx,
+        { vendor: i.vendor, fromAccountId: i.from_account_id, text: i.text, from: i.from, to: i.to, limit: i.limit },
+        { accountId: i.new_account_id, vendor: i.new_vendor },
+        { changeSet: i.change_set, reasoning: i.reasoning },
+      );
+      return { change_set: r.changeSet, matched: r.matched, proposed: r.proposed, total_amount: money(r.totalAmount), skipped: r.skipped, url: link(env, ctx, '/proposals') };
+    },
   }),
   tool({
     name: 'propose_amortization',
@@ -1213,6 +1310,14 @@ export const TOOLS: ToolDef<any>[] = [
     },
   }),
   tool({
+    name: 'reject_change_set',
+    title: 'Reject a whole change set',
+    description: 'Turn down every open proposal in a change set. Nothing posts. Needs the ledger:post scope.',
+    scope: 'post',
+    input: { change_set: z.string(), comment: z.string().optional() },
+    run: async (ctx, i) => ({ rejected: await rejectChangeSet(ctx, i.change_set, { comment: i.comment }) }),
+  }),
+  tool({
     name: 'reject_proposal',
     title: 'Reject a proposal',
     description: 'Reject an open proposal with a reason. Needs the ledger:post scope.',
@@ -1588,6 +1693,36 @@ export const TOOLS: ToolDef<any>[] = [
       run_id: i.run_id, ...await undoQuickBooksScan(ctx, i.run_id, Date.now() + IMPORT_MS),
       url: link(env, ctx, '/transactions/quickbooks'),
     }),
+  }),
+  // ------------------------------------------------------------ history
+  tool({
+    name: 'create_save_point',
+    title: 'Name a save point',
+    description: 'Name this moment in the books, so they can be put back to it with restore_books. Make one before a large change.',
+    scope: 'post',
+    input: { name: z.string().min(1).max(120).describe('e.g. "Before the 2025 cleanup".') },
+    run: async (ctx, i) => {
+      const p = await createSavePoint(ctx, i.name);
+      return { name: p.name, restore_to: p.point };
+    },
+  }),
+  tool({
+    name: 'preview_restore',
+    title: 'Preview putting the books back',
+    description:
+      'What putting the books back to an earlier moment would change: entries reversed and reposted, net income, each account, and the transactions that move. Nothing posts. Bank activity that arrived since stays.',
+    scope: 'post',
+    input: { restore_to: z.string().describe('A restore_to from book_history, or a time such as 2026-12-15T09:30:00Z.') },
+    run: async (ctx, i, env) => restoreView(await previewRestore(ctx, i.restore_to), env, ctx),
+  }),
+  tool({
+    name: 'restore_books',
+    title: 'Put the books back',
+    description:
+      'Put the books back to an earlier moment, exactly as preview_restore showed, all or nothing. Nothing is deleted: changes since are reversed and what they replaced is posted again, so restoring to just before this restore undoes it. Only call it once a person has agreed to the preview.',
+    scope: 'post',
+    input: { restore_to: z.string(), approval: z.string().min(1).describe('The approval from the latest preview_restore.') },
+    run: async (ctx, i, env) => ({ restored: true, ...restoreView(await restoreBooks(ctx, i.restore_to, i.approval), env, ctx), approval: undefined }),
   }),
 ];
 

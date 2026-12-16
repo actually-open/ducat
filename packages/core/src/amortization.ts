@@ -96,7 +96,9 @@ const SCHEDULE_SELECT = `
                     'amount', (select sum(l.debit) from entry_lines l where l.entry_id = j.id)) order by j.entry_date), '[]'::json)
             from journal_entries j
            where j.company_id = s.company_id and j.source_type = 'amortization' and j.source_id = s.id
-             and j.reverses_entry_id is null) as entries
+             and j.reverses_entry_id is null
+             and (s.status = 'undone' or not exists (select 1 from journal_entries r where r.company_id = j.company_id and r.reverses_entry_id = j.id))
+           ) as entries
     from amortization_schedules s
     join accounts p on p.id = s.prepaid_account_id
     join accounts e on e.id = s.expense_account_id`;

@@ -206,6 +206,9 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'period.reopened': 'Reopened a month',
   'categorizer.model_failed': 'The categorizer could not reach the model',
   'company.updated': 'Changed company settings',
+  'books.restored': 'Put the books back to an earlier version',
+  'save_point.created': 'Named a save point',
+  'change_set.proposed': 'Proposed a change set',
 };
 export const auditActionLabel = (action: string): string => AUDIT_ACTIONS[action] ?? humanize(action.replace(/\./g, ' '));
 

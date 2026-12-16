@@ -84,9 +84,9 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       const needsInput: FlorinEvent[] = [];
       const proposed: FlorinEvent[] = [];
       for (const e of events) {
-        if (e.type.startsWith('transaction.') || e.type === 'connection.synced') transactions = true;
+        if (e.type.startsWith('transaction.') || e.type === 'connection.synced' || e.type === 'books.restored') transactions = true;
         if (e.type.startsWith('proposal.')) proposals = true;
-        if (e.type === 'entry.posted' || e.type === 'transaction.posted' || e.type === 'proposal.resolved') ledger = true;
+        if (e.type === 'entry.posted' || e.type === 'books.restored' || e.type === 'transaction.posted' || e.type === 'proposal.resolved') ledger = true;
         if (e.type === 'transaction.needs_input') needsInput.push(e);
         if (e.type === 'proposal.created') proposed.push(e);
       }

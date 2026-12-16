@@ -511,7 +511,7 @@ export async function listProposals(
         and ($2::text is null or status = $2)
         and ($3::text is null or change_set = $3)
       order by created_at desc limit $4`,
-    [ctx.companyId, f.status ?? null, f.changeSet ?? null, Math.min(f.limit ?? 100, 300)],
+    [ctx.companyId, f.status ?? null, f.changeSet ?? null, Math.min(f.limit ?? 100, f.changeSet ? 2000 : 300)],
   );
   return withDetail(ctx, rows);
 }
@@ -661,7 +661,12 @@ async function approveIn(ctx: Ctx, tx: Db, id: string, opts: { comment?: string 
 
 export async function rejectProposal(ctx: Ctx, id: string, opts: { comment?: string } = {}): Promise<Proposal> {
   requirePost(ctx);
-  await ctx.db.tx(async (tx) => {
+  await ctx.db.tx((tx) => rejectIn(ctx, tx, id, opts));
+  return getProposal(ctx, id);
+}
+
+async function rejectIn(ctx: Ctx, tx: Db, id: string, opts: { comment?: string }): Promise<void> {
+  {
     const p = await openProposal(ctx, tx, id);
     await tx.query(
       `update proposals set status = 'rejected', reviewed_by = $3, reviewed_at = now(), updated_at = now()
@@ -683,8 +688,21 @@ export async function rejectProposal(ctx: Ctx, id: string, opts: { comment?: str
       summary: p.summary,
       reviewer: ctx.actor.label,
     });
+  }
+}
+
+/** Reject every open proposal in a change set, all or nothing. Returns how many. */
+export async function rejectChangeSet(ctx: Ctx, changeSet: string, opts: { comment?: string } = {}): Promise<number> {
+  requirePost(ctx);
+  return ctx.db.tx(async (tx) => {
+    const open = await tx.query<{ id: string }>(
+      `select id from proposals where company_id = $1 and status = 'open' and change_set = $2 order by created_at`,
+      [ctx.companyId, changeSet],
+    );
+    if (open.length === 0) fail('not_found', `No open proposals in change set "${changeSet}".`);
+    for (const p of open) await rejectIn(ctx, tx, p.id, opts);
+    return open.length;
   });
-  return getProposal(ctx, id);
 }
 
 /** Revise an open proposal after review comments. */
