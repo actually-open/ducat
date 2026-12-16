@@ -13,7 +13,7 @@ import { ingestTransactions, type IncomingTransaction } from './transactions';
 import { vendorLogo, vendorSites } from './vendors';
 import { currentSecretsKey, secretsKey } from './secretkeys';
 
-export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
+export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'coinbase' | 'slash' | 'rho' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
 export type SourceKind = 'checking' | 'savings' | 'credit_card' | 'processor' | 'other' | 'wallet';
 
 /** One coin or token in a wallet, as it was at the last sync. */
@@ -209,6 +209,9 @@ const PROVIDER_SITES: Partial<Record<ProviderId, string>> = {
   stripe_treasury: 'stripe.com',
   shopify: 'shopify.com',
   whop: 'whop.com',
+  coinbase: 'coinbase.com',
+  slash: 'slash.com',
+  rho: 'rho.co',
   meow: 'meow.com',
   ramp: 'ramp.com',
 };
@@ -803,7 +806,9 @@ async function moveOpeningBalances(ctx: Ctx, older: Map<string, string[]>): Prom
                 order by e.created_at desc limit 1) as opening_id,
               exists (select 1 from entry_lines l where l.company_id = sa.company_id and l.account_id = sa.ledger_account_id) as has_lines
          from source_accounts sa
-        where sa.company_id = $1 and sa.id = $2 and sa.reported_balance is not null`,
+        where sa.company_id = $1 and sa.id = $2 and sa.reported_balance is not null
+          -- a wallet never has an opening balance (postOpeningBalances says why), so there is none to move
+          and sa.kind <> 'wallet'`,
       [ctx.companyId, sourceId, ids],
     );
     // nothing older arrived for this account (new activity only, during a history import spread over syncs)
