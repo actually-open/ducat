@@ -197,6 +197,8 @@ export interface TxnSearch {
   text?: string;
   /** Case-insensitive match if any of these substrings appear in description or merchant_name. */
   textAny?: string[];
+  /** The text a rule looks for, matched as a rule matches it: the bank's own words, never a QuickBooks payee. */
+  ruleText?: string;
   direction?: 'in' | 'out';
   minAmount?: number;
   maxAmount?: number;
@@ -226,7 +228,8 @@ export async function listTransactions(
      and ($8::bigint is null or abs(t.amount) <= $8::bigint)
      and ($9::text is null or ($9 = 'in' and t.amount > 0) or ($9 = 'out' and t.amount < 0))
      and ($10::text[] is null or t.description ilike any($10::text[]) or coalesce(t.merchant_name, '') ilike any($10::text[])
-          or ${QUICKBOOKS_PAYEE} ilike any($10::text[]))`;
+          or ${QUICKBOOKS_PAYEE} ilike any($10::text[]))
+     and ($11::text is null or coalesce(t.merchant_name, '') || ' ' || t.description ilike $11)`;
   const params = [
     ctx.companyId,
     statuses,
@@ -238,12 +241,13 @@ export async function listTransactions(
     f.maxAmount ?? null,
     f.direction ?? null,
     patterns.length ? patterns : null,
+    f.ruleText ? `%${escapeLike(f.ruleText)}%` : null,
   ];
   // the count and the page at once
   const [[count], rows] = await Promise.all([
     ctx.db.query<{ n: number }>(`select count(*) as n from source_transactions t where ${where}`, params),
     ctx.db.query<Record<string, any>>(
-      `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $11 offset $12`,
+      `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $12 offset $13`,
       [...params, limit, f.offset ?? 0],
     ),
   ]);
