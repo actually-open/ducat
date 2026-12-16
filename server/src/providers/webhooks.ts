@@ -157,8 +157,12 @@ async function connectionsWithAccount(db: core.Db, provider: core.ProviderId, ac
 function syncQueue(deps: Deps) {
   const jobs = (): Jobs => (deps.jobs ??= inlineJobs({ db: deps.db, model: deps.model, research: deps.research }));
   return (label: string, conn: ConnectionRef): void => {
-    jobs()
-      .sync({ companyId: conn.company_id, connectionId: conn.id, reason: `${label} webhook` })
+    // a connection past the company's plan is kept but does not sync, and its bank keeps calling
+    core
+      .connectionCovered(deps.db, conn.id)
+      .then(async (may) => {
+        if (may) await jobs().sync({ companyId: conn.company_id, connectionId: conn.id, reason: `${label} webhook` });
+      })
       .catch((err) => console.error(`[${label.toLowerCase()} webhook] could not queue a sync of ${conn.id}: ${(err as Error).message}`));
   };
 }

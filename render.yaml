@@ -134,6 +134,9 @@ services:
       #                         sealed with keys wrapped by KMS (KMS_FILES_KEY_ID), or without it by
       #                         FILES_MASTER_KEY, or FLORIN_SECRET_KEY when that is unset
       #   Passkeys:             PASSKEY_RP_ID, only to bind keys to a parent domain (see the README)
+      #   Plans and payments:   STRIPE_BILLING_SECRET_KEY, STRIPE_BILLING_WEBHOOK_SECRET (both or neither;
+      #                         pnpm stripe:setup makes the second). Companies are held to their plan
+      #                         from the moment these are set.
       #   Bank feeds:           PLAID_CLIENT_ID, PLAID_SECRET, STRIPE_WEBHOOK_SECRET,
       #                         MERCURY_WEBHOOK_SECRET
       #   Background jobs:      INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest, Production environment;

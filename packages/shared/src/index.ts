@@ -57,6 +57,7 @@ import type {
   FixRun,
   ModelProvider,
   ModelSettings,
+  PlanStatus,
   SupportCompany,
   SyncOutcome,
   TransferCandidate,
@@ -181,8 +182,10 @@ export interface Company {
   /** Set when the person looking is from customer service, not a member: they can read and change nothing. */
   support?: boolean;
   counts: Record<TxnStatus, number> & { openProposals: number };
-  /** What this server is set up to do: Claude for categorizing, Ask Ducat, and iMessage. */
-  features: { claude: boolean; ask: boolean; messaging: boolean; telegram: boolean };
+  /** What the company pays for. */
+  plan: PlanStatus;
+  /** What this server is set up to do and the plan allows: Claude for categorizing, Ask Ducat, one more live connection, and iMessage. */
+  features: { claude: boolean; ask: boolean; banks: boolean; messaging: boolean; telegram: boolean };
 }
 
 /** AI integrations: the company's own provider, key and model, as the apps see them. */
@@ -471,6 +474,12 @@ export function createClient(options: ClientOptions = {}) {
         removeMember: (userId: string) => del(`${c}/members/${userId}`),
         /** Read the company's website again and rewrite what is known about the business. Takes a few seconds. */
         researchCompany: () => post<Company>(`${c}/company/research`),
+        /** Owners only: the Stripe page to start a plan, or to confirm a change to it. */
+        checkout: (plan: 'pro' | 'verified') => post<{ url: string }>(`${c}/billing/checkout`, { plan }),
+        /** Owners only: the Stripe page for the card, the invoices and cancelling; with `cancel`, straight to ending the plan. */
+        billingPortal: (opts: { cancel?: boolean } = {}) => post<{ url: string }>(`${c}/billing/portal`, opts),
+        /** Back from Stripe: the company, on the plan it pays for now. */
+        refreshPlan: () => post<Company>(`${c}/billing/refresh`),
         /** The company's own AI integration: provider, whether there is a key (never the key), and the model. */
         modelSettings: () => get<CompanyModelSettings>(`${c}/company/model`),
         /** Owners only. A new key is checked with its provider first; `key: null` removes the integration. Left out, a field stays. */

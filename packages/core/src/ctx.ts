@@ -42,6 +42,7 @@ export type ErrorCode =
   | 'not_found'
   | 'forbidden'
   | 'unauthorized'
+  | 'payment_required'
   | 'conflict'
   | 'period_locked'
   | 'unbalanced'
@@ -52,6 +53,7 @@ const STATUS: Record<ErrorCode, number> = {
   validation: 400,
   unbalanced: 400,
   unauthorized: 401,
+  payment_required: 402,
   forbidden: 403,
   not_found: 404,
   conflict: 409,

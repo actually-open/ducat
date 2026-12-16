@@ -144,6 +144,10 @@ export function AskPanel({
             <Link to={path('settings/ai')} className="link">
               Settings, AI Integrations
             </Link>
+            , or{' '}
+            <Link to={path('settings/plan')} className="link">
+              choose a plan that includes AI
+            </Link>
             . Until then, Reports and the ledger search answer most questions, and Claude can still work on these books through{' '}
             <Link to={path('api-keys')} className="link">
               Claude and agents

@@ -44,6 +44,7 @@ import bankOfAmericaLogo from '../assets/providers/bankofamerica.svg';
 import brexLogo from '../assets/providers/brex.svg';
 import chaseLogo from '../assets/providers/chase.svg';
 import { PeopleSection } from './People';
+import { ConnectionLimitNotice, PlanSection } from './Plan';
 import { AiIntegrationsSection } from './AiIntegrations';
 import citiLogo from '../assets/providers/citi.svg';
 import meowLogo from '../assets/providers/meow.svg';
@@ -61,6 +62,7 @@ import solanaLogo from '../assets/providers/solana.svg';
 
 const SECTIONS = [
   { key: 'company', label: 'Company' },
+  { key: 'plan', label: 'Plan' },
   { key: 'people', label: 'People' },
   { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
@@ -69,6 +71,10 @@ const SECTIONS = [
 ] as const;
 type SectionKey = (typeof SECTIONS)[number]['key'];
 const ALIASES: Record<string, SectionKey> = {
+  plans: 'plan',
+  pricing: 'plan',
+  billing: 'plan',
+  upgrade: 'plan',
   messages: 'channels',
   messaging: 'channels',
   phone: 'channels',
@@ -110,6 +116,7 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
       <TrackingBlock />
     </>
   ),
+  plan: () => <PlanSection />,
   people: () => <PeopleSection />,
   channels: () => <MessagingSection />,
   ai: () => <AiIntegrationsSection />,
@@ -118,7 +125,7 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
 };
 
 /** Sections whose first card already carries the section's name: their own title is kept for screen readers only. */
-const SELF_TITLED = new Set<SectionKey>(['company', 'channels', 'ai']);
+const SELF_TITLED = new Set<SectionKey>(['company', 'plan', 'channels', 'ai']);
 
 /**
  * How far below the top of the scrolling area a section's top must reach to count as the one being read: a third
@@ -271,8 +278,12 @@ function useSectionSpy(initial: SectionKey, landOnInitial: boolean) {
     };
     const grow = new ResizeObserver(() => (pinned ? pin() : onScroll()));
     if (mainRef.current) grow.observe(mainRef.current);
-    const pinFrame = requestAnimationFrame(pin);
-    const unpin = setTimeout(release, 4000);
+    // counted from the first frame: a tab in the background draws none, and would let go before it was ever seen
+    let unpin: ReturnType<typeof setTimeout> | undefined;
+    const pinFrame = requestAnimationFrame(() => {
+      pin();
+      unpin = setTimeout(release, 4000);
+    });
 
     source.addEventListener('scroll', onScroll, { passive: true });
     for (const kind of ['wheel', 'touchstart', 'keydown', 'mousedown'] as const) source.addEventListener(kind, release, { passive: true });
@@ -958,7 +969,7 @@ function describeOutcome(outcome: Outcome): string {
 }
 
 /** Connected, credentials accepted, and the first pull of its history not finished yet. */
-const firstSyncRunning = (c: Connection) => c.status === 'active' && !c.lastSyncedAt && c.provider !== 'csv';
+const firstSyncRunning = (c: Connection) => c.status === 'active' && !c.lastSyncedAt && !c.paused && c.provider !== 'csv';
 
 /** setup: as a step of setting a company up, where nothing is connected yet and the providers come first. */
 /**
@@ -966,7 +977,8 @@ const firstSyncRunning = (c: Connection) => c.status === 'active' && !c.lastSync
  * the page; as the Accounts page (`page`) there is one "Add account" button, and the choices are a pop-up.
  */
 export function ConnectionsSection({ setup = false, page = false }: { setup?: boolean; page?: boolean } = {}) {
-  const { api, versions, invalidate, canPost, path, quietInbox } = useCompany();
+  const { api, company, versions, invalidate, canPost, path, quietInbox } = useCompany();
+  const banks = company.features.banks;
   const toast = useToast();
   const confirm = useConfirm();
   const [params] = useSearchParams();
@@ -1060,6 +1072,8 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     data.providerInfo
       // sample data is added once, never beside a real bank feed, and is no part of setting up
       .filter((p) => p.id !== 'demo' || (!setup && !hasActive))
+      // with every connection the plan includes in use, only CSV import and the sample data are left
+      .filter((p) => banks || p.id === 'demo')
       .flatMap((p) => [
         // the named banks sit in front of "Other banks"; without Plaid's keys only that one card explains why
         ...(p.id === 'plaid' && p.available
@@ -1160,10 +1174,11 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
             const found = choices(data, active.length > 0, true, (choice) => has(`${choice.name} ${choice.description}`));
             const csvFound = has('Import a CSV statement export file spreadsheet');
             // a bank that is not on the list is almost always one Plaid reaches, so that is what an empty search offers
-            const none = found.length === 0 && !csvFound;
+            const none = banks && found.length === 0 && !csvFound;
             const listed = none ? choices(data, active.length > 0, true, (choice) => choice.id === 'plaid') : found;
             return (
               <>
+                {!banks && <ConnectionLimitNotice paused={active.filter((c) => c.paused).length} />}
                 {active.length === 0 ? (
                   <Card>
                     <EmptyState icon="bank" title="No accounts linked yet" action={addButton}>
@@ -1225,6 +1240,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
           const active = data.connections.filter((c) => c.status !== 'disconnected');
           return (
             <>
+              {!banks && <ConnectionLimitNotice paused={active.filter((c) => c.paused).length} />}
               {(!setup || active.length > 0) && (
                 <SettingsBlock wide title="Connected">
                   {active.length === 0 ? (
@@ -1486,7 +1502,9 @@ function ConnectionCard({
                 onClick={() => setRenaming({ kind: 'connection', id: connection.id, name: connection.displayName })}
               />
             )}
-            <Badge tone={failed ? 'neg' : syncing ? 'neutral' : 'pos'}>{failed ? 'Needs attention' : syncing ? 'Syncing' : 'Active'}</Badge>
+            <Badge tone={connection.paused ? 'neutral' : failed ? 'neg' : syncing ? 'neutral' : 'pos'}>
+              {connection.paused ? 'Paused' : failed ? 'Needs attention' : syncing ? 'Syncing' : 'Active'}
+            </Badge>
           </p>
           <p className="muted small">
             {connection.lastSyncedAt ? (
@@ -1510,7 +1528,7 @@ function ConnectionCard({
         </div>
         {canEdit && (
           <div className="connection-actions">
-            {connection.provider !== 'csv' && (
+            {connection.provider !== 'csv' && !connection.paused && (
               <Button size="sm" icon="refresh" onClick={onSync} busy={busy === 'sync'} disabled={!!busy || syncing}>
                 Sync
               </Button>
@@ -1528,7 +1546,7 @@ function ConnectionCard({
             {menuOpen && (
               <Popover anchor={menuRef.current} onClose={closeMenu} width={220}>
                 <div className="menu" role="menu">
-                  {reconnect.available && (
+                  {reconnect.available && !connection.paused && (
                     <button
                       type="button"
                       role="menuitem"
@@ -1585,7 +1603,7 @@ function ConnectionCard({
           />
         )}
       </div>
-      {failed && connection.lastError && (
+      {failed && !connection.paused && connection.lastError && (
         <div className="connection-error">
           <Notice tone="neg" title="The last sync failed">
             {connection.lastError}
@@ -2268,8 +2286,8 @@ export function MessagingSection() {
           {(data) => (
             <div className="stack">
               {(data.configured || data.telegram.configured) && !company.features.ask && (
-                <Notice tone="warn" title="Claude is not connected">
-                  Without it Ducat can still send you alerts and link codes, but it answers questions with a short cash and inbox summary
+                <Notice tone="warn" title="No AI is connected">
+                  Connect one under AI Integrations, or choose a plan that includes AI. Without it Ducat can still send you alerts and link codes, but it answers questions with a short cash and inbox summary
                   only.
                 </Notice>
               )}

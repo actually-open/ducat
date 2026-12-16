@@ -1945,6 +1945,61 @@ a.chain-link:hover {
   gap: 56px;
   min-width: 0;
 }
+/* the three plans, side by side while there is room */
+.plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 14px;
+}
+.plan {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.plan.is-current {
+  border-color: var(--text);
+}
+.plan h3 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.plan-price strong {
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.plan ul {
+  display: grid;
+  gap: 7px;
+  margin: 6px 0 12px;
+  padding: 0;
+  list-style: none;
+  font-size: 13.5px;
+}
+.plan li {
+  display: flex;
+  gap: 8px;
+}
+.plan li svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--ok);
+}
+.plan .btn {
+  margin-top: auto;
+}
+.plan-billing {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
 /* each section of Settings, one after another on the page; a jump to one stops just above its title */
 .settings-section {
   /* holds its hidden title; placed against the window instead, it made the whole window scroll */

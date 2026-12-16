@@ -221,6 +221,11 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   api.delete('/account', requireSession, async (req, res) => {
     body(req, z.object({ confirm: z.literal('delete') }));
     const channel = req.headers['x-florin-client'] === 'mobile' ? 'mobile' : 'web';
+    // first, while the companies still say whose subscription is whose: nobody may be charged for deleted books
+    if (deps.billing) {
+      const going = (await core.accountDeletionPreview(deps.db, req.auth!.user.id)).filter((c) => c.erased).map((c) => c.id);
+      await deps.billing.cancelAll(going);
+    }
     const { storageKeys } = await core.deleteAccount(deps.db, req.auth!.user.id, channel);
     for (const key of storageKeys) await deps.files?.delete(key).catch((err) => console.error('could not delete a stored file', key, err));
     clearSessionCookie(res);

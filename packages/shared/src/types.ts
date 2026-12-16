@@ -667,6 +667,8 @@ export interface Connection {
   status: 'active' | 'error' | 'disconnected';
   lastSyncedAt: string | null;
   lastError: string | null;
+  /** Past what the company's plan includes: it is kept, with its history, and does not sync. */
+  paused: boolean;
   accounts: SourceAccount[];
   /** The bank's or provider's logo: its own for a provider Ducat connects to directly, else the bank's website. */
   logo: MerchantLogo | null;
@@ -789,6 +791,8 @@ export interface SupportCompany {
   icon: string | null;
   /** Its owners' addresses, to tell one "Acme" from another. */
   owners: string[];
+  /** What it pays for: a company on 'verified' has its books reviewed by a person before they are closed. */
+  plan: Plan;
 }
 
 // ---- from core/files.ts
@@ -1071,6 +1075,43 @@ export interface ModelSettings {
   keyHint: string | null;
   /** The model the company chose, as its provider names it; null for that provider's default. */
   model: string | null;
+}
+
+// ---- from core/plans.ts
+
+/**
+ * What a company's plan lets it use.
+ *
+ *   free      the books, with the company's own agent (MCP) or its own AI key, and up to FREE_CONNECTIONS live
+ *             connections.
+ *   pro       Ducat's AI, and as many connections as it likes.
+ *   verified  pro, and a person at Ducat reviews the books before they are closed.
+ *
+ * Stripe holds the subscriptions; the server copies what each one entitles the company to onto its row
+ * (applySubscription), and everything here reads that row. The limits apply only where the server takes
+ * payments: a laptop or a self-hosted copy without Stripe has no way to upgrade, so nothing is held back.
+ *
+ * Companies that were here before the limits were have what Pro has for GRACE_DAYS from the day they began.
+ */
+export type Plan = 'free' | 'pro' | 'verified';
+
+/** A company's plan and the subscription behind it, as the apps see it. */
+export interface PlanStatus {
+  plan: Plan;
+  /** Whether this server takes payments, and so holds companies to their plan. */
+  enforced: boolean;
+  /** True when Stripe could not take the last payment; the plan goes on while it tries again. */
+  pastDue: boolean;
+  /** When the plan renews, or ends if it was cancelled. Null on the free plan. */
+  periodEnd: string | null;
+  /** For a company that was here before plans were: it has what Pro has until then. Null once that is over, or it pays. */
+  graceUntil: string | null;
+  /** How many live connections (banks, cards, processors, wallets) the company may have. Null for no limit. */
+  connectionLimit: number | null;
+  /** Cancelled: the plan runs to periodEnd and then becomes free. */
+  cancels: boolean;
+  /** Whether the company has ever been to checkout, and so has billing to manage. */
+  hasBilling: boolean;
 }
 
 // ---- from core/account.ts

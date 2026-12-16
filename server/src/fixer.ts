@@ -1,5 +1,5 @@
 import * as core from '@florin/core';
-import { type Ask, canAsk } from './model';
+import { type Ask, canAsk, NO_MODEL } from './model';
 
 /**
  * The fixer: someone asks for the books to be fixed, the checks say what is wrong, and the assistant looks
@@ -42,7 +42,7 @@ export interface FixerDeps {
  */
 export async function startFix(deps: FixerDeps, ctx: core.Ctx, opts: { month?: string } = {}): Promise<core.FixRun> {
   if (!(await canAsk(deps.ask, ctx.companyId))) {
-    core.fail('conflict', 'Ducat has no model to fix the books with. An owner can connect Claude, ChatGPT or OpenRouter in Settings, under AI Integrations.');
+    core.fail('conflict', NO_MODEL);
   }
   const run = await core.startFixRun(ctx, opts);
   if (run.status !== 'running') return run;
