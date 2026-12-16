@@ -13,10 +13,11 @@ import phoneHome from '../assets/landing/phone-home.webp';
 import phoneTransactions from '../assets/landing/phone-transactions.webp';
 import phoneReview from '../assets/landing/phone-approvals.webp';
 import { useDocumentTitle } from '../lib/hooks';
-import { PLANS } from '../lib/plans';
-import { Icon, Wordmark } from '../ui/Icon';
+import { QUESTIONS } from '../site/home';
+import { Plans } from '../site/Plans';
+import { SiteFooter, SiteHeader } from '../site/SiteFrame';
+import { Icon } from '../ui/Icon';
 import { LandingChat } from './LandingChat';
-import '../styles/landing.css';
 
 const STEPS = [
   {
@@ -44,33 +45,6 @@ const STEPS = [
     description: 'Journal entries and rules awaiting approval',
   },
 ] as const;
-
-const QUESTIONS = [
-  {
-    question: 'What’s free?',
-    answer: 'The software. You bring your own AI agent or API key. Connect up to 3 banks, cards or crypto wallets, categorize everything and close the month for $0. Your AI provider may charge separately. Ducat’s own AI, unlimited connections and customer support come with Pro.',
-  },
-  {
-    question: 'Which AI agents work with Ducat?',
-    answer: 'Claude, Codex, Muse, Grok Bot, and other agents that support the Model Context Protocol (MCP). You choose what they can access.',
-  },
-  {
-    question: 'Who answers my messages?',
-    answer: 'Ducat is an AI accountant. It uses your transactions and reports to answer questions and follow-ups in the same chat.',
-  },
-  {
-    question: 'Can I review changes first?',
-    answer: 'Yes. Review every transaction or let Ducat handle routine ones. You set the limit for approvals by text.',
-  },
-];
-
-function Brand() {
-  return (
-    <a className="lp-brand" href="#top" aria-label="Ducat home">
-      <Wordmark size={38} />
-    </a>
-  );
-}
 
 function FlorentineLily() {
   return (
@@ -129,27 +103,7 @@ function Pricing() {
   return (
     <section className="lp-pricing lp-wrap" id="pricing" aria-labelledby="pricing-title">
       <h2 id="pricing-title">Pricing</h2>
-      <div className="lp-plans">
-        {PLANS.map((plan) => (
-          <article key={plan.key} aria-labelledby={`plan-${plan.key}`}>
-            <h3 id={`plan-${plan.key}`}>{plan.name}</h3>
-            <p className="lp-price">
-              <strong>{plan.price}</strong> {plan.key !== 'free' && 'a month'}
-            </p>
-            <p>{plan.summary}</p>
-            <ul>
-              {plan.features.map((feature) => (
-                <li key={feature}>
-                  <Icon name="check" size={17} /> {feature}
-                </li>
-              ))}
-            </ul>
-            <Link className="lp-choose" to="/signup" aria-label={`Get started with ${plan.name}`}>
-              Get started
-            </Link>
-          </article>
-        ))}
-      </div>
+      <Plans heading="h3" />
     </section>
   );
 }
@@ -159,19 +113,7 @@ export function LandingPage() {
 
   return (
     <div className="lp" id="top">
-      <header className="lp-header">
-        <div className="lp-nav lp-wrap">
-          <Brand />
-          <nav aria-label="Main">
-            <a href="#how">How it works</a>
-            <a href="#pricing">Pricing</a>
-            <a href="#faq">FAQ</a>
-            <Link className="lp-sign-in" to="/login">
-              Sign in <Icon name="arrowUpRight" size={17} strokeWidth={1.9} />
-            </Link>
-          </nav>
-        </div>
-      </header>
+      <SiteHeader />
 
       <main>
         <section className="lp-hero" aria-labelledby="lp-title">
@@ -215,16 +157,7 @@ export function LandingPage() {
         </section>
       </main>
 
-      <footer className="lp-foot lp-wrap">
-        <Brand />
-        <nav aria-label="Footer">
-          <Link to="/signup">Get started</Link>
-          <Link to="/login">Sign in</Link>
-          <Link to="/privacy">Privacy</Link>
-          <Link to="/terms">Terms</Link>
-        </nav>
-        <small>© {new Date().getFullYear()} Accrue Finance Inc. Ducat does not provide tax or accounting advice.</small>
-      </footer>
+      <SiteFooter />
     </div>
   );
 }

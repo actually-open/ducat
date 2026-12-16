@@ -181,6 +181,14 @@ To try the same split on your own machine: `pnpm --filter @florin/web build`, th
 
 The API can also serve the web app itself, as one service: build the web app before starting it with `NODE_ENV=production` and it serves `web/dist` from its own address.
 
+## Public pages and SEO
+
+The pages around the front page (product, services, industries, integrations, guides, glossary, pricing) are data in [web/src/site/content](web/src/site/content), drawn by [SitePage.tsx](web/src/site/SitePage.tsx). The tabs are in [nav.ts](web/src/site/nav.ts).
+
+`pnpm --filter @florin/web build` also writes each one as a plain HTML file in `web/dist/pages`, with its own title, description, canonical address and structured data, and makes `sitemap.xml`, `robots.txt` and `llms.txt`. The web host serves those files, so search engines and AI assistants can read them without running the app. In `pnpm dev:web` the app draws the same pages.
+
+To add a page, add an entry to one of the content files. It joins the sitemap and its section's list by itself; add it to `nav.ts` to put it in the tabs. The build fails if two pages share a title or description, a title or description is too long, or a link leads nowhere. Say only what Ducat does today.
+
 ## Tests
 
 ```bash

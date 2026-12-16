@@ -30,4 +30,39 @@ describe('serving the web app', () => {
       server.close();
     }
   });
+
+  it('serves the pages the build wrote at one address each, and a 404 beside them', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'web-'));
+    mkdirSync(join(dir, 'pages', 'guides'), { recursive: true });
+    writeFileSync(join(dir, 'index.html'), '<!doctype html><p>app</p>');
+    writeFileSync(join(dir, 'robots.txt'), 'User-agent: *');
+    writeFileSync(join(dir, 'pages', 'index.html'), '<!doctype html><p>front</p>');
+    writeFileSync(join(dir, 'pages', 'guides.html'), '<!doctype html><p>guides</p>');
+    writeFileSync(join(dir, 'pages', 'guides', 'close.html'), '<!doctype html><p>close</p>');
+    const app = express();
+    serveWeb(app, dir);
+    const server = app.listen(0);
+    try {
+      const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+      const get = (path: string) => fetch(`${base}${path}`, { headers: { accept: 'text/html' }, redirect: 'manual' });
+      expect(await (await get('/')).text()).toContain('front');
+      expect(await (await get('/guides')).text()).toContain('guides');
+      expect(await (await get('/guides/close?ref=x')).text()).toContain('close');
+      const slash = await get('/guides/close/?ref=x');
+      expect(slash.status).toBe(301);
+      expect(slash.headers.get('location')).toBe('/guides/close?ref=x');
+      // no second address for the same page, and no page that is not there
+      expect((await get('/pages/guides.html')).status).toBe(404);
+      const missing = await get('/guides/nothing');
+      expect(missing.status).toBe(404);
+      expect(await missing.text()).toContain('app');
+      // the app's own addresses are still the app's
+      const own = await get('/c/x/transactions');
+      expect(own.status).toBe(200);
+      expect(await own.text()).toContain('app');
+      expect(await (await get('/robots.txt')).text()).toContain('User-agent');
+    } finally {
+      server.close();
+    }
+  });
 });

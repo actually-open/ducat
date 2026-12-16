@@ -1,5 +1,6 @@
 import http from 'node:http';
 import https from 'node:https';
+import { existsSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import express, { type Express, type RequestHandler } from 'express';
 
@@ -26,9 +27,19 @@ export function securityHeaders(production: boolean): RequestHandler {
   };
 }
 
+/**
+ * The public pages the build wrote out (web/src/site/prerender.tsx), by address: pages/guides.html is /guides.
+ * Empty for a build without them, and then the app draws them itself.
+ */
+function writtenPages(webDir: string): Map<string, string> {
+  const dir = join(webDir, 'pages');
+  if (!existsSync(dir)) return new Map();
+  const files = readdirSync(dir, { recursive: true, encoding: 'utf8' }).filter((file) => file.endsWith('.html'));
+  return new Map(files.map((file) => [file === 'index.html' ? '/' : `/${file.slice(0, -'.html'.length).replaceAll('\\', '/')}`, join('pages', file)]));
+}
+
 /** Serve the built app from `webDir`. Anything that is not a file gets index.html, because the app routes in the browser. */
 export function serveWeb(app: Express, webDir: string): void {
-  const index = join(webDir, 'index.html');
   // Vite names built assets by their content, so they never change; the page that names them must stay fresh
   app.use('/assets', express.static(join(webDir, 'assets'), { immutable: true, maxAge: '1y' }), (_req, res) => {
     // an asset from an older build, or from a newer one still rolling out to this instance: say so, rather than
@@ -36,11 +47,24 @@ export function serveWeb(app: Express, webDir: string): void {
     res.setHeader('Cache-Control', 'no-store');
     res.status(404).end();
   });
-  app.use(express.static(webDir, { index: false }));
+  const pages = writtenPages(webDir);
+  // the parts of the site that are only written pages: an address under one that has no page is a real 404
+  const sections = new Set([...pages.keys()].filter((path) => path.lastIndexOf('/') > 0).map((path) => path.slice(0, path.lastIndexOf('/'))));
+  // a page has one address, so its file is never served under another
+  app.use('/pages', (_req, res) => void res.status(404).end());
+  app.use(express.static(webDir, { index: false, redirect: false }));
   app.use((req, res, next) => {
     if ((req.method !== 'GET' && req.method !== 'HEAD') || !req.accepts('html')) return next();
     res.setHeader('Cache-Control', 'no-cache');
-    res.sendFile(index);
+    const path = req.path.replace(/\/+$/, '') || '/';
+    const page = pages.get(path);
+    if (page) {
+      // one address for each page, without the slash, so a search engine does not see two
+      if (path !== req.path) return res.redirect(301, path + req.originalUrl.slice(req.path.length));
+      return res.sendFile(page, { root: webDir });
+    }
+    if (sections.has(`/${path.split('/')[1]}`)) res.status(404);
+    res.sendFile('index.html', { root: webDir });
   });
 }
 
