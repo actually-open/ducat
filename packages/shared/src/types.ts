@@ -910,6 +910,125 @@ export interface InvitePreview {
   expiresAt: string;
 }
 
+// ---- from core/impact.ts
+
+/** What a set of changes would do to the books, account by account: shown before a restore or a change set goes in. */
+export interface AccountImpact {
+  accountId: string;
+  code: string;
+  name: string;
+  type: string;
+  /** Minor units, in the account's own direction: up is more of what the account holds. */
+  change: number;
+}
+
+export interface LedgerImpact {
+  netIncomeChange: number;
+  bankChange: number;
+  /** Largest first; accounts that come out even are left out. */
+  accounts: AccountImpact[];
+}
+
+// ---- from core/change-sets.ts
+
+/**
+ * A change set is a batch of proposals reviewed and approved together, all or nothing. These are the parts about
+ * the whole of one: what it adds up to, and proposing one change across many posted transactions.
+ */
+
+export interface ChangeSetImpact extends LedgerImpact {
+  changeSet: string;
+  open: number;
+  kinds: { kind: ProposalKind; count: number }[];
+  /** Transactions by where they go: largest amount first. */
+  moves: { from: string | null; to: string; count: number; amount: number }[];
+  /** New rules and chart of accounts changes, which move no money themselves. */
+  other: string[];
+}
+
+export interface BulkChangeFilter {
+  /** Only transactions with this vendor or customer now, by its exact name. */
+  vendor?: string;
+  /** Only transactions, or the parts of split ones, in this account now. */
+  fromAccountId?: string;
+  text?: string;
+  from?: string;
+  to?: string;
+  limit?: number;
+}
+
+export interface BulkChangeResult {
+  changeSet: string;
+  matched: number;
+  proposed: number;
+  totalAmount: number;
+  skipped: { reason: string; count: number }[];
+}
+
+// ---- from core/restore.ts
+
+/** A moment, to the microsecond as the database wrote it. The books go back to everything strictly before it. */
+export type RestorePoint = string;
+
+export interface HistoryItem {
+  key: string;
+  kind: 'change' | 'import' | 'restore' | 'save_point';
+  title: string;
+  actorKind: string;
+  actorLabel: string;
+  channel: string;
+  startedAt: string;
+  endedAt: string;
+  /** Entries posted and reversed in it; both zero for a save point. */
+  posted: number;
+  reversed: number;
+  /** Restoring here puts the books back to just before it, or to the save point itself. Null when it is too old. */
+  point: RestorePoint | null;
+}
+
+export interface BookHistory {
+  /** The earliest moment the books can go back to. */
+  since: string;
+  items: HistoryItem[];
+  /** Pass as `before` for older ones; null at the end. */
+  next: string | null;
+}
+
+export interface RestoreTransactionChange {
+  transactionId: string;
+  date: string;
+  description: string;
+  amount: number;
+  /** The category now and the one it goes back to; null when it is waiting for review. */
+  from: string | null;
+  to: string | null;
+}
+
+export interface RestorePreview extends LedgerImpact {
+  point: RestorePoint;
+  /** Hand this back to restore exactly what was previewed; it stops matching once the books change. */
+  revision: string;
+  nothing: boolean;
+  reversals: number;
+  reposts: number;
+  transactionsChanged: number;
+  backToReview: number;
+  /** Bank transactions that arrived since and are left alone. */
+  keptTransactions: number;
+  /** The largest changed transactions, up to 100. */
+  transactions: RestoreTransactionChange[];
+  /** Closed months it would change. While there are any it cannot be applied. */
+  closedMonths: string[];
+}
+
+export interface SavePoint {
+  id: string;
+  name: string;
+  actorLabel: string;
+  createdAt: string;
+  point: RestorePoint;
+}
+
 // ---- from core/audit.ts
 
 export interface AuditEvent {
@@ -940,7 +1059,8 @@ export type EventType =
   | 'balance.low'
   | 'period.locked'
   | 'fix.finished'
-  | 'period.reopened';
+  | 'period.reopened'
+  | 'books.restored';
 
 export interface FlorinEvent {
   id: number;

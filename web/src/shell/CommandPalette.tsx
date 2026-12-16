@@ -76,6 +76,7 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
       { id: 'all-txn', group: 'Go to', icon: 'transactions', label: 'All transactions', keywords: 'bank card feed', run: go(path('transactions?tab=all')) },
       { id: 'proposals', group: 'Go to', icon: 'proposals', label: 'Proposals', keywords: 'agents claude approve review', run: go(path('proposals')) },
       { id: 'ledger', group: 'Go to', icon: 'ledger', label: 'Ledger', keywords: 'journal entries', run: go(path('ledger')) },
+      { id: 'history', group: 'Go to', icon: 'history', label: 'History', keywords: 'undo restore rollback revert versions save point go back', run: go(path('history')) },
       { id: 'new-entry', group: 'Go to', icon: 'plus', label: 'New journal entry', keywords: 'post manual debit credit', run: go(path('ledger/new')) },
       { id: 'accounts', group: 'Go to', icon: 'accounts', label: 'Accounts', keywords: 'bank card link connect connections plaid mercury brex stripe csv import sync', run: go(path('accounts')) },
       { id: 'chart', group: 'Go to', icon: 'chart', label: 'Chart of accounts', keywords: 'accounts balances general ledger categories', run: go(path('chart')) },

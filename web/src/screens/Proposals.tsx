@@ -7,6 +7,7 @@ import { useAction, useDocumentTitle, useQuery, useQueryParams } from '../lib/ho
 import { q, useWarmQuery } from '../lib/queries';
 import { useCompany } from '../state/company';
 import { Icon } from '../ui/Icon';
+import { ImpactTable } from '../ui/Impact';
 import { Markdown } from '../ui/Markdown';
 import { Modal, useConfirm, useToast } from '../ui/overlay';
 import {
@@ -48,6 +49,28 @@ function Proposer({ proposal }: { proposal: Proposal }) {
       <span className="proposer-name">{proposal.actorLabel}</span>
       <span className="muted">via {channelLabel(proposal.channel)}</span>
     </span>
+  );
+}
+
+/** What approving the whole set would do to the books, worked out when asked for: a long set takes a moment. */
+function ChangeSetImpactPanel({ changeSet }: { changeSet: string }) {
+  const { api, currency, versions } = useCompany();
+  const [open, setOpen] = useState(false);
+  const impact = useQuery(() => api.changeSetImpact(changeSet), [api, changeSet], open, [versions.proposals, versions.entries]);
+  return (
+    <div className="changeset-impact">
+      <Button variant="ghost" size="sm" icon={open ? 'chevronDown' : 'chevronRight'} aria-expanded={open} onClick={() => setOpen((o) => !o)}>
+        Effect on the books
+      </Button>
+      {open &&
+        (impact.error !== undefined ? (
+          <ErrorState error={impact.error} onRetry={() => void impact.reload()} />
+        ) : impact.data ? (
+          <ImpactTable impact={impact.data} currency={currency} />
+        ) : (
+          <SkeletonRows rows={3} />
+        ))}
+    </div>
   );
 }
 
@@ -177,6 +200,25 @@ export function Proposals() {
     } finally {
       setApprovingSet(null);
     }
+  };
+
+  const rejectAll = async (changeSet: string, items: Proposal[]) => {
+    const count = sizeOf(changeSet, items.length);
+    const ok = await confirm({
+      title: `Reject all ${count} proposals?`,
+      body: `Nothing in “${changeSet}” will be applied. They are kept under Rejected.`,
+      confirmLabel: `Reject ${count}`,
+      danger: true,
+    });
+    if (!ok) return;
+    await withBusy(
+      items.map((p) => p.id),
+      async () => {
+        const { rejected } = await api.rejectChangeSet(changeSet);
+        toast({ tone: 'success', title: `Rejected ${plural(rejected, 'proposal')}`, body: changeSet });
+      },
+      count - items.length,
+    );
   };
 
   const row = (p: Proposal) => {
@@ -334,9 +376,14 @@ export function Proposals() {
                   tab === 'open' &&
                   canPost &&
                   group.items.length > 1 && (
+                    <>
+                    <Button size="sm" onClick={() => void rejectAll(group.changeSet!, group.items)} disabled={group.items.some((p) => busy.has(p.id))}>
+                      Reject all
+                    </Button>
                     <Button size="sm" variant="primary" icon="check" onClick={() => void approveAll(group.changeSet!, group.items)} disabled={group.items.some((p) => busy.has(p.id))}>
                       Approve all {sizeOf(group.changeSet!, group.items.length)}
                     </Button>
+                    </>
                   )
                 }
               >
@@ -352,6 +399,7 @@ export function Proposals() {
                     ))}
                   </div>
                 )}
+                {tab === 'open' && <ChangeSetImpactPanel changeSet={group.changeSet} />}
                 <ul className="proposal-list">{group.items.map(row)}</ul>
               </Card>
             ) : (

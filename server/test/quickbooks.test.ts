@@ -359,8 +359,34 @@ describe('QuickBooks transaction updates', () => {
     expect([await code(hosting!), await code(wages!), await code(plan!)]).toEqual(['5100', '6000', '6200']);
     expect((await use('quickbooks_preview', { run_id: run })).payments.already_imported).toBe(applied.applied);
 
-    expect(await use('quickbooks_undo', { run_id: run })).toMatchObject({ undone: applied.applied, remaining: 0, stopped: null });
-    expect(await db.query('select 1 from quickbooks_links')).toHaveLength(0);
+    // the history takes the whole import back in one go, and puts it back just as well
+    const links = () => db.query('select source_key, transaction_id, run_id, fingerprint from quickbooks_links order by source_key');
+    const trial = () => db.query(`select account_id, sum(debit - credit) as net from entry_lines where company_id = $1 group by 1 having sum(debit - credit) <> 0 order by 1`, [ctx.companyId]);
+    const imported = { links: await links(), trial: await trial() };
+    const step = async (kind: string) => (await use('book_history')).changes.find((c: any) => c.kind === kind);
+    const back = await use('preview_restore', { restore_to: (await step('import')).restore_to });
+    expect(back).toMatchObject({ nothing_to_change: false, bank_change: '240.00', back_to_review: 1, closed_months_in_the_way: [] });
+    expect((await use('restore_books', { restore_to: back.restore_to, approval: 'made-up' })).error).toContain('preview');
+    expect(await use('restore_books', { restore_to: back.restore_to, approval: back.approval })).toMatchObject({ restored: true });
+    expect(await links()).toEqual([]);
+    expect((await use('quickbooks_status')).runs.some((r: any) => r.status === 'undone')).toBe(true);
+    const again = await use('preview_restore', { restore_to: (await step('restore')).restore_to });
+    await use('restore_books', { restore_to: again.restore_to, approval: again.approval });
+    expect({ links: await links(), trial: await trial() }).toEqual(imported);
+    await use('restore_books', { restore_to: back.restore_to, approval: (await use('preview_restore', { restore_to: back.restore_to })).approval });
+
+    // the same over the web API, and a change set proposed across posted transactions
+    const api = `/api/c/${ctx.companyId}`;
+    expect((await call(api + '/history/save-points', { name: 'Clean' })).status).toBe(201);
+    const history = (await call(api + '/history')).json as core.BookHistory;
+    expect(history.items[0]).toMatchObject({ kind: 'save_point', title: 'Clean' });
+    const same = (await call(`${api}/history/restore?point=${encodeURIComponent(history.items[0]!.point!)}`)).json as core.RestorePreview;
+    expect(same.nothing).toBe(true);
+    const bulk = await call(api + '/change-sets/bulk', { changeSet: 'aws', filter: { text: 'AWS' }, change: { accountId: account('6200') } });
+    expect(bulk.json, JSON.stringify(bulk.json)).toMatchObject({ proposed: 1 });
+    expect((await call(api + '/change-sets/impact?changeSet=aws')).json).toMatchObject({ open: 1, netIncomeChange: 0 });
+    expect(await use('preview_change_set', { change_set: 'aws' })).toMatchObject({ open_proposals: 1, net_income_change: '0.00' });
+    expect((await call(api + '/change-sets/reject', { changeSet: 'aws' })).json).toEqual({ rejected: 1 });
   }, 60000);
 
   it('goes on where a long import stopped, without applying a batch twice', async () => {

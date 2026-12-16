@@ -12,6 +12,16 @@ interface Release {
 /** Newest first. One entry per release people would notice; fixes nobody saw are left out. */
 const RELEASES: Release[] = [
   {
+    date: '2026-12-15',
+    title: 'History and restore',
+    summary: 'Put the whole books back to an earlier moment, and see what a large change adds up to before you approve it.',
+    items: [
+      { title: 'History', detail: 'Every change to the books, with who made it. Restore to just before any of them, or to a time you pick. You see the effect first, nothing is deleted, and a restore can be undone.' },
+      { title: 'Save points', detail: 'Name a moment before a large change, so it is easy to go back to.' },
+      { title: 'Change sets', detail: 'Ask Claude to move a vendor, or many posted transactions at once, and it proposes one change set. See its effect on net income and every account, then approve or reject all of it.' },
+    ],
+  },
+  {
     date: '2026-12-10',
     title: 'Meow, Stripe Treasury and Ramp',
     summary: 'Three more places your money lives, read with an API key, and charts you can get by text.',

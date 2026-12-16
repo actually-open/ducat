@@ -11,6 +11,12 @@ import type {
   StoredFile,
   AccountType,
   AuditEvent,
+  BookHistory,
+  BulkChangeFilter,
+  BulkChangeResult,
+  ChangeSetImpact,
+  RestorePreview,
+  SavePoint,
   BalanceCheck,
   BalanceSheet,
   CashSummary,
@@ -613,6 +619,15 @@ export function createClient(options: ClientOptions = {}) {
         commentOnProposal: (id: string, body: string) => post<Proposal>(`${c}/proposals/${id}/comments`, { body }),
         changeSets: () => get<{ changeSet: string; open: number }[]>(`${c}/change-sets`),
         approveChangeSet: (changeSet: string) => post<Proposal[]>(`${c}/change-sets/approve`, { changeSet }),
+        rejectChangeSet: (changeSet: string, comment?: string) => post<{ rejected: number }>(`${c}/change-sets/reject`, { changeSet, comment }),
+        changeSetImpact: (changeSet: string) => get<ChangeSetImpact>(`${c}/change-sets/impact`, { changeSet }),
+        proposeBulkChange: (body: { changeSet: string; reasoning?: string; filter: BulkChangeFilter; change: { accountId?: string; vendor?: string } }) =>
+          post<BulkChangeResult>(`${c}/change-sets/bulk`, body),
+
+        history: (query: { before?: string; limit?: number } = {}) => get<BookHistory>(`${c}/history`, query),
+        createSavePoint: (name: string) => post<SavePoint>(`${c}/history/save-points`, { name }),
+        previewRestore: (point: string) => get<RestorePreview>(`${c}/history/restore`, { point }),
+        restoreBooks: (point: string, revision: string) => post<RestorePreview>(`${c}/history/restore`, { point, revision }),
 
         rules: () => get<Rule[]>(`${c}/rules`),
         createRule: (body: RuleBody) => post<Rule & RuleApplied>(`${c}/rules`, body),

@@ -651,6 +651,43 @@ export function companyRoutes(deps: Deps): Router {
     const { changeSet } = body(req, z.object({ changeSet: z.string().min(1) }));
     res.json(await core.approveChangeSet(ctxOf(req), changeSet));
   });
+  r.post('/change-sets/reject', async (req, res) => {
+    const { changeSet, comment } = body(req, z.object({ changeSet: z.string().min(1), comment: z.string().optional() }));
+    res.json({ rejected: await core.rejectChangeSet(ctxOf(req), changeSet, { comment }) });
+  });
+  /** What approving the whole set would do to the books. */
+  r.get('/change-sets/impact', async (req, res) => {
+    res.json(await core.changeSetImpact(ctxOf(req), str(req.query.changeSet) ?? ''));
+  });
+  /** Propose one change across many posted transactions, as a change set. */
+  r.post('/change-sets/bulk', heavyLimit, async (req, res) => {
+    const { changeSet, reasoning, filter, change } = body(
+      req,
+      z.object({
+        changeSet: z.string().min(1).max(80),
+        reasoning: z.string().max(2000).nullish(),
+        filter: z.object({ vendor: z.string().optional(), fromAccountId: uuid.optional(), text: z.string().optional(), from: day.optional(), to: day.optional(), limit: z.number().int().min(1).max(500).optional() }),
+        change: z.object({ accountId: uuid.optional(), vendor: z.string().max(200).optional() }),
+      }),
+    );
+    res.status(201).json(await core.proposeBulkChange(ctxOf(req), filter, change, { changeSet, reasoning }));
+  });
+
+  // ------------------------------------------------------------ history
+  r.get('/history', async (req, res) => {
+    res.json(await core.bookHistory(ctxOf(req), { before: str(req.query.before), limit: int(req.query.limit) }));
+  });
+  r.post('/history/save-points', async (req, res) => {
+    const { name } = body(req, z.object({ name: z.string().min(1).max(120) }));
+    res.status(201).json(await core.createSavePoint(ctxOf(req), name));
+  });
+  r.get('/history/restore', async (req, res) => {
+    res.json(await core.previewRestore(ctxOf(req), str(req.query.point) ?? ''));
+  });
+  r.post('/history/restore', heavyLimit, async (req, res) => {
+    const { point, revision } = body(req, z.object({ point: z.string().min(1), revision: z.string().min(1) }));
+    res.json(await core.restoreBooks(ctxOf(req), point, revision));
+  });
 
   // ------------------------------------------------------------ rules
   r.get('/rules', async (req, res) => {

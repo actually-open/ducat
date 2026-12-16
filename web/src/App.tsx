@@ -39,6 +39,7 @@ const BuildOwn = lazy(() => import('./screens/BuildOwn').then((m) => ({ default:
 const Changelog = lazy(() => import('./screens/Changelog').then((m) => ({ default: m.Changelog })));
 const ViewsScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewsScreen })));
 const ViewScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewScreen })));
+const History = lazy(() => import('./screens/History').then((m) => ({ default: m.History })));
 const Vendors = lazy(() => import('./screens/Vendors').then((m) => ({ default: m.Vendors })));
 const Support = lazy(() => import('./screens/Support').then((m) => ({ default: m.Support })));
 const QuickBooks = lazy(() => import('./screens/QuickBooks').then((m) => ({ default: m.QuickBooks })));
@@ -189,6 +190,7 @@ export function App() {
             <Route path="proposals/:proposalId" element={<ProposalDetail />} />
             <Route path="rules" element={<Rules />} />
             <Route path="vendors" element={<Vendors />} />
+            <Route path="history" element={<History />} />
             <Route path="close" element={<Close />} />
             <Route path="close/:month" element={<Close />} />
             <Route path="api-keys" element={<ApiKeys />} />
