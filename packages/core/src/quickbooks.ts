@@ -1,5 +1,6 @@
 import { audit, emit } from './audit';
 import { type Ctx, fail, requireHumanAdmin, requirePost, requireRead } from './ctx';
+import type { AccountType } from './accounts';
 import { ensureContact, getEntries, getEntry, postEntryIn, reverseEntryIn, type Entry, type EntryLine, type LineInput } from './entries';
 import { addDays } from './money';
 import { closedThrough } from './periods';
@@ -33,6 +34,8 @@ export interface QbCandidate {
   current: QbAllocation[];
   blocked?: string;
   changed?: string;
+  /** Why using QuickBooks here would misstate profit on its own. Never chosen without asking. */
+  caution?: string;
   same: boolean;
   /** Safe to choose without asking: the only match both ways, with the payee or reference to prove it. */
   suggested: boolean;
@@ -101,8 +104,9 @@ export interface QbStatus {
   mappings: QbMapping[];
 }
 
+/** A signed-in owner or accountant, or a client they connected over MCP and granted ledger:post. Never a text message. */
 export function requireQbUser(ctx: Ctx) {
-  requireHumanAdmin(ctx);
+  if (ctx.actor.kind !== 'agent' || ctx.actor.channel !== 'mcp') requireHumanAdmin(ctx);
   requireRead(ctx);
   requirePost(ctx);
   if (!ctx.userId) fail('forbidden', 'Sign in to import transactions.');
@@ -204,7 +208,7 @@ async function bankRows(ctx: Ctx, sourceId: string, from: string, to: string, id
   );
 }
 
-function guard(bank: Bank, t: BankRow, e: Entry | undefined, accounts: Set<string>): string | undefined {
+function guard(bank: Bank, t: BankRow, e: Entry | undefined, accounts: Chart): string | undefined {
   if (t.pending || t.status === 'pending') return 'Pending settlement';
   if (t.status === 'excluded') return 'Excluded';
   if (t.shared || t.transfer) return 'Transfer or shared entry';
@@ -225,12 +229,24 @@ function guard(bank: Bank, t: BankRow, e: Entry | undefined, accounts: Set<strin
   }
 }
 
-async function chart(ctx: Ctx): Promise<Set<string>> {
-  return new Set((await ctx.db.query<{ id: string }>(
-    `select a.id from accounts a where company_id=$1 and is_active
+type Chart = Map<string, { name: string; type: AccountType; subtype: string | null }>;
+
+// QuickBooks settles these with journal entries (payroll, prepaid and accrual schedules), which an import does not read.
+// Moving only the payment there takes the cost or income off the profit and loss for good.
+const JOURNALED = new Set(['payroll_liability', 'current_liability', 'current_asset', 'accounts_payable', 'accounts_receivable']);
+
+function cautionFor(current: QbAllocation[], target: QbAllocation[], accounts: Chart): string | undefined {
+  const moved = target.map(l => ({ id: l.accountId, account: accounts.get(l.accountId) }))
+    .find(({ id, account }) => account && JOURNALED.has(account.subtype ?? '') && !current.some(l => l.accountId === id));
+  return moved && `QuickBooks uses journal entries for ${moved.account!.name}, and those are not imported`;
+}
+
+async function chart(ctx: Ctx): Promise<Chart> {
+  return new Map((await ctx.db.query<{ id: string; name: string; type: AccountType; subtype: string | null }>(
+    `select a.id, a.name, a.type, a.subtype from accounts a where company_id=$1 and is_active
        and coalesce(subtype,'') not in ('bank','credit_card','clearing','processor')
        and not exists(select 1 from source_accounts s where s.ledger_account_id=a.id)`, [ctx.companyId],
-  )).map(a => a.id));
+  )).map(a => [a.id, a]));
 }
 
 async function linksFor(ctx: Ctx, keys: string[], ids: string[]): Promise<QbLink[]> {
@@ -351,11 +367,12 @@ async function inspect(ctx: Ctx, run: QbRun, mapping: QbMapping, only?: Set<stri
       const payee = normalize(row.name);
       const strong = (payee && t.date === row.date && [t.merchant, t.description, e?.lines[0]?.contactName ?? ''].some(s => normalize(s) === payee)) ||
         (row.reference === t.reference && !/^Row \d+$/.test(row.reference));
-      const sole = !issue && !blocked && !changed && hits.length === 1 && competition.get(t.id) === 1 &&
+      const caution = same ? undefined : cautionFor(current, target, accounts);
+      const sole = !issue && !blocked && !changed && !caution && hits.length === 1 && competition.get(t.id) === 1 &&
         (!e || same || e.actorKind !== 'user') && t.date.slice(0,7) === row.date.slice(0,7);
       const candidate = {
         id: t.id, date: t.date, description: t.description, merchant: t.merchant, reference: t.reference, status: t.status,
-        entryId: t.entryId, contact: e?.lines[0]?.contactName ?? '', memo: e?.memo ?? '', current, blocked, changed, same,
+        entryId: t.entryId, contact: e?.lines[0]?.contactName ?? '', memo: e?.memo ?? '', current, blocked, changed, caution, same,
       };
       return {
         ...candidate, sole, suggested: sole && !!strong,

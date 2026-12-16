@@ -3,6 +3,8 @@ import type { AddressInfo } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as core from '@florin/core';
 import { createApp } from '../src/app';
+import type { Deps } from '../src/http';
+import { mcpRouter } from '../src/mcp';
 
 const local = fetch;
 let db: core.Db;
@@ -34,11 +36,12 @@ beforeEach(async () => {
   cookie = '';
   db = await core.connect({});
   await core.migrate(db);
-  const app = createApp({
+  const deps: Deps = {
     db, webUrl: 'http://web.test', apiUrl: 'http://api.test', production: false, model: null, ask: null,
     messaging: { configured: false, lineNumber: null, assign: async () => null },
     quickBooks: { clientId: 'fixture-id', secret: 'fixture-secret', environment: 'sandbox' },
-  });
+  };
+  const app = createApp(deps, { root: [mcpRouter(deps)] });
   server = app.listen(0, '127.0.0.1');
   await new Promise(resolve => server.once('listening', resolve));
   origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -285,6 +288,98 @@ describe('QuickBooks transaction updates', () => {
       remote.mockRestore();
     }
   });
+
+  it('runs an import over MCP: holds back payroll, keeps chosen accounts, applies only what was previewed, resumes and undoes', async () => {
+    const accounts = await core.listAccounts(ctx);
+    const account = (code: string) => accounts.find(a => a.code === code)!.id;
+    const [hosting] = (await core.ingestTransactions(ctx, bank, [
+      { externalId: 'aws', postedDate: '2026-11-05', description: 'AWS', merchantName: 'AWS', amount: -100000 },
+    ])).created;
+    const [wages, plan] = (await core.ingestTransactions(ctx, bank, [
+      { externalId: 'gusto', postedDate: '2026-11-06', description: 'Gusto', merchantName: 'Gusto', amount: -500000 },
+      { externalId: 'annual', postedDate: '2026-11-07', description: 'Annual Plan', merchantName: 'Annual Plan', amount: -120000 },
+    ])).created;
+    const system = core.systemCtx(db, ctx.companyId);
+    await core.postCategorization(system, hosting!, { accountId: account('5100') });
+    await core.postCategorization(system, wages!, { accountId: account('6000') });
+    await core.postCategorization(system, plan!, { accountId: account('6200') });
+    const text = csv.replace(/Expense,Operating,Blue Bottle.*\n/, 'Expense,Operating,Blue Bottle,Meals,-18.50,204,\n') +
+      '\n11/05/2026,Expense,Operating,AWS,Cost of goods sold,-1000,206,\n11/06/2026,Expense,Operating,Gusto,Payroll Liability,-5000,207,\n11/07/2026,Expense,Operating,Annual Plan,Prepaid Expenses,-1200,208,';
+    const run = (await call(base + '/runs', { label: 'mcp.csv', csv: text })).json.id as string;
+
+    const token = async (scopes: core.Scope[]) => {
+      const made = await call(`/api/c/${ctx.companyId}/tokens`, { name: 'Claude', scopes });
+      expect(made.status, JSON.stringify(made.json?.error)).toBe(201);
+      return made.json.token as string;
+    };
+    const rpc = async (bearer: string, method: string, params: unknown) => {
+      const response = await local(origin + '/mcp', {
+        method: 'POST', body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream', Authorization: 'Bearer ' + bearer },
+      });
+      return (await response.json() as any).result;
+    };
+    const readOnly = await token(['ledger:read', 'ledger:propose']);
+    expect((await rpc(readOnly, 'tools/list', {})).tools.some((t: any) => t.name.startsWith('quickbooks_'))).toBe(false);
+    const bearer = await token(['ledger:read', 'ledger:propose', 'ledger:post']);
+    const use = async (name: string, args: object = {}) => {
+      const result = await rpc(bearer, 'tools/call', { name, arguments: args });
+      return result.isError ? { error: result.content[0].text } : JSON.parse(result.content[0].text);
+    };
+
+    // a text message has the same scopes and still cannot import
+    const agent = { ...ctx, actor: { kind: 'agent' as const, label: 'Texts', channel: 'imessage' as const } };
+    await expect(core.quickBooksRun(agent, run)).rejects.toMatchObject({ code: 'forbidden' });
+
+    expect((await use('quickbooks_status')).runs).toMatchObject([{ run_id: run, status: 'open scan' }]);
+    expect((await use('quickbooks_preview', { run_id: run })).error).toContain('quickbooks_map');
+    const draft = await use('quickbooks_map', { run_id: run });
+    expect(draft.banks).toMatchObject([{ name: 'Operating', source_account_id: bank, by: 'payments' }]);
+    expect(draft.categories.find((c: any) => c.name === 'Prepaid Expenses')).toMatchObject({ account_id: account('1200'), by: 'name' });
+    expect((await use('quickbooks_map', { run_id: run, categories: [{ name: 'Nope', account_id: null }] })).error).toContain('Nope');
+    await use('quickbooks_map', { run_id: run, categories: [
+      { name: 'Software', account_id: account('6200') }, { name: 'Supplies', account_id: account('6510') },
+      { name: 'Meals', account_id: account('6410') }, { name: 'Payroll Liability', account_id: account('2200') },
+    ] });
+
+    const first = await use('quickbooks_preview', { run_id: run });
+    expect(first.held_back.map((h: any) => [h.reason.includes('Payroll Liabilities') || h.reason.includes('Prepaid Expenses'), h.amount]))
+      .toEqual([[true, '-5000.00'], [true, '-1200.00']]);
+    expect(first.account_changes.map((a: any) => a.account)).not.toContain('Payroll Liabilities');
+    expect(first.largest_moves).toContainEqual({ from: 'Hosting and Infrastructure', to: 'Cost of Goods Sold', payments: 1, amount: '-1000.00' });
+    const second = await use('quickbooks_preview', { run_id: run, keep_account_ids: [account('5100')] });
+    expect(second.links_without_changes).toBe(first.links_without_changes + 1);
+    expect(second.updates).toBe(first.updates - 1);
+    expect((await use('quickbooks_apply', { run_id: run, approval: first.approval })).error).toContain('latest preview');
+
+    const applied = await use('quickbooks_apply', { run_id: run, approval: second.approval });
+    expect(applied).toMatchObject({ applied: second.updates + second.links_without_changes, remaining: 0, stopped: null });
+    expect(await use('quickbooks_apply', { run_id: run, approval: second.approval })).toMatchObject({ applied: 0, remaining: 0 });
+    const code = async (id: string) => (await core.getTransaction(ctx, id)).category[0]!.accountCode;
+    expect([await code(hosting!), await code(wages!), await code(plan!)]).toEqual(['5100', '6000', '6200']);
+    expect((await use('quickbooks_preview', { run_id: run })).payments.already_imported).toBe(applied.applied);
+
+    expect(await use('quickbooks_undo', { run_id: run })).toMatchObject({ undone: applied.applied, remaining: 0, stopped: null });
+    expect(await db.query('select 1 from quickbooks_links')).toHaveLength(0);
+  }, 60000);
+
+  it('goes on where a long import stopped, without applying a batch twice', async () => {
+    await core.ingestTransactions(ctx, bank, Array.from({ length: 150 }, (_, i) => ({
+      externalId: 'long-' + i, postedDate: core.addDays('2022-02-01', i * 7), description: 'Vendor ' + i, merchantName: 'Vendor ' + i, amount: -(1000 + i),
+    })));
+    const text = 'Date,Transaction Type,Account,Name,Category,Amount,Transaction ID,Memo\n' + Array.from({ length: 150 }, (_, i) =>
+      `${core.addDays('2022-02-01', i * 7)},Expense,Operating,Vendor ${i},Office Supplies and Equipment,-${((1000 + i) / 100).toFixed(2)},L${i},`).join('\n');
+    const run = (await call(base + '/runs', { label: 'long.csv', csv: text })).json.id as string;
+    await core.mapQuickBooks(ctx, run, {}, null);
+    const { approval, updates } = await core.planQuickBooks(ctx, run, {});
+    expect(updates).toBe(150);
+    const apply = (c: core.Ctx, id: string, b: core.QbBatch) => core.applyQuickBooks(c, id, b.batch, b.mapping, b.decisions);
+    expect(await core.applyQuickBooksPlan(ctx, run, approval!, apply, 0)).toEqual({ applied: 100, remaining: 50, stopped: null });
+    expect(await core.applyQuickBooksPlan(ctx, run, approval!, apply, 0)).toEqual({ applied: 50, remaining: 0, stopped: null });
+    expect(await db.query('select 1 from quickbooks_links')).toHaveLength(150);
+    expect(await core.undoQuickBooksScan(ctx, run, 0)).toMatchObject({ undone: 50, remaining: 100 });
+    expect(await core.undoQuickBooksScan(ctx, run, 0)).toMatchObject({ undone: 100, remaining: 0 });
+  }, 60000);
 
   it('reads section headings and exact cents and rejects invalid split rows', () => {
     const rows = core.quickBooksExport('General Ledger\n,Date,Split,Debit,Credit\nChecking\n,11/03/2026,Meals,,18.50\nTotal for Checking,,,18.50', 'GL');

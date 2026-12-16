@@ -31,6 +31,11 @@ import {
   type Proposal,
 } from './proposals';
 import { balanceSheet, cashSummary, generalLedger, profitAndLoss, spendByVendor, trialBalance } from './reports';
+import {
+  applyQuickBooksPlan, mapQuickBooks, planQuickBooks, undoQuickBooksScan, type QbBatch, type QbDraft,
+} from './quickbooks-plan';
+import { quickBooksHistory, requireQbUser, type QbRun, type QbStatus } from './quickbooks';
+import type { CategoryMatcher } from './quickbooks-suggest';
 import { createRule, listRules, previewRule } from './rules';
 import {
   categorizeMatchingTransactions,
@@ -55,6 +60,13 @@ export interface ToolEnv {
   model?: ModelSuggester | null;
   /** Stores a file and attaches it to a transaction; only where the server has file storage to hand. */
   attachFile?: (ctx: Ctx, transactionId: string, file: { name: string; bytes: Uint8Array }) => Promise<StoredFile>;
+  /** QuickBooks Online and category matching; only where the server can reach them. */
+  quickBooks?: {
+    status: (ctx: Ctx) => Promise<Pick<QbStatus, 'configured' | 'connection'>>;
+    scan: (ctx: Ctx, from: string, to: string) => Promise<QbRun>;
+    apply: (ctx: Ctx, runId: string, batch: QbBatch) => Promise<QbRun>;
+    match: CategoryMatcher | null;
+  };
   /** Stable through retries of one tool call. */
   callId?: string;
 }
@@ -73,6 +85,14 @@ const tool = <S extends z.ZodRawShape>(def: ToolDef<S>): ToolDef<S> => def;
 const date = (what: string) => z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use YYYY-MM-DD').describe(what);
 const amount = (what: string) => z.string().describe(`${what} Decimal string such as "1234.56".`);
 const uuid = (what: string) => z.string().uuid().describe(what);
+
+const quickBooks = (env: ToolEnv) => {
+  if (!env.quickBooks) throw new FlorinError('unavailable', 'The QuickBooks import is not available from here.');
+  return env.quickBooks;
+};
+/** Long imports stop here and say what is left, well before a client gives up waiting. */
+const IMPORT_MS = 40_000;
+const scanId = uuid('The scan, from quickbooks_scan or quickbooks_status.');
 
 const money = toDecimal;
 const link = (env: ToolEnv, ctx: Ctx, path: string) => `${env.webUrl}/c/${ctx.companyId}${path}`;
@@ -1435,6 +1455,139 @@ export const TOOLS: ToolDef<any>[] = [
       });
       return { ...entryView(entry), url: link(env, ctx, `/ledger/${entry.id}`) };
     },
+  }),
+
+  // ------------------------------------------------------------ quickbooks
+  tool({
+    name: 'quickbooks_status',
+    title: 'QuickBooks import status',
+    description:
+      'Whether QuickBooks Online is connected, and the recent scans and imports. A scan not yet applied stays open for 24 hours and can be used by its id, including one the same person made in Ducat. Start here for anything about importing from QuickBooks. Needs the ledger:post scope.',
+    scope: 'post',
+    input: {},
+    run: async (ctx, _i, env) => {
+      requireQbUser(ctx);
+      const { configured, connection } = await quickBooks(env).status(ctx);
+      const { runs } = await quickBooksHistory(ctx);
+      return {
+        configured,
+        connected_company: connection?.name ?? null,
+        runs: runs.map((r) => ({
+          run_id: r.id, label: r.label, created: r.created,
+          status: r.undone ? 'undone' : r.applied ? 'imported' : 'open scan', matches: r.matches,
+        })),
+        url: link(env, ctx, '/transactions/quickbooks'),
+      };
+    },
+  }),
+  tool({
+    name: 'quickbooks_scan',
+    title: 'Scan QuickBooks Online',
+    description:
+      'Read purchases and deposits from the connected QuickBooks Online company for a period, up to 20,000. Nothing in Ducat or QuickBooks changes. Journal entries, bills and invoices are not read. Next: quickbooks_map with the run_id.',
+    scope: 'post',
+    input: { from: date('First day to read.'), to: date('Last day to read.') },
+    run: async (ctx, i, env) => {
+      requireQbUser(ctx);
+      const run = await quickBooks(env).scan(ctx, i.from, i.to);
+      return { run_id: run.id, label: run.source.label, payments: run.source.rows.length, left_out: run.source.warnings.length };
+    },
+  }),
+  tool({
+    name: 'quickbooks_map',
+    title: 'Map QuickBooks accounts and categories',
+    description:
+      'Pair a scan\'s QuickBooks banks, cards and categories with Ducat accounts. The first call drafts the pairing from earlier imports, matching names, matching payments and AI; "by" says which. Check the ones marked ai. Call again with only the corrections; they are kept. Set an id to null to leave that account or category out of the import. Next: quickbooks_preview.',
+    scope: 'post',
+    input: {
+      run_id: scanId,
+      banks: z.array(z.object({
+        name: z.string().describe('The QuickBooks account, as listed.'),
+        source_account_id: z.string().uuid().nullable().describe('A connected account id from get_company.'),
+      })).max(200).optional(),
+      categories: z.array(z.object({
+        name: z.string().describe('The full QuickBooks category, as listed.'),
+        account_id: z.string().uuid().nullable().describe('A ledger account id from list_accounts.'),
+      })).max(1000).optional(),
+      tracking: z.array(z.object({
+        name: z.string(), kind: z.enum(['class', 'department']), tracking_category_id: z.string().uuid().nullable(),
+      })).max(1000).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const draft: QbDraft = await mapQuickBooks(ctx, i.run_id, {
+        banks: i.banks?.map((b) => ({ name: b.name, id: b.source_account_id })),
+        categories: i.categories?.map((c) => ({ name: c.name, id: c.account_id })),
+        tracking: i.tracking?.map((t) => ({ name: t.name, kind: t.kind, id: t.tracking_category_id })),
+      }, quickBooks(env).match);
+      const accounts = new Map((await listAccounts(ctx)).map((a) => [a.id, a.name]));
+      const feeds = new Map((await listConnections(ctx)).flatMap((c) => c.accounts).map((a) => [a.id, a.name]));
+      return {
+        run_id: i.run_id,
+        banks: draft.banks.map((b) => ({
+          name: b.name, payments: b.payments, source_account_id: b.id, ducat_account: b.id ? feeds.get(b.id) ?? null : null, by: b.by,
+        })),
+        categories: draft.categories.map((c) => ({
+          name: c.name, payments: c.payments, account_id: c.id, ducat_account: c.id ? accounts.get(c.id) ?? null : null, by: c.by,
+        })),
+        tracking: draft.tracking.map((t) => ({ name: t.name, kind: t.kind, tracking_category_id: t.id, by: t.by })),
+      };
+    },
+  }),
+  tool({
+    name: 'quickbooks_preview',
+    title: 'Preview a QuickBooks import',
+    description:
+      'Show what importing a mapped scan would change: updates, links, net income, the change to each account and the category moves behind it. Nothing posts. Payments QuickBooks books to payroll liabilities, prepaid expenses and similar accounts are held back, because the journal entries that put their cost on the profit and loss are not imported. Show the person the net income change and the largest moves, and get their go-ahead before passing "approval" to quickbooks_apply.',
+    scope: 'post',
+    input: {
+      run_id: scanId,
+      keep_account_ids: z.array(z.string().uuid()).max(200).optional().describe(
+        'Ducat accounts whose transactions keep their category, such as a hosting account QuickBooks does not have. They are linked to QuickBooks without a change.'),
+      include_possible: z.boolean().optional().describe(
+        'Also take matches where only the amount and date within three days agree, not the payee. Off by default.'),
+    },
+    run: async (ctx, i, env) => {
+      const p = await planQuickBooks(ctx, i.run_id, { keepAccounts: i.keep_account_ids, includePossible: i.include_possible });
+      return {
+        run_id: i.run_id,
+        approval: p.approval,
+        updates: p.updates,
+        links_without_changes: p.links,
+        net_income_change: money(p.netIncome),
+        bank_or_card_movement: money(p.cash),
+        account_changes: p.accounts.map((a) => ({ account_id: a.id, account: a.name, change: money(a.amount) })),
+        largest_moves: p.moves.slice(0, 40).map((m) => ({ ...m, amount: money(m.amount) })),
+        held_back: p.held.map((h) => ({ ...h, amount: money(h.amount) })),
+        payments: p.counts,
+        bank_transactions_not_in_quickbooks: p.unmatchedBank,
+        url: link(env, ctx, '/transactions/quickbooks'),
+      };
+    },
+  }),
+  tool({
+    name: 'quickbooks_apply',
+    title: 'Apply a previewed QuickBooks import',
+    description:
+      'Post exactly what the latest quickbooks_preview showed. Changed transactions get a reversal and a new entry; bank dates and amounts never change. Runs for up to about 40 seconds, then returns what remains: call again with the same approval until remaining is 0. Only call it once a person has agreed to the preview. quickbooks_undo takes it back.',
+    scope: 'post',
+    input: { run_id: scanId, approval: z.string().min(1).describe('The approval from the latest quickbooks_preview.') },
+    run: async (ctx, i, env) => ({
+      run_id: i.run_id,
+      ...await applyQuickBooksPlan(ctx, i.run_id, i.approval, quickBooks(env).apply, Date.now() + IMPORT_MS),
+      url: link(env, ctx, '/transactions/quickbooks'),
+    }),
+  }),
+  tool({
+    name: 'quickbooks_undo',
+    title: 'Undo a QuickBooks import',
+    description:
+      'Undo everything imported from a scan, restoring the earlier categories. Runs for up to about 40 seconds, then returns what remains: call again until remaining is 0. Stops if a transaction changed since or its period is closed.',
+    scope: 'post',
+    input: { run_id: uuid('The import, from quickbooks_status.') },
+    run: async (ctx, i, env) => ({
+      run_id: i.run_id, ...await undoQuickBooksScan(ctx, i.run_id, Date.now() + IMPORT_MS),
+      url: link(env, ctx, '/transactions/quickbooks'),
+    }),
   }),
 ];
 

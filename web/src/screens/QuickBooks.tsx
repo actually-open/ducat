@@ -35,7 +35,7 @@ type Row = Item & { plan: QbMapping };
 /** The first pass at the plan: what it chose, so a choice can be marked until the person changes it. */
 type FirstPass = { state: 'working' | 'done' | 'off' | 'failed'; banks: QbSuggestions['banks']; categories: QbSuggestions['categories'] };
 type Batch = { batch: string; mapping: QbMapping; decisions: QbDecision[] };
-type Group = 'ready' | 'sole' | 'several' | 'separate' | 'missing' | 'done';
+type Group = 'ready' | 'sole' | 'several' | 'journal' | 'separate' | 'missing' | 'done';
 
 const BATCH = 100;
 const PAGE = 50;
@@ -43,6 +43,7 @@ const groups: { key: Group; label: string; about: string }[] = [
   { key: 'ready', label: 'Ready', about: 'One bank transaction fits, with the same payee and date or the same reference. These are selected for you.' },
   { key: 'sole', label: 'One possible match', about: 'Only one bank transaction has this amount within three days, but the payee or date differs. Check them, or select them all.' },
   { key: 'several', label: 'Needs your pick', about: 'More than one transaction fits, or someone already changed it in Ducat. Choose each one yourself.' },
+  { key: 'journal', label: 'Needs a journal', about: 'QuickBooks books these to payroll liabilities, prepaid expenses or a similar account, then moves the cost with journal entries. The import does not read journal entries, so using these would take the cost off your profit and loss. Keep Ducat for these unless you post those entries yourself.' },
   { key: 'separate', label: 'Left out', about: 'Transfers, linked or taxed payments, closed months and payments with no mapped category. The import does not change these.' },
   { key: 'missing', label: 'No bank match', about: 'In QuickBooks, with no transaction in Ducat for that amount within three days.' },
   { key: 'done', label: 'Already imported', about: 'Brought in by an earlier import, with nothing changed since.' },
@@ -53,6 +54,7 @@ const groupOf = ({ candidates, issue }: Item): Group => {
   if (!candidates.length) return 'missing';
   if (candidates.every(c => c.blocked)) return 'separate';
   if (candidates.some(c => c.suggested)) return 'ready';
+  if (candidates.every(c => c.blocked || c.caution)) return 'journal';
   return candidates.some(c => c.sole) ? 'sole' : 'several';
 };
 const choose = (rows: Row[], flag: 'suggested' | 'sole'): Choice => Object.fromEntries(rows.flatMap(item => {
@@ -577,7 +579,8 @@ function MatchRow({ item, value, onChange, tracking }: {
     <div>
       {t ? <><Link target="_blank" className="link" to={path('transactions?txn=' + t.id)}>{t.merchant || t.description}</Link>
         <div className="qb-muted">{fullDay(t.date)} · {t.status === 'posted' ? <Allocation lines={t.current} tracking={tracking} /> : t.status.replace('_',' ')}</div>
-        {t.changed && <Badge tone="warn">{t.changed}</Badge>}</> :
+        {t.changed && <Badge tone="warn">{t.changed}</Badge>}
+        {t.caution && <div className="qb-muted">{t.caution}</div>}</> :
         <span>{candidates.length ? `${candidates.length} possible matches` : 'No bank match'}</span>}
       <div>{issue ? row.lines.map(l => l.category).join(' + ') : <>→ <Allocation lines={target} tracking={tracking} /></>}</div>
       {t && <details><summary>Compare details</summary>
