@@ -1,4 +1,4 @@
-import { createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, createContext, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { preloadPage } from '../lib/queries';
 import { useQueryClient } from '@tanstack/react-query';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -18,6 +18,7 @@ import { Button, Card, cx, Field, FormError, IconButton, Input, Kbd, LinkButton,
 import { AskPanel, type AskMessage } from './AskPanel';
 import { CommandPalette } from './CommandPalette';
 import { type NavEntry, SidebarNav } from './SidebarNav';
+import { readSidebarWidth, SidebarResizer } from './SidebarResizer';
 import { ConfirmEmailNotice } from './ConfirmEmail';
 import { GraceNotice } from './GraceNotice';
 
@@ -93,6 +94,7 @@ export function Shell() {
       }
       return !was;
     });
+  const [sidebarWidth, setSidebarWidth] = useState(readSidebarWidth);
   const [switcherAnchor, setSwitcherAnchor] = useState<HTMLElement | null>(null);
   const userRef = useRef<HTMLButtonElement>(null);
   const mainRef = useRef<HTMLElement>(null);
@@ -206,7 +208,11 @@ export function Shell() {
 
   return (
     <ShellContext.Provider value={actions}>
-      <div className={cx('shell', navOpen && 'is-nav-open', collapsed && 'is-collapsed')}>
+      <div
+        className={cx('shell', navOpen && 'is-nav-open', collapsed && 'is-collapsed')}
+        // folded, the stylesheet's icon width applies
+        style={sidebarWidth && !collapsed ? ({ '--sidebar-w': `${sidebarWidth}px` } as CSSProperties) : undefined}
+      >
         <div className="nav-scrim" onClick={() => setNavOpen(false)} aria-hidden="true" />
         <nav className="sidebar" aria-label="Main">
           <div className="sidebar-top">
@@ -285,6 +291,7 @@ export function Shell() {
             </div>
           </div>
         </nav>
+        {!collapsed && <SidebarResizer width={sidebarWidth} onChange={setSidebarWidth} />}
 
         <div className="shell-body">
           <header className="header">

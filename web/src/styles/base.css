@@ -328,8 +328,36 @@ td.num {
 
 .shell {
   display: grid;
+  position: relative;
   grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
   height: 100%;
+}
+
+/* the sidebar's right edge, wide enough to take hold of; the line shows while it is pointed at, focused or dragged */
+.sidebar-resizer {
+  position: absolute;
+  z-index: 5;
+  top: 0;
+  bottom: 0;
+  left: calc(var(--sidebar-w) - 5px);
+  width: 9px;
+  outline: none;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  inset: 0 3px 0 4px;
+  background: var(--text-3);
+  opacity: 0;
+  transition: opacity 0.12s var(--ease);
+}
+.sidebar-resizer:hover::after,
+.sidebar-resizer:focus-visible::after,
+.sidebar-resizer.is-dragging::after {
+  opacity: 1;
 }
 
 .sidebar {
@@ -923,6 +951,9 @@ td.num {
 }
 
 @media (max-width: 760px) {
+  .sidebar-resizer {
+    display: none;
+  }
   .shell {
     display: block;
   }
