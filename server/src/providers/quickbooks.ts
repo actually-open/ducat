@@ -126,7 +126,7 @@ const doc = z.object({
     AccountBasedExpenseLineDetail: detail.optional(), DepositLineDetail: detail.optional(),
   })).default([]),
 });
-const account = z.object({ Id: z.string(), FullyQualifiedName: z.string(), AccountType: z.string(), CurrencyRef: ref.optional() });
+const account = z.object({ Id: z.string(), FullyQualifiedName: z.string(), AccountType: z.string(), AccountSubType: z.string().optional(), CurrencyRef: ref.optional() });
 
 export async function scanOnline(deps: Deps, ctx: core.Ctx, scope: NonNullable<core.QbSource['online']>): Promise<core.QbSource> {
   const app = config(deps);
@@ -158,13 +158,15 @@ export async function scanOnline(deps: Deps, ctx: core.Ctx, scope: NonNullable<c
       if (seen.has(key)) core.fail('conflict', 'The QuickBooks data changed while scanning. Retry the period.');
       seen.add(key);
       const bank = accounts.get((debit ? d.DepositToAccountRef : d.AccountRef)?.value ?? '');
-      if (!bank || !['Bank','Credit Card'].includes(bank.AccountType)) {
+      // a treasury or brokerage account is often kept as a current asset, and a deposit can go straight into one
+      const invested = debit && bank?.AccountType === 'Other Current Asset' && bank.AccountSubType !== 'UndepositedFunds';
+      if (!bank || (!invested && !['Bank','Credit Card'].includes(bank.AccountType))) {
         source.warnings.push(`${type} ${d.Id} has no supported bank or credit card.`);
         continue;
       }
       const item: core.QbRow = {
         key, bank: bank.FullyQualifiedName, date: core.qbDate(d.TxnDate), reference: d.DocNumber || type + ' ' + d.Id,
-        bankKind: bank.AccountType === 'Bank' ? 'bank' : 'credit_card',
+        bankKind: bank.AccountType === 'Credit Card' ? 'credit_card' : 'bank',
         amount: core.qbMoney(String(d.TotalAmt)) * (debit || d.Credit ? 1 : -1),
         lines: [], memo: d.PrivateNote ?? '', name: d.EntityRef?.name ?? '', version: d.SyncToken,
       };

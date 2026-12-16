@@ -31,7 +31,7 @@ async function matchBanks(ctx: Ctx, rows: { bank: string; bankKind?: string; dat
   const known = await ctx.db.query<{ id: string; kind: string; date: string; amount: number }>(
     `select s.id, s.kind, t.posted_date::text as date, t.amount
        from source_transactions t join source_accounts s on s.id = t.source_account_id join connections c on c.id = s.connection_id
-      where t.company_id = $1 and s.kind in ('checking','savings','credit_card') and s.currency = 'USD' and c.status <> 'disconnected'
+      where t.company_id = $1 and s.kind in ('checking','savings','credit_card','other') and s.currency = 'USD' and c.status <> 'disconnected'
         and t.posted_date between $2 and $3`,
     [ctx.companyId, addDays(days[0]!, -DAYS_APART), addDays(days.at(-1)!, DAYS_APART)],
   );

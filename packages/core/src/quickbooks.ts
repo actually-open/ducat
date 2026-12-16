@@ -176,10 +176,10 @@ async function bankContext(ctx: Ctx, id: string, lock: boolean): Promise<Bank> {
        from source_accounts s join accounts a on s.ledger_account_id = a.id
        join companies c on c.id = s.company_id join connections p on p.id = s.connection_id
       where s.company_id = $1 and s.id = $2 and a.is_active and p.status <> 'disconnected'
-        and s.kind in ('checking','savings','credit_card') and s.currency = 'USD' and c.base_currency = 'USD'
+        and s.kind in ('checking','savings','credit_card','other') and s.currency = 'USD' and c.base_currency = 'USD'
       ${lock ? 'for update of a, s' : ''}`, [ctx.companyId, id],
   );
-  if (!bank) fail('validation', 'Choose an active USD bank or credit card in this company.');
+  if (!bank) fail('validation', 'Choose an active USD bank, card or treasury account in this company.');
   if (lock) {
     // Re-read after taking the same account lock as statement sign-off.
     return bankContext(ctx, id, false);

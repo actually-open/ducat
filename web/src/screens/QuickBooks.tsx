@@ -22,7 +22,8 @@ const unique = (a: string[]) => [...new Set(a)].sort();
 const pick = (item: Item, t: QbCandidate, keep = false): QbDecision => ({
   key: item.row.key, transactionId: t.id, action: keep ? 'keep' : 'apply', usePayee: false, useMemo: false, revision: t.revision,
 });
-const isFeed = (f: SourceAccount) => ['checking','savings','credit_card'].includes(f.kind);
+// 'other' is money held outside a bank account, such as Mercury Treasury
+const isFeed = (f: SourceAccount) => ['checking','savings','credit_card','other'].includes(f.kind);
 
 /** The choices for one scan: every QuickBooks bank or card paired with a Ducat one, and one set of categories for all of them. */
 interface Plan {
@@ -419,7 +420,7 @@ export function QuickBooks() {
           <Select disabled={action.busy} aria-label={`Ducat account for ${b.name}`} value={b.feed}
             onChange={e => setPlan({ ...plan, banks: plan.banks.map((v, j) => i === j ? { ...v, feed: e.target.value } : v) })}>
             <option value="">Leave out</option>
-            {feeds.map(f => <option key={f.id} value={f.id}>{f.name}{f.mask && !f.name.includes(f.mask) ? ' · ' + f.mask : ''} · {f.kind.replace('_',' ')}</option>)}
+            {feeds.map(f => <option key={f.id} value={f.id}>{f.name}{f.mask && !f.name.includes(f.mask) ? ' · ' + f.mask : ''}{f.kind === 'other' ? '' : ' · ' + f.kind.replace('_',' ')}</option>)}
           </Select>
         </div>)}
         {unmapped.length > 0 && <p className="qb-muted">Is one missing from the list? <Link className="link" to={path('accounts?for=quickbooks')}>Connect it to Ducat</Link>, then resume this scan.</p>}
