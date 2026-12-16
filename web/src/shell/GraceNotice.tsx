@@ -9,7 +9,7 @@ export function GraceNotice() {
   if (!until || !isOwner) return null;
   return (
     <Notice title={`${company.name} has Pro for free until ${day(until.slice(0, 10))}`} action={<LinkButton size="sm" to={path('settings/plan')}>See plans</LinkButton>}>
-      After that you move to Free unless you choose a plan: Ducat’s AI stops, and only your first 3 connections keep syncing. Your books stay as they are. Payment starts the day you choose one.
+      Choose a plan to keep Ducat’s AI and all your connections syncing. Otherwise you’ll move to Free, with no AI and 3 connections. Your books stay either way, and you won’t pay until you pick a plan.
     </Notice>
   );
 }
