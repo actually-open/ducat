@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Holding, IncomingTransaction, Provider, ProviderContext, ReadBalance, SyncResult } from '@florin/core';
+import type { CryptoImport, CryptoTransactionIn, Holding, IncomingTransaction, Provider, ProviderContext, ReadBalance, SyncOptions, SyncResult } from '@florin/core';
 import * as awaken from './awaken';
 import { ProviderError, readCursor } from './http';
 
@@ -94,6 +94,8 @@ interface Cursor {
   seen: string[];
   /** When Awaken was last asked to read new history, in ms. */
   askedAt?: number;
+  /** When Ducat last looked for transactions Awaken recalculated, in ms. */
+  versionsAt?: number;
 }
 
 interface Held {
@@ -118,7 +120,7 @@ const sameAddress = (t: Target, address: string | null | undefined): boolean =>
  * Each wallet's Awaken account, adding the ones Awaken does not have yet (Awaken starts importing them at once).
  * One that cannot be added is left out and tried again next time; only if none can be is it an error.
  */
-async function awakenAccounts(ref: string, targets: Target[]): Promise<{ accounts: Record<string, string>; added: string[] }> {
+async function awakenAccounts(ref: string, targets: Target[]): Promise<{ accounts: Record<string, string>; added: string[]; all: awaken.AwakenAccount[] }> {
   await awaken.ensureUser(ref);
   const existing = await awaken.listAccounts(ref);
   const accounts: Record<string, string> = {};
@@ -135,13 +137,14 @@ async function awakenAccounts(ref: string, targets: Target[]): Promise<{ account
       if (made) {
         accounts[keyOf(t)] = made.id;
         added.push(made.id);
+        existing.push(made);
       }
     } catch (err) {
       failed ??= err;
     }
   }
   if (Object.keys(accounts).length === 0 && failed) throw failed;
-  return { accounts, added };
+  return { accounts, added, all: existing };
 }
 
 // ---------------------------------------------------------------- Awaken's transactions to rows
@@ -249,30 +252,168 @@ const MAX_PAGES = 40;
  * Everything new for these wallets since the cursor. A transaction Awaken is still valuing stops the read just
  * before it, so it comes in valued next time, unless Awaken has been at it for two days.
  */
-async function readNew(ref: string, targets: Target[], accounts: Record<string, string>, from: string | null, now: number) {
-  const byAccount = new Map(targets.filter((t) => accounts[keyOf(t)]).map((t) => [accounts[keyOf(t)]!, t]));
+async function readNew(ref: string, targets: Target[], accounts: Record<string, string>, from: string | null, now: number, walletOf: WalletOf) {
   const rows: { accountExternalId: string; transaction: IncomingTransaction }[] = [];
+  const crypto: CryptoTransactionIn[] = [];
+  const read: awaken.AwakenTransaction[] = [];
   const touched = new Set<string>();
   let cursor = from;
   for (let page = 0; page < MAX_PAGES; page++) {
     const got = await awaken.transactionsPage(ref, cursor);
     for (const txn of got.transactions) {
-      if (!txn.valued && now - Date.parse(txn.addedAt) < VALUE_WAIT_MS) return { rows, cursor, touched };
+      if (!txn.valued && now - Date.parse(txn.addedAt) < VALUE_WAIT_MS) return { rows, crypto, read, cursor, touched };
       cursor = txn.cursor;
-      if (txn.isSpam) continue;
-      const involved = new Set([...txn.transfers.flatMap((x) => [x.fromAccountId, x.toAccountId]), ...txn.fees.map((f) => f.accountId)]);
-      for (const id of involved) {
-        const t = id ? byAccount.get(id) : undefined;
-        if (!t) continue;
-        const made = rowsFor(t, id!, txn, got.currency);
-        if (made.length) touched.add(keyOf(t));
-        for (const transaction of made) rows.push({ accountExternalId: keyOf(t), transaction });
+      const made = toRows(targets, accounts, txn, got.currency, walletOf);
+      if (!made) continue;
+      for (const r of made.rows) {
+        touched.add(r.accountExternalId);
+        rows.push(r);
       }
+      crypto.push(made.crypto);
+      read.push(txn);
     }
     cursor = got.nextCursor ?? cursor;
     if (!got.hasMore) break;
   }
-  return { rows, cursor, touched };
+  return { rows, crypto, read, cursor, touched };
+}
+
+/** An Awaken account's wallet in Ducat's terms (base:0xabc), whichever connection holds it; null when it is not a wallet. */
+type WalletOf = (awakenAccountId: string | null | undefined) => string | null;
+
+function walletResolver(all: awaken.AwakenAccount[]): WalletOf {
+  const map = new Map<string, string>();
+  for (const a of all) {
+    const chain = WALLET_CHAINS.find((c) => c.awaken === a.provider);
+    if (!chain || !a.walletAddress) continue;
+    map.set(a.id, `${chain.id}:${chain.family === 'evm' ? a.walletAddress.toLowerCase() : a.walletAddress}`);
+  }
+  return (id) => (id ? (map.get(id) ?? null) : null);
+}
+
+/**
+ * One Awaken transaction: the feed rows it makes for this connection's wallets, and everything Awaken knows about
+ * it (what moved, the lines it booked) for the books. Null for spam and for one none of these wallets is in.
+ */
+function toRows(targets: Target[], accounts: Record<string, string>, txn: awaken.AwakenTransaction, currency: string, walletOf: WalletOf) {
+  if (txn.isSpam) return null;
+  const byAccount = new Map(targets.filter((t) => accounts[keyOf(t)]).map((t) => [accounts[keyOf(t)]!, t]));
+  const involved = new Set([
+    ...txn.transfers.flatMap((x) => [x.fromAccountId, x.toAccountId]),
+    ...txn.fees.map((f) => f.accountId),
+    ...(txn.entries ?? []).map((e) => e.accountId),
+  ]);
+  const mine = [...involved].filter((id): id is string => !!id && byAccount.has(id));
+  if (!mine.length) return null;
+  const rows: { accountExternalId: string; transaction: IncomingTransaction }[] = [];
+  for (const id of mine) {
+    const t = byAccount.get(id)!;
+    for (const transaction of rowsFor(t, id, txn, currency)) rows.push({ accountExternalId: keyOf(t), transaction });
+  }
+  return { rows, crypto: cryptoOf(txn, walletOf, rows) };
+}
+
+const cents = (n: number | null | undefined): number | null => (n == null ? null : Math.round(n));
+
+function cryptoOf(txn: awaken.AwakenTransaction, walletOf: WalletOf, rows: { accountExternalId: string; transaction: IncomingTransaction }[]): CryptoTransactionIn {
+  const chain = WALLET_CHAINS.find((c) => c.awaken === txn.provider)?.id ?? txn.provider;
+  const symbolOf = new Map<string, string>();
+  for (const x of txn.transfers) if (x.asset?.id && x.asset.symbol) symbolOf.set(x.asset.id, x.asset.symbol);
+  for (const f of txn.fees) if (f.asset?.id && f.asset.symbol) symbolOf.set(f.asset.id, f.asset.symbol);
+  return {
+    awakenKey: txn.key,
+    awakenId: txn.id,
+    chain,
+    txHash: txn.hash,
+    occurredAt: txn.timestamp,
+    label: txn.label,
+    title: txn.title,
+    ledgerVersion: txn.ledgerVersion ?? null,
+    excluded: txn.isHidden,
+    rows: rows.map((r) => ({ accountExternalId: r.accountExternalId, externalId: r.transaction.externalId })),
+    transfers: [
+      ...txn.transfers.map((x) => ({
+        kind: 'transfer' as const,
+        direction: x.direction,
+        fromWallet: walletOf(x.fromAccountId),
+        toWallet: walletOf(x.toAccountId),
+        assetSymbol: x.asset?.symbol ?? null,
+        assetName: x.asset?.name ?? null,
+        assetLogo: tokenLogo(x.asset?.iconImageUrl) ?? null,
+        amount: x.amount,
+        value: cents(x.fiatAmountCents),
+        basis: cents(x.basisCents),
+        proceeds: cents(x.proceedsCents),
+        gain: cents(x.gainCents),
+        income: cents(x.incomeCents),
+      })),
+      ...txn.fees.map((f) => ({
+        kind: 'fee' as const,
+        direction: 'sent',
+        fromWallet: walletOf(f.accountId),
+        toWallet: null,
+        assetSymbol: f.asset?.symbol ?? null,
+        assetName: f.asset?.name ?? null,
+        assetLogo: tokenLogo(f.asset?.iconImageUrl) ?? null,
+        amount: f.amount,
+        value: cents(f.fiatAmountCents),
+        basis: null,
+        proceeds: null,
+        gain: null,
+        income: null,
+      })),
+    ],
+    lines: (txn.entries ?? [])
+      .filter((e) => e.ledgerAccountId && Math.round(e.fiatAmountCents) !== 0)
+      .map((e) => {
+        const value = Math.round(e.fiatAmountCents);
+        // a negative amount is the other side
+        const debit = (e.direction === 'debit') === value > 0;
+        return {
+          awakenLedgerAccountId: e.ledgerAccountId!,
+          wallet: walletOf(e.accountId),
+          debit: debit ? Math.abs(value) : 0,
+          credit: debit ? 0 : Math.abs(value),
+          assetSymbol: (e.assetId && symbolOf.get(e.assetId)) || null,
+          amount: e.amount,
+          lots: e.lots ?? [],
+        };
+      }),
+  };
+}
+
+/** How often Ducat looks for transactions Awaken recalculated or removed. */
+const VERSIONS_EVERY_MS = 20 * 3_600_000;
+
+/**
+ * What Awaken changed in what Ducat already holds: a recalculation rewrites a transaction's lines (a cost basis
+ * moves when an earlier lot does), and a transaction can be removed. Compares every version Awaken has with the
+ * ones Ducat booked and reads again only those that differ.
+ */
+async function readChanged(ref: string, known: Map<string, string>) {
+  const changed: string[] = [];
+  const present = new Set<string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 200; page++) {
+    const got = await awaken.ledgerVersions(ref, cursor);
+    for (const v of got.versions) {
+      present.add(v.key);
+      const had = known.get(v.key);
+      if (had !== undefined && had !== v.version) changed.push(v.id);
+    }
+    cursor = got.nextCursor;
+    if (!got.hasMore) break;
+  }
+  // an Awaken user that answers with nothing at all has not lost every transaction: nothing is removed on its word
+  const removed = present.size ? [...known.keys()].filter((k) => !present.has(k)) : [];
+  const txns: awaken.AwakenTransaction[] = [];
+  let currency = 'USD';
+  for (let i = 0; i < changed.length; i += 100) {
+    const got = await awaken.transactionsByIds(ref, changed.slice(i, i + 100));
+    currency = got.currency;
+    txns.push(...got.transactions);
+  }
+  return { txns, removed, currency };
 }
 
 // ---------------------------------------------------------------- what the wallets hold now
@@ -302,7 +443,14 @@ async function holdingsBy(ref: string): Promise<Map<string, Held>> {
         holdings: a.holdings
           .map((h): Holding => {
             const logo = tokenLogo(h.iconImageUrl);
-            return { token: h.contractAddress ?? 'native', symbol: h.symbol, amount: Number(h.amount), value: Math.round(h.fiatAmountCents ?? 0), ...(logo && { logo }) };
+            return {
+              token: h.contractAddress ?? 'native',
+              symbol: h.symbol,
+              amount: Number(h.amount),
+              value: Math.round(h.fiatAmountCents ?? 0),
+              ...(logo && { logo }),
+              ...(h.costBasisCents != null && { costBasis: Math.round(h.costBasisCents) }),
+            };
           })
           .filter((h) => h.value > 0)
           .sort((x, y) => y.value - x.value)
@@ -366,13 +514,14 @@ function requireAwaken(): void {
 /** How often Awaken is asked to read new history. Its own schedule reads wallets too; this keeps Ducat current. */
 const ASK_EVERY_MS = 50 * 60_000;
 
-async function sync(credentials: Record<string, string>, cursor: string | null, context: ProviderContext | undefined): Promise<SyncResult> {
+async function sync(credentials: Record<string, string>, cursor: string | null, opts: SyncOptions | undefined): Promise<SyncResult> {
   requireAwaken();
-  const ref = userOf(context);
+  const ref = userOf(opts?.companyId ? { companyId: opts.companyId } : undefined);
   const targets = targetsOf(credentials);
   // a cursor from before Awaken starts at the beginning: rows already here keep their keys and are not brought in twice
   const from = readCursor<Cursor>(cursor, 2);
-  const { accounts, added } = await awakenAccounts(ref, targets);
+  const { accounts, added, all } = await awakenAccounts(ref, targets);
+  const walletOf = walletResolver(all);
   const now = Date.now();
   let askedAt = from?.askedAt;
   if (added.length || !askedAt || now - askedAt > ASK_EVERY_MS) {
@@ -381,12 +530,33 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
     if (ids.length) await awaken.startSync(ref, ids);
     askedAt = now;
   }
-  const read = await readNew(ref, targets, accounts, from?.awaken ?? null, now);
+  const read = await readNew(ref, targets, accounts, from?.awaken ?? null, now, walletOf);
+  // Awaken's chart, and what it recalculated in what Ducat holds, about once a day
+  const crypto: CryptoImport = { ledgerAccounts: [], transactions: read.crypto, removedKeys: [] };
+  let versionsAt = from?.versionsAt;
+  const changedTxns: awaken.AwakenTransaction[] = [];
+  if (from && opts?.cryptoVersions && (!versionsAt || now - versionsAt > VERSIONS_EVERY_MS)) {
+    const changed = await readChanged(ref, await opts.cryptoVersions());
+    changedTxns.push(...changed.txns);
+    for (const txn of changed.txns) {
+      const made = toRows(targets, accounts, txn, changed.currency, walletOf);
+      // rows already here keep their keys: these only say which rows the transaction is
+      if (made) crypto.transactions.push(made.crypto);
+    }
+    crypto.removedKeys = changed.removed;
+    versionsAt = now;
+  }
+  if (crypto.transactions.length || crypto.removedKeys.length) {
+    const chart = new Map((await awaken.ledgerAccounts(ref)).map((a) => [a.id, a]));
+    // and any account a line names that the chart left out
+    for (const t of [...read.read, ...changedTxns]) for (const e of t.entries ?? []) if (e.ledgerAccount && !chart.has(e.ledgerAccount.id)) chart.set(e.ledgerAccount.id, e.ledgerAccount);
+    crypto.ledgerAccounts = [...chart.values()].map((a) => ({ awakenId: a.id, name: a.name, classification: a.classification, type: a.type, subType: a.subType }));
+  }
   // the balance is worth having but not worth failing the sync for: the history still comes in without it
   const held = await holdingsBy(ref).catch(() => null);
   const seen = new Set(from?.seen ?? []);
   for (const key of read.touched) seen.add(key);
-  const result: SyncResult = { accounts: [], transactions: read.rows };
+  const result: SyncResult = { accounts: [], transactions: read.rows, crypto };
   for (const t of targets) {
     const key = keyOf(t);
     const h = accounts[key] ? (held?.get(accounts[key]!) ?? null) : null;
@@ -395,7 +565,7 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
     if (isPortfolio(credentials) && !seen.has(key)) continue;
     result.accounts.push(accountOf(t, held ? (h ?? { balance: 0, holdings: [] }) : null));
   }
-  result.cursor = JSON.stringify({ v: 2, awaken: read.cursor, accounts, seen: [...seen], askedAt } satisfies Cursor);
+  result.cursor = JSON.stringify({ v: 2, awaken: read.cursor, accounts, seen: [...seen], askedAt, versionsAt } satisfies Cursor);
   return result;
 }
 
@@ -441,6 +611,6 @@ export const walletProvider: Provider = {
       accounts: [keyOf(t)],
     };
   },
-  sync: (credentials, cursor, opts) => sync(credentials, cursor, opts?.companyId ? { companyId: opts.companyId } : undefined),
+  sync: (credentials, cursor, opts) => sync(credentials, cursor, opts),
   balances: (credentials, cursor, context) => readBalances(credentials, cursor, context),
 };

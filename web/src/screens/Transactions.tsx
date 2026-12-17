@@ -12,6 +12,7 @@ import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
 import { CategoryPicker } from '../shell/AddAccount';
 import { ReviewGroups } from './ReviewGroups';
+import { CryptoBreakdown } from './CryptoLedger';
 import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
 import { Drawer, Tip, useConfirm, useToast } from '../ui/overlay';
@@ -1535,7 +1536,8 @@ function TransactionDrawer({
     (txn.category[0]!.departmentId ?? null) === departmentId;
   const s = txn?.suggestion ?? null;
   // a spread payment changes through its schedule, so the categorize form steps aside while one stands
-  const editable = canPost && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
+  // a wallet's row is booked from Awaken's ledger, never categorized on its own
+  const editable = canPost && !txn?.cryptoTransactionId && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
 
   return (
     <Drawer
@@ -1676,8 +1678,9 @@ function TransactionDrawer({
             ]}
           />
 
+          {txn.cryptoTransactionId && <CryptoBreakdown id={txn.cryptoTransactionId} />}
           <TransactionFiles txn={txn} canEdit={canPost} />
-          {canPost && <OnchainEditor txn={txn} />}
+          {canPost && !txn.cryptoTransactionId && <OnchainEditor txn={txn} />}
 
           {txn.status === 'proposed' && (
             <Notice tone="accent" title="An agent has proposed how to book this" action={<Link className="btn btn-secondary btn-sm" to={path('proposals')}><span>Review proposals</span></Link>}>
@@ -1693,7 +1696,7 @@ function TransactionDrawer({
             </Notice>
           )}
 
-          {txn.status === 'excluded' && (
+          {txn.status === 'excluded' && !txn.cryptoTransactionId && (
             <Notice
               title="Excluded from the books"
               action={

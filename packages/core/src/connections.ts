@@ -1,3 +1,4 @@
+import { type CryptoImport, CRYPTO_CLEARING, cryptoVersions, importCrypto, REALIZED_GAINS } from './crypto-ledger';
 import { CONNECTION_COVERED, mayAddConnection, plansEnforced, requireCoveredConnection, requireRoomForConnection } from './plans';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { accountByCode, nextChildCode, SYSTEM } from './accounts';
@@ -27,6 +28,8 @@ export interface Holding {
   value: number;
   /** A picture of it, from an image server Awaken or a price service runs, when there is one. */
   logo?: string;
+  /** What it cost, in minor units, from Awaken's ledger; it moves when Awaken recalculates. */
+  costBasis?: number;
 }
 
 export interface ProviderAccount {
@@ -54,6 +57,8 @@ export interface SyncResult {
    * the history import: quiet, and moving the opening balance back as older lines arrive.
    */
   historyPending?: boolean;
+  /** For wallets read through Awaken: what moved, the lines Awaken booked, and its chart (see crypto-ledger.ts). */
+  crypto?: CryptoImport;
 }
 
 /**
@@ -112,6 +117,8 @@ export interface SyncOptions {
   from?: string;
   /** The company the connection belongs to. */
   companyId?: string;
+  /** Each crypto transaction Ducat holds, by Awaken key, with the ledger version it holds. */
+  cryptoVersions?: () => Promise<Map<string, string>>;
 }
 
 /** How far back a connection's one full-history read asks: before any feed Ducat reads was opened. */
@@ -150,6 +157,9 @@ const CRYPTO_ACCOUNTS: [code: string, name: string, type: string, subtype: strin
   [NETWORK_FEES, 'Blockchain Network Fees', 'expense', 'operating'],
   [CRYPTO_INCOME, 'Crypto Income', 'other_income', 'other'],
   [DIGITAL_ASSET_GAINS, 'Unrealized Gain (Loss) on Digital Assets', 'other_income', 'other'],
+  [REALIZED_GAINS, 'Realized Gain (Loss) on Digital Assets', 'other_income', 'other'],
+  // crypto that came from or went to somewhere outside the wallets, until it is matched with the other side
+  [CRYPTO_CLEARING, 'Crypto Clearing', 'asset', 'current_asset'],
 ];
 
 async function ensureDigitalAssets(db: Db, companyId: string): Promise<void> {
@@ -684,7 +694,11 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   let result: SyncResult;
   try {
     const from = fullHistory ? HISTORY_FROM : provider.history && opts.from ? opts.from : undefined;
-    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, { ...(from ? { from } : {}), companyId: ctx.companyId });
+    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, {
+      ...(from ? { from } : {}),
+      companyId: ctx.companyId,
+      cryptoVersions: () => cryptoVersions(ctx.db, ctx.companyId),
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // The provider did not answer, was down, or asked us to slow down: the next scheduled sync will
@@ -736,6 +750,13 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   );
   if (older.size) await moveOpeningBalances(ctx, older);
   await postOpeningBalances(ctx, connectionId);
+  // a wallet's rows are booked from Awaken's own lines, not categorized one by one
+  if (result.crypto) {
+    const linked = await importCrypto(ctx, sourceIds, result.crypto);
+    const keep = fresh.filter((id) => !linked.has(id));
+    fresh.length = 0;
+    fresh.push(...keep);
+  }
   return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory };
 }
 

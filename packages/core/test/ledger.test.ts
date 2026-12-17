@@ -34,6 +34,10 @@ import {
   ingestTransactions,
   isQuiet,
   knownMerchant,
+  getCryptoTransaction,
+  listCryptoAccounts,
+  mapCryptoAccount,
+  type CryptoImport,
   proposeDigitalAssetRevaluation,
   merchantLogo,
   listAccounts,
@@ -581,6 +585,94 @@ describe('feeds, categorization and reports', () => {
     const holdsB = await createConnection(owner, { provider: 'wallet', credentials: { addresses: 'cccc' } });
     await syncConnection(owner, holdsB.id);
     await expectError(createConnection(owner, { provider: 'wallet', credentials: { address: 'cccc' } }), 'conflict');
+  });
+
+  it("books a wallet from Awaken's own lines, waits on an unmapped account, and books again when Awaken recalculates", async () => {
+    const W = 'base:ffff';
+    const chart: CryptoImport['ledgerAccounts'] = [
+      { awakenId: 'eth', name: 'ETH', classification: 'asset', type: 'current_asset', subType: 'coin_asset' },
+      { awakenId: 'usdc', name: 'USDC', classification: 'asset', type: 'current_asset', subType: 'coin_asset' },
+      { awakenId: 'sales', name: 'Sale of Assets', classification: 'revenue', type: 'income', subType: 'sales' },
+      { awakenId: 'cogs', name: 'Cost of Goods Sold', classification: 'expense', type: 'cost_of_goods_sold', subType: null },
+      { awakenId: 'gas', name: 'Gas Fees', classification: 'expense', type: 'expense', subType: 'transfer_fees' },
+      { awakenId: 'loan', name: 'Loans', classification: 'liability', type: 'other_liability', subType: 'loan_liabilities' },
+    ];
+    const line = (awakenLedgerAccountId: string, debit: number, credit: number, wallet: string | null = W) => ({ awakenLedgerAccountId, wallet, debit, credit, assetSymbol: null, amount: null, lots: [] });
+    // a sale of 1 ETH that cost $2,000 for $3,000 of USDC, with 50 cents of gas
+    const sale = (basis: number, version: string): CryptoImport['transactions'][number] => ({
+      awakenKey: 'base:sale', awakenId: 'a1', chain: 'base', txHash: '0xs1', occurredAt: '2026-04-02T10:00:00Z', label: null, title: 'Swap',
+      ledgerVersion: version, excluded: false, rows: [{ accountExternalId: W, externalId: 'base:0xs1' }],
+      transfers: [{ kind: 'transfer', direction: 'sent', fromWallet: W, toWallet: null, assetSymbol: 'ETH', assetName: 'Ether', assetLogo: null, amount: '1', value: 300_000, basis, proceeds: 300_000, gain: 300_000 - basis, income: null }],
+      lines: [line('usdc', 300_000, 0), line('sales', 0, 300_000, null), line('cogs', basis, 0, null), line('eth', 0, basis), line('gas', 50, 0, null), line('eth', 0, 50)],
+    });
+    const borrow: CryptoImport['transactions'][number] = {
+      awakenKey: 'base:borrow', awakenId: 'a2', chain: 'base', txHash: '0xs2', occurredAt: '2026-04-03T10:00:00Z', label: null, title: 'Borrow',
+      ledgerVersion: 'v1', excluded: false, rows: [{ accountExternalId: W, externalId: 'base:0xs2' }], transfers: [],
+      lines: [line('eth', 1_000, 0), line('loan', 0, 1_000, null)],
+    };
+    let crypto: CryptoImport = { ledgerAccounts: chart, transactions: [sale(200_000, 'v1'), borrow], removedKeys: [] };
+    registerProvider({
+      id: 'wallet',
+      connect: async (c) => ({ displayName: `Base wallet ${c.address}`, externalId: `base:${c.address}`, accounts: [`base:${c.address}`] }),
+      sync: async () => ({
+        accounts: [{ externalId: W, name: 'Base wallet', kind: 'wallet' as const, balance: 0 }],
+        transactions: [
+          { accountExternalId: W, transaction: { externalId: 'base:0xs1', postedDate: '2026-04-02', amount: -50, description: 'Swapped 1 ETH for 3,000 USDC' } },
+          { accountExternalId: W, transaction: { externalId: 'base:0xs2', postedDate: '2026-04-03', amount: 1_000, description: 'Received 0.0003 ETH' } },
+        ],
+        crypto,
+        cursor: 'c',
+      }),
+    });
+    const { owner } = await newCompany('Awaken Ledger Co');
+    const conn = await createConnection(owner, { provider: 'wallet', credentials: { address: 'ffff' } });
+    await syncConnection(owner, conn.id);
+
+    const codes = new Map((await listAccounts(owner)).map((a) => [a.code, a]));
+    const feed = async (ext: string) => (await db.query<{ status: string; entry_id: string | null; crypto_transaction_id: string }>(
+      `select status, entry_id, crypto_transaction_id from source_transactions where company_id = $1 and external_id = $2`, [owner.companyId, ext]))[0]!;
+    // the sale is booked from Awaken's lines: proceeds and cost both to Realized Gain (Loss), gas to network fees
+    const s1 = await feed('base:0xs1');
+    expect(s1.status).toBe('posted');
+    const view = await getCryptoTransaction(owner, s1.crypto_transaction_id);
+    expect(view.status).toBe('booked');
+    expect(view.transfers[0]).toMatchObject({ assetSymbol: 'ETH', basis: 200_000, gain: 100_000 });
+    const entry = await getEntry(owner, view.entryId!);
+    const by = (code: string) => entry.lines.filter((l) => l.accountId === codes.get(code)!.id).reduce((n, l) => n + l.debit - l.credit, 0);
+    expect(by('7300')).toBe(-100_000);
+    expect(by('6820')).toBe(50);
+    // the borrowing waits: Awaken's loan account has no place in Ducat's chart yet, and its row is not categorized meanwhile
+    const s2 = await feed('base:0xs2');
+    expect(s2.status).toBe('excluded');
+    expect((await getCryptoTransaction(owner, s2.crypto_transaction_id)).status).toBe('needs_mapping');
+    const loan = (await listCryptoAccounts(owner)).find((a) => a.awakenId === 'loan')!;
+    expect(loan).toMatchObject({ target: null, waiting: 1 });
+    expect((await listCryptoAccounts(owner)).find((a) => a.awakenId === 'cogs')).toMatchObject({ target: 'account', accountCode: '7300' });
+
+    // mapped once, it is booked
+    const liability = (await listAccounts(owner)).find((a) => a.type === 'liability')!;
+    const mapped = await mapCryptoAccount(owner, loan.id, { target: 'account', accountId: liability.id });
+    expect(mapped).toMatchObject({ booked: 1, waiting: 0 });
+    expect((await feed('base:0xs2')).status).toBe('posted');
+
+    // Awaken recalculates: the ETH cost $2,500, not $2,000. What was booked is reversed and booked again
+    crypto = { ledgerAccounts: chart, transactions: [sale(250_000, 'v2')], removedKeys: [] };
+    await syncConnection(owner, conn.id);
+    const again = await getCryptoTransaction(owner, s1.crypto_transaction_id);
+    expect(again.entryId).not.toBe(view.entryId);
+    expect((await getEntry(owner, view.entryId!)).reversedByEntryId).toBeTruthy();
+    const rebooked = await getEntry(owner, again.entryId!);
+    expect(rebooked.lines.filter((l) => l.accountId === codes.get('7300')!.id).reduce((n, l) => n + l.debit - l.credit, 0)).toBe(-50_000);
+    expect((await feed('base:0xs1')).entry_id).toBe(again.entryId);
+    // the same version again changes nothing
+    await syncConnection(owner, conn.id);
+    expect((await getCryptoTransaction(owner, s1.crypto_transaction_id)).entryId).toBe(again.entryId);
+
+    // Awaken removed the borrowing: it comes out of the books
+    crypto = { ledgerAccounts: chart, transactions: [], removedKeys: ['base:borrow'] };
+    await syncConnection(owner, conn.id);
+    expect((await getCryptoTransaction(owner, s2.crypto_transaction_id)).status).toBe('excluded');
+    expect((await feed('base:0xs2')).status).toBe('excluded');
   });
 
   it('keeps crypto at fair value: a wallet brings its accounts, and a revaluation books what it gained', async () => {

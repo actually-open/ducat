@@ -53,6 +53,19 @@ const txn = (n: number, over: Record<string, unknown>) => ({
   valued: true, transfers: [], fees: [], ...over,
 });
 
+const CHART = [
+  { id: 'l-eth', name: 'ETH', classification: 'asset', type: 'current_asset', subType: 'coin_asset' },
+  { id: 'l-usdc', name: 'USDC', classification: 'asset', type: 'current_asset', subType: 'coin_asset' },
+  { id: 'l-sales', name: 'Sale of Assets', classification: 'revenue', type: 'income', subType: 'sales' },
+  { id: 'l-cogs', name: 'Cost of Goods Sold', classification: 'expense', type: 'cost_of_goods_sold', subType: null },
+];
+const entry = (direction: 'debit' | 'credit', ledgerAccountId: string, cents: number, accountId: string | null = 'a-base') => ({
+  id: `e-${ledgerAccountId}-${direction}`, direction, accountId, ledgerAccountId, ledgerAccount: null, assetId: null, amount: '1',
+  fiatAmountCents: cents, transferId: null, feeId: null, lots: [],
+});
+/** Awaken's lines for the swap: $99.90 of ETH in for $100 of USDC that cost $100. */
+const SWAP_ENTRIES = [entry('debit', 'l-eth', 9_990), entry('credit', 'l-sales', 9_990), entry('debit', 'l-cogs', 10_000), entry('credit', 'l-usdc', 10_000)];
+
 /** A Base wallet (Awaken account a-base) that paid a vendor, swapped, earned staking, sent to the company's other wallet and got spam. */
 const HISTORY = [
   txn(1, {
@@ -60,6 +73,8 @@ const HISTORY = [
     fees: [{ accountId: 'a-base', asset: asset('ETH'), amount: '0.0001', fiatAmountCents: 30 }],
   }),
   txn(2, {
+    ledgerVersion: 'v1',
+    entries: SWAP_ENTRIES,
     transfers: [
       xfer({ fromAccountId: 'a-base', asset: asset('USDC'), amount: '100', fiatAmountCents: 10_000, gainCents: 0 }),
       xfer({ direction: 'received', toAccountId: 'a-base', asset: asset('ETH'), amount: '0.0333', fiatAmountCents: 9_990 }),
@@ -85,7 +100,7 @@ const HOLDINGS = {
 };
 
 /** Awaken with a user that already has this Base wallet, and the history above. */
-function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[] } = {}): Call[] {
+function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versions?: unknown[] } = {}): Call[] {
   const history = opts.history ?? HISTORY;
   return stubAwaken((c) => {
     if (c.path === `/api/users/${REF}/user`) return { body: { id: 'client' } };
@@ -97,6 +112,10 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[] } = {}
       return { status: 201, body: { accounts: [{ id: `new-${w.chain}`, provider: w.chain, walletAddress: w.address }], count: 1 } };
     }
     if (c.path === `/api/users/${REF}/account_syncs`) return { status: 202, body: { syncId: 's1' } };
+    if (c.path === `/api/users/${REF}/transactions` && c.query.get('ids')) {
+      const ids = c.query.get('ids')!.split(',');
+      return { body: { currency: 'USD', transactions: (opts.versions ?? history).filter((t: any) => ids.includes(t.id)), nextCursor: null, hasMore: false } };
+    }
     if (c.path === `/api/users/${REF}/transactions`) {
       const after = c.query.get('cursor');
       const start = after ? history.findIndex((t: any) => t.cursor === after) + 1 : 0;
@@ -104,6 +123,10 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[] } = {}
       return { body: { currency: 'USD', transactions: page, nextCursor: (page.at(-1) as any)?.cursor ?? after, hasMore: false } };
     }
     if (c.path === `/api/users/${REF}/holdings`) return { body: HOLDINGS };
+    if (c.path === `/api/users/${REF}/ledger_accounts`) return { body: { accounts: CHART } };
+    if (c.path === `/api/users/${REF}/ledger_versions`) {
+      return { body: { versions: (opts.versions ?? history).map((t: any) => ({ id: t.id, key: t.key, version: t.ledgerVersion ?? 'v1' })), nextCursor: null, hasMore: false } };
+    }
     return undefined;
   });
 }
@@ -256,5 +279,48 @@ describe('a portfolio', () => {
   it('refuses what is not an address', async () => {
     awakenWithBase();
     await expect(walletProvider.connect({ addresses: `${ME} hello` }, CONTEXT)).rejects.toThrow(/hello is not an address/);
+  });
+});
+
+describe("Awaken's ledger for the books", () => {
+  it('hands over what moved, the lines Awaken booked and its chart, each line tied to the wallet', async () => {
+    awakenWithBase();
+    const result = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    expect(result.crypto!.ledgerAccounts.map((a) => a.awakenId)).toEqual(['l-eth', 'l-usdc', 'l-sales', 'l-cogs']);
+    const swap = result.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:2')!;
+    expect(swap).toMatchObject({ chain: 'base', txHash: '0xhash2', ledgerVersion: 'v1', rows: [{ accountExternalId: `base:${ME}`, externalId: 'base:0xhash2' }] });
+    expect(swap.lines).toEqual([
+      expect.objectContaining({ awakenLedgerAccountId: 'l-eth', wallet: `base:${ME}`, debit: 9_990, credit: 0 }),
+      expect.objectContaining({ awakenLedgerAccountId: 'l-sales', credit: 9_990 }),
+      expect.objectContaining({ awakenLedgerAccountId: 'l-cogs', debit: 10_000 }),
+      expect.objectContaining({ awakenLedgerAccountId: 'l-usdc', credit: 10_000 }),
+    ]);
+    expect(swap.transfers[0]).toMatchObject({ kind: 'transfer', fromWallet: `base:${ME}`, assetSymbol: 'USDC', value: 10_000, gain: 0 });
+    // the transfer to the company's Ethereum wallet names it, whichever connection holds it
+    expect(result.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:4')!.transfers[0]).toMatchObject({ toWallet: `ethereum:${OTHER}` });
+    // spam never comes in
+    expect(result.crypto!.transactions.some((t) => t.awakenKey === 'base:idp:5')).toBe(false);
+  });
+
+  it('once a day finds what Awaken recalculated or removed, and reads just those again', async () => {
+    awakenWithBase();
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    // a day later Awaken has recalculated the swap (its cost moved) and removed the income
+    vi.setSystemTime(NOW + 24 * 3_600_000);
+    const recalculated = HISTORY.filter((t: any) => t.id !== 't3').map((t: any) =>
+      t.id === 't2' ? { ...t, ledgerVersion: 'v2', entries: [entry('debit', 'l-eth', 9_990), entry('credit', 'l-sales', 9_990), entry('debit', 'l-cogs', 9_000), entry('credit', 'l-usdc', 9_000)] } : t,
+    );
+    const calls = awakenWithBase({ versions: recalculated });
+    const known = new Map(HISTORY.filter((t: any) => !t.isSpam).map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
+    const next = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
+    expect(calls.find((c) => c.query.get('ids'))!.query.get('ids')).toBe('t2');
+    const swap = next.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:2')!;
+    expect(swap.ledgerVersion).toBe('v2');
+    expect(swap.lines.find((l) => l.awakenLedgerAccountId === 'l-cogs')!.debit).toBe(9_000);
+    expect(next.crypto!.removedKeys).toEqual(['base:idp:3']);
+    // not again the same day
+    calls.length = 0;
+    await walletProvider.sync({ network: 'base', address: ME }, next.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
+    expect(calls.some((c) => c.path.endsWith('/ledger_versions'))).toBe(false);
   });
 });

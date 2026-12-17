@@ -1,4 +1,5 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CryptoMapping } from './CryptoLedger';
 import { Popover } from '../ui/AccountPicker';
 import { TrackingBlock } from './Tracking';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -72,6 +73,7 @@ const SECTIONS = [
   { key: 'people', label: 'People' },
   { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
+  { key: 'crypto', label: 'Crypto' },
   { key: 'profile', label: 'Profile' },
   { key: 'signin', label: 'Account Security' },
 ] as const;
@@ -96,6 +98,8 @@ const ALIASES: Record<string, SectionKey> = {
   '2fa': 'signin',
   account: 'profile',
   team: 'people',
+  awaken: 'crypto',
+  wallets: 'crypto',
   members: 'people',
   users: 'people',
   invite: 'people',
@@ -126,6 +130,7 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
   people: () => <PeopleSection />,
   channels: () => <MessagingSection />,
   ai: () => <AiIntegrationsSection />,
+  crypto: () => <CryptoMapping />,
   profile: () => <ProfileSection />,
   signin: () => <SecuritySection />,
 };

@@ -55,6 +55,8 @@ export interface SourceTransaction {
   onchain: OnchainRef | null;
   /** The company's vendor logo, then one from the bank or the business's website. */
   logo: MerchantLogo | null;
+  /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
+  cryptoTransactionId: string | null;
 }
 
 /** What a provider hands us for one transaction. */
@@ -177,6 +179,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
     uploadedVendorLogo(r.company_id, r.logo_file_id) ??
     merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }) ??
     (r.vendor_domain ? { url: null, domain: r.vendor_domain } : null),
+  cryptoTransactionId: r.crypto_transaction_id ?? null,
 });
 
 export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {
@@ -576,6 +579,8 @@ export async function excludeTransaction(ctx: Ctx, txnId: string, reason: string
 
 export async function restoreTransaction(ctx: Ctx, txnId: string): Promise<SourceTransaction> {
   requirePost(ctx);
+  const [crypto] = await ctx.db.query(`select 1 from source_transactions where company_id = $1 and id = $2 and crypto_transaction_id is not null`, [ctx.companyId, txnId]);
+  if (crypto) fail('conflict', "This is booked from Awaken's ledger. Map its Awaken accounts instead of categorizing it.");
   await ctx.db.query(
     `update source_transactions set status = 'needs_review'
       where company_id = $1 and id = $2 and status = 'excluded'`,
