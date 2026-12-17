@@ -1,4 +1,4 @@
-import type { Connection } from '@florin/shared';
+import type { Connection, SourceTransaction } from '@florin/shared';
 import type { ImageSourcePropType } from 'react-native';
 
 /** Each provider's and well-known bank's own mark, kept in the app so it shows at once and offline. */
@@ -58,6 +58,10 @@ const BANKS: [RegExp, string][] = [
   [/\bbrex\b/i, 'brex'],
   [/\bramp\b/i, 'ramp'],
 ];
+
+/** The mark of the blockchain a transaction is on, for one that has no vendor's logo of its own, as on the web. */
+export const chainLogo = (txn: Pick<SourceTransaction, 'logo' | 'onchain'>): ImageSourcePropType | undefined =>
+  !txn.logo && txn.onchain?.network ? PROVIDER_LOGOS[`chain-${txn.onchain.network}`] : undefined;
 
 /**
  * The mark kept in the app for a connection: its provider's, or for a bank through Plaid the bank's. Undefined

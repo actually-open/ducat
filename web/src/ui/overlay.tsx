@@ -11,6 +11,7 @@ import {
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
 import { useOverlayLock } from '../lib/hooks';
+import { DrawerResizer, useDrawerWidth } from './DrawerResizer';
 import { Icon } from './Icon';
 import { Button, cx, IconButton } from './primitives';
 
@@ -119,6 +120,7 @@ export function Drawer({
   children,
   footer,
   width = 460,
+  widthKey,
   modal = true,
 }: {
   title: ReactNode;
@@ -127,10 +129,13 @@ export function Drawer({
   children: ReactNode;
   footer?: ReactNode;
   width?: number;
+  /** Lets the drawer be dragged wider than `width`, and remembers the choice on this device under this key. */
+  widthKey?: string;
   /** A modal drawer dims the page; a non-modal one sits beside it. */
   modal?: boolean;
 }) {
   const ref = useDialog(onClose);
+  const size = useDrawerWidth(width, widthKey);
   return createPortal(
     <div
       className={cx('overlay', 'overlay-drawer', !modal && 'overlay-clear')}
@@ -138,7 +143,7 @@ export function Drawer({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <aside ref={ref} className="drawer" role="dialog" aria-modal="true" data-dialog tabIndex={-1} style={{ width }}>
+      <aside ref={ref} className="drawer" role="dialog" aria-modal="true" data-dialog tabIndex={-1} style={{ width: size.width }}>
         <div className="drawer-head">
           <div className="drawer-head-text">
             <h2 className="drawer-title">{title}</h2>
@@ -148,6 +153,8 @@ export function Drawer({
         </div>
         <div className="drawer-body">{children}</div>
         {footer && <div className="drawer-foot">{footer}</div>}
+        {/* last, so that opening the drawer focuses something in it and not its edge */}
+        {widthKey && <DrawerResizer {...size} />}
       </aside>
     </div>,
     document.body,

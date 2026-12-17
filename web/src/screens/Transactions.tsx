@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
 import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, RuleOffer, SimilarWaiting, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
+import { CHAIN_LOGO } from '../lib/chainLogos';
 import { isIsoDay } from '../lib/dates';
 import { day, decimal, exactWhen, methodLabel, percent, plural, sourceKindLabel, splitAccountName, txnStatusLabel } from '../lib/format';
 import { useAction, useDocumentTitle, useHotkeys, useQuery, useQueryParams } from '../lib/hooks';
@@ -65,6 +66,13 @@ const title = (t: SourceTransaction): string => t.quickBooksPayee?.trim() || t.m
 const SPENDING: AccountType[] = ['expense', 'cogs', 'other_expense'];
 const RECEIPTS: AccountType[] = ['income', 'other_income'];
 const leadTypes = (amount: number): AccountType[] => (amount < 0 ? SPENDING : RECEIPTS);
+
+/** The mark of the blockchain a transaction is on, for one that has no vendor's logo of its own. */
+const chainMark = (t: SourceTransaction): SourceTransaction['logo'] => {
+  const url = t.onchain?.network ? CHAIN_LOGO[t.onchain.network] : undefined;
+  return url ? { url, domain: null } : null;
+};
+
 const pairKey = (c: TransferCandidate): string => `${c.out.id}:${c.in.id}`;
 
 /** One or two letters to stand for whoever the transaction was with, and a colour that stays the same for them. */
@@ -550,6 +558,8 @@ export function Transactions() {
     (!account || t.sourceAccountId === account) &&
     (!from || t.date >= from) &&
     (!to || t.date <= to);
+  // the column for excluding a row, only where there is a row it can be done to
+  const excluding = canPost && rows.some((t) => t.status === 'needs_review');
   const candidates = (transfers.data ?? []).filter((c) => !dismissed.has(pairKey(c)) && (shows(c.out) || shows(c.in)));
   const [allTransfers, setAllTransfers] = useState(false);
   const shownCandidates = allTransfers ? candidates : candidates.slice(0, TRANSFERS_SHOWN);
@@ -702,7 +712,7 @@ export function Transactions() {
           <TransactionsEmpty tab={tab} filtered={filtered} connectTo={path('accounts')} />
         ) : (
           <div className={cx('table-scroll', list.refreshing && 'is-refreshing')}>
-            <table className="table txn-table">
+            <table className={cx('table txn-table', !rows.some((t) => t.status === 'needs_review' || t.status === 'proposed') && 'is-settled')}>
               <thead>
                 <tr>
                   {selectable && (
@@ -719,12 +729,12 @@ export function Transactions() {
                     </th>
                   )}
                   <th className="col-logo" aria-hidden="true" />
-                  <th className="col-date">Date</th>
                   <th>Description</th>
                   <th className="col-account">Account</th>
                   <th className="col-category">{tab === 'review' ? 'Suggested category' : 'Category'}</th>
+                  {excluding && <th className="col-actions" aria-label="Actions" />}
                   <th className="num col-amount">Amount</th>
-                  <th className="col-actions" aria-label="Actions" />
+                  <th className="num col-date">Date</th>
                 </tr>
               </thead>
               <tbody ref={tableRef}>
@@ -745,15 +755,7 @@ export function Transactions() {
                       </td>
                     )}
                     <td className="col-logo">
-                      <TxnAvatar name={title(t)} logo={t.logo} companyId={company.id} />
-                    </td>
-                    <td className="col-date muted nowrap">
-                      {company.closedThrough && t.date <= company.closedThrough && (
-                        <span className="closed-mark" title="In a closed month">
-                          <Icon name="close" size={11} />
-                        </span>
-                      )}
-                      <Tip text={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</Tip>
+                      <TxnAvatar name={title(t)} logo={t.logo ?? chainMark(t)} companyId={company.id} />
                     </td>
                     <td className="txn-desc">
                       <span className="txn-who">
@@ -796,13 +798,23 @@ export function Transactions() {
                         proposalsTo={path('proposals')}
                       />
                     </td>
+                    {excluding && (
+                      <td className="col-actions" onClick={(e) => e.stopPropagation()}>
+                        {t.status === 'needs_review' && canPost && (
+                          <IconButton icon="eyeOff" label="Exclude from the books" className="row-action" onClick={() => void exclude([t])} disabled={busy.has(t.id)} />
+                        )}
+                      </td>
+                    )}
                     <td className="num col-amount">
                       <Money value={t.amount} currency={t.currency || currency} colored sign={t.amount > 0} className="txn-amount" />
                     </td>
-                    <td className="col-actions" onClick={(e) => e.stopPropagation()}>
-                      {t.status === 'needs_review' && canPost && (
-                        <IconButton icon="eyeOff" label="Exclude from the books" className="row-action" onClick={() => void exclude([t])} disabled={busy.has(t.id)} />
+                    <td className="num col-date muted nowrap">
+                      {company.closedThrough && t.date <= company.closedThrough && (
+                        <span className="closed-mark" title="In a closed month">
+                          <Icon name="close" size={11} />
+                        </span>
                       )}
+                      <Tip text={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</Tip>
                     </td>
                   </tr>
                 ))}
@@ -845,7 +857,7 @@ export function Transactions() {
 }
 
 function TransactionsEmpty({ tab, filtered, connectTo }: { tab: Tab; filtered: boolean; connectTo: string }) {
-  const columns = ['Date', 'Description', 'Account', tab === 'review' ? 'Suggested category' : 'Category', 'Amount'];
+  const columns = ['Description', 'Account', tab === 'review' ? 'Suggested category' : 'Category', 'Amount', 'Date'];
   if (filtered) {
     return (
       <EmptyState columns={columns} icon="search" title="No transactions match these filters">
@@ -1540,9 +1552,21 @@ function TransactionDrawer({
   // a wallet's row is booked from Awaken's ledger, never categorized on its own
   const editable = canPost && !txn?.cryptoTransactionId && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
 
+  const chainLogo = txn?.onchain?.network ? CHAIN_LOGO[txn.onchain.network] : undefined;
+
   return (
     <Drawer
-      title={txn ? title(txn) : 'Transaction'}
+      title={
+        txn ? (
+          <span className="drawer-txn-title">
+            {chainLogo && <img className="drawer-txn-chain" src={chainLogo} alt={txn.onchain?.networkName ?? ''} title={txn.onchain?.networkName ?? undefined} />}
+            {title(txn)}
+          </span>
+        ) : (
+          'Transaction'
+        )
+      }
+      widthKey="ducat.transaction.width"
       subtitle={txn ? `${day(txn.date)} · ${txn.sourceAccountName}` : undefined}
       onClose={onClose}
       footer={

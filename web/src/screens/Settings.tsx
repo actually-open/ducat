@@ -41,6 +41,7 @@ import {
 
 import { SecuritySection } from './SecuritySettings';
 import { TxnAvatar } from './Transactions';
+import { CHAIN_LOGO } from '../lib/chainLogos';
 import amexLogo from '../assets/providers/amex.svg';
 import bankOfAmericaLogo from '../assets/providers/bankofamerica.svg';
 import brexLogo from '../assets/providers/brex.svg';
@@ -60,16 +61,6 @@ import rhoLogo from '../assets/providers/rho.svg';
 import slashLogo from '../assets/providers/slash.png';
 import whopLogo from '../assets/providers/whop.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
-import baseLogo from '../assets/providers/base.svg';
-import ethereumLogo from '../assets/providers/ethereum.svg';
-import arbitrumLogo from '../assets/providers/arbitrum.png';
-import polygonLogo from '../assets/providers/polygon.png';
-import bnbLogo from '../assets/providers/bnb.png';
-import optimismLogo from '../assets/providers/optimism.png';
-import hyperliquidLogo from '../assets/providers/hyperliquid.svg';
-import avalancheLogo from '../assets/providers/avalanche.png';
-import tempoLogo from '../assets/providers/tempo.png';
-import solanaLogo from '../assets/providers/solana.svg';
 
 const SECTIONS = [
   { key: 'company', label: 'Company' },
@@ -620,16 +611,7 @@ const PROVIDER_LOGO: Record<string, string> = {
   wellsfargo: wellsFargoLogo,
   amex: amexLogo,
   // wallets: one tile a chain
-  'chain-ethereum': ethereumLogo,
-  'chain-base': baseLogo,
-  'chain-arbitrum': arbitrumLogo,
-  'chain-polygon': polygonLogo,
-  'chain-bsc': bnbLogo,
-  'chain-optimism': optimismLogo,
-  'chain-hyperevm': hyperliquidLogo,
-  'chain-avalanche': avalancheLogo,
-  'chain-tempo': tempoLogo,
-  'chain-solana': solanaLogo,
+  ...Object.fromEntries(Object.entries(CHAIN_LOGO).map(([id, logo]) => [`chain-${id}`, logo])),
 };
 /** The banks people look for by name. Each one opens the same Plaid window as "Other banks", where they pick it. */
 const BANKS = [
