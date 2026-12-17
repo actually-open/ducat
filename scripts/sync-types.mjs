@@ -24,7 +24,7 @@ const WANTED = {
   'reconciliations.ts': ['Reconciliation', 'ReconcilePreview', 'ReconcileAccount'],
   'tracking.ts': ['TrackingKind', 'TrackingCategory'],
   'quickbooks-source.ts': ['QbLine', 'QbRow', 'QbSource'],
-  'quickbooks.ts': ['QbMapping', 'QbAllocation', 'QbCandidate', 'QbReview', 'QbDecision', 'QbLink', 'QbReceipt', 'QbRun', 'QbStatus'],
+  'quickbooks.ts': ['QbMapping', 'QbAllocation', 'QbCandidate', 'QbReview', 'QbDecision', 'QbLink', 'QbReceipt', 'QbRun', 'QbStatus', 'MigrationRequest'],
   'quickbooks-suggest.ts': ['QbSuggestions'],
   'connections.ts': ['ProviderId', 'SourceKind', 'Holding', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
   'categorizer.ts': ['CategorizeResult', 'RuleOffer', 'ReviewGroup', 'SimilarWaiting'],

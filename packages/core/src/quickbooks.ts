@@ -102,6 +102,8 @@ export interface QbStatus {
   /** One per scan, with what was undone listed apart from what still stands. `batches` are the imports applied from it, oldest first; a scan still open has none. */
   runs: { id: string; label: string; created: string; applied: boolean; undone: boolean; batches: string[]; matches: number }[];
   mappings: QbMapping[];
+  /** The latest ask for the Ducat team to do the import, within 90 days. */
+  help?: MigrationRequest | null;
 }
 
 /** A signed-in owner or accountant, or a client they connected over MCP and granted ledger:post. Never a text message. */
@@ -556,5 +558,77 @@ export async function undoQuickBooks(ctx: Ctx, id: string): Promise<QbRun> {
     await db.query('update quickbooks_runs set undone_at=now() where company_id=$1 and id=$2', [c.companyId, id]);
     await audit(c, 'quickbooks.undone', 'quickbooks_run', id, { restored });
     return { ...run, undone: true };
+  });
+}
+
+/** A company's ask for the Ducat team to bring its QuickBooks books over for it. */
+export interface MigrationRequest {
+  id: string;
+  created: string;
+  note: string | null;
+}
+
+/** What the team needs to pick a request up: who asked, for which books, and what is connected so far. */
+export interface MigrationRequestDetail extends MigrationRequest {
+  company: { id: string; name: string };
+  requester: { name: string; email: string } | null;
+  quickBooks: { name: string; realm: string; environment: string } | null;
+  feeds: number;
+  transactions: number;
+  /** True when this request is the one that let the team in. */
+  allowedSupport: boolean;
+}
+
+/** The company's latest request, if it made one in the last 90 days. */
+export async function migrationRequest(ctx: Ctx): Promise<MigrationRequest | null> {
+  requireRead(ctx);
+  const [row] = await ctx.db.query<{ id: string; created_at: Date; note: string | null }>(
+    `select id, created_at, note from migration_requests
+      where company_id = $1 and source = 'quickbooks' and created_at > now() - interval '90 days'
+      order by created_at desc limit 1`,
+    [ctx.companyId],
+  );
+  return row ? { id: row.id, created: new Date(row.created_at).toISOString(), note: row.note } : null;
+}
+
+/**
+ * Asks the Ducat team to do the QuickBooks import. The team can only help with books it can see, so this also
+ * allows support access, which the owner can take back in Settings at any time.
+ */
+export async function requestMigration(ctx: Ctx, note: string | null): Promise<MigrationRequestDetail> {
+  requireHumanAdmin(ctx);
+  requireRead(ctx);
+  if (!ctx.userId) fail('forbidden', 'Sign in to ask for help.');
+  const text = note?.trim().slice(0, 2000) || null;
+  return ctx.db.tx(async db => {
+    const [company] = await db.query<{ name: string; support_access: boolean }>(
+      `select name, support_access from companies where id = $1 for update`, [ctx.companyId]);
+    const [row] = await db.query<{ id: string; created_at: Date }>(
+      `insert into migration_requests (company_id, requested_by, source, note) values ($1, $2, 'quickbooks', $3) returning id, created_at`,
+      [ctx.companyId, ctx.userId, text],
+    );
+    const allowedSupport = !company!.support_access;
+    if (allowedSupport) {
+      await db.query(`update companies set support_access = true where id = $1`, [ctx.companyId]);
+      await audit(ctx, 'support.access_allowed', 'company', ctx.companyId, { reason: 'migration_request' }, db);
+    }
+    await audit(ctx, 'migration.requested', 'migration_request', row!.id, { source: 'quickbooks' }, db);
+    const [user] = await db.query<{ name: string; email: string }>(`select name, email from users where id = $1`, [ctx.userId]);
+    const [qb] = await db.query<{ name: string; realm: string; environment: string }>(
+      `select name, realm, environment from quickbooks_connections where company_id = $1`, [ctx.companyId]);
+    const [counts] = await db.query<{ feeds: string; transactions: string }>(
+      `select (select count(*) from source_accounts sa join connections c on c.id = sa.connection_id
+                where sa.company_id = $1 and c.status <> 'disconnected') as feeds,
+              (select count(*) from source_transactions where company_id = $1) as transactions`,
+      [ctx.companyId],
+    );
+    return {
+      id: row!.id, created: new Date(row!.created_at).toISOString(), note: text,
+      company: { id: ctx.companyId, name: company!.name },
+      requester: user ?? null,
+      quickBooks: qb ?? null,
+      feeds: Number(counts!.feeds), transactions: Number(counts!.transactions),
+      allowedSupport,
+    };
   });
 }

@@ -655,6 +655,15 @@ export interface QbStatus {
   /** One per scan, with what was undone listed apart from what still stands. `batches` are the imports applied from it, oldest first; a scan still open has none. */
   runs: { id: string; label: string; created: string; applied: boolean; undone: boolean; batches: string[]; matches: number }[];
   mappings: QbMapping[];
+  /** The latest ask for the Ducat team to do the import, within 90 days. */
+  help?: MigrationRequest | null;
+}
+
+/** A company's ask for the Ducat team to bring its QuickBooks books over for it. */
+export interface MigrationRequest {
+  id: string;
+  created: string;
+  note: string | null;
 }
 
 // ---- from core/quickbooks-suggest.ts

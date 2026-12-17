@@ -1,4 +1,5 @@
 import { existsSync } from 'node:fs';
+import { slackBot } from './slack';
 import { dirname, join } from 'node:path';
 import { connect, demoProvider, initEncryption, keyWrapper, masterKeys, migrate, registerProvider, rewrapFileKeys, startEnforcingPlans } from '@florin/core';
 import { createApp } from './app';
@@ -93,6 +94,7 @@ const deps: Deps = {
   webUrl: env.webUrl,
   apiUrl: env.apiUrl,
   quickBooks: env.quickBooks,
+  slack: env.slack ? { bot: slackBot(env.slack.token), migrations: env.slack.migrations } : undefined,
   mcpUrl: env.mcpUrl,
   production: env.production,
   passkeyRpId: env.passkeyRpId,

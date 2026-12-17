@@ -4,6 +4,7 @@ import { z } from 'zod';
 import * as core from '@florin/core';
 import { body, ctxOf, rateLimit, requireSession, type Deps } from './http';
 import { describeError } from './model';
+import { migrationConnectedMessage, migrationMessage } from './slack';
 import { connection, connectUrl, disconnectQuickBooks, finishConnection, scanOnline } from './providers/quickbooks';
 
 export function quickBooksCallback(deps: Deps): RequestHandler {
@@ -23,6 +24,7 @@ export function quickBooksCallback(deps: Deps): RequestHandler {
     const code = z.string().min(1).max(4096).parse(req.query.code);
     try {
       await finishConnection(deps, ctx, realm, code);
+      await tellTeamConnected(deps, ctx);
       res.redirect(url + '?connection=connected');
     } catch {
       res.redirect(url + '?connection=failed');
@@ -43,6 +45,16 @@ const selection = z.object({
     usePayee: z.boolean(), useMemo: z.boolean(), revision: z.string().length(64),
   })).min(1).max(100),
 });
+
+/** A company that asked the team for help has now connected QuickBooks: the team can start. */
+async function tellTeamConnected(deps: Deps, ctx: core.Ctx): Promise<void> {
+  if (!deps.slack || !(await core.migrationRequest(ctx))) return;
+  const linked = await connection(ctx);
+  const [company] = await deps.db.query<{ name: string }>(`select name from companies where id = $1`, [ctx.companyId]);
+  if (!linked || !company) return;
+  const m = migrationConnectedMessage({ id: ctx.companyId, name: company.name }, linked, deps.webUrl);
+  await deps.slack.bot.post(deps.slack.migrations, m.text, m.blocks);
+}
 
 /** Apply one approved batch, after reading the days it covers from QuickBooks Online again. */
 async function applyBatch(deps: Deps, ctx: core.Ctx, id: string, input: core.QbBatch): Promise<core.QbRun> {
@@ -89,7 +101,20 @@ export function quickBooksRoutes(deps: Deps) {
   });
   r.get('/', async (req, res) => {
     const ctx = ctxOf(req);
-    res.json({ configured: !!deps.quickBooks, connection: await connection(ctx), ...await core.quickBooksHistory(ctx) });
+    res.json({
+      configured: !!deps.quickBooks, connection: await connection(ctx), ...await core.quickBooksHistory(ctx),
+      help: await core.migrationRequest(ctx),
+    });
+  });
+  /** Asks the Ducat team to do the import. The team hears about it in Slack. */
+  r.post('/help', limit, async (req, res) => {
+    const { note } = body(req, z.object({ note: z.string().max(2000).nullish() }));
+    const request = await core.requestMigration(ctxOf(req), note ?? null);
+    if (deps.slack) {
+      const m = migrationMessage(request, deps.webUrl);
+      await deps.slack.bot.post(deps.slack.migrations, m.text, m.blocks);
+    }
+    res.status(201).json({ id: request.id, created: request.created, note: request.note });
   });
   r.post('/connect', limit, async (req, res) => {
     res.json({ url: await connectUrl(deps, ctxOf(req), req.auth!.tokenId) });

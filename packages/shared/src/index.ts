@@ -72,6 +72,7 @@ import type {
   TrialBalance,
   TxnStatus,
   QbStatus,
+  MigrationRequest,
   QbSuggestions,
   QbDecision,
   QbMapping,
@@ -740,6 +741,8 @@ export function createClient(options: ClientOptions = {}) {
         quickBooks: () => get<QbStatus>(`${c}/quickbooks`),
         connectQuickBooks: () => post<{ url: string }>(`${c}/quickbooks/connect`),
         disconnectQuickBooks: () => del(`${c}/quickbooks/connection`),
+        /** Asks the Ducat team to do the QuickBooks import; also lets the team see the books. */
+        askQuickBooksHelp: (note: string | null) => post<MigrationRequest>(`${c}/quickbooks/help`, { note }),
         scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>
           post<QbRun>(`${c}/quickbooks/runs`, source),
         quickBooksRun: (id: string) => get<QbRun>(`${c}/quickbooks/runs/${id}`),
