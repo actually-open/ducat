@@ -17,7 +17,9 @@ export function startNavigation() {
   function leaveMenus(event: PointerEvent) {
     if (event.pointerType !== 'mouse') return;
     clearTimeout(timer);
-    if (hover && !hover.contains(document.activeElement)) timer = window.setTimeout(close, 300);
+    if (hover) timer = window.setTimeout(() => {
+      if (hover && !hover.matches(':hover, :focus-within')) close();
+    }, 300);
   }
   header.addEventListener('pointerleave', leaveMenus, options);
   for (const link of header.querySelectorAll<HTMLElement>('.lp-brand, .site-tabs > a, .site-account')) {
@@ -25,6 +27,18 @@ export function startNavigation() {
   }
 
   for (const group of groups) {
+    const panel = group.querySelector<HTMLElement>(':scope > .site-menu, :scope > nav')!;
+    group.addEventListener('wheel', (event) => {
+      if (!group.open || event.ctrlKey || !event.deltaY) return;
+      // Native scrolling handles long lists. A list that fits has no scroll boundary
+      // to contain, and the trigger sits outside the scrollable panel.
+      if (panel.contains(event.target as Node) && panel.scrollHeight > panel.clientHeight) return;
+      event.preventDefault();
+      if (panel.scrollHeight > panel.clientHeight) {
+        const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? panel.clientHeight : 1;
+        panel.scrollTop += event.deltaY * unit;
+      }
+    }, { ...options, passive: false });
     if (!group.classList.contains('site-tab')) continue;
     group.addEventListener('pointerenter', (event) => {
       if (event.pointerType !== 'mouse') return;
