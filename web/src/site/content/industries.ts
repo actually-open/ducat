@@ -22,9 +22,9 @@ export const INDUSTRIES: LandingPage[] = [
         title: 'What to set up first',
         link: { path: '/tools/runway-calculator', label: 'Calculate your runway' },
         items: [
-          { title: 'Separate accounts', text: 'Connect Mercury, Brex, Ramp or Stripe directly, or use Plaid. Keep company spending on a business card.' },
-          { title: 'Simple categories', text: 'Separate funding from income so a new investment doesn’t hide a jump in expenses.' },
-          { title: 'A monthly close', text: 'Lock each month once it is reconciled. Diligence gets much easier later.' },
+          { screen: 'providers', title: 'Separate accounts', text: 'Connect Mercury, Brex, Ramp or Stripe directly, or use Plaid. Keep company spending on a business card.' },
+          { screen: 'capital', title: 'Simple categories', text: 'Separate funding from income so a new investment doesn’t hide a jump in expenses.' },
+          { screen: 'checklist', title: 'A monthly close', text: 'Lock each month once it is reconciled. Diligence gets much easier later.' },
         ],
       },
     ],
@@ -81,9 +81,9 @@ export const INDUSTRIES: LandingPage[] = [
         title: 'Your agency’s accounts',
         link: { path: '/tools/gross-margin-calculator', label: 'Calculate gross margin' },
         items: [
-          { title: 'Income', text: 'Retainers, projects and pass-through billings, each in its own account.' },
-          { title: 'Cost of delivery', text: 'Salaries of people who do client work, freelancers and production.' },
-          { title: 'Overhead', text: 'Rent, software, sales and administration.' },
+          { screen: 'profit', title: 'Income', text: 'Retainers, projects and pass-through billings, each in its own account.' },
+          { screen: 'costs', title: 'Cost of delivery', text: 'Salaries of people who do client work, freelancers and production.' },
+          { screen: 'expenses', title: 'Overhead', text: 'Rent, software, sales and administration.' },
         ],
       },
     ],
@@ -140,9 +140,9 @@ export const INDUSTRIES: LandingPage[] = [
       {
         title: 'What partners usually want to see',
         items: [
-          { title: 'Cash today', text: 'Operating balances and what is owed on cards.' },
-          { title: 'Overhead by month', text: 'Rent, staff, research and software, compared with last year.' },
-          { title: 'Draws', text: 'Partner draws booked to equity, so they stay out of expenses.' },
+          { screen: 'cashAccounts', title: 'Cash today', text: 'Operating balances and what is owed on cards.' },
+          { screen: 'trends', title: 'Overhead by month', text: 'Rent, staff, research and software, compared with last year.' },
+          { screen: 'capital', title: 'Draws', text: 'Partner draws booked to equity, so they stay out of expenses.' },
         ],
       },
     ],
@@ -190,9 +190,9 @@ export const INDUSTRIES: LandingPage[] = [
       {
         title: 'Keeping related companies straight',
         items: [
-          { title: 'Intercompany balances', text: 'When one company pays for another, book it as due from in the first and due to in the second. The two balances should always agree.' },
-          { title: 'Account names', text: 'Use matching account names and numbers, so reports line up when you compare them.' },
-          { title: 'Closing dates', text: 'Close each company for the same month before you compare or combine results.' },
+          { screen: 'journal', title: 'Intercompany balances', text: 'When one company pays for another, book it as due from in the first and due to in the second. The two balances should always agree.' },
+          { screen: 'accounts', title: 'Account names', text: 'Use matching account names and numbers, so reports line up when you compare them.' },
+          { screen: 'periods', title: 'Closing dates', text: 'Close each company for the same month before you compare or combine results.' },
         ],
       },
     ],

@@ -46,7 +46,7 @@ function Hero({ page }: { page: Page }) {
   const art = painting(page.path);
   const reference = page.kind === 'guide' || page.kind === 'term' || page.kind === 'tool';
   return (
-    <header className="site-hero" data-kind={page.kind}>
+    <header className="site-hero" data-kind={page.kind} data-daylight={'daylight' in art || undefined}>
       <img src={art.src} alt="" fetchPriority="high" style={{ objectPosition: art.focus }} />
       <div className="site-intro lp-wrap">
         {reference && <BackLink page={page} />}

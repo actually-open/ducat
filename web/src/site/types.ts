@@ -1,4 +1,5 @@
 import type { CalculatorId } from './calculators';
+import type { Screen } from './productScreens';
 
 /** The public pages around the front page: what each one says, as data. SitePage draws them. */
 
@@ -12,6 +13,8 @@ export interface Item {
   text: string;
   amount?: string;
 }
+
+export type Feature = Item & { screen: Screen };
 
 interface Base {
   /** The address, without the host or a trailing slash. */
@@ -29,9 +32,8 @@ export type Amount = { label: string; value: string };
 export type Exchange = { question: string; answer: string; detail?: Amount };
 
 export type Demo =
-  | { kind: 'statement'; title: string; caption: string; rows: Amount[]; total: Amount; card?: 'Ramp' | 'Brex' }
+  | { kind: 'screen'; title: string; screen: Screen }
   | { kind: 'match'; title: string; rows: Amount[]; total: Amount; before: string; after: string }
-  | { kind: 'folio'; title: string; period: string; sheets: { heading: string; rows: Amount[] }[] }
   | { kind: 'chat'; title: string; examples: Exchange[] }
   | { kind: 'compare'; title: string; rows: { name: string; label: string; share: number; result: string; note: string }[] }
   | { kind: 'runway' };
@@ -42,14 +44,14 @@ export interface LandingPage extends Base {
   lede: string;
   /** The product screenshot to show in place of a worked example. */
   shot?: 'home' | 'transactions' | 'review';
-  /** Annotations for the statement, document or product screenshot. */
+  /** Annotations for the product screenshot. */
   points?: Item[];
+  tour?: { title: string; steps: Feature[] };
   conversation?: { title: string; examples: Exchange[] };
-  sections: {
-    title: string;
-    items: Item[];
-    link?: { path: string; label: string };
-  }[];
+  sections: (
+    | { title: string; screen: Screen; items: Item[] }
+    | { title: string; items: Feature[]; link?: { path: string; label: string } }
+  )[];
   faq: Faq[];
 }
 

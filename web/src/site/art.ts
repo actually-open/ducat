@@ -32,8 +32,11 @@ const duomo = { src: terrace, focus: '54% 53%' };
 
 export function painting(path: string) {
   const section = path.split('/')[1];
-  if (path === '/services/business-taxes' || path === '/services/verified-books' || path === '/industries/crypto') return duomo;
-  if (section === 'product' || section === 'tools' || section === 'integrations') return arno;
+  if (path === '/services/business-taxes' || path.startsWith('/product/') || path.startsWith('/integrations/')) {
+    return { src: panorama, focus: 'center min(0px, 50% + 96px)', daylight: true };
+  }
+  if (path === '/services/verified-books' || path === '/industries/crypto') return duomo;
+  if (section === 'tools' || section === 'product' || section === 'integrations') return arno;
   if (section === 'guides' || section === 'glossary') return duomo;
   return sunset;
 }

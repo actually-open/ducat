@@ -10,20 +10,32 @@ export function startStories() {
   for (const deck of document.querySelectorAll<HTMLElement>('[data-deck]')) {
     const views = deck.querySelectorAll<HTMLElement>('[data-view]');
     const choices = deck.querySelectorAll<HTMLButtonElement>('[data-choice]');
-    const counter = deck.querySelector<HTMLElement>('[data-counter]');
-    const size = Number(deck.dataset.deck);
     const select = (index: number) => {
       deck.dataset.index = String(index);
       choices.forEach((button, i) => button.setAttribute('aria-pressed', String(i === index)));
       views.forEach((view) => { view.hidden = Number(view.dataset.view) !== index; });
-      if (counter) counter.textContent = `${index + 1} of ${size}`;
     };
     choices.forEach((button, i) => button.addEventListener('click', () => select(i), options));
-    for (const button of deck.querySelectorAll<HTMLButtonElement>('[data-turn]')) {
-      button.addEventListener('click', () => {
-        select((Number(deck.dataset.index) + Number(button.dataset.turn) + size) % size);
+  }
+
+  // Keep the image URL as a normal link for modified clicks and script-free pages.
+  const viewer = document.querySelector<HTMLDialogElement>('.screen-viewer');
+  if (viewer?.showModal) {
+    for (const link of document.querySelectorAll<HTMLAnchorElement>('.screen-preview, .site-shot')) {
+      link.addEventListener('click', (event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        const image = new Image();
+        image.alt = link.querySelector('img')!.alt;
+        image.src = link.href;
+        viewer.append(image);
+        viewer.showModal();
       }, options);
     }
+    viewer.addEventListener('click', (event) => {
+      if (event.target === viewer) viewer.close();
+    }, options);
+    viewer.addEventListener('close', () => viewer.querySelector('img')?.remove(), options);
   }
 
   const slider = document.querySelector<HTMLInputElement>('#monthly-spending');

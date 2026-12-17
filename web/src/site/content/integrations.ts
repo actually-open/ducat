@@ -1,7 +1,8 @@
+import type { Screen } from '../productScreens';
 import type { Faq, Item, LandingPage } from '../types';
 
 interface Spec {
-  slug: string;
+  slug: Screen | 'crypto-wallets';
   name: string;
   title: string;
   description: string;
@@ -240,6 +241,7 @@ export const INTEGRATIONS: LandingPage[] = SPECS.map((spec) => ({
       : spec.slug === 'banks' ? 'Add your first account.'
       : spec.slug === 'crypto-wallets' ? 'Connect your wallet.'
       : 'Connect ' + spec.name + ' to Ducat.',
+    screen: spec.slug === 'crypto-wallets' ? 'ethereum' : spec.slug,
     items: spec.steps,
   }],
   faq: spec.faq,

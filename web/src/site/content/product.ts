@@ -27,10 +27,10 @@ export const PRODUCT: LandingPage[] = [
       {
         title: 'What Ducat handles',
         items: [
-          { title: 'Bank and card feeds', text: 'Transactions come in from banks, cards, payment processors and crypto wallets, along with their older history.' },
-          { title: 'Review queue', text: 'Anything uncertain waits for you. Routine transactions can go through without you if you allow it.' },
-          { title: 'Receipts', text: 'Attach a receipt to a transaction, or text a photo of it and let Ducat find the matching charge.' },
-          { title: 'History and undo', text: 'See who or what made each change, undo any one of them, or put the whole books back to an earlier time.' },
+          { screen: 'providers', title: 'Bank and card feeds', text: 'Transactions come in from banks, cards, payment processors and crypto wallets, along with their older history.' },
+          { screen: 'groups', title: 'Review queue', text: 'Anything uncertain waits for you. Routine transactions can go through without you if you allow it.' },
+          { screen: 'files', title: 'Receipts', text: 'Attach a receipt to a transaction, or text a photo of it and let Ducat find the matching charge.' },
+          { screen: 'history', title: 'History and undo', text: 'See who or what made each change, undo any one of them, or put the whole books back to an earlier time.' },
         ],
       },
     ],
@@ -58,10 +58,10 @@ export const PRODUCT: LandingPage[] = [
       {
         title: 'What an agent can do in Ducat',
         items: [
-          { title: 'Answer from the ledger', text: 'Run a profit and loss, search transactions or explain why a balance moved, using posted entries.' },
-          { title: 'Work the review queue', text: 'Propose categories in bulk, match transfers and draft journal entries.' },
-          { title: 'Make large changes safely', text: 'Moving a vendor or reshaping the chart of accounts becomes one change set. You see the effect on net income before anything posts.' },
-          { title: 'Build what you need', text: 'Have your agent make a dashboard from your live books, with figures, charts and lists.' },
+          { screen: 'ledger', title: 'Answer from the ledger', text: 'Run a profit and loss, search transactions or explain why a balance moved, using posted entries.' },
+          { screen: 'suggestion', title: 'Work the review queue', text: 'Propose categories in bulk, match transfers and draft journal entries.' },
+          { screen: 'changes', title: 'Make large changes safely', text: 'Moving a vendor or reshaping the chart of accounts becomes one change set. You see the effect on net income before anything posts.' },
+          { screen: 'spending', title: 'Build what you need', text: 'Have your agent make a dashboard from your live books, with figures, charts and lists.' },
         ],
       },
     ],
@@ -82,11 +82,11 @@ export const PRODUCT: LandingPage[] = [
     lede: 'Ask about a charge, send a receipt or approve an entry in iMessage or Telegram.',
     sections: [
       {
-        title: 'Made for a small screen',
+        title: 'What you can do by text',
         items: [
-          { title: 'Charts as pictures', text: 'Ask for a chart of spending by month. Follow up with “without payroll?” in the same thread.' },
-          { title: 'Scheduled recaps', text: 'A daily or weekly recap, spending insights and merchant alerts are there to turn on. They are off until you ask.' },
-          { title: 'Limits on approvals', text: 'Set a limit for approvals by text. Choose which charges to approve and reply to the preview to confirm.' },
+          { screen: 'spending', title: 'Ask for a chart', text: 'Text “Show my monthly spending.” Follow up with “Can you leave out payroll?”' },
+          { screen: 'recaps', title: 'Schedule a recap', text: 'Turn on iMessage recaps in Settings. Get one every day or just on Fridays.' },
+          { screen: 'limits', title: 'Set an approval limit', text: 'Choose how much you can approve by iMessage. Larger amounts wait for you in Ducat.' },
         ],
       },
     ],
@@ -114,10 +114,10 @@ export const PRODUCT: LandingPage[] = [
       {
         title: 'The reports in Ducat',
         items: [
-          { title: 'Profit and loss', text: 'Income and expenses for any period, by month, class or department.' },
-          { title: 'Balance sheet', text: 'What the company owns and owes on any date.' },
-          { title: 'Trial balance', text: 'Every account’s balance, for you or your tax preparer to check.' },
-          { title: 'Cash', text: 'What is in each account today and how it has moved.' },
+          { screen: 'profit', title: 'Profit and loss', text: 'Income and expenses for any period, by month, class or department.' },
+          { screen: 'balance', title: 'Balance sheet', text: 'What the company owns and owes on any date.' },
+          { screen: 'trial', title: 'Trial balance', text: 'Every account’s balance, for you or your tax preparer to check.' },
+          { screen: 'cash', title: 'Cash', text: 'What is in each account today and how it has moved.' },
         ],
       },
     ],
@@ -136,19 +136,22 @@ export const PRODUCT: LandingPage[] = [
     description: 'Close your books each month with a checklist: clear the queue, reconcile to statements and lock the period so reported numbers stay put.',
     h1: 'Close the books each month.',
     lede: 'Find missing statements and uncategorized charges. Lock the month once the balances agree.',
-    points: [
-      { title: 'Open items', text: 'See what is left to review, match or reconcile before the month is done.' },
-      { title: 'Reconciliation', text: 'Check each account against its statement and see any difference.' },
-      { title: 'Closed periods', text: 'Nothing dated in a closed month can change, whether a person, a rule or an agent tries.' },
-    ],
+    tour: {
+      title: 'The close checklist',
+      steps: [
+        { screen: 'checklist', title: 'Open items', text: 'See what is left to review, match or reconcile before the month is done.' },
+        { screen: 'reconcile', title: 'Reconciliation', text: 'Check each account against its statement and see any difference.' },
+        { screen: 'closePortal', title: 'Closed periods', text: 'Nothing dated in a closed month can change, whether a person, a rule or an agent tries.' },
+      ],
+    },
     sections: [
       {
-        title: 'How a close works in Ducat',
+        title: 'Closing a month in Ducat',
         items: [
-          { title: '1. Clear the queue', text: 'Approve or correct the transactions that are still waiting.' },
-          { title: '2. Fix what looks wrong', text: 'Ducat looks for balances that disagree with the bank, unmatched transfers and money left uncategorized, and fixes what it can.' },
-          { title: '3. Reconcile', text: 'Enter the statement balance for each account and settle any gap.' },
-          { title: '4. Close', text: 'Lock the month. Late items post to the first open month. Reopening takes a written reason.' },
+          { screen: 'groups', title: '1. Clear the queue', text: 'Approve or correct the transactions that are still waiting.' },
+          { screen: 'fix', title: '2. Fix what looks wrong', text: 'Ducat looks for balances that disagree with the bank, unmatched transfers and money left uncategorized, and fixes what it can.' },
+          { screen: 'reconcile', title: '3. Reconcile', text: 'Enter the statement balance for each account and settle any gap.' },
+          { screen: 'close', title: '4. Close', text: 'Lock the month. Late items post to the first open month. Reopening takes a written reason.' },
         ],
       },
     ],
@@ -175,10 +178,10 @@ export const PRODUCT: LandingPage[] = [
       {
         title: 'A way through the backlog',
         items: [
-          { title: 'Fill the gaps', text: 'Import a CSV for an account that cannot be connected or whose feed starts too late.' },
-          { title: 'Keep earlier work', text: 'If someone categorized part of it in QuickBooks, bring those categories over.' },
-          { title: 'Run a check', text: 'Press Fix it and Ducat looks for mismatched balances, missed transfers and leftovers in Uncategorized.' },
-          { title: 'Set a save point', text: 'Name a moment before a big change, so you can return to it.' },
+          { screen: 'csv', title: 'Fill the gaps', text: 'Import a CSV for an account that cannot be connected or whose feed starts too late.' },
+          { screen: 'quickbooksUpload', title: 'Keep earlier work', text: 'If someone categorized part of it in QuickBooks, bring those categories over.' },
+          { screen: 'fix', title: 'Run a check', text: 'Press Fix it and Ducat looks for mismatched balances, missed transfers and leftovers in Uncategorized.' },
+          { screen: 'savePoint', title: 'Set a save point', text: 'Name a moment before a big change, so you can return to it.' },
         ],
       },
     ],
