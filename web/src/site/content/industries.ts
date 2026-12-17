@@ -32,7 +32,7 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'Is bookkeeping free for startups?', answer: 'Yes. Bring your own AI agent and keep your books for free with up to three connections.' },
       { question: 'Do I need a bookkeeper before raising?', answer: 'You need books that are current and reconciled. Early on, a founder with Ducat can do that. Move to the Verified plan when you want a person to review them.' },
       { question: 'Can Ducat run payroll?', answer: 'No. Keep using your payroll provider. Its withdrawals come in through your bank feed and Ducat categorizes them.' },
-      { question: 'Does Ducat claim R&D tax credits?', answer: 'No. It can keep the wages, contractors and cloud costs an R&D credit study starts from in separate accounts.' },
+      { question: 'Does Ducat claim R&D tax credits?', answer: 'Ducat can estimate the federal credit for a US C corporation from your project notes and the wages, supplies, cloud and contractor costs you enter. A tax professional confirms what qualifies and files the claim with your return. Larger claims need a specialist.' },
     ],
   },
   {
