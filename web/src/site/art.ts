@@ -32,6 +32,7 @@ const duomo = { src: terrace, focus: '54% 53%' };
 
 export function painting(path: string) {
   const section = path.split('/')[1];
+  if (path === '/services/business-taxes' || path === '/services/verified-books' || path === '/industries/crypto') return duomo;
   if (section === 'product' || section === 'tools' || section === 'integrations') return arno;
   if (section === 'guides' || section === 'glossary') return duomo;
   return sunset;

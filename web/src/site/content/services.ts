@@ -31,16 +31,16 @@ export const SERVICES: LandingPage[] = [
     lede: 'On the Verified plan, our team checks your entries and signs off on each month before you share the numbers.',
     points: [
       { title: 'Monthly review', text: 'Once you’ve approved the charges in your queue, our team checks the month’s entries.' },
-      { title: 'A flat price', text: '$250 a month, with Ducat’s AI, unlimited connections and customer support included.' },
       { title: 'Shared records', text: 'You see the same books the reviewer sees, and every change is recorded.' },
+      { title: 'Sign-off', text: 'The Ducat team signs off on the month. Verified costs $250 a month and includes Ducat’s AI, unlimited connections and customer support.' },
     ],
     sections: [
       {
         title: 'When a review is worth it',
         items: [
-          { title: 'Others rely on the numbers', text: 'A lender, partner or investor reads your reports and you want a second pair of eyes on them first.' },
-          { title: 'You handle bookkeeping yourself', text: 'You know the purchases. A reviewer can check how they fit together across the month.' },
-          { title: 'You are preparing for a deal', text: 'A run of reviewed months is easier to defend than a rushed cleanup.' },
+          { title: 'Sharing reports', text: 'A lender, partner or investor reads your reports and you want a second pair of eyes on them first.' },
+          { title: 'Doing it yourself', text: 'You know the purchases. A reviewer can check how they fit together across the month.' },
+          { title: 'Selling a business', text: 'A run of reviewed months is easier to defend than a rushed cleanup.' },
         ],
       },
     ],
@@ -63,13 +63,13 @@ export const SERVICES: LandingPage[] = [
       { title: 'Traceable numbers', text: 'Open any total to the transactions behind it, with receipts and an approval history.' },
       { title: 'Viewer access', text: 'Invite a buyer’s accountant or your adviser as a viewer, and remove them when the deal is done.' },
     ],
-    fixes: {
-      title: 'Questions buyers ask',
-      rows: [
-        { problem: 'Revenue in the deck does not match the bank.', answer: 'Processor charges, fees, refunds and payouts are separate lines, so gross revenue ties to deposits.' },
-        { problem: 'Personal and one-off costs are mixed into operating expenses.', answer: 'Give them accounts or a class of their own, and adjustments to earnings are easy to show.' },
-        { problem: 'Old months were changed after they were reported.', answer: 'A closed month cannot change. Corrections post to an open month and say what they correct.' },
-        { problem: 'Annual contracts make monthly margins jump around.', answer: 'Prepaid costs are spread over their term, so the trend reflects the business.' },
+    conversation: {
+      title: 'What will a buyer ask?',
+      examples: [
+        { question: 'Why are deposits lower than sales?', answer: 'March deposits were $3,200 below sales. Processing fees account for $2,400 and refunds for the other $800.' },
+        { question: 'Which costs were one-offs?', answer: 'The $18,400 in legal fees came from a single invoice for the deal. Dana approved it on March 15.' },
+        { question: 'Have last quarter’s numbers changed?', answer: 'The quarter is locked. The correction to March’s travel bill appears in April with a link to the original entry.' },
+        { question: 'Why did our margins move?', answer: 'March includes the $18,400 legal bill. That’s the biggest change from February.' },
       ],
     },
     sections: [
@@ -82,12 +82,9 @@ export const SERVICES: LandingPage[] = [
           { title: 'After the close', text: 'Keep the books running through the handover, with the buyer’s team invited in.' },
         ],
       },
-      {
-        title: 'What Ducat does and who else you need',
-        text: 'Ducat keeps and, on the Verified plan, reviews your books. A deal usually also needs a lawyer, a tax adviser to structure it and often an accounting firm to write a quality of earnings report. Clean books make that work shorter.',
-      },
     ],
     faq: [
+      { question: 'Who else should I involve in a deal?', answer: 'Ducat keeps and, on the Verified plan, reviews your books. A deal usually also needs a lawyer, a tax adviser to structure it and often an accounting firm to write a quality of earnings report. Clean books make that work shorter.' },
       { question: 'When should I get my books ready for a sale?', answer: 'Six to twelve months ahead if you can. Buyers usually ask for two to three years of monthly figures, and it takes time to reconcile them.' },
       { question: 'Does Ducat write quality of earnings reports?', answer: 'No. An independent accounting firm does that. Ducat gives them a reconciled ledger and a source for each figure.' },
       { question: 'What will a buyer ask for?', answer: 'Monthly profit and loss statements and balance sheets, bank statements and reconciliations, tax returns, revenue by customer, debts, and an explanation of unusual items.' },

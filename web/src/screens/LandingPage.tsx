@@ -14,7 +14,7 @@ import phoneReview from '../assets/landing/phone-approvals.webp';
 import { useDocumentTitle } from '../lib/hooks';
 import { QUESTIONS } from '../site/home';
 import { Plans } from '../site/Plans';
-import { FlorentineLily, SiteFooter, SiteHeader } from '../site/SiteFrame';
+import { SiteFooter, SiteHeader } from '../site/SiteFrame';
 import { Icon } from '../ui/Icon';
 import { LandingChat } from './LandingChat';
 
@@ -130,7 +130,6 @@ export function LandingPage() {
         <Pricing />
 
         <section className="lp-faq lp-wrap" id="faq" aria-labelledby="faq-title">
-          <FlorentineLily />
           <h2 id="faq-title">Common questions</h2>
           <div>
             {QUESTIONS.map(({ question, answer }) => (

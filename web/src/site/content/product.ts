@@ -15,12 +15,12 @@ export const PRODUCT: LandingPage[] = [
       { title: 'Recurring purchases', text: 'Set a rule once and everything it matches is handled the same way from then on.' },
       { title: 'Corrections', text: 'Posted entries are never edited. When you correct an entry, Ducat records the reversal and the replacement in History.' },
     ],
-    fixes: {
-      title: 'Everyday transactions',
-      rows: [
-        { problem: 'You categorize a month of card charges in one sitting.', answer: 'Suggestions arrive with the transactions. You approve one, or every charge from the same merchant, at once.' },
-        { problem: 'Transfers between your own accounts show up as income or spending.', answer: 'Ducat finds both sides of a transfer and matches them, so neither reaches the profit and loss.' },
-        { problem: 'One month carries the full cost of an annual software subscription.', answer: 'Spread the payment over the months it covers. Each month carries its share.' },
+    conversation: {
+      title: 'A month of purchases.',
+      examples: [
+        { question: 'Can I approve a whole month at once?', answer: 'Yes. I’ve grouped the 14 AWS charges under Hosting. You can approve all 14 together or review them one by one.' },
+        { question: 'Why is a transfer showing up as sales?', answer: 'That $5,000 deposit came from savings. I found the matching withdrawal and proposed a transfer for you to review.' },
+        { question: 'Can I split an annual bill over 12 months?', answer: 'Yes. For the $1,200 subscription, that works out to $100 a month. I can draft the entries for you to review.' },
       ],
     },
     sections: [
@@ -64,12 +64,9 @@ export const PRODUCT: LandingPage[] = [
           { title: 'Build what you need', text: 'Have your agent make a dashboard from your live books, with figures, charts and lists.' },
         ],
       },
-      {
-        title: 'What happens after approval',
-        text: 'Every entry has to balance. A closed month stays locked. History shows which agent made a change and lets you undo it.',
-      },
     ],
     faq: [
+      { question: 'What happens after approval?', answer: 'Every entry has to balance. A closed month stays locked. History shows which agent made a change and lets you undo it.' },
       { question: 'How do I connect Claude?', answer: 'Add Ducat as a custom connector with its MCP address and approve it on Ducat’s consent screen, where you choose the company and the access. Claude Code can also connect with an API token.' },
       { question: 'Does it cost anything?', answer: 'Using your own agent is free in Ducat. Your AI provider may charge you separately.' },
       { question: 'Can the agent move money?', answer: 'No. Ducat records money that has moved. It has no way to send a payment.' },
@@ -83,18 +80,13 @@ export const PRODUCT: LandingPage[] = [
     description: 'Ask about spending, approve transactions and send receipts by text. Ducat is an AI accountant on iMessage and Telegram that works from your real books.',
     h1: 'Text your AI accountant.',
     lede: 'Ask about a charge, send a receipt or approve an entry in iMessage or Telegram.',
-    points: [
-      { title: 'Follow-up questions', text: '“What did we spend last month?” Then “without payroll?” Ducat keeps up with the thread.' },
-      { title: 'Send receipts', text: 'Text a photo. Ducat finds the matching charge and attaches it when you say yes.' },
-      { title: 'Approve by text', text: 'Look over what is waiting, leave out the ones you doubt and approve the rest.' },
-    ],
     sections: [
       {
         title: 'Made for a small screen',
         items: [
-          { title: 'Charts as pictures', text: 'Ask for spending over time and a chart comes back in the chat.' },
+          { title: 'Charts as pictures', text: 'Ask for a chart of spending by month. Follow up with “without payroll?” in the same thread.' },
           { title: 'Scheduled recaps', text: 'A daily or weekly recap, spending insights and merchant alerts are there to turn on. They are off until you ask.' },
-          { title: 'Limits on approvals', text: 'You set how large an approval by text can be. Approving takes a typed reply to a preview.' },
+          { title: 'Limits on approvals', text: 'Set a limit for approvals by text. Choose which charges to approve and reply to the preview to confirm.' },
         ],
       },
     ],
@@ -128,12 +120,9 @@ export const PRODUCT: LandingPage[] = [
           { title: 'Cash', text: 'What is in each account today and how it has moved.' },
         ],
       },
-      {
-        title: 'Custom reports',
-        text: 'Ask for “software spend by month, with the five largest vendors” and Ducat makes a page with the figures, a chart and the transactions. It stays under Views until you delete it.',
-      },
     ],
     faq: [
+      { question: 'Can I build a custom report?', answer: 'Ask for “software spend by month, with the five largest vendors” and Ducat makes a page with the figures, a chart and the transactions. It stays under Views until you delete it.' },
       { question: 'Can I export reports?', answer: 'Yes, to CSV. You can also invite your accountant or an investor as a viewer, so they can look for themselves.' },
       { question: 'Does Ducat have a statement of cash flows?', answer: 'Ducat has a cash report with balances and activity by account. It does not yet produce a formal statement of cash flows.' },
       { question: 'Can I see results by location or product line?', answer: 'Yes. Make a class or department for each one and tag transactions with it as you review them.' },

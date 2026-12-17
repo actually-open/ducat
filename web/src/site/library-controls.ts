@@ -25,3 +25,21 @@ export function startGlossarySearch() {
   filter();
   return () => input.removeEventListener('input', filter);
 }
+
+/** Count the actual tasks so a checklist can span several sections. */
+export function startChecklist() {
+  const meter = document.querySelector<HTMLElement>('.site-progress');
+  if (!meter) return;
+  const checks = document.querySelectorAll<HTMLInputElement>('.site-checklist input');
+  if (!checks.length) return;
+  const bar = meter.querySelector('progress')!;
+  bar.max = checks.length;
+  meter.hidden = false;
+  const update = () => {
+    bar.value = [...checks].filter((input) => input.checked).length;
+    meter.querySelector('output')!.textContent = `${bar.value} of ${bar.max} complete`;
+  };
+  checks.forEach((input) => input.addEventListener('change', update));
+  update();
+  return () => checks.forEach((input) => input.removeEventListener('change', update));
+}

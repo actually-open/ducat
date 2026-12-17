@@ -10,6 +10,7 @@ export interface Faq {
 export interface Item {
   title: string;
   text: string;
+  amount?: string;
 }
 
 interface Base {
@@ -24,15 +25,16 @@ interface Base {
   h1: string;
 }
 
-/** A worked example shown alongside the feature descriptions. */
-export type Demo = { title: string } & (
-  | { kind: 'table'; rows: { label: string; value: string }[]; total?: { label: string; value: string }; note?: string }
-  | { kind: 'filing'; company: string; year: number }
-  | { kind: 'bars'; unit: '%' | '$'; rows: { label: string; value: number }[]; note: string }
-  | { kind: 'steps'; steps: { text: string; note?: string; done: boolean }[] }
-  | { kind: 'trail'; steps: { label: string; value: string }[] }
-  | { kind: 'chat'; lines: { from: 'you' | 'ducat'; text: string }[] }
-);
+export type Amount = { label: string; value: string };
+export type Exchange = { question: string; answer: string; detail?: Amount };
+
+export type Demo =
+  | { kind: 'statement'; title: string; caption: string; rows: Amount[]; total: Amount; card?: 'Ramp' | 'Brex' }
+  | { kind: 'match'; title: string; rows: Amount[]; total: Amount; before: string; after: string }
+  | { kind: 'folio'; title: string; period: string; sheets: { heading: string; rows: Amount[] }[] }
+  | { kind: 'chat'; title: string; examples: Exchange[] }
+  | { kind: 'compare'; title: string; rows: { name: string; label: string; share: number; result: string; note: string }[] }
+  | { kind: 'runway' };
 
 /** What one product area, service, kind of business or integration is. */
 export interface LandingPage extends Base {
@@ -40,15 +42,12 @@ export interface LandingPage extends Base {
   lede: string;
   /** The product screenshot to show in place of a worked example. */
   shot?: 'home' | 'transactions' | 'review';
-  /** Three or four short points. */
-  points: Item[];
-  /** What goes wrong today, and what Ducat does about it. */
-  fixes?: { title: string; rows: { problem: string; answer: string }[] };
+  /** Annotations for the statement, document or product screenshot. */
+  points?: Item[];
+  conversation?: { title: string; examples: Exchange[] };
   sections: {
     title: string;
-    text?: string;
-    items?: Item[];
-    steps?: string[];
+    items: Item[];
     link?: { path: string; label: string };
   }[];
   faq: Faq[];
