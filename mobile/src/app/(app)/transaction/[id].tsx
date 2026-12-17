@@ -2,8 +2,8 @@ import { formatDate, formatMoney, type Account, type SourceTransaction } from '@
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategorySheet } from '@/components/CategorySheet';
 import { ChevronRight, CloseIcon } from '@/components/icons';
@@ -13,6 +13,7 @@ import { Bone, CardBones, Placeholder, RowBones } from '@/components/Skeleton';
 import { Button, Card, Hairline, Note, Screen, SectionLabel } from '@/components/ui';
 import { peek } from '@/lib/cache';
 import { useLive } from '@/lib/live';
+import { chainLogo } from '@/lib/providerLogos';
 import { openedKey } from '@/lib/queries';
 import { useReview, type Resolution } from '@/lib/review';
 import { describeError, useApi } from '@/lib/session';
@@ -153,7 +154,19 @@ const statusText: Record<SourceTransaction['status'], string> = {
   excluded: 'This transaction is excluded from the books.',
 };
 
+/**
+ * Measures its own room: usually a sheet below the clock, but opened from a link with the app closed it can fill the
+ * screen, and then its bar must clear the clock. The app's own insets are the whole screen's and cannot tell.
+ */
 export default function TransactionScreen() {
+  return (
+    <SafeAreaProvider>
+      <Transaction />
+    </SafeAreaProvider>
+  );
+}
+
+function Transaction() {
   const s = useStyles();
   const t = useTheme();
   const insets = useSafeAreaInsets();
@@ -250,7 +263,7 @@ export default function TransactionScreen() {
   return (
     <Screen>
       <View style={{ flex: 1 }}>
-        <View style={[s.bar, { marginTop: Platform.OS === 'ios' ? 0 : insets.top }]}>
+        <View style={[s.bar, { marginTop: insets.top }]}>
           <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={s.close}>
             <CloseIcon size={22} color={t.textSecondary} />
           </Pressable>
@@ -280,9 +293,9 @@ export default function TransactionScreen() {
           <>
             <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
               <View style={s.hero}>
-                {txn.logo ? (
+                {txn.logo || chainLogo(txn) ? (
                   <View style={s.logo}>
-                    <Logo name={txn.merchantName ?? txn.description} logo={txn.logo} size={60} />
+                    <Logo name={txn.merchantName ?? txn.description} logo={txn.logo} local={chainLogo(txn)} size={60} />
                   </View>
                 ) : (
                   <View style={s.avatar}>
@@ -318,6 +331,7 @@ export default function TransactionScreen() {
                 {[
                   ['Date', formatDate(txn.date)],
                   ['Account', txn.sourceAccountName],
+                  ...(txn.onchain?.networkName ? [['Network', txn.onchain.networkName]] : []),
                   ['Direction', txn.amount > 0 ? 'Money in' : 'Money out'],
                   ...(txn.merchantName && txn.description && txn.description.toLowerCase() !== txn.merchantName.toLowerCase()
                     ? [['Bank description', txn.description]]

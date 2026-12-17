@@ -640,13 +640,19 @@ a.activity-item:hover {
 }
 .txn-table .col-date {
   /* "Nov 25, 2025" and the cell's padding; any narrower and the date runs into the description */
-  width: 124px;
+  width: 116px;
 }
 .txn-table .col-account {
-  width: 180px;
+  width: 170px;
 }
 .txn-table .col-category {
-  width: 36%;
+  width: 32%;
+}
+/* with nothing to accept, the category needs less room and the description gets it */
+@media (min-width: 1001px) {
+  .txn-table.is-settled .col-category {
+    width: 24%;
+  }
 }
 .txn-table .col-amount {
   width: 128px;
@@ -698,6 +704,12 @@ a.activity-item:hover {
   }
   .txn-table .col-amount {
     width: 104px;
+  }
+}
+@media (max-width: 760px) {
+  /* scrolls sideways here: wide enough that a name is still readable beside its category */
+  .table-scroll > .txn-table {
+    min-width: 780px;
   }
 }
 .category-posted {
@@ -1039,7 +1051,13 @@ a.activity-item:hover {
   height: 60px;
 }
 .txn-table .txn-title {
+  /* a long title takes a second line before it is cut short */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   font-weight: 550;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 .txn-amount {
   font-weight: 550;

@@ -2,6 +2,7 @@ import { formatDate, formatMoney, isoToday, type SourceTransaction } from '@flor
 import { Pressable, Text, View } from 'react-native';
 
 import { Logo } from '@/components/Logo';
+import { chainLogo } from '@/lib/providerLogos';
 import { hairlineWidth, radius, space, tabular, themed, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
@@ -153,7 +154,7 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
     >
       {wide ? (
         <>
-          <Logo name={name} logo={txn.logo} size={28} />
+          <Logo name={name} logo={txn.logo} local={chainLogo(txn)} size={28} />
           <View style={s.nameCell}>
             <Text style={s.name} numberOfLines={1}>
               {name}
@@ -169,10 +170,10 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
         </>
       ) : (
         <>
-          <Logo name={name} logo={txn.logo} size={36} />
+          <Logo name={name} logo={txn.logo} local={chainLogo(txn)} size={36} />
           <View style={s.stackedText}>
             <View style={s.line}>
-              <Text style={[s.name, s.nameStacked]} numberOfLines={1}>
+              <Text style={[s.name, s.nameStacked]} numberOfLines={2}>
                 {name}
               </Text>
               <Text style={[s.amount, amountColor]}>{amount}</Text>
