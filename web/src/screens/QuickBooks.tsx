@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
-import type { Account, Connection, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, QbSuggestions, SourceAccount, TrackingCategory } from '@florin/shared';
+import type { Account, Connection, MigrationRequest, QbAllocation, QbCandidate, QbDecision, QbMapping, QbReview, QbRun, QbStatus, QbSuggestions, SourceAccount, TrackingCategory } from '@florin/shared';
 import { toIso } from '../lib/dates';
 import { dateTime, fullDay, plural } from '../lib/format';
 import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
@@ -9,7 +9,7 @@ import { useCompany } from '../state/company';
 import { useConfirm } from '../ui/overlay';
 import { firstSyncRunning } from './Settings';
 import {
-  Badge, Button, Card, Checkbox, ErrorState, Field, FormError, Input, LinkButton, Notice, PageHeader, Select, SkeletonRows,
+  Badge, Button, Card, Checkbox, ErrorState, Field, FormError, Input, LinkButton, Notice, PageHeader, Select, SkeletonRows, Textarea,
 } from '../ui/primitives';
 import '../styles/quickbooks.css';
 
@@ -397,6 +397,8 @@ export function QuickBooks() {
             !feeds.length || syncing || (online ? !status.configured || !from || !to || from > to : !file)}>{title}</Button>
         </div>
       </Card>
+      <HelpCard asked={status.help ?? null} connected={!!status.connection} configured={status.configured}
+        onAsked={() => void data.reload()} connect={connect} />
       {status.runs.length > 0 && <Card title="Recent imports">
         {status.runs.map(r => <div className="qb-between qb-rule" key={r.id + r.applied + r.undone}>
           <div><strong>{r.label}</strong><div className="qb-muted">{dateTime(r.created)} · {r.undone ? 'Undone' :
@@ -546,6 +548,37 @@ export function QuickBooks() {
     </>}
     <FormError message={action.error} />
   </div>;
+}
+
+/** The done-for-you path: the person connects QuickBooks, and the Ducat team reviews and does the import. */
+function HelpCard({ asked, connected, configured, onAsked, connect }: {
+  asked: MigrationRequest | null; connected: boolean; configured: boolean; onAsked: () => void; connect: () => Promise<void>;
+}) {
+  const { api } = useCompany();
+  const action = useAction();
+  const [note, setNote] = useState('');
+  const ask = () => action.run(async () => {
+    await api.askQuickBooksHelp(note.trim() || null);
+    onAsked();
+    // the team needs QuickBooks connected to do the work, so the ask goes straight on to Intuit
+    if (!connected && configured) await connect();
+  });
+  if (asked) return <Card title="Ducat is on it">
+    <p>You asked the Ducat team to bring your books over on {new Date(asked.created).toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}.
+      {connected ? ' We have your QuickBooks connection and will email you when everything is synced.' : ' Connect QuickBooks above so we can start.'}</p>
+  </Card>;
+  return <Card title="Want us to do this for you?">
+    <p>Connect QuickBooks and the Ducat team will review your books, match everything up and get it synced. We'll email you when it's ready.</p>
+    <Field label="Anything we should know?" hint="Optional">
+      <Textarea rows={2} maxLength={2000} value={note} onChange={e => setNote(e.target.value)}
+        placeholder="Years to bring over, accounts to skip, a deadline…" />
+    </Field>
+    <p className="qb-muted">Asking lets the Ducat team see your books. You can turn that off in Settings at any time.</p>
+    <FormError message={action.error} />
+    <div className="qb-between"><span />
+      <Button variant="primary" busy={action.busy} onClick={ask}>{connected || !configured ? 'Have Ducat do it' : 'Connect QuickBooks and have Ducat do it'}</Button>
+    </div>
+  </Card>;
 }
 
 function Allocation({ lines, tracking }: { lines: QbAllocation[]; tracking: TrackingCategory[] }) {

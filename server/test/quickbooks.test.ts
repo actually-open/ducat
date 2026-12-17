@@ -15,6 +15,7 @@ let base: string;
 let cookie: string;
 let bank: string;
 let mapping: core.QbMapping;
+let posts: [string, string, unknown[] | undefined][];
 const csv = `Date,Transaction Type,Account,Name,Category,Amount,Transaction ID,Memo
 11/03/2026,Expense,Operating,Figma,Software,-450,201,
 11/04/2026,Expense,Operating,Slack,Software,-875,202,Team seats
@@ -34,12 +35,14 @@ async function call(path: string, body?: unknown, method = body ? 'POST' : 'GET'
 
 beforeEach(async () => {
   cookie = '';
+  posts = [];
   db = await core.connect({});
   await core.migrate(db);
   const deps: Deps = {
     db, webUrl: 'http://web.test', apiUrl: 'http://api.test', production: false, model: null, ask: null,
     messaging: { configured: false, lineNumber: null, assign: async () => null },
     quickBooks: { clientId: 'fixture-id', secret: 'fixture-secret', environment: 'sandbox' },
+    slack: { bot: { post: async (channel, text, blocks) => { posts.push([channel, text, blocks]); } }, migrations: 'logs-migrations' },
   };
   const app = createApp(deps, { root: [mcpRouter(deps)] });
   server = app.listen(0, '127.0.0.1');
@@ -90,6 +93,29 @@ async function scan(text = csv) {
 }
 
 describe('QuickBooks transaction updates', () => {
+  it('takes a done-for-you request, lets the team in and tells #logs-migrations', async () => {
+    expect((await call(base)).json.help).toBeNull();
+    const asked = await call(base + '/help', { note: 'Bring over 2025 and 2026 <please>' });
+    expect(asked.status, JSON.stringify(asked.json)).toBe(201);
+    expect((await call(base)).json.help).toMatchObject({ id: asked.json.id, note: 'Bring over 2025 and 2026 <please>' });
+    const [company] = await db.query<{ support_access: boolean }>('select support_access from companies where id = $1', [ctx.companyId]);
+    expect(company!.support_access).toBe(true);
+    expect(posts).toHaveLength(1);
+    const [channel, text, blocks] = posts[0]!;
+    expect(channel).toBe('logs-migrations');
+    expect(text).toBe('QuickBooks migration requested by Northwind');
+    const shown = JSON.stringify(blocks);
+    expect(shown).toContain('Owner (imports@example.test)');
+    expect(shown).toContain('Not connected yet');
+    expect(shown).toContain('Turned on by this request');
+    expect(shown).toContain('&lt;please&gt;');
+    expect(shown).toContain(`http://web.test/c/${ctx.companyId}`);
+    // a second ask is kept too, and says the team was already let in
+    await call(base + '/help', {});
+    expect(JSON.stringify(posts[1]![2])).toContain('Already on');
+  });
+
+
   it('detects ambiguous, missing and human matches, corrects and splits without duplicating the feed, retries and undoes', async () => {
     const { path, review, body } = await scan();
     expect(review.rows).toHaveLength(5);

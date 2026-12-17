@@ -45,6 +45,7 @@ import { QuickBooksPlans1800800000000 } from './1800800000000-QuickBooksPlans';
 import { BookVersions1800900000000 } from './1800900000000-BookVersions';
 import { WalletHoldings1801000000000 } from './1801000000000-WalletHoldings';
 import { AddCoinbaseSlashRho1801100000000 } from './1801100000000-AddCoinbaseSlashRho';
+import { MigrationRequests1801200000000 } from './1801200000000-MigrationRequests';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -97,4 +98,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   BookVersions1800900000000,
   WalletHoldings1801000000000,
   AddCoinbaseSlashRho1801100000000,
+  MigrationRequests1801200000000,
 ];
