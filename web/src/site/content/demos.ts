@@ -1,6 +1,6 @@
 import type { Demo } from '../types';
 
-/** A worked example for a page's opening, by the page's address. The figures are made up and add up. */
+/** Illustrative examples by page, with sample figures that add up. */
 export const DEMOS: Record<string, Demo> = {
   '/product/text-your-accountant': {
     kind: 'chat', title: 'Ducat on iMessage',

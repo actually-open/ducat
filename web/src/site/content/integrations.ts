@@ -22,7 +22,7 @@ const SPECS: Spec[] = [
     title: 'Import QuickBooks Categories Into Ducat',
     description: 'Moving from QuickBooks? Bring its categories, payees and classes to the bank transactions already in Ducat. Preview every change, and undo if needed.',
     h1: 'Switch from QuickBooks.',
-    lede: 'Match your QuickBooks records to bank transactions in Ducat. Keep the categories, payees and classes you’ve already assigned.',
+    lede: 'Match your records to the bank and keep the categories, payees and classes you’ve already assigned.',
     brings: [
       { title: 'Categories', text: 'QuickBooks accounts are mapped to yours, with suggestions for you to check.' },
       { title: 'Transaction details', text: 'Choose whether to bring over payees, classes and locations.' },
@@ -41,8 +41,8 @@ const SPECS: Spec[] = [
     name: 'Stripe',
     title: 'Stripe Bookkeeping Integration: Fees and Payouts',
     description: 'Connect Stripe to Ducat and book charges, fees, refunds, disputes and payouts as separate lines that tie to your bank deposits.',
-    h1: 'Reconcile your Stripe payouts.',
-    lede: 'See the charges, refunds and fees that make up each deposit. Ducat matches the payout to your bank so sales count once.',
+    h1: 'Reconcile Stripe payouts.',
+    lede: 'Match each bank deposit to the charges, refunds and fees that make up the payout.',
     brings: [
       { title: 'Charges and fees', text: 'Each charge at its full amount, with the fee on a line of its own.' },
       { title: 'Adjustments', text: 'Ducat records each refund and dispute on the day it happens.' },
@@ -60,8 +60,8 @@ const SPECS: Spec[] = [
     name: 'Shopify',
     title: 'Shopify Bookkeeping Integration',
     description: 'Connect Shopify Payments to Ducat. Orders, processing fees, refunds and chargebacks are booked separately and payouts match your bank.',
-    h1: 'Follow Shopify sales to the bank.',
-    lede: 'Connect Shopify Payments to see each order charge, fee and refund. Ducat matches the payout to the deposit in your bank.',
+    h1: 'From Shopify to your bank.',
+    lede: 'See how an order becomes a deposit, including the fee Shopify kept and any refunds you issued.',
     brings: [
       { title: 'Order charges', text: 'Gross amounts, before Shopify takes its fee.' },
       { title: 'Deductions', text: 'Fees, refunds and chargebacks each get their own line in the month they occur.' },
@@ -79,8 +79,8 @@ const SPECS: Spec[] = [
     name: 'Mercury',
     title: 'Mercury Bookkeeping Integration',
     description: 'Connect Mercury checking, savings and treasury accounts to Ducat with a read-only token and keep your books current for free.',
-    h1: 'Bring Mercury into your books.',
-    lede: 'Connect checking, savings and treasury with a read-only token. Ducat suggests categories for new transactions and matches transfers between accounts.',
+    h1: 'Connect Mercury to Ducat.',
+    lede: 'Use a read-only token to bring checking, savings and treasury activity into your books.',
     brings: [
       { title: 'Bank activity', text: 'Balances and transactions for every checking and savings account.' },
       { title: 'Treasury', text: 'Your treasury account beside your cash.' },
@@ -98,8 +98,8 @@ const SPECS: Spec[] = [
     name: 'Brex',
     title: 'Brex Bookkeeping Integration',
     description: 'Bring Brex card and cash account activity into a double-entry ledger. Ducat categorizes Brex spending and you approve it.',
-    h1: 'Book your Brex card activity.',
-    lede: 'Import purchases, refunds and rewards from Brex. Match payments against the card balance to avoid counting expenses twice.',
+    h1: 'Record Brex card activity.',
+    lede: 'Track purchases, refunds and rewards. Match card payments to the balance so you count each expense once.',
     brings: [
       { title: 'Card activity', text: 'Purchases, refunds, chargebacks and rewards credits.' },
       { title: 'Cash accounts', text: 'Balances and transactions for each Brex cash account.' },
@@ -118,7 +118,7 @@ const SPECS: Spec[] = [
     title: 'Ramp Bookkeeping Integration',
     description: 'Connect Ramp to Ducat to book corporate card spending, payments and cash back in a double-entry ledger with AI-suggested categories.',
     h1: 'Track your Ramp spending.',
-    lede: 'Bring card purchases, repayments and cash back into Ducat. Review individual charges alongside the matching bank activity.',
+    lede: 'Check card purchases, repayments and cash back against the matching transactions at your bank.',
     brings: [
       { title: 'Card transactions', text: 'Purchases and refunds, with the merchant and memo.' },
       { title: 'Payments to Ramp', text: 'Matched to the withdrawal from your bank.' },
@@ -137,7 +137,7 @@ const SPECS: Spec[] = [
     title: 'Coinbase Business Accounting Integration',
     description: 'Connect Coinbase Business with a view-only key. Ducat books cash and crypto in dollars, and refuses a key that can trade or transfer.',
     h1: 'Connect Coinbase Business.',
-    lede: 'See cash and crypto in one report. Ducat keeps a separate account for each currency and records transactions in dollars.',
+    lede: 'See cash and crypto in one report. Ducat tracks each currency separately and records trades in dollars.',
     brings: [
       { title: 'Balances', text: 'Dollars sit under cash and each coin has an account of its own.' },
       { title: 'Every transaction', text: 'Listed under Coinbase’s own ID, so you can look it up there.' },
@@ -156,7 +156,7 @@ const SPECS: Spec[] = [
     title: 'Crypto Wallet Bookkeeping: Ethereum, Solana, Base',
     description: 'Add company wallets on Ethereum, Base, Solana and Hyperliquid to your books by public address. Transactions are priced in dollars on the day.',
     h1: 'Add a wallet by public address.',
-    lede: 'Follow payments on Ethereum, Base, Solana and Hyperliquid. Ducat records the dollar value of each transaction on the day it happened.',
+    lede: 'See what each payment was worth in dollars on the day it settled on Ethereum, Base, Solana or Hyperliquid.',
     brings: [
       { title: 'Payments and swaps', text: 'See the net dollar amount of each payment or swap.' },
       { title: 'Network fees', text: 'Gas on Ethereum, Base and Hyperliquid is kept separate.' },
@@ -175,7 +175,7 @@ const SPECS: Spec[] = [
     title: 'Connect Claude to Your Accounting (MCP)',
     description: 'Use Claude as your bookkeeper. Connect it to Ducat over MCP to categorize, reconcile and report on a real ledger, with your approval on changes.',
     h1: 'Use Claude with Ducat.',
-    lede: 'Ask Claude to explain a balance or sort a month of transactions. Review its proposed entries before they reach the ledger.',
+    lede: 'Ask Claude to explain a balance or sort a month of transactions. Review its entries before they post.',
     brings: [
       { title: 'Answers', text: 'Ask about spending, margin or cash, and Claude reads the ledger for it.' },
       { title: 'Proposals', text: 'Claude drafts categories, transfers and journal entries, with a reason for each.' },
@@ -193,8 +193,8 @@ const SPECS: Spec[] = [
     name: 'Banks and cards',
     title: 'Bank Feeds for Bookkeeping',
     description: 'Connect thousands of banks and credit cards to Ducat through Plaid, link Mercury, Rho, Slash or Meow directly, or import a CSV from any bank.',
-    h1: 'Connect your banks and cards.',
-    lede: 'Import balances and transactions directly or through Plaid. You can upload a CSV for older statements and accounts without a feed.',
+    h1: 'Connect banks and cards.',
+    lede: 'Import balances and transactions directly or through Plaid. Use a CSV for older statements.',
     brings: [
       { title: 'Direct connections', text: 'Mercury, Brex, Ramp, Rho, Slash, Meow and Stripe Treasury, with a key you create.' },
       { title: 'Through Plaid', text: 'Checking, savings and credit cards at thousands of banks, by signing in to your bank.' },

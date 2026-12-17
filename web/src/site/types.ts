@@ -24,7 +24,7 @@ interface Base {
   h1: string;
 }
 
-/** A worked example shown in a page's opening. */
+/** A worked example shown alongside the feature descriptions. */
 export type Demo = { title: string } & (
   | { kind: 'table'; rows: { label: string; value: string }[]; total?: { label: string; value: string }; note?: string }
   | { kind: 'filing'; company: string; year: number }

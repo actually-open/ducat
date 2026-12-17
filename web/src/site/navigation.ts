@@ -5,6 +5,11 @@ export function startNavigation() {
   const controller = new AbortController();
   const options = { signal: controller.signal };
   const groups = header.querySelectorAll<HTMLDetailsElement>('.site-tab, .site-burger');
+  if (document.querySelector('.site-hero')) {
+    const onScroll = () => header.toggleAttribute('data-scrolled', window.scrollY > 12);
+    onScroll();
+    window.addEventListener('scroll', onScroll, { ...options, passive: true });
+  }
   let hover: HTMLDetailsElement | undefined;
   let timer: number | undefined;
   function close() {

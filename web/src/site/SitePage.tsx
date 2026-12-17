@@ -13,7 +13,7 @@ import { DemoCard } from './DemoCard';
 import { Definition, GuideArticle, Hub } from './Library';
 import { BackLink, Related } from './PageLinks';
 import { Plans } from './Plans';
-import { FlorentineLily, SiteFrame } from './SiteFrame';
+import { SiteFrame } from './SiteFrame';
 import type { Faq, LandingPage, Page, ToolPage } from './types';
 import '../styles/site.css';
 
@@ -39,18 +39,61 @@ function Questions({ faq }: { faq: Faq[] }) {
   );
 }
 
+function Actions({ page }: { page: LandingPage }) {
+  const industry = page.path.startsWith('/industries/');
+  const service = page.path.startsWith('/services/');
+  const tax = page.path === '/services/business-taxes';
+  return (
+    <div className="site-actions">
+      <a className="lp-start" href="/signup">
+        {service ? 'Get started' : 'Get started free'} <Icon name="arrowRight" size={19} strokeWidth={1.9} />
+      </a>
+      {industry && <a href="/services/business-taxes">Business tax filing</a>}
+      {tax && <a href="#how">How filing works</a>}
+      {!industry && !tax && <a href="/pricing">View pricing</a>}
+    </div>
+  );
+}
+
+function Hero({ page }: { page: Page }) {
+  const art = painting(page.path);
+  const sky = page.kind === 'landing' && 'sky' in art ? art.sky : undefined;
+  const reference = page.kind === 'guide' || page.kind === 'term' || page.kind === 'tool';
+  return (
+    <header className="site-hero" data-kind={page.kind} data-placement={sky ? 'sky' : 'foreground'} style={{ backgroundColor: sky }}>
+      <img src={art.src} alt="" fetchPriority="high" style={{ objectPosition: page.kind === 'landing' ? art.focus : undefined }} />
+      <div className="site-intro">
+        <div className="lp-wrap">
+          {reference && <BackLink page={page} />}
+          <h1>{page.h1}</h1>
+          {!reference && <p className="lp-lede">{page.lede}</p>}
+          {page.kind === 'landing' && <Actions page={page} />}
+        </div>
+      </div>
+      <a
+        className="site-credit"
+        href={`https://www.clevelandart.org/art/${art.accession}`}
+        target="_blank"
+        rel="noreferrer"
+        aria-label={`${art.title} by ${art.artist}, ${art.year}. View at the Cleveland Museum of Art`}
+      >
+        <cite>{art.title}</cite> {art.artist}, {art.year}
+      </a>
+    </header>
+  );
+}
+
 function Example({ page }: { page: LandingPage }) {
   const demo = DEMOS[page.path];
   const shot = page.shot && SHOTS[page.shot];
   return (
-    <div className="site-scene">
-      <img className="site-painting" src={painting(page.path)} alt="" fetchPriority="high" />
+    <div className="site-example">
       {demo && <DemoCard demo={demo} logo={LOGOS[page.path]} />}
       {shot && (
         <a className="site-shot" href={shot.src} target="_blank" rel="noopener" aria-label={`Open full screenshot. ${shot.alt}`}>
           <picture>
             <source media="(max-width: 800px)" srcSet={shot.phone} width="780" height="1580" />
-            <img src={shot.src} alt={shot.alt} width="2448" height="1560" />
+            <img src={shot.src} alt={shot.alt} loading="lazy" width="2448" height="1560" />
           </picture>
           <span><Icon name="arrowUpRight" size={20} /></span>
         </a>
@@ -60,30 +103,9 @@ function Example({ page }: { page: LandingPage }) {
 }
 
 function Landing({ page }: { page: LandingPage }) {
-  const industry = page.path.startsWith('/industries/');
-  const service = page.path.startsWith('/services/');
-  const tax = page.path === '/services/business-taxes';
   return (
     <>
-      <header className="site-hero lp-wrap">
-        <div>
-          <BackLink page={page} current />
-          <h1>{page.h1}</h1>
-          <p className="lp-lede">{page.lede}</p>
-          <div className="site-actions">
-            <a className="lp-start" href="/signup">
-              {service ? 'Get started' : 'Get started free'} <Icon name="arrowRight" size={19} strokeWidth={1.9} />
-            </a>
-            {industry && <a href="/services/business-taxes">Business tax filing</a>}
-            {tax && <a href="#how">How filing works</a>}
-            {!industry && !tax && <a href="/pricing">View pricing</a>}
-          </div>
-        </div>
-        <Example page={page} />
-      </header>
-
-      <section className="lp-wrap" id="how" aria-label="How it works">
-        <FlorentineLily />
+      <section className="site-how lp-wrap" id="how" aria-label="How it works">
         <ul className="site-points">
           {page.points.map((point) => (
             <li key={point.title}>
@@ -92,6 +114,7 @@ function Landing({ page }: { page: LandingPage }) {
             </li>
           ))}
         </ul>
+        <Example page={page} />
       </section>
       {page.fixes && (
         <section className="site-section lp-wrap">
@@ -137,8 +160,6 @@ function Tool({ page }: { page: ToolPage }) {
     <>
       <form className="site-calculator lp-wrap" data-calculator={page.calculator}>
         <div>
-          <BackLink page={page} />
-          <h1>{page.h1}</h1>
           <p className="lp-lede">{page.lede}</p>
           <div className="site-inputs">
             {calculator.inputs.map((input) => (
@@ -152,17 +173,14 @@ function Tool({ page }: { page: ToolPage }) {
           </div>
           <button type="reset" className="site-text-link"><Icon name="reverse" /> Reset example</button>
         </div>
-        <div className="site-scene">
-          <img src={painting(page.path)} alt="" className="site-painting" />
-          <dl className="site-answers" aria-live="polite" aria-atomic="true">
-            {startingAnswer(page.calculator).map((line, i) => (
-              <div key={i}>
-                <dt data-label={i}>{line.label}</dt>
-                <dd data-answer={i}>{line.value}</dd>
-              </div>
-            ))}
-          </dl>
-        </div>
+        <dl className="site-answers" aria-live="polite" aria-atomic="true">
+          {startingAnswer(page.calculator).map((line, i) => (
+            <div key={i}>
+              <dt data-label={i}>{line.label}</dt>
+              <dd data-answer={i}>{line.value}</dd>
+            </div>
+          ))}
+        </dl>
       </form>
       <section className="site-section lp-wrap">
         <h2>How it’s calculated</h2>
@@ -190,10 +208,6 @@ function Body({ page }: { page: Page }) {
     case 'pricing':
       return (
         <section className="lp-pricing lp-wrap" aria-label="Plans">
-          <header className="site-pricing-title">
-            <h1>{page.h1}</h1>
-            <p className="lp-lede">{page.lede}</p>
-          </header>
           <Plans heading="h2" />
         </section>
       );
@@ -203,6 +217,7 @@ function Body({ page }: { page: Page }) {
 export function SitePage({ page }: { page: Page }) {
   return (
     <SiteFrame path={page.path}>
+      <Hero page={page} />
       <Body page={page} />
       {'faq' in page && <Questions faq={page.faq} />}
       {'related' in page && <Related paths={page.related} />}

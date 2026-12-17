@@ -8,7 +8,7 @@ export const SERVICES: LandingPage[] = [
     title: 'Business Tax Preparation and Filing',
     description: 'Ducat prepares your business tax return from the books you already keep, and an enrolled tax professional reviews and files it.',
     h1: 'We’ll file your business taxes.',
-    lede: 'We prepare your return from the books you keep in Ducat. An enrolled tax professional reviews it and files it for you.',
+    lede: 'We prepare your return from your books in Ducat. An enrolled tax professional reviews and files it for you.',
     points: [
       { title: 'Review your books', text: 'Connect your accounts and check the transactions flagged in Ducat. The Taxes page shows how many still need your attention.' },
       { title: 'Tax preparation', text: 'We use the income, expenses and supporting records in your ledger. Receipts stay with the charges they document.' },
@@ -34,8 +34,8 @@ export const SERVICES: LandingPage[] = [
     name: 'Verified books',
     title: 'Monthly Bookkeeping Review by a Real Person',
     description: 'AI keeps your books current and a person reviews and signs off on them every month. Verified by Ducat is $250 a month, with everything in Pro.',
-    h1: 'A second look at your books, every month.',
-    lede: 'With Verified, a member of our team reviews your entries and signs off on the month before you share the numbers.',
+    h1: 'A monthly review of your books.',
+    lede: 'On the Verified plan, our team checks your entries and signs off on each month before you share the numbers.',
     points: [
       { title: 'Monthly review', text: 'Once you’ve approved the charges in your queue, our team checks the month’s entries.' },
       { title: 'A flat price', text: '$250 a month, with Ducat’s AI, unlimited connections and customer support included.' },
@@ -65,7 +65,7 @@ export const SERVICES: LandingPage[] = [
     title: 'M&A Accounting: Due-Diligence-Ready Books',
     description: 'Selling, buying or raising? Get books a buyer can check: reconciled months, locked periods and a source behind every number. See how Ducat helps.',
     h1: 'Books a buyer can check.',
-    lede: 'When a buyer asks about a number in your financials, show them the original charge, the receipt and who approved it.',
+    lede: 'When a buyer asks about a number, show them the original charge, the receipt and who approved it.',
     points: [
       { title: 'Closed periods', text: 'Locked periods mean the figures you shared in March are the same in June.' },
       { title: 'Traceable numbers', text: 'Open any total to the transactions behind it, with receipts and an approval history.' },

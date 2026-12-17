@@ -8,11 +8,11 @@ export const INDUSTRIES: LandingPage[] = [
     title: 'Startup Bookkeeping Software: Burn and Runway',
     description: 'Free bookkeeping for startups. Connect Mercury, Brex, Ramp and Stripe, see cash and burn from a real ledger, and answer investors without a spreadsheet.',
     h1: 'Bookkeeping for startups.',
-    lede: 'See how many months of cash you have left. Ducat tracks burn across your bank, cards and Stripe. We can also file your business tax return.',
+    lede: 'See how long your cash will last at this month’s burn rate. We’ll file your business taxes, too.',
     points: [
-      { title: 'Free connections', text: 'Bring your own AI agent and keep the books for $0, with up to 3 connections.' },
-      { title: 'Banks and cards', text: 'Mercury, Brex, Ramp, Rho, Slash, Meow and Stripe connect directly, and other banks through Plaid.' },
-      { title: 'Monthly burn', text: 'Compare monthly spending with customer payments to see how much cash you use each month.' },
+      { title: 'Banks and cards', text: 'Connect Mercury, Brex, Ramp, Rho, Slash, Meow or Stripe directly. For other banks, use Plaid.' },
+      { title: 'Monthly burn', text: 'Compare spending with customer payments. Keep funding separate so a new investment doesn’t hide a jump in expenses.' },
+      { title: 'Runway', text: 'At $80,000 in net burn, $1.24 million lasts 15½ months. Another $20,000 a month in payroll would bring that down to 12.4 months.' },
     ],
     fixes: {
       title: 'Getting ready to raise',
@@ -34,6 +34,7 @@ export const INDUSTRIES: LandingPage[] = [
       },
     ],
     faq: [
+      { question: 'Is bookkeeping free for startups?', answer: 'Yes. Bring your own AI agent and keep your books for free with up to three connections.' },
       { question: 'Do I need a bookkeeper before raising?', answer: 'You need books that are current and reconciled. Early on, a founder with Ducat can do that. Move to the Verified plan when you want a person to review them.' },
       { question: 'Can Ducat run payroll?', answer: 'No. Keep using your payroll provider. Its withdrawals come in through your bank feed and Ducat categorizes them.' },
       { question: 'Does Ducat claim R&D tax credits?', answer: 'No. It can keep the wages, contractors and cloud costs an R&D credit study starts from in separate accounts.' },
@@ -47,7 +48,7 @@ export const INDUSTRIES: LandingPage[] = [
     title: 'E-commerce Bookkeeping for Shopify and Stripe',
     description: 'E-commerce bookkeeping that splits each payout into sales, fees, refunds and chargebacks. Connect Shopify Payments, Stripe and your bank to Ducat.',
     h1: 'Bookkeeping for online stores.',
-    lede: 'A bank deposit only tells you what you kept. See the sales, fees, refunds and chargebacks behind each Shopify or Stripe payout.',
+    lede: 'See the sales, refunds, fees and chargebacks behind each Shopify or Stripe deposit.',
     points: [
       { title: 'Payout details', text: 'Charges, fees, refunds, chargebacks and payouts each get a line of their own.' },
       { title: 'Bank deposits', text: 'The payout leaving Shopify and the deposit reaching your bank are matched as one transfer.' },
@@ -80,8 +81,8 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Agencies',
     title: 'Agency Bookkeeping Software for Creative Teams',
     description: 'Bookkeeping for marketing, design and creative agencies. Track margin by client or team, keep pass-through costs apart and close every month in Ducat.',
-    h1: 'Which clients earn you the most?',
-    lede: 'Compare fees with the people and production costs behind each account. Keep client ad spend separate from your agency’s overhead.',
+    h1: 'Which clients are profitable?',
+    lede: 'Compare each client’s fees with what you spend on staff, freelancers and production.',
     points: [
       { title: 'Margin by client', text: 'Give a client or team its own class and read the profit and loss with a column for each.' },
       { title: 'Pass-through costs', text: 'Give media and production costs you bill to clients their own accounts.' },
@@ -120,7 +121,7 @@ export const INDUSTRIES: LandingPage[] = [
     title: 'Crypto Accounting Software for Web3 Companies',
     description: 'Crypto accounting for companies with wallets and bank accounts. Ethereum, Base, Solana, Hyperliquid and Coinbase in one ledger. From the Awaken team.',
     h1: 'Crypto and cash in one ledger.',
-    lede: 'Record a contractor payment in USDC alongside a wire in dollars. Ducat prices each transfer on the day it happened and tracks the network fee separately.',
+    lede: 'Pay a contractor in USDC or by wire. Ducat records both in dollars at the rate on the payment date.',
     points: [
       { title: 'Supported networks', text: 'Connect wallets on Ethereum, Base, Solana and Hyperliquid, and Coinbase Business with a read-only key.' },
       { title: 'Network fees', text: 'On EVM chains the network fee is its own line, so it can be booked as a cost.' },
@@ -153,8 +154,8 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Law firms',
     title: 'Law Firm Bookkeeping Software for Small Firms',
     description: 'Bookkeeping for small law firms. Keep operating accounts current, separate client costs from overhead and see results by partner or practice area.',
-    h1: 'Your firm’s operating books.',
-    lede: 'Compare income by practice area, track expenses you advance for clients and see how much cash is available for partner draws.',
+    h1: 'Books for your law firm.',
+    lede: 'Track the costs you advance for clients and see how much cash is available for partner draws.',
     points: [
       { title: 'By practice area', text: 'Use classes or departments to see income and costs by practice, office or partner.' },
       { title: 'Client expenses', text: 'Filing fees and experts you advance sit in their own account until you are repaid.' },
@@ -188,7 +189,7 @@ export const INDUSTRIES: LandingPage[] = [
     title: 'Bookkeeping for Recruiting and Staffing Firms',
     description: 'Bookkeeping for recruiting and staffing firms. See cash between placements, keep commissions and contractor pay in order, and compare desks in Ducat.',
     h1: 'Cash between placements.',
-    lede: 'See how much each desk earns after commissions and how far your cash will stretch before the next placement fee arrives.',
+    lede: 'After commissions and payroll, how long can you cover expenses before the next placement fee arrives?',
     points: [
       { title: 'Cash on hand', text: 'See balances and monthly money in and out from the moment you connect your bank.' },
       { title: 'Results by desk', text: 'Give each recruiter or desk a class and compare fees with their costs.' },
@@ -221,8 +222,8 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Multiple companies',
     title: 'Bookkeeping for Multiple Companies, One Login',
     description: 'Run more than one business? Keep separate double-entry books for each company in Ducat and switch between them with one sign-in.',
-    h1: 'One login for all your companies.',
-    lede: 'Each business has its own accounts, reports and team. Switch companies to see both sides of a payment between them.',
+    h1: 'One login, separate books.',
+    lede: 'Move between companies to check both sides of a payment. Each business keeps its own accounts and team.',
     points: [
       { title: 'Separate ledgers', text: 'Transactions, rules and reports belong to one company and never mix.' },
       { title: 'One sign-in', text: 'Move between companies from the menu or the command bar.' },
