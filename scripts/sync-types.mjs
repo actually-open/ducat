@@ -16,7 +16,7 @@ const WANTED = {
   'onchain.ts': ['OnchainRef'],
   'merchants.ts': ['MerchantLogo'],
   'vendors.ts': ['Vendor'],
-  'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'TransferCandidate'],
+  'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'CryptoSummary', 'TransferCandidate'],
   'rules.ts': ['RuleConditions', 'RuleActions', 'Rule'],
   'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'ProposalSubject', 'Proposal'],
   'reports.ts': ['ReportRow', 'ReportSection', 'TrialBalance', 'TrackingFilter', 'ProfitAndLoss', 'BalanceSheet', 'LedgerLine', 'LedgerAccount', 'CashSummary'],

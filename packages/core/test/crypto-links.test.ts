@@ -113,7 +113,7 @@ it("gives each wallet its own row of one transaction that moved money in both, a
   const moved = (kind: 'transfer', direction: string, fromWallet: string | null, toWallet: string | null) =>
     ({ kind, direction, fromWallet, toWallet, assetSymbol: 'USDC', assetName: null, amount: '5', value: 500, gain: null, income: null });
   const merged = (rows: { accountExternalId: string; externalId: string }[]) =>
-    ({ ...txn('merged', BASE, swap), rows, transfers: [moved('transfer', 'sent', SOL, null), moved('transfer', 'received', null, BASE)] }) as CryptoImport['transactions'][number];
+    ({ ...txn('merged', BASE, swap), title: 'Relay Cross Chain Swap', rows, transfers: [moved('transfer', 'sent', SOL, null), moved('transfer', 'received', null, BASE)] }) as CryptoImport['transactions'][number];
   const asked: string[] = [];
   let arriving = true;
   registerProvider({
@@ -162,6 +162,22 @@ it("gives each wallet its own row of one transaction that moved money in both, a
   const rows = (await listTransactions(owner, { limit: 50 })).transactions;
   expect(rows.map((t) => [t.amount, t.status]).sort()).toEqual([[-500, 'posted'], [500, 'posted']]);
   expect(new Set(rows.map((t) => t.entryId)).size).toBe(1);
+  // shown once where everything is listed, whole, though each wallet's own list has its side
+  const whole = await listTransactions(owner, { wholeCrypto: true });
+  expect(whole.total).toBe(1);
+  expect(whole.transactions).toMatchObject([
+    {
+      amount: 500,
+      crypto: {
+        title: 'Relay Cross Chain Swap',
+        moves: [{ symbol: 'USDC', amount: -5 }, { symbol: 'USDC', amount: 5 }],
+        wallets: [{ name: BASE, network: 'base', sent: false }, { name: SOL, network: 'solana', sent: true }],
+      },
+    },
+  ]);
+  const solana = rows.find((t) => t.amount < 0)!;
+  expect((await listTransactions(owner, { wholeCrypto: true, sourceAccountId: solana.sourceAccountId })).transactions.map((t) => t.id)).toEqual([solana.id]);
+  expect((await listTransactions(owner, { wholeCrypto: true, text: 'relay cross' })).total).toBe(2);
   const entry = await getEntry(owner, rows[0]!.entryId!);
   expect(entry.reversedByEntryId).toBeNull();
   expect(entry.lines.map((l) => [l.debit, l.credit]).sort()).toEqual([[0, 500], [500, 0]]);

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { betweenWallets } from '@florin/shared';
 import type { Connection, CryptoLedgerAccount, CryptoTransactionView, SourceTransaction } from '@florin/shared';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
@@ -35,14 +36,27 @@ interface TokenLine {
 }
 
 /**
- * What left the wallet and what came into it, told from the side of the wallet the row belongs to. Awaken's transfers
+ * What left the wallet and what came into it, told from the side of the wallet the row belongs to, or of them all when
+ * it went from one to another. Awaken's transfers
  * say it best (a logo, a value, tokens with no price); a row without them has the tokens it was read with.
  */
 function tokenFlow(txn: SourceTransaction, crypto: CryptoTransactionView | undefined): { label: string; sign: string; tokens: TokenLine[] }[] {
   const sent: TokenLine[] = [];
   const received: TokenLine[] = [];
   const fees: TokenLine[] = [];
+  const across = betweenWallets(txn);
   for (const x of crypto?.transfers ?? []) {
+    if (across) {
+      if (x.from?.sourceAccountId === x.to?.sourceAccountId) continue;
+      const line: TokenLine = { symbol: x.assetSymbol, amount: x.amount, logo: x.assetLogo, value: x.value };
+      if (x.kind === 'fee') {
+        fees.push(line);
+        continue;
+      }
+      if (x.from) sent.push(line);
+      if (x.to) received.push(line);
+      continue;
+    }
     const out = x.from?.sourceAccountId === txn.sourceAccountId;
     const into = x.to?.sourceAccountId === txn.sourceAccountId;
     // within this wallet, or between others

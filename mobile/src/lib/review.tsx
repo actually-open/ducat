@@ -1,4 +1,4 @@
-import { formatMoney, type Account, type RuleOffer, type SimilarWaiting, type SourceTransaction } from '@florin/shared';
+import { formatMoney, type Account, type RuleOffer, type SimilarWaiting, type SourceTransaction, transactionTitle } from '@florin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
 import { fetchQuery, peek } from './cache';
@@ -196,7 +196,7 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
       setTotal((n) => Math.max(0, n - 1));
       adjustCounts({ review: -1 });
 
-      const name = txn.merchantName ?? txn.description;
+      const name = transactionTitle(txn);
       const what = `${name} · ${formatMoney(txn.amount, txn.currency, { sign: true })}`;
 
       const request: Promise<{ done: string; similar?: SimilarWaiting | null; rule?: RuleOffer | null }> =

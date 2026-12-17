@@ -1,7 +1,7 @@
 import type React from 'react';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { parseMoney } from '@florin/shared';
+import { betweenWallets, cryptoMoves, parseMoney, transactionAccount, transactionNetworks, transactionTitle as title } from '@florin/shared';
 import type { AccountType, AmortizationMonth, AmortizationSchedule, CategorizeBody, OnchainRef, RuleOffer, SimilarWaiting, SourceTransaction, TransferCandidate } from '@florin/shared';
 import { errorMessage } from '../lib/api';
 import { CHAIN_LOGO } from '../lib/chainLogos';
@@ -61,17 +61,27 @@ const categorizable = (t: SourceTransaction) => t.status === 'needs_review' || t
 const TRANSFERS_SHOWN = 3;
 const isTab = (value: string | null): value is Tab => !!value && value in TAB_STATUS;
 
-const title = (t: SourceTransaction): string => t.quickBooksPayee?.trim() || t.merchantName?.trim() || t.description;
 /** Spending is usually an expense and money in is usually income, so the picker lists those first. */
 const SPENDING: AccountType[] = ['expense', 'cogs', 'other_expense'];
 const RECEIPTS: AccountType[] = ['income', 'other_income'];
 const leadTypes = (amount: number): AccountType[] => (amount < 0 ? SPENDING : RECEIPTS);
 
-/** The mark of the blockchain a transaction is on, for one that has no vendor's logo of its own. */
-const chainMark = (t: SourceTransaction): SourceTransaction['logo'] => {
-  const url = t.onchain?.network ? CHAIN_LOGO[t.onchain.network] : undefined;
-  return url ? { url, domain: null } : null;
-};
+/** The marks of the blockchains a transaction was on. */
+const chainMarks = (t: SourceTransaction): string[] => transactionNetworks(t).map((n) => CHAIN_LOGO[n]).filter((url): url is string => !!url);
+
+/** Two blockchains' marks, one over the other, for a transaction that crossed from one to the other. */
+function ChainPair({ marks, className }: { marks: string[]; className?: string }) {
+  return (
+    <span className={cx('chain-pair', className)} aria-hidden="true">
+      {marks.slice(0, 2).map((url) => (
+        <img key={url} src={url} alt="" />
+      ))}
+    </span>
+  );
+}
+
+/** What the row says under its title: the tokens that moved, or the bank's words where the title is something else. */
+const subtitle = (t: SourceTransaction): string | null => cryptoMoves(t) ?? (t.description.toLowerCase() !== title(t).toLowerCase() ? t.description : null);
 
 const pairKey = (c: TransferCandidate): string => `${c.out.id}:${c.in.id}`;
 
@@ -560,7 +570,7 @@ export function Transactions() {
   const sourceAccounts = sources.data?.connections.flatMap((c) => c.accounts) ?? [];
   // the suggested transfers follow the search and filters like the rows below them
   const shows = (t: SourceTransaction): boolean =>
-    (!q || `${t.quickBooksPayee ?? ''} ${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(q.toLowerCase())) &&
+    (!q || `${t.quickBooksPayee ?? ''} ${t.crypto?.title ?? ''} ${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(q.toLowerCase())) &&
     (!contains || `${t.merchantName ?? ''} ${t.description}`.toLowerCase().includes(contains.toLowerCase())) &&
     (!direction || (direction === 'in' ? t.amount > 0 : t.amount < 0)) &&
     (!min || Math.abs(t.amount) >= Math.round(min * 100)) &&
@@ -776,7 +786,11 @@ export function Transactions() {
                       </td>
                     )}
                     <td className="col-logo">
-                      <TxnAvatar name={title(t)} logo={t.logo ?? chainMark(t)} companyId={company.id} />
+                      {(() => {
+                        const marks = chainMarks(t);
+                        if (marks.length > 1) return <ChainPair marks={marks} />;
+                        return <TxnAvatar name={title(t)} logo={t.logo ?? (marks[0] ? { url: marks[0], domain: null } : null)} companyId={company.id} />;
+                      })()}
                     </td>
                     <td className="txn-desc">
                       <span className="txn-who">
@@ -786,12 +800,14 @@ export function Transactions() {
                             {t.pending && <Badge>Pending</Badge>}
                           </span>
                           {(() => {
-                            const described = t.description.toLowerCase() !== title(t).toLowerCase();
-                            if (!described && !t.onchain) return null;
+                            const under = subtitle(t);
+                            const moves = !!t.crypto?.moves.length;
+                            if (!under && !t.onchain) return null;
                             return (
-                              <span className="txn-sub">
-                                {t.onchain && <OnchainLink onchain={t.onchain} />}
-                                {described && <span className="txn-sub-text">{t.description}</span>}
+                              <span className={cx('txn-sub', moves && 'is-moves')}>
+                                {moves && <span className="txn-sub-text">{under}</span>}
+                                {t.onchain && !betweenWallets(t) && <OnchainLink onchain={t.onchain} />}
+                                {under && !moves && <span className="txn-sub-text">{under}</span>}
                               </span>
                             );
                           })()}
@@ -799,10 +815,10 @@ export function Transactions() {
                       </span>
                     </td>
                     <td className="col-account">
-                      <span className="account-chip" title={t.sourceAccountName}>
+                      <span className={cx('account-chip', betweenWallets(t) && 'is-route')} title={transactionAccount(t)}>
                         <Icon name={t.sourceAccountKind === 'credit_card' ? 'card' : 'bank'} size={14} />
                         <span className="account-chip-name">
-                          <AccountName name={t.sourceAccountName} />
+                          {betweenWallets(t) ? transactionAccount(t) : <AccountName name={t.sourceAccountName} />}
                         </span>
                       </span>
                     </td>
@@ -827,7 +843,11 @@ export function Transactions() {
                       </td>
                     )}
                     <td className="num col-amount">
-                      <Money value={t.amount} currency={t.currency || currency} colored sign={t.amount > 0} className="txn-amount" />
+                      {betweenWallets(t) ? (
+                        <Money value={Math.abs(t.amount)} currency={t.currency || currency} className="txn-amount" />
+                      ) : (
+                        <Money value={t.amount} currency={t.currency || currency} colored sign={t.amount > 0} className="txn-amount" />
+                      )}
                     </td>
                     <td className="num col-date muted nowrap">
                       {company.closedThrough && t.date <= company.closedThrough && (
@@ -971,7 +991,7 @@ function CategoryCell({
     }
     return (
       <button type="button" className="category-posted" onClick={onOpen} title="Open to see the entry or recategorize">
-        {cats.length === 0 ? '—' : cats.length === 1 ? cats[0]!.accountName : `Split across ${cats.length} accounts`}
+        {cats.length === 0 ? '—' : cats.length === 1 ? (betweenWallets(txn) ? 'Between your wallets' : cats[0]!.accountName) : `Split across ${cats.length} accounts`}
       </button>
     );
   }
@@ -1573,14 +1593,22 @@ function TransactionDrawer({
   // a wallet's row is booked from Awaken's ledger, never categorized on its own
   const editable = canPost && !txn?.cryptoTransactionId && (txn?.status === 'needs_review' || txn?.status === 'posted') && !schedule && !(posted && scheduleQuery.loading);
 
-  const chainLogo = txn?.onchain?.network ? CHAIN_LOGO[txn.onchain.network] : undefined;
+  const marks = txn ? chainMarks(txn) : [];
+  // each chain a transaction was on has its own side of it to look up
+  const explorers = (txn?.crypto?.onchain.length ? txn.crypto.onchain : txn?.onchain ? [txn.onchain] : []).flatMap((ref) => (ref.hash ? [{ ...ref, hash: ref.hash }] : []));
+  const crossed = [...new Set((txn?.crypto?.wallets ?? []).map((w) => w.networkName).filter((n): n is string => !!n))];
+  const networks = crossed.length ? crossed : txn?.onchain?.networkName ? [txn.onchain.networkName] : [];
 
   return (
     <Drawer
       title={
         txn ? (
           <span className="drawer-txn-title">
-            {chainLogo && <img className="drawer-txn-chain" src={chainLogo} alt={txn.onchain?.networkName ?? ''} title={txn.onchain?.networkName ?? undefined} />}
+            {marks.length > 1 ? (
+              <ChainPair marks={marks} className="is-title" />
+            ) : (
+              marks[0] && <img className="drawer-txn-chain" src={marks[0]} alt={txn.onchain?.networkName ?? ''} title={txn.onchain?.networkName ?? undefined} />
+            )}
             {title(txn)}
           </span>
         ) : (
@@ -1588,7 +1616,7 @@ function TransactionDrawer({
         )
       }
       widthKey="ducat.transaction.width"
-      subtitle={txn ? `${day(txn.date)} · ${txn.sourceAccountName}` : undefined}
+      subtitle={txn ? `${day(txn.date)} · ${transactionAccount(txn)}` : undefined}
       onClose={onClose}
       footer={
         txn && editable ? (
@@ -1674,7 +1702,7 @@ function TransactionDrawer({
       {txn && (
         <div className="drawer-sections">
           <div className="txn-hero">
-            <BigMoney value={txn.amount} currency={txn.currency || currency} size="md" />
+            <BigMoney value={betweenWallets(txn) ? Math.abs(txn.amount) : txn.amount} currency={txn.currency || currency} size="md" />
             <Badge tone={txn.status === 'posted' ? 'pos' : txn.status === 'needs_review' ? 'warn' : txn.status === 'proposed' ? 'accent' : 'neutral'}>
               {txnStatusLabel(txn.status)}
             </Badge>
@@ -1685,30 +1713,26 @@ function TransactionDrawer({
           <Facts
             items={[
               { label: 'Date', value: day(txn.date) },
-              { label: 'Account', value: `${txn.sourceAccountName} · ${sourceKindLabel(txn.sourceAccountKind)}` },
-              { label: 'Bank description', value: txn.description },
+              { label: 'Account', value: betweenWallets(txn) ? transactionAccount(txn) : `${txn.sourceAccountName} · ${sourceKindLabel(txn.sourceAccountKind)}` },
+              ...(txn.crypto ? [] : [{ label: 'Bank description', value: txn.description }]),
               ...(txn.merchantName ? [{ label: 'Merchant', value: txn.merchantName }] : []),
-              ...(txn.onchain?.networkName ? [{ label: 'Network', value: txn.onchain.networkName }] : []),
-              ...(txn.onchain?.hash
-                ? [
-                    {
-                      label: 'Transaction hash',
-                      value: txn.onchain.explorerUrl ? (
-                        <a href={txn.onchain.explorerUrl} target="_blank" rel="noreferrer noopener" className="link fact-hash-link" title={txn.onchain.hash}>
-                          View in {txn.onchain.explorerName ?? 'explorer'}
+              ...(networks.length ? [{ label: networks.length > 1 ? 'Networks' : 'Network', value: networks.join(', ') }] : []),
+              ...explorers.map((ref) => ({
+                      label: explorers.length > 1 ? `${ref.networkName} transaction` : 'Transaction hash',
+                      value: ref.explorerUrl ? (
+                        <a href={ref.explorerUrl} target="_blank" rel="noreferrer noopener" className="link fact-hash-link" title={ref.hash}>
+                          View in {ref.explorerName ?? 'explorer'}
                           <Icon name="external" size={12} />
                         </a>
                       ) : (
                         <span className="fact-hash">
-                          <code title={txn.onchain.hash}>{shortHash(txn.onchain.hash)}</code>
-                          <CopyButton text={txn.onchain.hash} label="Copy" />
+                          <code title={ref.hash}>{shortHash(ref.hash)}</code>
+                          <CopyButton text={ref.hash} label="Copy" />
                         </span>
                       ),
-                    },
-                  ]
-                : []),
+                    })),
               ...(posted && txn.category.length
-                ? [{ label: 'Category', value: txn.category.map((c) => `${c.accountCode} ${c.accountName}`).join(', ') }]
+                ? [{ label: 'Category', value: betweenWallets(txn) && txn.category.length === 1 ? 'Between your wallets' : txn.category.map((c) => `${c.accountCode} ${c.accountName}`).join(', ') }]
                 : []),
               ...(txn.entryId
                 ? [

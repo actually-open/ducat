@@ -351,6 +351,7 @@ export function companyRoutes(deps: Deps): Router {
         direction: req.query.direction === 'in' || req.query.direction === 'out' ? req.query.direction : undefined,
         minAmount: int(req.query.minAmount),
         maxAmount: int(req.query.maxAmount),
+        wholeCrypto: true,
         limit: int(req.query.limit),
         offset: int(req.query.offset),
       }),

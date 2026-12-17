@@ -68,6 +68,22 @@ export interface SourceTransaction {
    * with no price are not among them. Empty for anything else, a network fee included.
    */
   tokens: { symbol: string; amount: number; value: number | null }[];
+  /**
+   * For a wallet's row, the whole transaction as Awaken has it: one that moved money in two of the company's wallets
+   * (a cross-chain swap) is one transaction here, though each wallet keeps its own row. Null for a network fee's row
+   * and anything that is not a wallet's.
+   */
+  crypto: CryptoSummary | null;
+}
+
+export interface CryptoSummary {
+  title: string | null;
+  /** The tokens that left the company's wallets (negative), then those that came in. */
+  moves: { symbol: string; amount: number }[];
+  /** The company's wallets in it, the one whose chain it is on first. */
+  wallets: { name: string; network: string | null; networkName: string | null; sent: boolean }[];
+  /** Where each wallet's side of it can be looked up. */
+  onchain: OnchainRef[];
 }
 
 /** What a provider hands us for one transaction. */
@@ -182,6 +198,17 @@ const TXN_SELECT = `
              join crypto_ledger_lines cl on cl.crypto_transaction_id = ct.id
              join crypto_ledger_accounts ca on ca.id = cl.crypto_ledger_account_id and ca.classification = 'equity'
             where ct.id = t.crypto_transaction_id group by ct.category_account_id having sum(cl.debit - cl.credit) <> 0) end as crypto_payment_account,
+         case when t.crypto_transaction_id is not null and t.external_id not like '%:fee' then (
+           select json_build_object('title', ct.title, 'chain', ct.chain,
+             'transfers', (select json_agg(json_build_object('symbol', x.asset_symbol, 'amount', x.amount::text,
+                                  'from', f.external_id, 'fromName', f.name, 'to', o.external_id, 'toName', o.name) order by x.position)
+                             from crypto_transfers x
+                             left join source_accounts f on f.id = x.from_source_account_id
+                             left join source_accounts o on o.id = x.to_source_account_id
+                            where x.crypto_transaction_id = ct.id and x.kind = 'transfer'),
+             'refs', (select json_agg(s.raw->'${ONCHAIN_KEY}' order by s.amount) from source_transactions s
+                       where s.crypto_transaction_id = ct.id and s.external_id not like '%:fee'))
+             from crypto_transactions ct where ct.id = t.crypto_transaction_id) end as crypto_summary,
          (select v.domain from vendor_sites v where v.name_key = ${vendorKeySql('t.merchant_name')}) as vendor_domain,
          -- Use the posted contact when present. For uncategorized lines, match the name as ensureContact does.
          (select f.id from files f where f.company_id = t.company_id and f.vendor_id = coalesce(
@@ -199,6 +226,48 @@ function cryptoCategory(r: Record<string, any>): SourceTransaction['category'] {
   const once = all.filter((c, i) => all.findIndex((x) => x.accountId === c.accountId) === i);
   const own = once.filter((c) => (r.crypto_payment_account ? c.accountId === r.crypto_payment_account : String(r.external_id).endsWith(':fee') && c.accountCode === '6820'));
   return own.length ? own : once;
+}
+
+/** The whole of the transaction a wallet's row is part of: what went out of and into the company's wallets, and on which chains. */
+function cryptoSummary(r: Record<string, any>): CryptoSummary | null {
+  const c = r.crypto_summary;
+  if (!c) return null;
+  const moved = new Map<string, { symbol: string; amount: number }>();
+  const wallets = new Map<string, CryptoSummary['wallets'][number]>();
+  const touch = (key: string, name: string, sent: boolean) => {
+    const known = wallets.get(key);
+    if (known) known.sent ||= sent;
+    else {
+      const ref = onchainRef({ network: key.slice(0, key.indexOf(':')) });
+      wallets.set(key, { name, network: ref?.network ?? null, networkName: ref?.networkName ?? null, sent });
+    }
+  };
+  for (const x of c.transfers ?? []) {
+    // within one wallet, or between others altogether
+    if ((x.from ?? null) === (x.to ?? null)) continue;
+    if (x.from) touch(x.from, x.fromName, true);
+    if (x.to) touch(x.to, x.toName, false);
+    const amount = Number(x.amount);
+    if (!x.symbol || !amount) continue;
+    for (const sign of [x.from ? -1 : 0, x.to ? 1 : 0]) {
+      if (!sign) continue;
+      const key = `${sign}|${x.symbol}`;
+      const same = moved.get(key) ?? { symbol: x.symbol, amount: 0 };
+      same.amount += sign * amount;
+      moved.set(key, same);
+    }
+  }
+  const refs = new Map<string, OnchainRef>();
+  for (const stored of c.refs ?? []) {
+    const ref = onchainRef(stored);
+    if (ref?.hash) refs.set(`${ref.network}|${ref.hash}`, ref);
+  }
+  return {
+    title: c.title?.trim() || null,
+    moves: [...moved.values()].sort((a, b) => Math.sign(a.amount) - Math.sign(b.amount)),
+    wallets: [...wallets.values()].sort((a, b) => Number(b.network === c.chain) - Number(a.network === c.chain)),
+    onchain: [...refs.values()],
+  };
 }
 
 const toTxn = (r: Record<string, any>): SourceTransaction => ({
@@ -228,6 +297,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   cryptoTransactionId: r.crypto_transaction_id ?? null,
   cryptoPayment: r.crypto_payment_account != null,
   tokens: tokensOf(r),
+  crypto: cryptoSummary(r),
 });
 
 export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {
@@ -253,6 +323,11 @@ export interface TxnSearch {
   direction?: 'in' | 'out';
   minAmount?: number;
   maxAmount?: number;
+  /**
+   * Show a transaction between two of the company's wallets once, as Awaken has it, by the row it arrived in. Only
+   * where every row is listed: one wallet's own list, or a search by amount, still finds each side.
+   */
+  wholeCrypto?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -274,13 +349,18 @@ export async function listTransactions(
      and ($3::uuid is null or t.source_account_id = $3::uuid)
      and ($4::date is null or t.posted_date >= $4::date)
      and ($5::date is null or t.posted_date <= $5::date)
-     and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6 or ${QUICKBOOKS_PAYEE} ilike $6)
+     and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6 or ${QUICKBOOKS_PAYEE} ilike $6
+          or exists (select 1 from crypto_transactions ct where ct.id = t.crypto_transaction_id and t.external_id not like '%:fee' and ct.title ilike $6))
      and ($7::bigint is null or abs(t.amount) >= $7::bigint)
      and ($8::bigint is null or abs(t.amount) <= $8::bigint)
      and ($9::text is null or ($9 = 'in' and t.amount > 0) or ($9 = 'out' and t.amount < 0))
      and ($10::text[] is null or t.description ilike any($10::text[]) or coalesce(t.merchant_name, '') ilike any($10::text[])
           or ${QUICKBOOKS_PAYEE} ilike any($10::text[]))
-     and ($11::text is null or coalesce(t.merchant_name, '') || ' ' || t.description ilike $11)`;
+     and ($11::text is null or coalesce(t.merchant_name, '') || ' ' || t.description ilike $11)
+     and ($12::boolean is not true or t.external_id like '%:fee' or not exists (
+           select 1 from source_transactions s
+            where s.crypto_transaction_id = t.crypto_transaction_id and s.source_account_id <> t.source_account_id
+              and s.status = t.status and s.external_id not like '%:fee' and (s.amount, s.id) > (t.amount, t.id)))`;
   const params = [
     ctx.companyId,
     statuses,
@@ -293,12 +373,13 @@ export async function listTransactions(
     f.direction ?? null,
     patterns.length ? patterns : null,
     f.ruleText ? `%${escapeLike(f.ruleText)}%` : null,
+    !!f.wholeCrypto && !f.sourceAccountId && !f.direction && f.minAmount == null && f.maxAmount == null && !textPattern && !patterns.length && !f.ruleText,
   ];
   // the count and the page at once
   const [[count], rows] = await Promise.all([
     ctx.db.query<{ n: number }>(`select count(*) as n from source_transactions t where ${where}`, params),
     ctx.db.query<Record<string, any>>(
-      `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $12 offset $13`,
+      `${TXN_SELECT} where ${where} order by t.posted_date desc, t.created_at desc, t.id limit $13 offset $14`,
       [...params, limit, f.offset ?? 0],
     ),
   ]);
