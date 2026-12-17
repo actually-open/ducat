@@ -128,7 +128,14 @@ export interface AwakenHolding {
 
 export interface AwakenHoldings {
   currency: string;
-  accounts: { accountId: string; totalFiatAmountCents: number; totalCostBasisCents?: number; holdings: AwakenHolding[] }[];
+  accounts: {
+    accountId: string;
+    /** "unavailable": Awaken could not read it live, so its balance is unknown, not zero. */
+    balanceStatus?: 'available' | 'unavailable';
+    totalFiatAmountCents: number | null;
+    totalCostBasisCents?: number | null;
+    holdings: AwakenHolding[] | null;
+  }[];
 }
 
 interface Envelope<T> {

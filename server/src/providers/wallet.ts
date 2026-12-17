@@ -424,14 +424,17 @@ export const tokenLogo = (url: string | null | undefined): string | undefined =>
 };
 
 /** What each of the company's Awaken accounts holds, by Awaken account id. */
+/** What each Awaken account holds; an account Awaken could not read is left out, so its balance stays unknown. */
 async function holdingsBy(ref: string): Promise<Map<string, Held>> {
   const read = await awaken.holdings(ref);
   return new Map(
-    read.accounts.map((a) => [
+    read.accounts
+      .filter((a) => a.balanceStatus !== 'unavailable' && a.holdings != null && a.totalFiatAmountCents != null)
+      .map((a) => [
       a.accountId,
       {
-        balance: Math.round(a.totalFiatAmountCents),
-        holdings: a.holdings
+        balance: Math.round(a.totalFiatAmountCents!),
+        holdings: a.holdings!
           .map((h): Holding => {
             const logo = tokenLogo(h.iconImageUrl);
             return {
@@ -551,11 +554,13 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
   const result: SyncResult = { accounts: [], transactions: read.rows, crypto };
   for (const t of targets) {
     const key = keyOf(t);
-    const h = accounts[key] ? (held?.get(accounts[key]!) ?? null) : null;
+    // an account Awaken listed but could not read is not in `held`: unknown, not empty
+    const listed = accounts[key] ? held?.has(accounts[key]!) : false;
+    const h = listed ? held!.get(accounts[key]!)! : null;
     if (h && h.balance > 0) seen.add(key);
     // a single wallet is always an account; in a portfolio, an address is only an account on the chains it has been used on
     if (isPortfolio(credentials) && !seen.has(key)) continue;
-    result.accounts.push(accountOf(t, held ? (h ?? { balance: 0, holdings: [] }) : null));
+    result.accounts.push(accountOf(t, h));
   }
   result.cursor = JSON.stringify({ v: 2, awaken: read.cursor, accounts, seen: [...seen], askedAt, versionsAt } satisfies Cursor);
   return result;
@@ -571,7 +576,9 @@ async function readBalances(credentials: Record<string, string>, cursor: string 
     const key = keyOf(t);
     const id = from.accounts[key];
     if (!id || (isPortfolio(credentials) && !from.seen.includes(key))) continue;
-    out.push({ externalId: key, ...(held.get(id) ?? { balance: 0, holdings: [] }) });
+    // one Awaken could not read keeps the balance it had
+    const h = held.get(id);
+    if (h) out.push({ externalId: key, ...h });
   }
   return out;
 }
