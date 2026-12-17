@@ -8,6 +8,8 @@ const SEALED: { table: string; column: string }[] = [
   { table: 'quickbooks_connections', column: 'credentials' },
   { table: 'companies', column: 'model_key' },
   { table: 'totp_authenticators', column: 'secret' },
+  { table: 'tax_profiles', column: 'ein' },
+  { table: 'tax_owners', column: 'tax_id' },
 ];
 
 /**

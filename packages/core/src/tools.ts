@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { listAccounts } from './accounts';
+import { getAccount, listAccounts } from './accounts';
 import { getCompany } from './auth';
 import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, summarizeChart } from './charts';
 import type { ModelSuggester } from './categorizer';
@@ -8,6 +8,7 @@ import { proposeDigitalAssetRevaluation } from './crypto';
 import { categorizeCrypto, getCryptoTransaction, listCryptoAccounts, listCryptoTransactions, mapCryptoAccount } from './crypto-ledger';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
+import { proposeTaxAdjustment, proposeTaxMapping, taxStatus } from './taxes';
 import { createView } from './views';
 import { listAttachments, type StoredFile } from './files';
 import {
@@ -647,6 +648,47 @@ export const TOOLS: ToolDef<any>[] = [
     scope: 'read',
     input: { month: z.string().regex(/^\d{4}-\d{2}$/).optional().describe('YYYY-MM. Defaults to last month.') },
     run: async (ctx, i) => closeStatus(ctx, i.month ?? addMonths(startOfMonth(isoDate()), -1).slice(0, 7)),
+  }),
+
+  tool({
+    name: 'get_tax_status',
+    title: 'Corporate tax return status',
+    description:
+      'Where a year’s corporate tax returns stand: what is still open, which returns there are, and the accounts and adjustments waiting for a person. Tax IDs, owners and documents are never included. A person answers questions, approves, signs and files in Ducat; you cannot.',
+    scope: 'read',
+    input: { year: z.number().int().optional().describe('The tax year. Defaults to the one being worked on.') },
+    run: async (ctx, i, env) => {
+      const s = await taxStatus(ctx, i.year);
+      return { ...s, adjustmentsWaiting: s.adjustmentsWaiting.map((a) => ({ ...a, amount: money(a.amount) })), url: link(env, ctx, `/taxes/${s.year}`) };
+    },
+  }),
+  tool({
+    name: 'propose_tax_line',
+    title: 'Suggest where an account goes on the tax return',
+    description: 'Suggest the Form 1120 line an account belongs on, from the lines get_tax_status lists. It waits for a person to approve, and never changes a line a person has chosen.',
+    scope: 'propose',
+    input: { account: z.string().describe('Account code or id.'), line: z.string().describe('The key of a line from get_tax_status.'), reason: z.string().min(1).max(500) },
+    run: async (ctx, i, env) => {
+      const account = await getAccount(ctx, i.account);
+      await proposeTaxMapping(ctx, { accountId: account.id, line: i.line, reason: i.reason });
+      return { suggested: true, account: `${account.code} ${account.name}`, line: i.line, review_url: link(env, ctx, '/taxes') };
+    },
+  }),
+  tool({
+    name: 'propose_tax_adjustment',
+    title: 'Suggest a difference between the books and the tax return',
+    description: 'Suggest an adjustment to taxable income, with the reason. It is kept beside the books, changes no entry, and waits for a person to approve or decline it.',
+    scope: 'propose',
+    input: {
+      year: z.number().int(),
+      label: z.string().min(1).max(200),
+      amount: amount('What it does to taxable income: positive raises it, negative lowers it.'),
+      reason: z.string().min(1).max(2000),
+    },
+    run: async (ctx, i, env) => {
+      await proposeTaxAdjustment(ctx, i.year, { label: i.label, amount: parseMoney(i.amount), reason: i.reason });
+      return { suggested: true, review_url: link(env, ctx, `/taxes/${i.year}/adjustments`) };
+    },
   }),
 
   tool({

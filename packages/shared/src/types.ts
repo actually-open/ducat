@@ -1496,6 +1496,305 @@ export interface AccountDeletionCompany {
   erased: boolean;
 }
 
+// ---- from core/tax-rules.ts
+
+export interface TaxLine {
+  key: string;
+  label: string;
+  /** Where it adds up: gross income, cost of goods sold, a deduction, or a side of the balance sheet. */
+  group: 'income' | 'cogs' | 'deduction' | 'asset' | 'liability' | 'equity';
+}
+
+export type TaxRdKind = 'wages' | 'contractors' | 'supplies' | 'cloud';
+
+export interface TaxRdEstimate {
+  costs: number;
+  /** Half the average of the three years before; 0 when one of them had none, and the lower rate applies. */
+  base: number;
+  rate: number;
+  gross: number;
+  /** After taking the smaller credit instead of cutting the research deduction (section 280C). */
+  credit: number;
+  againstIncomeTax: number;
+  againstPayrollTax: number;
+  carriedForward: number;
+  /** Why the payroll option is closed, or null when it is open. */
+  payrollBlocked: string | null;
+}
+
+export interface FederalTax {
+  /** Form 1120 line 28: income after the differences between book and tax, before past losses. */
+  beforeLosses: number;
+  lossesUsed: number;
+  lossesLeft: number;
+  taxable: number;
+  tax: number;
+  /** The research credit used against this year's income tax. */
+  credit: number;
+  totalTax: number;
+  payments: number;
+  /** Positive is owed, negative is overpaid. */
+  due: number;
+}
+
+export interface DelawareTax {
+  byShares: number;
+  byCapital: number | null;
+  tax: number;
+  reportFee: number;
+  total: number;
+}
+
+export interface CaliforniaTax {
+  /** California's part of all sales, in ten-thousandths. */
+  shareBps: number;
+  income: number;
+  tax: number;
+  minimum: boolean;
+}
+
+// ---- from core/taxes.ts
+
+export interface TaxDetails {
+  legalName: string | null;
+  entityType: 'c_corp' | 's_corp' | 'llc' | 'other' | null;
+  formationState: string | null;
+  incorporatedOn: string | null;
+  street: string | null;
+  city: string | null;
+  state: string | null;
+  zip: string | null;
+  activity: string | null;
+  activityCode: string | null;
+  accountingMethod: 'accrual' | 'cash' | null;
+}
+
+export interface TaxStateAnswer {
+  state: string;
+  presence: boolean;
+  payroll: number;
+  sales: number;
+}
+
+/** What the books cannot say about a year. Null is not answered yet; amounts are in minor units. */
+export interface TaxAnswers {
+  foreignOwners: boolean | null;
+  soldDigitalAssets: boolean | null;
+  relatedCompanies: boolean | null;
+  foreignAccounts: boolean | null;
+  ownershipChanged: boolean | null;
+  oldSoftwareCosts: boolean | null;
+  firstReturn: boolean | null;
+  priorTotalAssets: number | null;
+  priorRetainedEarnings: number | null;
+  openingNote: string | null;
+  losses: number | null;
+  payments: number | null;
+  officerPay: number | null;
+  federalTaxInBooks: number | null;
+  foreignResearch: number | null;
+  states: TaxStateAnswer[] | null;
+  claimsResearch: boolean | null;
+  priorResearch: [number, number, number] | null;
+  firstSalesYear: number | null;
+  payrollCredit: boolean | null;
+}
+
+export interface TaxOwner {
+  id: string;
+  name: string;
+  title: string | null;
+  shareBps: number;
+  usPerson: boolean;
+  taxIdLast4: string | null;
+}
+
+export interface TaxPreparer {
+  name: string;
+  email: string;
+  credential: 'ea' | 'cpa' | 'attorney' | null;
+  /** False until someone with that address has joined this company. */
+  joined: boolean;
+}
+
+export interface TaxCheck {
+  key: string;
+  /** Which part of the work it belongs to. */
+  stage: 'books' | 'details' | 'prepare';
+  title: string;
+  detail: string;
+  done: boolean;
+}
+
+export interface TaxReturnView {
+  key: string;
+  jurisdiction: string;
+  form: string;
+  /** Ducat prepares it, another preparer does, or the company says it is not needed. */
+  handling: 'ducat' | 'other_preparer' | 'not_needed';
+  /** A person has agreed that it is needed, or not. */
+  confirmed: boolean;
+  reason: string;
+  due: string | null;
+  extendedDue: string | null;
+  answers: Record<string, string | number | boolean | null>;
+  /** Questions still to answer on this return. */
+  missing: string[];
+  /** Tax before payments, where Ducat can work it out. */
+  tax: number | null;
+  amountDue: number | null;
+  status: 'open' | 'filed' | 'accepted' | 'rejected';
+  extension: { filedOn: string; confirmation: string; by: string } | null;
+  filing: { filedOn: string; confirmation: string; by: string; note: string | null } | null;
+  paidOn: string | null;
+}
+
+export interface TaxMappingRow {
+  accountId: string;
+  code: string;
+  name: string;
+  type: AccountType;
+  /** The year's total for income and costs, the year-end balance for the rest; signed in the account's own direction. */
+  amount: number;
+  line: string | null;
+  lineLabel: string | null;
+  status: 'standard' | 'approved' | 'proposed' | 'unmapped' | 'holding';
+  reason: string | null;
+}
+
+export interface TaxAdjustment {
+  /** An adjustment's id, or auto:<kind> for one Ducat works out. */
+  id: string;
+  label: string;
+  amount: number;
+  reason: string;
+  status: 'proposed' | 'approved' | 'declined';
+  /** Worked out by Ducat from the books and the answers. */
+  automatic: boolean;
+  proposedBy: string;
+  decidedBy: string | null;
+}
+
+export interface TaxLineTotal {
+  key: string;
+  label: string;
+  group: 'income' | 'cogs' | 'deduction' | 'asset' | 'liability' | 'equity';
+  amount: number;
+  accounts: { accountId: string; code: string; name: string; amount: number }[];
+}
+
+export interface TaxFigures {
+  bookIncome: number;
+  adjustments: number;
+  federal: FederalTax;
+  grossReceipts: number;
+  totalAssets: number;
+  lines: TaxLineTotal[];
+  delaware: DelawareTax | null;
+  california: CaliforniaTax | null;
+}
+
+export interface TaxRdProject {
+  id: string;
+  name: string;
+  uncertainty: string;
+  experiments: string;
+  evidence: string;
+  status: 'draft' | 'qualified' | 'excluded';
+  decidedBy: string | null;
+}
+
+export interface TaxRdCost {
+  id: string;
+  projectId: string;
+  kind: TaxRdKind;
+  label: string;
+  amount: number;
+  shareBps: number;
+  counted: number;
+  evidence: string;
+}
+
+export interface TaxRd {
+  projects: TaxRdProject[];
+  costs: TaxRdCost[];
+  estimate: TaxRdEstimate;
+  /** Accounts in the books that often hold research costs, to look through. */
+  candidates: { accountId: string; name: string; amount: number; kind: TaxRdKind }[];
+}
+
+export interface TaxQuestion {
+  id: string;
+  body: string;
+  askedBy: string;
+  askedAt: string;
+  answer: string | null;
+  answeredBy: string | null;
+  answeredAt: string | null;
+}
+
+export interface TaxDocument extends StoredFile {
+  kind: string;
+}
+
+export interface TaxReview {
+  by: string;
+  credential: 'ea' | 'cpa' | 'attorney';
+  at: string;
+}
+
+export interface TaxSignature {
+  by: string;
+  name: string;
+  title: string;
+  at: string;
+}
+
+export interface TaxPackageView {
+  id: string;
+  version: number;
+  createdBy: string;
+  createdAt: string;
+  hash: string;
+  /** current: still what the books and answers say. books: the books moved. changed: only answers or decisions did. */
+  state: 'current' | 'books' | 'changed';
+  review: TaxReview | null;
+  signature: TaxSignature | null;
+}
+
+export type TaxStage = 'books' | 'details' | 'prepare' | 'review' | 'sign' | 'file' | 'done';
+
+export interface TaxYearView {
+  year: number;
+  /** The years that can be opened, newest first. */
+  years: number[];
+  stage: TaxStage;
+  /** What the person asking may do here. */
+  /** What this person may do. Once the federal return is filed only filing records and payments are left. */
+  can: { edit: boolean; decide: boolean; review: boolean; sign: boolean; file: boolean; pay: boolean };
+  details: TaxDetails;
+  einLast4: string | null;
+  owners: TaxOwner[];
+  answers: TaxAnswers;
+  preparer: TaxPreparer | null;
+  /** Why this company's return is one Ducat cannot prepare; empty when it can. */
+  outOfScope: string[];
+  checks: TaxCheck[];
+  returns: TaxReturnView[];
+  mappings: TaxMappingRow[];
+  adjustments: TaxAdjustment[];
+  /** Things with no figure of their own that the professional has to judge. */
+  attention: string[];
+  figures: TaxFigures;
+  rd: TaxRd;
+  questions: TaxQuestion[];
+  documents: TaxDocument[];
+  package: TaxPackageView | null;
+  /** What can be chosen from: the lines of the return, and the states by their two letters. */
+  lineOptions: TaxLine[];
+  stateNames: Record<string, string>;
+}
+
 // ---- from core/amortization.ts
 
 export interface AmortizationMonth {
