@@ -47,10 +47,12 @@ export function LockScreen() {
       <Launch />
       {lock.locked ? (
         <View style={[styles.foot, { paddingBottom: insets.bottom + space.xl }]}>
-          <Button label={`Unlock with ${lock.method}`} variant="inverse" onPress={() => void lock.unlock()} />
-          <Pressable accessibilityRole="button" onPress={() => void signOut()} hitSlop={8}>
-            <Text style={styles.signOut}>Sign out</Text>
-          </Pressable>
+          <View style={styles.inner}>
+            <Button label={`Unlock with ${lock.method}`} variant="inverse" onPress={() => void lock.unlock()} />
+            <Pressable accessibilityRole="button" onPress={() => void signOut()} hitSlop={8}>
+              <Text style={styles.signOut}>Sign out</Text>
+            </Pressable>
+          </View>
         </View>
       ) : null}
     </View>
@@ -58,6 +60,8 @@ export function LockScreen() {
 }
 
 const styles = StyleSheet.create({
-  foot: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.xxl, gap: space.lg, maxWidth: 420, alignSelf: 'center', width: '100%' },
+  // spans the screen and centers the column inside it: alignSelf is ignored on an absolute view that sets `left`
+  foot: { position: 'absolute', left: 0, right: 0, bottom: 0, paddingHorizontal: space.xxl, alignItems: 'center' },
+  inner: { width: '100%', maxWidth: 420, gap: space.lg },
   signOut: { ...font('medium', 15, 20), color: LIGHT, textAlign: 'center', paddingVertical: space.sm },
 });

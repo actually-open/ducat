@@ -1,11 +1,11 @@
 import type { SourceTransaction } from '@florin/shared';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActivityIndicator, FlatList, Keyboard, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { FilterChip, OptionSheet } from '@/components/Filter';
 import { CloseIcon, SearchIcon } from '@/components/icons';
-import { useTabBarSpace } from '@/components/TabBar';
+import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
 import { DayLabel, TransactionRow, byDay, type TransactionListItem } from '@/components/TransactionRow';
 import { Button, Empty, Loading, Note, Screen, ScreenHeader } from '@/components/ui';
 import { useLive } from '@/lib/live';
@@ -102,6 +102,7 @@ export default function Transactions() {
   const live = useLive();
   const router = useRouter();
   const bottom = useTabBarSpace();
+  const scrollbar = useScrollbar();
 
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
@@ -109,7 +110,9 @@ export default function Transactions() {
   const [typed, setTyped] = useState('');
   const [text, setText] = useState('');
   const [status, setStatus] = useState<Status>('any');
-  const [account, setAccount] = useState<string>(ANY_ACCOUNT);
+  // in the route (`?account=`), so an account on the Accounts screen can open its own transactions
+  const account = useLocalSearchParams<{ account?: string }>().account || ANY_ACCOUNT;
+  const setAccount = (next: string) => router.setParams({ account: next });
   const [period, setPeriod] = useState<Period>('all');
   const [menu, setMenu] = useState<Menu | null>(null);
 
@@ -320,6 +323,7 @@ export default function Transactions() {
             keyExtractor={(item) => item.key}
             renderItem={renderItem}
             contentContainerStyle={[s.list, { paddingBottom: bottom }]}
+            showsVerticalScrollIndicator={scrollbar}
             keyboardShouldPersistTaps="handled"
             keyboardDismissMode="on-drag"
             refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}

@@ -1,4 +1,5 @@
 import { GlassView, isLiquidGlassAvailable } from 'expo-glass-effect';
+import * as Haptics from 'expo-haptics';
 import { useTabTrigger } from 'expo-router/ui';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
@@ -46,6 +47,7 @@ const SPRING = {
 /** The system's notification red, light and dark. */
 const BADGE = { light: '#FF3B30', dark: '#FF453A' };
 
+const native = Platform.OS !== 'web';
 const glass = Platform.OS === 'ios' && isLiquidGlassAvailable();
 const fill = {
   position: 'absolute',
@@ -158,6 +160,14 @@ function usePlacement() {
   return { insets, side };
 }
 
+/**
+ * Whether a tab's page shows its scrollbar. Not on the foldable iPhone: the page stops at the status column, so the
+ * scrollbar would run down the middle of the screen's right side instead of along its edge.
+ */
+export function useScrollbar(): boolean {
+  return !usePlacement().side;
+}
+
 /** How much room a tab's scrolling content should leave at its end so the last row clears the bar. */
 export function useTabBarSpace(): number {
   const { insets, side } = usePlacement();
@@ -244,7 +254,7 @@ export function TabBar() {
 
   const [pos] = useState(() => new Animated.Value(0)); // where the selection is, along the bar
   const [lift] = useState(() => new Animated.Value(0)); // 0 at rest, 1 while a finger is on the bar
-  const touch = useRef({ held: false, at: 0, placed: false });
+  const touch = useRef({ held: false, at: 0, placed: false, index: 0 });
   // the tab under a held selection, and which tab was current when the hold began (a hold is over once that changes)
   const [over, setOver] = useState<{ index: number; from: number } | null>(null);
   const [held, setHeld] = useState(false);
@@ -275,6 +285,7 @@ export function TabBar() {
     const nearest = () => Math.round(touch.current.at / Math.max(1, now.current.step));
     const hover = () => {
       const index = nearest();
+      touch.current.index = index;
       setOver((was) => (was && was.index === index ? was : { index, from: now.current.focused }));
     };
     const settle = (index: number) => {
@@ -305,7 +316,10 @@ export function TabBar() {
           if (Math.abs(g.dx) + Math.abs(g.dy) < 2) return; // still settling under the finger
           touch.current.at = under(e);
           pos.setValue(touch.current.at);
+          const before = touch.current.index;
           hover();
+          // a tick under the finger for each tab it slides onto, as a system picker gives
+          if (native && touch.current.index !== before) void Haptics.selectionAsync().catch(() => {});
         },
         onPanResponderRelease: () => {
           const index = Math.min(tabs.length - 1, Math.max(0, nearest()));
