@@ -336,11 +336,11 @@ function Transaction() {
                   ['Date', formatDate(txn.date)],
                   ['Account', transactionAccount(txn)],
                   ...(networks.length ? [[networks.length > 1 ? 'Networks' : 'Network', networks.join(', ')]] : []),
-                  ['Direction', betweenWallets(txn) ? 'Between your wallets' : txn.amount > 0 ? 'Money in' : 'Money out'],
+                  ...(betweenWallets(txn) ? [] : [['Direction', txn.amount > 0 ? 'Money in' : 'Money out']]),
                   ...(txn.merchantName && txn.description && txn.description.toLowerCase() !== txn.merchantName.toLowerCase()
                     ? [['Bank description', txn.description]]
                     : []),
-                  ...(txn.category.length > 0 && !changeable ? [['Category', txn.category.map((c) => c.accountName).join(', ')]] : []),
+                  ...(txn.category.length > 0 && !changeable ? [['Category', betweenWallets(txn) && txn.category.length === 1 ? 'Between your wallets' : txn.category.map((c) => c.accountName).join(', ')]] : []),
                 ].map(([label, value], i) => (
                   <View key={label}>
                     {i > 0 ? <Hairline /> : null}

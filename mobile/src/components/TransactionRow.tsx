@@ -136,6 +136,9 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
   const day = txn.pending ? `${dayLabel(txn.date)} · Pending` : dayLabel(txn.date);
   const amountColor = { color: txn.amount > 0 && !across ? t.positive : t.text };
 
+  // "Solana wallet → Base wallet" already says it went between wallets, and needs the line to itself
+  const route = across && !dated && !note?.waiting;
+
   const noteLine = note ? (
     <View style={s.noteRow}>
       {note.waiting ? <View style={s.dot} /> : null}
@@ -169,7 +172,7 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
             ) : null}
           </View>
           <View style={s.noteCell}>{noteLine}</View>
-          <Text style={[s.account, s.accountCell]} numberOfLines={1}>
+          <Text style={[s.account, s.accountCell]} numberOfLines={across ? 2 : 1}>
             {account}
           </Text>
           <Text style={[s.amount, s.amountCell, amountColor]} numberOfLines={1}>
@@ -192,8 +195,8 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
               </Text>
             ) : null}
             <View style={s.line}>
-              {noteLine}
-              <Text style={[s.account, note ? s.accountEnd : null]} numberOfLines={1}>
+              {route ? null : noteLine}
+              <Text style={[s.account, note && !route ? s.accountEnd : null]} numberOfLines={1}>
                 {dated ? day : account}
               </Text>
             </View>

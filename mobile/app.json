@@ -10,7 +10,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "tax.ducat.app",
       "appleTeamId": "XXTY7Q3LDQ",
-      "buildNumber": "22",
+      "buildNumber": "23",
       "config": {
         "usesNonExemptEncryption": false
       }
