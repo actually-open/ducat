@@ -142,6 +142,29 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
     onSyncing(false);
   };
 
+  // a wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match
+  const syncLedger = async () => {
+    setAt(null);
+    onSyncing(true);
+    try {
+      const { ledger } = await api.syncLedger(connection.id);
+      const changed = ledger ? ledger.booked + ledger.rebooked : 0;
+      notify({
+        tone: 'success',
+        title: `${name} ledger synced`,
+        body: !ledger
+          ? 'Nothing to read yet.'
+          : `${ledger.read} read again from Awaken. ${changed ? `${changed} booked` : 'The books already matched'}${
+              ledger.waiting ? `, ${ledger.waiting} waiting on account mapping (Settings → Crypto on the web)` : ''
+            }.`,
+      });
+    } catch (err) {
+      notify({ tone: 'error', title: `${name} ledger could not sync`, body: describeError(err) });
+    }
+    await reload();
+    onSyncing(false);
+  };
+
   /** The bank's own sign-in again, on Plaid's pages; a provider that takes a key gets the form it was added with. */
   const reconnect = async () => {
     if (provider?.flow !== 'plaid_link') {
@@ -198,6 +221,7 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
   };
   const items: { label: string; note?: string; danger?: boolean; onPress: () => void }[] = [
     { label: 'Sync now', onPress: () => void sync() },
+    ...(connection.provider === 'wallet' ? [{ label: 'Sync ledger', note: 'Read every transaction again from Awaken', onPress: () => void syncLedger() }] : []),
     ...(reconnects && !connection.paused
       ? [{ label: 'Reconnect', note: provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Save a new key', onPress: () => after(() => void reconnect()) }]
       : []),

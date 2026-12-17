@@ -81,6 +81,19 @@ export interface CryptoImport {
   transactions: CryptoTransactionIn[];
   /** Keys Awaken no longer has: what was booked for them is reversed. */
   removedKeys: string[];
+  /** Read again in full (Sync ledger): store what moved and Awaken's lines again even where the version is the same. */
+  refresh?: boolean;
+}
+
+/** What a Sync ledger read again from Awaken, and what changed in the books for it. */
+export interface LedgerResync {
+  /** Transactions Awaken sent back, in batches. */
+  read: number;
+  /** Ones Awaken no longer has, whose entries are reversed. */
+  removed: number;
+  booked: number;
+  rebooked: number;
+  waiting: number;
 }
 
 // ---------------------------------------------------------------- where Awaken's accounts go by default
@@ -160,7 +173,11 @@ async function walletsByExternalId(db: Db, companyId: string): Promise<Map<strin
  * Keeps what a sync read from Awaken and books it. Returns the feed rows that now belong to a crypto transaction,
  * which the categorizer must leave alone.
  */
-export async function importCrypto(ctx: Ctx, sourceIds: Map<string, string>, imp: CryptoImport): Promise<Set<string>> {
+export async function importCrypto(
+  ctx: Ctx,
+  sourceIds: Map<string, string>,
+  imp: CryptoImport,
+): Promise<{ linked: Set<string>; booked: number; rebooked: number; waiting: number }> {
   const db = ctx.db;
   const ledgerIds = await upsertLedgerAccounts(db, ctx.companyId, imp.ledgerAccounts);
   const wallets = await walletsByExternalId(db, ctx.companyId);
@@ -181,7 +198,7 @@ export async function importCrypto(ctx: Ctx, sourceIds: Map<string, string>, imp
       );
       const cid = row!.id;
       // what moved and what Awaken booked, replaced whole when its version changes
-      if (row!.inserted || row!.ledger_version !== t.ledgerVersion) {
+      if (imp.refresh || row!.inserted || row!.ledger_version !== t.ledgerVersion) {
         await tx.query(`delete from crypto_transfers where crypto_transaction_id = $1`, [cid]);
         await tx.query(`delete from crypto_ledger_lines where crypto_transaction_id = $1`, [cid]);
         for (const [i, x] of t.transfers.entries()) {
@@ -230,8 +247,7 @@ export async function importCrypto(ctx: Ctx, sourceIds: Map<string, string>, imp
     if (row) toBook.push(row.id);
   }
 
-  await bookCrypto(ctx, toBook);
-  return linked;
+  return { linked, ...(await bookCrypto(ctx, toBook)) };
 }
 
 // ---------------------------------------------------------------- booking

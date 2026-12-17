@@ -1,4 +1,4 @@
-import { type CryptoImport, CRYPTO_CLEARING, cryptoVersions, importCrypto, REALIZED_GAINS } from './crypto-ledger';
+import { type CryptoImport, type LedgerResync, CRYPTO_CLEARING, cryptoVersions, importCrypto, REALIZED_GAINS } from './crypto-ledger';
 import { CONNECTION_COVERED, mayAddConnection, plansEnforced, requireCoveredConnection, requireRoomForConnection } from './plans';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { accountByCode, nextChildCode, SYSTEM } from './accounts';
@@ -119,6 +119,8 @@ export interface SyncOptions {
   companyId?: string;
   /** Each crypto transaction Ducat holds, by Awaken key, with the ledger version it holds. */
   cryptoVersions?: () => Promise<Map<string, string>>;
+  /** Sync ledger: read every crypto transaction Ducat holds again from Awaken, in batches, whatever its version. */
+  resyncLedger?: boolean;
 }
 
 /** How far back a connection's one full-history read asks: before any feed Ducat reads was opened. */
@@ -640,6 +642,8 @@ export interface SyncOutcome extends CategorizeResult {
   newTransactions: number;
   /** Set when a new connection's first sync is still running and the counts are not in yet. */
   syncing?: boolean;
+  /** Set by a Sync ledger: what was read again from Awaken and what changed in the books. */
+  ledger?: LedgerResync;
 }
 
 /**
@@ -649,12 +653,12 @@ export interface SyncOutcome extends CategorizeResult {
 export async function syncConnection(
   ctx: Ctx,
   connectionId: string,
-  opts: { model?: ModelSuggester | null; from?: string } = {},
+  opts: { model?: ModelSuggester | null; from?: string; resyncLedger?: boolean } = {},
 ): Promise<SyncOutcome> {
-  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from });
+  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from, resyncLedger: opts.resyncLedger });
   const categorized = await categorizeTransactions(ctx, fetched.fresh, { model: opts.model, quiet: fetched.quiet || undefined });
   await finishSync(ctx, fetched, categorized.posted.length);
-  return { connectionId, newTransactions: fetched.fresh.length, ...categorized };
+  return { connectionId, newTransactions: fetched.fresh.length, ...categorized, ...(fetched.ledger ? { ledger: fetched.ledger } : {}) };
 }
 
 /** What a sync brought in, before it is categorized: small enough to hand from one job step to the next. */
@@ -665,6 +669,8 @@ export interface FetchedSync {
   fresh: string[];
   /** Old history being filled in: categorize without telling anyone about each. */
   quiet: boolean;
+  /** Set by a Sync ledger. */
+  ledger?: LedgerResync;
 }
 
 /**
@@ -672,7 +678,7 @@ export interface FetchedSync {
  * transaction already stored is matched on the bank's own id. `from` re-reads from that day on providers that
  * can, which a daily pass uses to pick up anything a webhook or a cursor missed.
  */
-export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string } = {}): Promise<FetchedSync> {
+export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string; resyncLedger?: boolean } = {}): Promise<FetchedSync> {
   // a sync can post to the ledger and spend on the model: not for viewers or read-only keys
   requirePropose(ctx);
   if (opts.from) assertDate(opts.from, 'from');
@@ -682,6 +688,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   );
   if (!conn) fail('not_found', `No connection ${connectionId}.`);
   if (conn!.status === 'disconnected') fail('conflict', 'This connection has been disconnected.');
+  if (opts.resyncLedger && conn!.provider !== 'wallet') fail('validation', 'Only a crypto wallet has a ledger to sync from Awaken.');
   // a company that went back to the free plan keeps every connection and its history; those past its limit stop syncing
   await requireCoveredConnection(ctx.db, connectionId);
   const provider = getProvider(conn!.provider);
@@ -698,6 +705,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
       ...(from ? { from } : {}),
       companyId: ctx.companyId,
       cryptoVersions: () => cryptoVersions(ctx.db, ctx.companyId),
+      ...(opts.resyncLedger ? { resyncLedger: true } : {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
@@ -751,13 +759,15 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   if (older.size) await moveOpeningBalances(ctx, older);
   await postOpeningBalances(ctx, connectionId);
   // a wallet's rows are booked from Awaken's own lines, not categorized one by one
+  let ledger: LedgerResync | undefined;
   if (result.crypto) {
-    const linked = await importCrypto(ctx, sourceIds, result.crypto);
+    const { linked, ...booking } = await importCrypto(ctx, sourceIds, result.crypto);
     const keep = fresh.filter((id) => !linked.has(id));
     fresh.length = 0;
     fresh.push(...keep);
+    if (opts.resyncLedger) ledger = { read: result.crypto.transactions.length, removed: result.crypto.removedKeys.length, ...booking };
   }
-  return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory };
+  return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory, ...(ledger ? { ledger } : {}) };
 }
 
 /** The last of a sync, once what it brought in is categorized: tell whoever is listening, and check balances. */

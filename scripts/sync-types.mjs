@@ -26,7 +26,7 @@ const WANTED = {
   'quickbooks-source.ts': ['QbLine', 'QbRow', 'QbSource'],
   'quickbooks.ts': ['QbMapping', 'QbAllocation', 'QbCandidate', 'QbReview', 'QbDecision', 'QbLink', 'QbReceipt', 'QbRun', 'QbStatus', 'MigrationRequest'],
   'quickbooks-suggest.ts': ['QbSuggestions'],
-  'crypto-ledger.ts': ['CryptoLedgerAccount', 'CryptoTransactionView'],
+  'crypto-ledger.ts': ['CryptoLedgerAccount', 'CryptoTransactionView', 'LedgerResync'],
   'connections.ts': ['ProviderId', 'SourceKind', 'Holding', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
   'categorizer.ts': ['CategorizeResult', 'RuleOffer', 'ReviewGroup', 'SimilarWaiting'],
   'auth.ts': ['User', 'CompanySummary', 'CompanySettings', 'CompanyAbout', 'SupportCompany'],

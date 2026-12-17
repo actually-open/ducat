@@ -387,33 +387,24 @@ const VERSIONS_EVERY_MS = 20 * 3_600_000;
 
 /**
  * What Awaken changed in what Ducat already holds: a recalculation rewrites a transaction's lines (a cost basis
- * moves when an earlier lot does), and a transaction can be removed. Compares every version Awaken has with the
- * ones Ducat booked and reads again only those that differ.
+ * moves when an earlier lot does), and a transaction can be removed. Sends Awaken the versions Ducat booked, 200 to
+ * a call, and gets back whole only those that differ. `everything` (Sync ledger) sends no versions, so every one
+ * comes back.
  */
-async function readChanged(ref: string, known: Map<string, string>) {
-  const changed: string[] = [];
-  const present = new Set<string>();
-  let cursor: string | null = null;
-  for (let page = 0; page < 200; page++) {
-    const got = await awaken.ledgerVersions(ref, cursor);
-    for (const v of got.versions) {
-      present.add(v.key);
-      const had = known.get(v.key);
-      if (had !== undefined && had !== v.version) changed.push(v.id);
-    }
-    cursor = got.nextCursor;
-    if (!got.hasMore) break;
-  }
-  // an Awaken user that answers with nothing at all has not lost every transaction: nothing is removed on its word
-  const removed = present.size ? [...known.keys()].filter((k) => !present.has(k)) : [];
+async function readChanged(ref: string, known: Map<string, string>, everything = false) {
+  const items = [...known].map(([key, version]) => ({ key, version: everything ? '' : version }));
   const txns: awaken.AwakenTransaction[] = [];
+  const removed: string[] = [];
   let currency = 'USD';
-  for (let i = 0; i < changed.length; i += 100) {
-    const got = await awaken.transactionsByIds(ref, changed.slice(i, i + 100));
+  for (let i = 0; i < items.length; i += awaken.LEDGER_BATCH) {
+    const got = await awaken.compareLedger(ref, items.slice(i, i + awaken.LEDGER_BATCH));
     currency = got.currency;
     txns.push(...got.transactions);
+    removed.push(...got.removed);
   }
-  return { txns, removed, currency };
+  // an Awaken user that has lost every one of many transactions was more likely reset than emptied: nothing is removed on its word
+  const lostAll = items.length > 1 && removed.length === items.length;
+  return { txns, removed: lostAll ? [] : removed, currency };
 }
 
 // ---------------------------------------------------------------- what the wallets hold now
@@ -524,7 +515,8 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
   const walletOf = walletResolver(all);
   const now = Date.now();
   let askedAt = from?.askedAt;
-  if (added.length || !askedAt || now - askedAt > ASK_EVERY_MS) {
+  // Sync ledger asks Awaken to read the wallets again too
+  if (opts?.resyncLedger || added.length || !askedAt || now - askedAt > ASK_EVERY_MS) {
     // the ones just added are being read already
     const ids = Object.values(accounts).filter((id) => !added.includes(id));
     if (ids.length) await awaken.startSync(ref, ids);
@@ -532,11 +524,11 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
   }
   const read = await readNew(ref, targets, accounts, from?.awaken ?? null, now, walletOf);
   // Awaken's chart, and what it recalculated in what Ducat holds, about once a day
-  const crypto: CryptoImport = { ledgerAccounts: [], transactions: read.crypto, removedKeys: [] };
+  const crypto: CryptoImport = { ledgerAccounts: [], transactions: read.crypto, removedKeys: [], ...(opts?.resyncLedger ? { refresh: true } : {}) };
   let versionsAt = from?.versionsAt;
   const changedTxns: awaken.AwakenTransaction[] = [];
-  if (from && opts?.cryptoVersions && (!versionsAt || now - versionsAt > VERSIONS_EVERY_MS)) {
-    const changed = await readChanged(ref, await opts.cryptoVersions());
+  if (from && opts?.cryptoVersions && (opts.resyncLedger || !versionsAt || now - versionsAt > VERSIONS_EVERY_MS)) {
+    const changed = await readChanged(ref, await opts.cryptoVersions(), opts.resyncLedger);
     changedTxns.push(...changed.txns);
     for (const txn of changed.txns) {
       const made = toRows(targets, accounts, txn, changed.currency, walletOf);
@@ -546,7 +538,7 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
     crypto.removedKeys = changed.removed;
     versionsAt = now;
   }
-  if (crypto.transactions.length || crypto.removedKeys.length) {
+  if (opts?.resyncLedger || crypto.transactions.length || crypto.removedKeys.length) {
     const chart = new Map((await awaken.ledgerAccounts(ref)).map((a) => [a.id, a]));
     // and any account a line names that the chart left out
     for (const t of [...read.read, ...changedTxns]) for (const e of t.entries ?? []) if (e.ledgerAccount && !chart.has(e.ledgerAccount.id)) chart.set(e.ledgerAccount.id, e.ledgerAccount);

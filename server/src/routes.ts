@@ -968,6 +968,10 @@ export function companyRoutes(deps: Deps): Router {
   r.post('/connections/:id/sync', heavyLimit, async (req, res) => {
     res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model }));
   });
+  /** Sync ledger, for a crypto wallet: read every transaction again from Awaken in batches and book what changed. */
+  r.post('/connections/:id/ledger-sync', heavyLimit, async (req, res) => {
+    res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model, resyncLedger: true }));
+  });
   // ------------------------------------------------------------ crypto booked from Awaken's ledger
   r.get('/crypto/accounts', async (req, res) => {
     res.json(await core.listCryptoAccounts(ctxOf(req)));

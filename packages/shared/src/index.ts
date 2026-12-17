@@ -732,6 +732,8 @@ export function createClient(options: ClientOptions = {}) {
         connect: (provider: ProviderId, credentials: Record<string, string> = {}, displayName?: string) =>
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
+        /** A crypto wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match. */
+        syncLedger: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/ledger-sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
         /** Stripe payouts the bank feed already booked as income: connecting Stripe rebooks each that matches as a transfer. */
         bookedDeposits: (provider: 'stripe' | 'shopify' | 'whop') => get<{ count: number; total: number }>(`${c}/connections/${provider}/booked-deposits`),

@@ -3,7 +3,7 @@ import { listAccounts } from './accounts';
 import { getCompany } from './auth';
 import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, summarizeChart } from './charts';
 import type { ModelSuggester } from './categorizer';
-import { balanceCheck, importCsv, listConnections } from './connections';
+import { balanceCheck, importCsv, listConnections, syncConnection } from './connections';
 import { proposeDigitalAssetRevaluation } from './crypto';
 import { getCryptoTransaction, listCryptoAccounts, listCryptoTransactions, mapCryptoAccount } from './crypto-ledger';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
@@ -936,6 +936,18 @@ export const TOOLS: ToolDef<any>[] = [
       if (i.target === 'account' && !i.account_id) throw new FlorinError('validation', 'Give account_id with target account.');
       const to = i.target === 'account' ? { target: 'account' as const, accountId: i.account_id! } : i.target === 'wallet' ? { target: 'wallet' as const } : { target: null };
       return mapCryptoAccount(ctx, i.crypto_account_id, to);
+    },
+  }),
+  tool({
+    name: 'sync_crypto_ledger',
+    title: "Sync a wallet's ledger from Awaken",
+    description:
+      "Reads every crypto transaction Ducat holds again from Awaken, 200 at a time, whatever its ledger version, along with Awaken's chart, and asks Awaken to read the wallets again. What changed (a recalculated cost basis, a removed transaction) is reversed and booked again. Use after Awaken recalculates, or when the books and Awaken disagree. connection_id is a wallet connection from list_connections.",
+    scope: 'post',
+    input: { connection_id: uuid('A crypto wallet connection, from list_connections.') },
+    run: async (ctx, i) => {
+      const r = await syncConnection(ctx, i.connection_id, { resyncLedger: true });
+      return { new_transactions: r.newTransactions, ...r.ledger };
     },
   }),
   tool({

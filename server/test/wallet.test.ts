@@ -112,10 +112,6 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versi
       return { status: 201, body: { accounts: [{ id: `new-${w.chain}`, provider: w.chain, walletAddress: w.address }], count: 1 } };
     }
     if (c.path === `/api/users/${REF}/account_syncs`) return { status: 202, body: { syncId: 's1' } };
-    if (c.path === `/api/users/${REF}/transactions` && c.query.get('ids')) {
-      const ids = c.query.get('ids')!.split(',');
-      return { body: { currency: 'USD', transactions: (opts.versions ?? history).filter((t: any) => ids.includes(t.id)), nextCursor: null, hasMore: false } };
-    }
     if (c.path === `/api/users/${REF}/transactions`) {
       const after = c.query.get('cursor');
       const start = after ? history.findIndex((t: any) => t.cursor === after) + 1 : 0;
@@ -124,8 +120,18 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versi
     }
     if (c.path === `/api/users/${REF}/holdings`) return { body: HOLDINGS };
     if (c.path === `/api/users/${REF}/ledger_accounts`) return { body: { accounts: CHART } };
-    if (c.path === `/api/users/${REF}/ledger_versions`) {
-      return { body: { versions: (opts.versions ?? history).map((t: any) => ({ id: t.id, key: t.key, version: t.ledgerVersion ?? 'v1' })), nextCursor: null, hasMore: false } };
+    if (c.path === `/api/users/${REF}/ledger_sync` && c.method === 'POST') {
+      // Awaken compares the versions Ducat sends: what changed comes back whole, what it no longer has by key
+      const now = new Map((opts.versions ?? history).map((t: any) => [t.key, t]));
+      const asked = c.body.transactions as { key: string; version: string }[];
+      return {
+        body: {
+          currency: 'USD',
+          transactions: asked.filter((a) => now.has(a.key) && (now.get(a.key) as any).ledgerVersion !== a.version).map((a) => now.get(a.key)),
+          removed: asked.filter((a) => !now.has(a.key)).map((a) => a.key),
+          unchanged: 0,
+        },
+      };
     }
     return undefined;
   });
@@ -313,7 +319,10 @@ describe("Awaken's ledger for the books", () => {
     const calls = awakenWithBase({ versions: recalculated });
     const known = new Map(HISTORY.filter((t: any) => !t.isSpam).map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
     const next = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
-    expect(calls.find((c) => c.query.get('ids'))!.query.get('ids')).toBe('t2');
+    // one call compares them all, and only the swap comes back
+    const compared = calls.filter((c) => c.path.endsWith('/ledger_sync'));
+    expect(compared).toHaveLength(1);
+    expect(compared[0]!.body.transactions).toContainEqual({ key: 'base:idp:2', version: 'v1' });
     const swap = next.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:2')!;
     expect(swap.ledgerVersion).toBe('v2');
     expect(swap.lines.find((l) => l.awakenLedgerAccountId === 'l-cogs')!.debit).toBe(9_000);
@@ -321,6 +330,21 @@ describe("Awaken's ledger for the books", () => {
     // not again the same day
     calls.length = 0;
     await walletProvider.sync({ network: 'base', address: ME }, next.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
-    expect(calls.some((c) => c.path.endsWith('/ledger_versions'))).toBe(false);
+    expect(calls.some((c) => c.path.endsWith('/ledger_sync'))).toBe(false);
+  });
+
+  it('Sync ledger reads every transaction again, 200 to a call, whatever its version, and asks Awaken to read the wallets', async () => {
+    const history = Array.from({ length: 450 }, (_, n) => ({ ...(HISTORY as any[])[1], id: `t${n}`, key: `base:idp:${n}`, ledgerVersion: 'v1' }));
+    awakenWithBase({ history });
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    const calls = awakenWithBase({ history });
+    const known = new Map(history.map((t) => [t.key, 'v1']));
+    const again = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known, resyncLedger: true });
+    const batches = calls.filter((c) => c.path.endsWith('/ledger_sync')).map((c) => c.body.transactions);
+    expect(batches.map((b) => b.length)).toEqual([200, 200, 50]);
+    expect(batches.flat().every((b: { version: string }) => b.version === '')).toBe(true);
+    expect(again.crypto!.refresh).toBe(true);
+    expect(new Set(again.crypto!.transactions.map((t) => t.awakenKey)).size).toBe(450);
+    expect(calls.some((c) => c.path.endsWith('/account_syncs'))).toBe(true);
   });
 });
