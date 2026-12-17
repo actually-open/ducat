@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { Image, type ImageSourcePropType, Text, View } from 'react-native';
 
 import { useSession } from '@/lib/session';
-import { font, hairlineWidth, useTheme } from '@/lib/theme';
+import { font, useTheme } from '@/lib/theme';
 
 /**
  * Raised when the logos kept on the server change, so a cached miss is asked again. Ahead of the web's: 4 is
@@ -30,6 +30,24 @@ interface LogoProps {
 }
 
 /**
+ * A picture cut to a circle, with a thin line over its edge. The line is drawn on the picture rather than around
+ * it, so no background shows between the two: `white` is only for a logo that may have nothing behind it.
+ */
+export function LogoCircle({ source, size, white = false, onError }: { source: ImageSourcePropType; size: number; white?: boolean; onError?: () => void }) {
+  const t = useTheme();
+  const circle = { width: size, height: size, borderRadius: size / 2 };
+  return (
+    <View style={circle} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Image source={source} style={[circle, white ? { backgroundColor: '#FFFFFF' } : null]} resizeMode="cover" onError={onError} />
+      <View
+        pointerEvents="none"
+        style={[circle, { position: 'absolute', top: 0, left: 0, borderWidth: 1, borderColor: t.dark ? 'rgba(240, 238, 229, 0.16)' : 'rgba(30, 30, 27, 0.12)' }]}
+      />
+    </View>
+  );
+}
+
+/**
  * Whoever a transaction was with, or the bank an account is at: their logo filling a white circle (most are drawn for a
  * light page), or their initials when there is none or it will not load.
  */
@@ -53,12 +71,7 @@ export function Logo({ name, logo, local, size = 36 }: LogoProps) {
   const tile = { width: size, height: size, borderRadius: radius, borderCurve: 'continuous' as const, alignItems: 'center' as const, justifyContent: 'center' as const, overflow: 'hidden' as const };
 
   if (next) {
-    const inner = size;
-    return (
-      <View style={[tile, { backgroundColor: '#FFFFFF', borderWidth: hairlineWidth, borderColor: t.hairline }]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
-        <Image key={next.key} source={next.source} style={{ width: inner, height: inner }} resizeMode="cover" onError={() => setFailed((f) => [...f, next.key])} />
-      </View>
-    );
+    return <LogoCircle key={next.key} source={next.source} size={size} white={next.key !== 'local'} onError={() => setFailed((f) => [...f, next.key])} />;
   }
 
   const { letters, hue } = initialsOf(name);

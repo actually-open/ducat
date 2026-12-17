@@ -1,12 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 
+import { fetchQuery, peek, put, subscribe, type Query } from './cache';
 import { describeError } from './session';
 
 interface Loaded<T> {
   data: T | null;
   /** Set when the latest attempt failed; earlier data, if any, is kept. */
   error: string | null;
-  /** True until the first attempt settles. */
+  /** True until there is something to show or the first attempt settles. */
   loading: boolean;
   /** True during a pull-to-refresh. */
   refreshing: boolean;
@@ -15,52 +16,49 @@ interface Loaded<T> {
 }
 
 /**
- * Load on mount, quietly again whenever `version` changes, and on demand.
- * A slower, older response never overwrites a newer one.
+ * The answer to a query, from the cache when it is there (see cache.ts), quietly asked again whenever `version`
+ * changes, and on demand. Every screen reading the same query sees the same answer change.
  */
-export function useLoad<T>(load: () => Promise<T>, version: unknown = 0): Loaded<T> {
-  const [data, setDataState] = useState<T | null>(null);
+export function useLoad<T>(query: Query<T>, version = 0): Loaded<T> {
+  const { key } = query;
+  const read = () => peek<T>(key);
+  const data = useSyncExternalStore(
+    useCallback((listener) => subscribe(key, listener), [key]),
+    read,
+    read,
+  );
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [settled, setSettled] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const loadRef = useRef(load);
-  loadRef.current = load;
-  const sequence = useRef(0);
-  const mounted = useRef(true);
 
   useEffect(() => {
-    mounted.current = true;
+    let current = true;
+    fetchQuery(query, version)
+      .then(
+        () => current && setError(null),
+        (err: unknown) => current && setError(describeError(err)),
+      )
+      .finally(() => current && setSettled(true));
     return () => {
-      mounted.current = false;
+      current = false;
     };
-  }, []);
-
-  const run = useCallback(async () => {
-    const mine = ++sequence.current;
-    try {
-      const next = await loadRef.current();
-      if (mounted.current && mine === sequence.current) {
-        setDataState(next);
-        setError(null);
-      }
-    } catch (err) {
-      if (mounted.current && mine === sequence.current) setError(describeError(err));
-    }
-  }, []);
-
-  useEffect(() => {
-    void run().finally(() => {
-      if (mounted.current) setLoading(false);
-    });
-  }, [run, version]);
+    // the key says what the query asks for
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, version]);
 
   const refresh = useCallback(async () => {
     setRefreshing(true);
-    await run();
-    if (mounted.current) setRefreshing(false);
-  }, [run]);
+    try {
+      await fetchQuery(query, version, true);
+      setError(null);
+    } catch (err) {
+      setError(describeError(err));
+    }
+    setRefreshing(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, version]);
 
-  const setData = useCallback((update: (current: T | null) => T | null) => setDataState(update), []);
+  const setData = useCallback((update: (current: T | null) => T | null) => put(key, update(peek<T>(key))), [key]);
 
-  return { data, error, loading, refreshing, refresh, setData };
+  return { data, error, loading: data === null && !settled, refreshing, refresh, setData };
 }

@@ -392,6 +392,16 @@ export interface CashSummary {
   creditCardsOwed: number;
   /** The part of creditCardsOwed that is still waiting in review, so not in the ledger yet. */
   cardsNotYetPosted: number;
+  /**
+   * What the company holds besides cash: crypto wallets, and asset accounts named as investments. A connected
+   * wallet counts at what it is worth today; the rest, and any earlier day, at what the books say.
+   */
+  investments: {
+    total: number;
+    /** The part of total held in crypto. */
+    crypto: number;
+    accounts: { accountId: string; code: string; name: string; balance: number; crypto: boolean }[];
+  };
   thisMonth: { moneyIn: number; moneyOut: number; net: number };
   /**
    * Average monthly net cash change over the last three full months, leaving

@@ -4,7 +4,7 @@ import { providerInfo } from '../src/providers';
 import { walletProvider } from '../src/providers/wallet';
 
 /**
- * No network: Etherscan, Solscan and CoinGecko are stood in for by answers shaped like their documented
+ * No network: Etherscan, DeBank, Helius, Solscan and CoinGecko are stood in for by answers shaped like their documented
  * responses. These show how a wallet's history turns into rows; they cannot show the services answer so.
  */
 
@@ -103,6 +103,9 @@ beforeEach(() => {
   vi.stubEnv('ETHERSCAN_API_KEY', 'test-etherscan-key');
   vi.stubEnv('SOLSCAN_API_KEY', 'test-solscan-key');
   vi.stubEnv('COINGECKO_API_KEY', 'test-coingecko-key');
+  // without these two the wallet is read the older way; the tests that use them set them
+  vi.stubEnv('DEBANK_ACCESS_KEY', '');
+  vi.stubEnv('HELIUS_API_KEY', '');
 });
 
 afterEach(() => {
@@ -169,6 +172,34 @@ describe('a Base wallet', () => {
     const gecko = calls.filter((c) => c.url.hostname.includes('coingecko'));
     expect(gecko.every((c) => c.headers.get('x-cg-pro-api-key') === 'test-coingecko-key')).toBe(true);
     expect(gecko.some((c) => c.url.pathname.includes(USDC_BASE) || c.url.search.includes(USDC_BASE))).toBe(false);
+  });
+
+  it('takes what it holds from DeBank when there is a key, without what DeBank suspects', async () => {
+    vi.stubEnv('DEBANK_ACCESS_KEY', 'test-debank-key');
+    const calls = stubFetch((url) => {
+      if (url.hostname !== 'pro-openapi.debank.com') return baseWallet(url);
+      return {
+        body: [
+          { id: 'base', symbol: 'ETH', price: 3000, amount: 0.6 },
+          { id: USDC_BASE, symbol: 'USDC', price: 0.9997, amount: 1000 },
+          { id: SPAM, symbol: 'CLAIM-USDC.COM', price: 50, amount: 1000, is_suspicious: true },
+          { id: ROUTER, symbol: 'DUST', price: 0, amount: 9 },
+        ],
+      };
+    });
+    const result = await walletProvider.sync({ network: 'base', address: ME }, null);
+    expect(result.accounts[0]).toMatchObject({ balance: 280_000, holdings: BASE_HOLDINGS });
+    const [debank] = calls.filter((c) => c.url.hostname === 'pro-openapi.debank.com');
+    expect(Object.fromEntries(debank!.url.searchParams)).toEqual({ id: ME, chain_id: 'base', is_all: 'false' });
+    expect(debank!.headers.get('AccessKey')).toBe('test-debank-key');
+    expect(calls.some((c) => c.url.searchParams.get('action') === 'tokenbalance')).toBe(false);
+  });
+
+  it('falls back to Etherscan for what it holds when DeBank cannot say', async () => {
+    vi.stubEnv('DEBANK_ACCESS_KEY', 'test-debank-key');
+    stubFetch((url) => (url.hostname === 'pro-openapi.debank.com' ? { status: 403, body: { message: 'no units left' } } : baseWallet(url)));
+    const result = await walletProvider.sync({ network: 'base', address: ME }, null);
+    expect(result.accounts[0]).toMatchObject({ balance: 280_000, holdings: BASE_HOLDINGS });
   });
 
   it('starts the next sync at the last block it read', async () => {
@@ -271,6 +302,70 @@ describe('a Solana wallet', () => {
     expect(portfolio.headers.get('token')).toBe('test-solscan-key');
   });
 
+  it('reads history from Helius when there is a key', async () => {
+    vi.stubEnv('HELIUS_API_KEY', 'test-helius-key');
+    const WSOL = 'So11111111111111111111111111111111111111112';
+    const MEME = 'MemeMint111111111111111111111111111111111111';
+    const token = (userAccount: string, mint: string, tokenAmount: string, decimals = 6) => ({ account: `${mint}-ata`, nativeBalanceChange: 0, tokenBalanceChanges: [{ userAccount, mint, rawTokenAmount: { tokenAmount, decimals } }] });
+    const history = [
+      // 40 USDC paid out; the wallet also paid 5,000 lamports for the transaction, which is not the payment
+      { signature: 'sigPay', timestamp: DAY + 500, fee: 5000, feePayer: WALLET, transactionError: null, nativeTransfers: [], tokenTransfers: [{ fromUserAccount: WALLET, toUserAccount: OTHER, mint: USDC }], accountData: [{ account: WALLET, nativeBalanceChange: -5000 }, token(WALLET, USDC, '-40000000'), token(OTHER, USDC, '40000000')] },
+      // 100 USDC swapped for SOL that came back partly wrapped
+      { signature: 'sigSwap', timestamp: DAY + 400, fee: 5000, feePayer: WALLET, transactionError: null, accountData: [{ account: WALLET, nativeBalanceChange: 499_995_000 }, token(WALLET, USDC, '-100000000'), token(WALLET, WSOL, '50000000', 9)] },
+      // failed: nothing moved
+      { signature: 'sigFail', timestamp: DAY + 300, fee: 5000, feePayer: WALLET, transactionError: { InstructionError: [0, 'x'] }, accountData: [{ account: WALLET, nativeBalanceChange: -5000 }] },
+      // spam nobody prices
+      { signature: 'sigSpam', timestamp: DAY + 200, fee: 5000, feePayer: OTHER, transactionError: null, accountData: [token(WALLET, MEME, '999000000')] },
+      // already read by the last sync
+      { signature: 'sigOld', timestamp: DAY - 10, fee: 5000, feePayer: OTHER, transactionError: null, accountData: [token(WALLET, USDC, '5000000')] },
+    ];
+    const calls = stubFetch((url) => {
+      if (url.hostname === 'api.helius.xyz') return { body: history };
+      // no names for the mints, and no balance: the history comes in all the same
+      if (url.hostname === 'mainnet.helius-rpc.com') return { body: { error: { message: 'busy' } } };
+      if (url.pathname.endsWith('/coins/solana/market_chart/range')) return { body: { prices: [[DAY * 1000, 180]] } };
+      return { status: 404, body: {} };
+    });
+    const result = await walletProvider.sync({ network: 'solana', address: WALLET }, JSON.stringify({ v: 1, time: DAY }));
+    const got = rows(result);
+    expect(got.get('solana:sigPay')).toMatchObject({ amount: -4000, description: 'Sent 40 USDC to 9WzDXw…AWWM' });
+    // 0.5 SOL and 0.05 wrapped, with the fee left out: $99 in for $100 out
+    expect(got.get('solana:sigSwap')).toMatchObject({ amount: -100, description: 'Swapped 100 USDC for 0.55 SOL' });
+    expect([...got.keys()].sort()).toEqual(['solana:sigPay', 'solana:sigSwap']);
+    expect(JSON.parse(result.cursor!)).toEqual({ v: 1, time: DAY + 500 });
+    const first = calls.find((c) => c.url.hostname === 'api.helius.xyz')!;
+    expect(first.url.pathname).toBe(`/v0/addresses/${WALLET}/transactions`);
+    expect(first.url.searchParams.get('token-accounts')).toBe('balanceChanged');
+    expect(calls.some((c) => c.url.hostname.includes('solscan'))).toBe(false);
+  });
+
+  it('adds up what a Solana wallet holds from Helius, a stablecoin at a dollar', async () => {
+    vi.stubEnv('HELIUS_API_KEY', 'test-helius-key');
+    vi.stubEnv('SOLSCAN_API_KEY', '');
+    stubFetch((url) => {
+      if (url.hostname === 'api.helius.xyz') return { body: [] };
+      return {
+        body: {
+          result: {
+            nativeBalance: { lamports: 2_000_000_000, price_per_sol: 180 },
+            items: [
+              { id: USDC, token_info: { symbol: 'USDC', balance: 100_000_000, decimals: 6, price_info: { price_per_token: 0.9998 } } },
+              { id: 'SpamMint1111111111111111111111111111111111', token_info: { balance: 1_000_000, decimals: 0 } },
+            ],
+          },
+        },
+      };
+    });
+    const result = await walletProvider.sync({ network: 'solana', address: WALLET }, null);
+    expect(result.accounts[0]).toMatchObject({
+      balance: 46_000,
+      holdings: [
+        { token: 'native', symbol: 'SOL', amount: 2, value: 36_000 },
+        { token: USDC, symbol: 'USDC', amount: 100, value: 10_000 },
+      ],
+    });
+  });
+
   function solanaPortfolio() {
     return {
       body: {
@@ -305,7 +400,7 @@ describe('a portfolio', () => {
     await expect(walletProvider.connect({ addresses: `${ME}\nnot-an-address` })).rejects.toThrow(/not an address Ducat can read/);
     await expect(walletProvider.connect({ addresses: ' \n ' })).rejects.toThrow(/at least one/);
     vi.stubEnv('SOLSCAN_API_KEY', '');
-    await expect(walletProvider.connect({ addresses: SOL_WALLET })).rejects.toThrow(/SOLSCAN_API_KEY/);
+    await expect(walletProvider.connect({ addresses: SOL_WALLET })).rejects.toThrow(/HELIUS_API_KEY/);
   });
 
   it('makes an account of each chain an address was used on, and carries on past a chain it cannot read', async () => {

@@ -1,12 +1,14 @@
 import type { LinkSettings, MessagingLink } from '@florin/shared';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, AppState, Linking, Platform, Pressable, Switch, Text, View } from 'react-native';
+import { useState } from 'react';
+import { Alert, Linking, Platform, Pressable, Switch, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 
 import { useNotify } from '@/lib/notify';
+import { queries } from '@/lib/queries';
 import { describeError, useApi } from '@/lib/session';
-import { font, hairlineWidth, space, tabular, themed, type } from '@/lib/theme';
+import { font, hairlineWidth, space, tabular, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
+import { Sheen } from './Skeleton';
 import { Card, Hairline, Row, SectionLabel, Segmented } from './ui';
 
 const useStyles = themed((t) => ({
@@ -57,17 +59,10 @@ function BubbleTile({ size = 30 }: { size?: number }) {
   );
 }
 
-/** Returning from Messages can mean the phone just linked, or a preference changed by text. */
+/** The phones linked to text Ducat. Read again whenever the app comes back to the front (see Preloader). */
 export function useMessageLinks() {
   const api = useApi();
-  const status = useLoad(() => api.messaging(), api);
-  const { refresh } = status;
-  useEffect(() => {
-    const listener = AppState.addEventListener('change', (state) => {
-      if (state === 'active') void refresh();
-    });
-    return () => listener.remove();
-  }, [refresh]);
+  const status = useLoad(queries.messaging(api));
   const phones = status.data?.configured ? status.data.links.filter((link) => link.provider === 'photon' && link.status === 'linked') : [];
   return { ...status, phones };
 }
@@ -160,6 +155,7 @@ export function TextPreferences({ link, onSaved }: { link: MessagingLink; onSave
  */
 export function TextDucat() {
   const s = useStyles();
+  const t = useTheme();
   const api = useApi();
   const { notify } = useNotify();
   const status = useMessageLinks();
@@ -219,24 +215,12 @@ export function TextDucat() {
       accessibilityLabel={linked ? `Text Ducat at ${formatPhone(number)}` : 'Link this phone to text Ducat'}
       style={({ pressed }) => [s.pill, pressed && s.pressed]}
     >
-      {busy ? (
-        <View
-          style={{
-            width: 30,
-            height: 30,
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          <ActivityIndicator />
-        </View>
-      ) : (
-        <BubbleTile />
-      )}
+      <BubbleTile />
       <View>
         <Text style={s.title}>Text Ducat</Text>
         <Text style={s.number}>{linked ? formatPhone(number) : 'Link this phone'}</Text>
       </View>
+      {busy ? <Sheen color={t.textTertiary} opacity={0.3} round={999} /> : null}
     </Pressable>
   );
 }

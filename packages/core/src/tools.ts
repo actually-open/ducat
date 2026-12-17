@@ -561,6 +561,7 @@ export const TOOLS: ToolDef<any>[] = [
         })),
         credit_cards_owed: money(c.creditCardsOwed),
         of_which_not_yet_posted: money(c.cardsNotYetPosted),
+        investments: { total: money(c.investments.total), crypto: money(c.investments.crypto) },
         this_month: { money_in: money(c.thisMonth.moneyIn), money_out: money(c.thisMonth.moneyOut), net: money(c.thisMonth.net) },
         average_monthly_net: money(c.averageMonthlyNet),
         runway_months: c.runwayMonths,

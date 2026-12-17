@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { ChevronRight } from '@/components/icons';
+import { Bone, CardBones, Placeholder } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
-import { Button, Card, Empty, Hairline, Loading, Note } from '@/components/ui';
+import { Button, Card, Empty, Hairline, Note } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useNotify } from '@/lib/notify';
+import { queries } from '@/lib/queries';
 import { describeError, useApi } from '@/lib/session';
 import { font, hairlineWidth, noFocusRing, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
@@ -121,7 +123,7 @@ export function ProposalsList() {
   const live = useLive();
   const bottom = useTabBarSpace();
   const scrollbar = useScrollbar();
-  const proposals = useLoad<Proposal[]>(() => api.proposals({ status: 'open' }), live.proposalsVersion);
+  const proposals = useLoad<Proposal[]>(queries.proposals(api), live.proposalsVersion);
   const list = proposals.data ?? [];
 
   const refresh = async () => {
@@ -133,7 +135,27 @@ export function ProposalsList() {
     void live.refreshCounts();
   };
 
-  if (proposals.loading && !proposals.data) return <Loading />;
+  if (proposals.loading && !proposals.data) {
+    return (
+      <Placeholder label="Loading proposals" style={s.content}>
+        {[0, 1, 2].map((i) => (
+          <CardBones key={i} style={s.head}>
+            <View style={s.byline}>
+              <Bone width={28} height={28} round={14} />
+              <Bone width={110} />
+            </View>
+            <Bone width={140} height={10} style={{ marginTop: space.xs }} />
+            <Bone width="85%" height={14} />
+            <Bone width="60%" />
+            <View style={[s.buttons, { marginTop: space.md }]}>
+              <Bone width={undefined} height={touch} round={radius.pill} style={{ flex: 1 }} />
+              <Bone width={undefined} height={touch} round={radius.pill} style={{ flex: 1 }} />
+            </View>
+          </CardBones>
+        ))}
+      </Placeholder>
+    );
+  }
   return (
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView

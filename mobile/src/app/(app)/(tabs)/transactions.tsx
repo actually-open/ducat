@@ -1,19 +1,23 @@
 import type { SourceTransaction } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, FlatList, Keyboard, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
+import { FlatList, Keyboard, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { FilterChip, OptionSheet } from '@/components/Filter';
 import { CloseIcon, SearchIcon } from '@/components/icons';
+import { MorePlaceholder, TransactionsPlaceholder } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
+import { TabHeader } from '@/components/TabHeader';
 import { DayLabel, TransactionRow, byDay, type TransactionListItem } from '@/components/TransactionRow';
-import { Button, Empty, Loading, Note, Screen, ScreenHeader } from '@/components/ui';
+import { Button, Empty, Note, Screen } from '@/components/ui';
+import { fetchQuery, peek, put } from '@/lib/cache';
 import { useLive } from '@/lib/live';
+import { openedKey, queries, TRANSACTIONS_PAGE as PAGE } from '@/lib/queries';
 import { describeError, useApi } from '@/lib/session';
 import { hairlineWidth, noFocusRing, radius, space, tabular, themed, type, useTheme } from '@/lib/theme';
+import { useContentWidth } from '@/lib/useContentWidth';
 import { useLoad } from '@/lib/useLoad';
 
-const PAGE = 30;
 /** Upper bound on a silent refresh, so a long scroll does not turn into a huge request. */
 const REFRESH_CAP = 200;
 /** From this width a row has room for columns, and the search and the filters share a line. */
@@ -88,6 +92,7 @@ const useStyles = themed((t) => ({
   chipsNarrow: { marginHorizontal: -space.lg },
   chipsContent: { gap: space.sm, alignItems: 'center' },
   chipsContentNarrow: { paddingHorizontal: space.lg },
+  countAbove: { marginLeft: space.xs, marginBottom: space.md },
   countWide: { marginLeft: 'auto', paddingLeft: space.sm },
   footer: { paddingVertical: space.lg, alignItems: 'center' },
 }));
@@ -104,7 +109,7 @@ export default function Transactions() {
   const bottom = useTabBarSpace();
   const scrollbar = useScrollbar();
 
-  const [width, setWidth] = useState(0);
+  const [width, onLayout] = useContentWidth();
   const wide = width >= WIDE;
 
   const [typed, setTyped] = useState('');
@@ -116,9 +121,13 @@ export default function Transactions() {
   const [period, setPeriod] = useState<Period>('all');
   const [menu, setMenu] = useState<Menu | null>(null);
 
-  const [items, setItems] = useState<SourceTransaction[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  // opens on the first page the app already has, unless it was opened on one account
+  const [ahead] = useState(() =>
+    account === ANY_ACCOUNT ? peek<{ transactions: SourceTransaction[]; total: number }>(queries.transactions(api).key) : null,
+  );
+  const [items, setItems] = useState<SourceTransaction[]>(ahead?.transactions ?? []);
+  const [total, setTotal] = useState(ahead?.total ?? 0);
+  const [loading, setLoading] = useState(!ahead);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -133,7 +142,7 @@ export default function Transactions() {
   const busy = useRef(false);
 
   // the accounts to filter by; without them the list still works, it just cannot be narrowed to one
-  const connections = useLoad(() => api.connections());
+  const connections = useLoad(queries.connections(api), live.booksVersion);
   const accounts = useMemo(
     () => [
       { value: ANY_ACCOUNT, label: 'Any account' },
@@ -164,10 +173,15 @@ export default function Transactions() {
 
   /** Re-read from the top. A new search or filter starts at one page; a refresh keeps about what is on screen. */
   const reload = useCallback(
-    async (limit: number) => {
+    async (limit: number, version?: number) => {
       const request = ++latest.current;
+      const everything = !text && status === 'any' && account === ANY_ACCOUNT && period === 'all';
       try {
-        const page = await api.transactions({ ...query(), limit, offset: 0 });
+        // the unfiltered first page is kept current in the background: no need to ask twice
+        const page =
+          everything && limit === PAGE
+            ? await fetchQuery(queries.transactions(api), version ?? 0, version === undefined)
+            : await api.transactions({ ...query(), limit, offset: 0 });
         if (request !== latest.current) return;
         setItems(page.transactions);
         setTotal(page.total);
@@ -176,7 +190,7 @@ export default function Transactions() {
         if (request === latest.current) setError(describeError(err));
       }
     },
-    [api, query],
+    [api, query, text, status, account, period],
   );
 
   const shown = useRef(view);
@@ -184,8 +198,8 @@ export default function Transactions() {
     const fresh = shown.current !== view;
     shown.current = view;
     const limit = fresh ? PAGE : Math.min(REFRESH_CAP, Math.max(PAGE, itemsRef.current.length));
-    void reload(limit).finally(() => setLoading(false));
-  }, [reload, view, live.transactionsVersion, live.ledgerVersion]);
+    void reload(limit, live.booksVersion).finally(() => setLoading(false));
+  }, [reload, view, live.booksVersion]);
 
   const refresh = async () => {
     setRefreshing(true);
@@ -241,10 +255,13 @@ export default function Transactions() {
           wide={wide}
           first={item.first}
           last={item.last}
-          onPress={() => router.push(`/transaction/${item.txn.id}`)}
+          onPress={() => {
+            put(openedKey(api, item.txn.id), item.txn);
+            router.push(`/transaction/${item.txn.id}`);
+          }}
         />
       ),
-    [router, wide],
+    [api, router, wide],
   );
 
   const tally = loading ? null : `${total.toLocaleString('en-US')} ${total === 1 ? 'transaction' : 'transactions'}`;
@@ -284,8 +301,8 @@ export default function Transactions() {
 
   return (
     <Screen>
-      <ScreenHeader title="Transactions" right={!wide && tally ? <Text style={s.count}>{tally}</Text> : null} />
-      <View style={s.body} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <TabHeader title="Transactions" />
+      <View style={s.body} onLayout={onLayout}>
         {width === 0 ? null : (
           // above the list, not in it: the search and the filters stay put while the rows scroll
           <View style={s.bar}>
@@ -316,7 +333,9 @@ export default function Transactions() {
           </View>
         )}
         {loading || width === 0 ? (
-          <Loading />
+          <View style={s.list}>
+            <TransactionsPlaceholder wide={wide} />
+          </View>
         ) : (
           <FlatList
             data={rows}
@@ -336,6 +355,8 @@ export default function Transactions() {
                     {error}
                   </Note>
                 </View>
+              ) : !wide && tally && count > 0 ? (
+                <Text style={[s.count, s.countAbove]}>{tally}</Text>
               ) : undefined
             }
             ListEmptyComponent={
@@ -349,9 +370,7 @@ export default function Transactions() {
             }
             ListFooterComponent={
               loadingMore ? (
-                <View style={s.footer}>
-                  <ActivityIndicator color={t.textTertiary} />
-                </View>
+                <MorePlaceholder wide={wide} />
               ) : hasMore && count > 0 ? (
                 <View style={s.footer}>
                   <Button label={`Show more (${(total - count).toLocaleString('en-US')} left)`} variant="quiet" onPress={loadMore} />

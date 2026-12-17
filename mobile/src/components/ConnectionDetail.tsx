@@ -1,6 +1,6 @@
 import { formatMoney, type BalanceCheck, type Connection, type SourceAccount, type SourceKind } from '@florin/shared';
 import { useRouter } from 'expo-router';
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Pressable, Text, View } from 'react-native';
 
 import { ChevronRight } from '@/components/icons';
@@ -47,13 +47,15 @@ interface ConnectionDetailProps {
   name: string;
   balances: BalanceCheck[];
   currency: string;
+  /** Its menu, at the end of its name. */
+  menu?: ReactNode;
 }
 
 /**
  * What is in one bank, card or wallet, beside the list of them on a wide screen. As on the web's Accounts page, each
  * account sets what the bank says against what the books say, and opens its own transactions.
  */
-export function ConnectionDetail({ connection, name, balances, currency }: ConnectionDetailProps) {
+export function ConnectionDetail({ connection, name, balances, currency, menu }: ConnectionDetailProps) {
   const s = useStyles();
   const t = useTheme();
   const router = useRouter();
@@ -70,6 +72,7 @@ export function ConnectionDetail({ connection, name, balances, currency }: Conne
             {count} {count === 1 ? 'account' : 'accounts'}
           </Text>
         </View>
+        {menu}
       </View>
       {connection.status === 'error' && !connection.paused ? (
         <View style={s.error}>

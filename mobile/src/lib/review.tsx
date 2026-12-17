@@ -1,11 +1,12 @@
 import { formatMoney, type Account, type RuleOffer, type SimilarWaiting, type SourceTransaction } from '@florin/shared';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 
+import { fetchQuery, peek } from './cache';
 import { useLive } from './live';
 import { useNotify } from './notify';
+import { queries, REVIEW_PAGE as PAGE } from './queries';
 import { describeError, useApi } from './session';
 
-const PAGE = 25;
 /** Upper bound on a silent refresh, so a long scroll does not turn into a huge request. */
 const REFRESH_CAP = 200;
 
@@ -51,9 +52,11 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
   const { adjustCounts, refreshCounts, transactionsVersion } = useLive();
   const { notify } = useNotify();
 
-  const [items, setItems] = useState<SourceTransaction[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
+  // the first page may already be here from the launch screen
+  const [ahead] = useState(() => peek<{ transactions: SourceTransaction[]; total: number }>(queries.review(api).key));
+  const [items, setItems] = useState<SourceTransaction[]>(ahead?.transactions ?? []);
+  const [total, setTotal] = useState(ahead?.total ?? 0);
+  const [loading, setLoading] = useState(!ahead);
   const [refreshing, setRefreshing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,9 +71,11 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
   const accountsLoading = useRef(false);
 
   /** Re-read from the top, keeping about as many rows as are on screen. */
-  const reload = useCallback(async () => {
+  const reload = useCallback(async (first = false) => {
     const limit = Math.min(REFRESH_CAP, Math.max(PAGE, itemsRef.current.length));
-    const page = await api.transactions({ status: 'needs_review', limit, offset: 0 });
+    const page = first
+      ? await fetchQuery(queries.review(api), 0)
+      : await api.transactions({ status: 'needs_review', limit, offset: 0 });
     const fresh = page.transactions.filter((t) => !inFlight.current.has(t.id));
     setItems(fresh);
     setTotal(Math.max(fresh.length, page.total - (page.transactions.length - fresh.length)));
@@ -91,7 +96,7 @@ export function ReviewProvider({ children }: { children: ReactNode }) {
   // first load, then a quiet re-read whenever events say transactions changed
   useEffect(() => {
     let cancelled = false;
-    reload()
+    reload(transactionsVersion === 0)
       .catch((err) => {
         if (!cancelled) setError(describeError(err));
       })

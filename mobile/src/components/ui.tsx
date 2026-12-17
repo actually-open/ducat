@@ -1,7 +1,6 @@
 import { formatMoney } from '@florin/shared';
 import type { ReactNode } from 'react';
 import {
-  ActivityIndicator,
   Pressable,
   Text,
   View,
@@ -15,6 +14,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { hairlineWidth, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 
 import { CheckIcon, ChevronRight } from './icons';
+import { Sheen } from './Skeleton';
 
 /** How far the fade under a screen's title reaches. A list leaves a little more than this above its first row. */
 const HEADER_FADE = space.md;
@@ -27,7 +27,7 @@ const useStyles = themed((t) => ({
   headerInner: { paddingHorizontal: space.xl },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
   headerFade: { position: 'absolute', left: 0, right: 0, bottom: -HEADER_FADE, height: HEADER_FADE },
-  headerTitle: { ...type.largeTitle, color: t.text, flexShrink: 1 },
+  headerTitle: { ...type.largeTitle, color: t.text, flex: 1 },
   headerEyebrow: { ...type.caption, color: t.textSecondary, marginBottom: 4 },
   card: {
     backgroundColor: t.surface,
@@ -95,7 +95,6 @@ const useStyles = themed((t) => ({
   },
   pillText: { ...type.captionStrong, ...tabular, color: t.onGold },
   selected: { alignItems: 'center', justifyContent: 'center', backgroundColor: t.gold },
-  center: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: space.xxl },
   segments: { flexDirection: 'row', padding: 3, gap: 3, borderRadius: radius.md, backgroundColor: t.hairline },
   segment: {
     flex: 1,
@@ -146,7 +145,7 @@ export function ScreenHeader({ title, eyebrow, right }: { title: string; eyebrow
           </Text>
         ) : null}
         <View style={s.headerRow}>
-          <Text style={s.headerTitle} numberOfLines={1} accessibilityRole="header">
+          <Text style={s.headerTitle} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} accessibilityRole="header">
             {title}
           </Text>
           {right}
@@ -219,10 +218,12 @@ export function Button({ label, onPress, variant = 'primary', loading, disabled,
         style,
       ]}
     >
-      {loading ? <ActivityIndicator size="small" color={color} /> : (icon ?? null)}
+      {icon ?? null}
       <Text style={[s.buttonLabel, { color }]} numberOfLines={2}>
         {label}
       </Text>
+      {/* at work: light passes over it until it is done */}
+      {loading ? <Sheen color={color} opacity={0.35} round={radius.pill} /> : null}
     </Pressable>
   );
 }
@@ -364,16 +365,6 @@ export function SelectedMark({ size = 22 }: { size?: number }) {
   return (
     <View style={[s.selected, { width: size, height: size, borderRadius: size / 2 }]}>
       <CheckIcon size={Math.round(size * 0.64)} color={t.onGold} strong />
-    </View>
-  );
-}
-
-export function Loading() {
-  const s = useStyles();
-  const t = useTheme();
-  return (
-    <View style={s.center}>
-      <ActivityIndicator color={t.textTertiary} />
     </View>
   );
 }

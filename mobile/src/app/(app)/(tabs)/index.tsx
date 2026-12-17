@@ -1,17 +1,22 @@
-import { formatMoney, type CashSummary } from '@florin/shared';
+import { balances, formatMoney, monthlyProfit, spendingByCategory, type CashSummary, type MonthProfit, type SourceTransaction } from '@florin/shared';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
 import { CashChart, type CashPoint } from '@/components/CashChart';
-import { TextDucat } from '@/components/TextDucat';
+import { monthOf, ProfitChart } from '@/components/ProfitChart';
+import { Bone, CardBones, LabelBone, Placeholder, RowBones } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
+import { TabHeader } from '@/components/TabHeader';
 import { TransactionRow } from '@/components/TransactionRow';
-import { Card, CountPill, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel, SelectedMark } from '@/components/ui';
+import { Card, CountPill, Hairline, Money, Note, Row, Screen, SectionLabel, SelectedMark } from '@/components/ui';
+import { put } from '@/lib/cache';
 import { useLive } from '@/lib/live';
+import { openedKey, queries } from '@/lib/queries';
 import { useApi } from '@/lib/session';
-import { font, hairlineWidth, space, tabular, themed, type, useTheme } from '@/lib/theme';
+import { font, hairlineWidth, radius, space, tabular, themed, type, useTheme } from '@/lib/theme';
+import { useContentWidth } from '@/lib/useContentWidth';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
@@ -49,6 +54,23 @@ const useStyles = themed((t) => ({
     alignItems: 'center',
   },
   rangeText: { ...type.smallStrong, color: t.text },
+  pills: { flexDirection: 'row', gap: 6, marginBottom: space.lg },
+  pill: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: t.hairline, justifyContent: 'center' },
+  pillOn: { backgroundColor: t.primary, borderColor: t.primary },
+  pillText: { ...type.smallStrong, color: t.textSecondary },
+  pillTextOn: { color: t.onPrimary },
+  keys: { flexDirection: 'row', gap: space.lg, marginTop: space.md, marginBottom: space.xs },
+  key: { flex: 1 },
+  keyName: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  keyMark: { width: 9, height: 9, borderRadius: 3 },
+  keyText: { ...type.small, color: t.textSecondary },
+  keyFigure: { ...type.smallStrong, ...tabular, color: t.text },
+  spend: { justifyContent: 'center', gap: space.md },
+  spendNone: { ...type.small, color: t.textSecondary, textAlign: 'center' },
+  spendLine: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md, marginBottom: 5 },
+  spendName: { ...type.small, color: t.text, flexShrink: 1 },
+  spendAmount: { ...type.smallStrong, ...tabular, color: t.text },
+  spendBar: { height: 8, borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: t.chartExpenses },
   flow: { flexDirection: 'row' },
   flowCell: { flex: 1, padding: space.lg },
   flowDivider: { width: hairlineWidth, backgroundColor: t.hairline },
@@ -75,30 +97,29 @@ export default function Home() {
   const t = useTheme();
   const api = useApi();
   const live = useLive();
-  const cash = useLoad<CashSummary>(() => api.reports.cash(), live.ledgerVersion);
-
-  // the latest transactions load themselves, where there is room for them: a pull asks for them again
-  const [pulls, setPulls] = useState(0);
+  const cash = useLoad(queries.cash(api), live.ledgerVersion);
+  // its chart opens from a pill; asked for here so it is there, and so pulling down reads it again
+  const profit = useLoad(queries.profit(api), live.ledgerVersion);
+  const recent = useLoad(queries.transactions(api), live.booksVersion);
 
   const refresh = async () => {
-    setPulls((n) => n + 1);
-    await Promise.all([cash.refresh(), live.refreshCounts()]);
+    await Promise.all([cash.refresh(), profit.refresh(), recent.refresh(), live.refreshCounts()]);
   };
   const currency = live.currency;
   const data = cash.data;
   const bottom = useTabBarSpace();
   const scrollbar = useScrollbar();
-  const [width, setWidth] = useState(0);
+  const [width, onLayout] = useContentWidth();
   const wide = width >= WIDE;
 
   return (
     <Screen>
-      <ScreenHeader title="Home" right={<TextDucat />} />
+      <TabHeader title="Home" />
+      <View style={{ flex: 1 }} onLayout={onLayout}>
       {cash.loading && !data ? (
-        <Loading />
+        <HomePlaceholder wide={wide} />
       ) : (
         <ScrollView
-          onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
           contentContainerStyle={[s.content, { paddingBottom: bottom }]}
           showsVerticalScrollIndicator={scrollbar}
           refreshControl={<RefreshControl refreshing={cash.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
@@ -114,17 +135,19 @@ export default function Home() {
           {data && wide ? (
             <View style={s.columns}>
               <View style={s.main}>
-                <CashHero data={data} currency={currency} wide />
+                <Hero data={data} currency={currency} wide />
+                <Balances data={data} currency={currency} />
                 <NeedsAttention />
                 <Month data={data} currency={currency} />
               </View>
               <View style={s.aside}>
-                <RecentTransactions pulls={pulls} />
+                <RecentTransactions recent={recent} />
               </View>
             </View>
           ) : (
             <>
-              {data ? <CashHero data={data} currency={currency} /> : null}
+              {data ? <Hero data={data} currency={currency} /> : null}
+              {data ? <Balances data={data} currency={currency} /> : null}
               {/* what to do comes before the month's figures: on a phone it should not need a scroll */}
               <NeedsAttention />
               {data ? <Month data={data} currency={currency} /> : null}
@@ -132,11 +155,65 @@ export default function Home() {
           )}
         </ScrollView>
       )}
+      </View>
     </Screen>
   );
 }
 
-/** This month so far: in, out, the net, and what it means for the cards and the runway. */
+type TransactionPage = { transactions: SourceTransaction[]; total: number };
+
+/** The page's shape while its figures load: the chart, the balances, what needs attention. */
+function HomePlaceholder({ wide }: { wide: boolean }) {
+  const s = useStyles();
+  const main = (
+    <>
+      <CardBones style={s.hero}>
+        <View style={s.pills}>
+          <Bone width={62} height={32} round={16} />
+          <Bone width={58} height={32} round={16} />
+          <Bone width={88} height={32} round={16} />
+        </View>
+        <Bone width={44} height={10} />
+        <Bone width={210} height={34} round={8} style={{ marginTop: space.md }} />
+        <Bone width={150} style={{ marginTop: space.md, marginBottom: space.lg }} />
+        <Bone height={wide ? 260 : 200} round={10} />
+      </CardBones>
+      <View>
+        <LabelBone width={72} />
+        <CardBones>
+          <RowBones count={4} logo={0} note={false} height={56} />
+        </CardBones>
+      </View>
+      <View>
+        <LabelBone width={112} />
+        <CardBones>
+          <RowBones count={2} logo={0} note={false} height={56} />
+        </CardBones>
+      </View>
+    </>
+  );
+  return (
+    <Placeholder label="Loading your cash position" style={s.content}>
+      {wide ? (
+        <View style={s.columns}>
+          <View style={s.main}>{main}</View>
+          <View style={s.aside}>
+            <View>
+              <LabelBone width={140} />
+              <CardBones>
+                <RowBones count={RECENT} />
+              </CardBones>
+            </View>
+          </View>
+        </View>
+      ) : (
+        main
+      )}
+    </Placeholder>
+  );
+}
+
+/** This month so far: in, out, the net, and what it means for the runway. */
 function Month({ data, currency }: { data: CashSummary; currency: string }) {
   const s = useStyles();
   const t = useTheme();
@@ -161,18 +238,6 @@ function Month({ data, currency }: { data: CashSummary; currency: string }) {
         </View>
         <Hairline />
         <Row title="Net" right={<Money amount={data.thisMonth.net} currency={currency} signed style={s.figure} />} />
-        <Hairline inset={16} />
-        <Row
-          title="Cards owed"
-          subtitle={
-            data.creditCardsOwed < 0
-              ? 'In credit: payments are ahead of the charges'
-              : data.cardsNotYetPosted > 0
-                ? `Includes ${formatMoney(data.cardsNotYetPosted, currency)} still in review`
-                : null
-          }
-          right={<Money amount={data.creditCardsOwed} currency={currency} style={s.figure} />}
-        />
         {data.runwayMonths !== null ? (
           <>
             <Hairline inset={16} />
@@ -193,16 +258,11 @@ function Month({ data, currency }: { data: CashSummary; currency: string }) {
 }
 
 /** The newest bank and card transactions, whatever their state. Tapping one opens its details over this screen. */
-function RecentTransactions({ pulls }: { pulls: number }) {
+function RecentTransactions({ recent }: { recent: ReturnType<typeof useLoad<TransactionPage>> }) {
   const s = useStyles();
   const router = useRouter();
   const api = useApi();
-  const live = useLive();
-  const recent = useLoad(
-    () => api.transactions({ limit: RECENT, offset: 0 }),
-    `${live.transactionsVersion}|${live.ledgerVersion}|${pulls}`,
-  );
-  const txns = recent.data?.transactions ?? [];
+  const txns = recent.data?.transactions.slice(0, RECENT) ?? [];
   return (
     <View>
       <View style={s.asideHead}>
@@ -224,11 +284,18 @@ function RecentTransactions({ pulls }: { pulls: number }) {
             dated
             first={i === 0}
             last={i === txns.length - 1}
-            onPress={() => router.push(`/transaction/${txn.id}`)}
+            onPress={() => {
+              put(openedKey(api, txn.id), txn);
+              router.push(`/transaction/${txn.id}`);
+            }}
           />
         ))
       ) : recent.loading ? (
-        <Loading />
+        <Placeholder label="Loading transactions">
+          <CardBones>
+            <RowBones count={RECENT} />
+          </CardBones>
+        </Placeholder>
       ) : recent.error ? (
         <Note tone="error" title="Couldn't load transactions">
           {recent.error}
@@ -309,7 +376,87 @@ function thin<T>(points: T[]): T[] {
   return points.filter((_, i) => (points.length - 1 - i) % step === 0);
 }
 
-function CashHero({ data, currency, wide = false }: { data: CashSummary; currency: string; wide?: boolean }) {
+/** What the chart can show, as on the web. */
+const VIEWS = [
+  { key: 'cash', label: 'Cash' },
+  { key: 'profit', label: 'P&L' },
+  { key: 'spending', label: 'Spending' },
+] as const;
+type ViewKey = (typeof VIEWS)[number]['key'];
+
+/** The profit and spending charts go by whole months, this one included. */
+const MONTH_RANGES = [
+  { key: '3M', months: 3, label: 'Last 3 months' },
+  { key: '6M', months: 6, label: 'Last 6 months' },
+  { key: '1Y', months: 12, label: 'Last 12 months' },
+] as const;
+type MonthsKey = (typeof MONTH_RANGES)[number]['key'];
+
+function Ranges<K extends string>({
+  offered,
+  value,
+  onChange,
+  tone,
+  toneSoft,
+}: {
+  offered: readonly { key: K; label: string }[];
+  value: K;
+  onChange: (key: K) => void;
+  tone: string;
+  toneSoft: string;
+}) {
+  const s = useStyles();
+  return (
+    <View style={s.ranges} accessibilityRole="radiogroup" accessibilityLabel="How far back the chart goes">
+      {offered.map((r) => {
+        const on = r.key === value;
+        return (
+          <Pressable
+            key={r.key}
+            onPress={() => onChange(r.key)}
+            accessibilityRole="radio"
+            accessibilityState={{ checked: on }}
+            accessibilityLabel={r.label}
+            style={[s.range, on && { backgroundColor: toneSoft }]}
+          >
+            <Text style={[s.rangeText, on && { color: tone }]}>{r.key}</Text>
+          </Pressable>
+        );
+      })}
+    </View>
+  );
+}
+
+/** The chart card: pills to switch between cash, profit and spending. */
+function Hero({ data, currency, wide = false }: { data: CashSummary; currency: string; wide?: boolean }) {
+  const s = useStyles();
+  const [view, setView] = useState<ViewKey>('cash');
+  const height = wide ? 260 : 200;
+  return (
+    <Card style={s.hero}>
+      <View style={s.pills} accessibilityRole="radiogroup" accessibilityLabel="What the chart shows">
+        {VIEWS.map((v) => {
+          const on = v.key === view;
+          return (
+            <Pressable
+              key={v.key}
+              onPress={() => setView(v.key)}
+              hitSlop={{ top: 8, bottom: 8 }}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: on }}
+              style={[s.pill, on && s.pillOn]}
+            >
+              <Text style={[s.pillText, on && s.pillTextOn]}>{v.label}</Text>
+            </Pressable>
+          );
+        })}
+      </View>
+      {view === 'cash' ? <CashView data={data} currency={currency} height={height} /> : <MonthsView view={view} currency={currency} height={height} />}
+    </Card>
+  );
+}
+
+function CashView({ data, currency, height }: { data: CashSummary; currency: string; height: number }) {
   const s = useStyles();
   const t = useTheme();
   const [range, setRange] = useState<RangeKey>('6M');
@@ -326,12 +473,10 @@ function CashHero({ data, currency, wide = false }: { data: CashSummary; currenc
   const percent = first && first.cash > 0 ? (change / first.cash) * 100 : null;
   // the colour follows the whole span, as the line does, not the day being pointed at
   const down = first !== undefined && data.totalCash < first.cash;
-  const tone = down ? t.negative : t.positive;
-  const toneSoft = down ? t.negativeSoft : t.positiveSoft;
   const changeColor = change > 0 ? t.positive : change < 0 ? t.negative : t.textSecondary;
 
   return (
-    <Card style={s.hero}>
+    <>
       <Text style={s.heroLabel}>Cash</Text>
       <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit accessibilityLabel={`Cash ${formatMoney(value, currency)}`}>
         {formatMoney(value, currency)}
@@ -350,25 +495,15 @@ function CashHero({ data, currency, wide = false }: { data: CashSummary; currenc
           <Text style={s.heroDeltaSpan}>{at ? `since ${span.since}` : span.label}</Text>
         </View>
       ) : null}
-      <CashChart points={shown} currency={currency} height={wide ? 260 : 200} onPoint={setPointed} />
+      <CashChart points={shown} currency={currency} height={height} onPoint={setPointed} />
       {data.trend.length > 31 ? (
-        <View style={s.ranges} accessibilityRole="radiogroup" accessibilityLabel="How far back the chart goes">
-          {offered.map((r) => {
-            const on = r.key === span.key;
-            return (
-              <Pressable
-                key={r.key}
-                onPress={() => setRange(r.key)}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: on }}
-                accessibilityLabel={r.label}
-                style={[s.range, on && { backgroundColor: toneSoft }]}
-              >
-                <Text style={[s.rangeText, on && { color: tone }]}>{r.key}</Text>
-              </Pressable>
-            );
-          })}
-        </View>
+        <Ranges
+          offered={offered}
+          value={span.key}
+          onChange={setRange}
+          tone={down ? t.negative : t.positive}
+          toneSoft={down ? t.negativeSoft : t.positiveSoft}
+        />
       ) : null}
       {data.cashTransactionsInReview > 0 ? (
         <Text style={s.heroNote}>
@@ -376,6 +511,162 @@ function CashHero({ data, currency, wide = false }: { data: CashSummary; currenc
           {data.cashTransactionsInReview === 1 ? 'transaction is' : 'transactions are'} still in review, so not in the ledger yet.
         </Text>
       ) : null}
-    </Card>
+    </>
+  );
+}
+
+/** The two views read from the month-by-month profit and loss: revenue against expenses, and where the money went. */
+function MonthsView({ view, currency, height }: { view: 'profit' | 'spending'; currency: string; height: number }) {
+  const s = useStyles();
+  const t = useTheme();
+  const api = useApi();
+  const live = useLive();
+  const report = useLoad(queries.profit(api), live.ledgerVersion);
+  const [range, setRange] = useState<MonthsKey>('6M');
+  const [pointed, setPointed] = useState<MonthProfit | null>(null);
+
+  if (!report.data) {
+    return report.error ? (
+      <View style={{ minHeight: height, justifyContent: 'center' }}>
+        <Note tone="error" title="Couldn't load your profit and loss">
+          {report.error}
+        </Note>
+      </View>
+    ) : (
+      <Placeholder label="Loading your profit and loss">
+        <Bone width={44} height={10} />
+        <Bone width={210} height={34} round={8} style={{ marginTop: space.md }} />
+        <Bone width={150} style={{ marginTop: space.md, marginBottom: space.lg }} />
+        <Bone height={height} round={10} />
+      </Placeholder>
+    );
+  }
+
+  const all = monthlyProfit(report.data);
+  const offered = MONTH_RANGES.filter((m, i) => i === 0 || all.length > MONTH_RANGES[i - 1]!.months);
+  const span = offered.find((m) => m.key === range) ?? offered[offered.length - 1]!;
+  const shown = all.slice(-span.months);
+  const foot = (
+    <>
+      {offered.length > 1 ? (
+        <Ranges offered={offered} value={span.key} onChange={setRange} tone={t.positive} toneSoft={t.positiveSoft} />
+      ) : null}
+      {live.reviewCount > 0 ? (
+        <Text style={s.heroNote}>
+          From what is posted to your books. {live.reviewCount} {live.reviewCount === 1 ? 'transaction' : 'transactions'} still in review{' '}
+          {live.reviewCount === 1 ? 'is' : 'are'} not in it yet.
+        </Text>
+      ) : null}
+    </>
+  );
+
+  if (view === 'spending') {
+    const { rows, total } = spendingByCategory(report.data, span.months);
+    const most = Math.max(1, ...rows.map((r) => r.amount));
+    return (
+      <>
+        <Text style={s.heroLabel}>Spending</Text>
+        <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit>
+          {formatMoney(total, currency)}
+        </Text>
+        <Text style={[s.heroDeltaSpan, { marginTop: 2, marginBottom: space.md }]}>{span.label}</Text>
+        <View style={[s.spend, { minHeight: height }]}>
+          {rows.length === 0 ? <Text style={s.spendNone}>Nothing posted as an expense in this time.</Text> : null}
+          {rows.map((r) => (
+            <View key={r.accountId ?? 'rest'} accessible accessibilityLabel={`${r.name}: ${formatMoney(r.amount, currency)}`}>
+              <View style={s.spendLine}>
+                <Text style={s.spendName} numberOfLines={1}>
+                  {r.name}
+                </Text>
+                <Text style={s.spendAmount}>{formatMoney(r.amount, currency)}</Text>
+              </View>
+              <View style={[s.spendBar, { width: `${Math.max(0.5, (r.amount / most) * 100)}%` }]} />
+            </View>
+          ))}
+        </View>
+        {foot}
+      </>
+    );
+  }
+
+  const at = pointed && shown.some((m) => m.month === pointed.month) ? pointed : null;
+  const sum = (key: 'revenue' | 'expenses' | 'profit') => (at ? at[key] : shown.reduce((n, m) => n + m[key], 0));
+  const profit = sum('profit');
+  return (
+    <>
+      <Text style={s.heroLabel}>{profit < 0 ? 'Loss' : 'Profit'}</Text>
+      <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit>
+        {formatMoney(profit, currency)}
+      </Text>
+      <Text style={[s.heroDeltaSpan, { marginTop: 2 }]}>{at ? monthOf(at.month) : span.label}</Text>
+      <View style={s.keys}>
+        {(
+          [
+            ['Revenue', t.chartRevenue, sum('revenue')],
+            ['Expenses', t.chartExpenses, sum('expenses')],
+          ] as const
+        ).map(([name, color, amount]) => (
+          <View key={name} style={s.key}>
+            <View style={s.keyName}>
+              <View style={[s.keyMark, { backgroundColor: color }]} />
+              <Text style={s.keyText}>{name}</Text>
+            </View>
+            <Text style={s.keyFigure} numberOfLines={1} adjustsFontSizeToFit>
+              {formatMoney(amount, currency)}
+            </Text>
+          </View>
+        ))}
+      </View>
+      <ProfitChart months={shown} currency={currency} height={height} onMonth={setPointed} />
+      {foot}
+    </>
+  );
+}
+
+/** What the company has and what it owes. Cards are negative: they are owed. */
+function Balances({ data, currency }: { data: CashSummary; currency: string }) {
+  const s = useStyles();
+  const router = useRouter();
+  const b = balances(data);
+  const open = () => router.navigate('/accounts');
+  return (
+    <View>
+      <SectionLabel>Balances</SectionLabel>
+      <Card>
+        <Row title="Cash balance" right={<Money amount={b.cash} currency={currency} style={s.figure} />} onPress={open} />
+        {b.investments !== null ? (
+          <>
+            <Hairline inset={16} />
+            <Row
+              title="Investments"
+              subtitle={
+                data.investments.crypto === 0
+                  ? null
+                  : data.investments.crypto === b.investments
+                    ? 'Crypto, at today’s prices'
+                    : `Includes ${formatMoney(data.investments.crypto, currency)} in crypto`
+              }
+              right={<Money amount={b.investments} currency={currency} style={s.figure} />}
+              onPress={open}
+            />
+          </>
+        ) : null}
+        <Hairline inset={16} />
+        <Row
+          title="Cards owed"
+          subtitle={
+            b.cards > 0
+              ? 'In credit: payments are ahead of the charges'
+              : data.cardsNotYetPosted > 0
+                ? `Includes ${formatMoney(data.cardsNotYetPosted, currency)} still in review`
+                : null
+          }
+          right={<Money amount={b.cards} currency={currency} style={s.figure} />}
+          onPress={open}
+        />
+        <Hairline />
+        <Row title="Total" right={<Money amount={b.net} currency={currency} style={s.figure} />} onPress={open} />
+      </Card>
+    </View>
   );
 }

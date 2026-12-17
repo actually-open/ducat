@@ -693,7 +693,7 @@ export async function finishSync(ctx: Ctx, fetched: FetchedSync, posted: number)
 
 /**
  * Whether a wallet is due in a pass that runs every few minutes, in SQL, for a row of connections called n. Explorers
- * (Solscan, Etherscan) limit how many calls a plan has, and books are kept by the day, so a wallet is read once a day, by the
+ * (Etherscan, Helius, DeBank) limit how many calls a plan has, and books are kept by the day, so a wallet is read once a day, by the
  * daily pass; this only picks up one that pass missed. One that failed waits hours, not minutes, to be asked for again.
  */
 const WALLET_DUE = `coalesce(greatest(n.last_attempted_at, n.last_synced_at) < now() - case

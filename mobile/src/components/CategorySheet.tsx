@@ -6,7 +6,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hairlineWidth, font, noFocusRing, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 
 import { CloseIcon, SearchIcon } from './icons';
-import { Button, Card, Hairline, Loading, Note, SelectedMark } from './ui';
+import { CardBones, LabelBone, Placeholder, RowBones } from './Skeleton';
+import { Button, Card, Hairline, Note, SelectedMark } from './ui';
 
 const useStyles = themed((t) => ({
   // over the screen it belongs to, not a modal of its own: a modal opened from a screen that is itself a
@@ -240,7 +241,16 @@ export function CategorySheet({
             {onRetry ? <Button label="Try again" variant="secondary" onPress={onRetry} /> : null}
           </View>
         ) : !accounts ? (
-          <Loading />
+          <Placeholder label="Loading categories" style={[s.list, { gap: space.lg, paddingTop: space.sm }]}>
+            {[5, 4].map((count, i) => (
+              <View key={i}>
+                <LabelBone width={72} />
+                <CardBones>
+                  <RowBones count={count} logo={0} note={false} height={touch} />
+                </CardBones>
+              </View>
+            ))}
+          </Placeholder>
         ) : (
           <ScrollView
             style={{ flex: 1 }}

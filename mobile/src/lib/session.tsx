@@ -13,6 +13,8 @@ import * as WebBrowser from 'expo-web-browser';
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Alert } from 'react-native';
 
+import { put, resetCache } from './cache';
+import { preload, queries } from './queries';
 import { getItem, keys, removeItem, setItem } from './storage';
 
 /** The one server this build talks to. It is set when the app is built, not chosen in the app. */
@@ -121,6 +123,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     const setToken = (value: string) => { token = value; };
     const clear = (why: string | null) => {
       token = null;
+      resetCache();
       setLastEmail('');
       setUser(null);
       setCompanies([]);
@@ -159,9 +162,14 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       }
       if (storedEmail) setLastEmail(storedEmail);
       setToken(storedToken);
+      // the books load behind the launch screen, beside this check rather than after it
+      if (storedCompany) preload(client, client.company(storedCompany));
       try {
         const session = await mobileClient(() => storedToken).me();
-        if (!cancelled && getToken() === storedToken) adopt(session, storedCompany);
+        if (!cancelled && getToken() === storedToken) {
+          put(queries.me(client).key, session);
+          adopt(session, storedCompany);
+        }
       } catch (err) {
         if (cancelled || getToken() !== storedToken) return;
         if (err instanceof ApiError && (err.status === 401 || err.status === 403)) {
@@ -175,7 +183,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     return () => {
       cancelled = true;
     };
-  }, [attempt, adopt, clear, getToken, setToken]);
+  }, [attempt, adopt, clear, client, getToken, setToken]);
 
   /** Keep a session the server issued for this app, and show the app. */
   const keep = useCallback(

@@ -1,15 +1,18 @@
 import type { ProviderInfo } from '@florin/shared';
 import * as Linking from 'expo-linking';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Fragment, useMemo, useState } from 'react';
-import { Alert, Image, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, KeyboardAvoidingView, Platform, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Field } from '@/components/Field';
 import { CloseIcon, SearchIcon } from '@/components/icons';
-import { Button, Card, Hairline, Loading, Note, Row, Screen, SectionLabel, SelectedMark } from '@/components/ui';
+import { LogoCircle } from '@/components/Logo';
+import { CardBones, LabelBone, Placeholder, RowBones } from '@/components/Skeleton';
+import { Button, Card, Hairline, Note, Row, Screen, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
+import { queries } from '@/lib/queries';
 import { describeError, useApi } from '@/lib/session';
 import { font, hairlineWidth, noFocusRing, radius, space, themed, touch, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
@@ -20,8 +23,10 @@ const useStyles = themed((t) => ({
     minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: space.xl,
+    gap: space.xs,
+    paddingTop: space.md,
+    paddingBottom: space.sm,
+    paddingLeft: space.lg,
     paddingRight: space.sm,
   },
   barTitle: { ...type.bodyStrong, color: t.text },
@@ -49,21 +54,8 @@ const useStyles = themed((t) => ({
   searchFocused: { borderColor: t.text },
   searchInput: { flex: 1, ...font('body', 16), color: t.text, paddingVertical: space.md, ...noFocusRing },
   group: { gap: 0 },
-  // each provider's own mark, on a white tile so dark marks still show in dark mode
-  logo: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    borderCurve: 'continuous',
-    backgroundColor: '#FFFFFF',
-    borderWidth: hairlineWidth,
-    borderColor: t.hairline,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
-  logoImage: { width: '100%', height: '100%' },
-  logoBlank: { backgroundColor: t.goldSoft, borderColor: t.goldSoft },
+  logo: { width: 40, height: 40, borderRadius: 20, alignItems: 'center', justifyContent: 'center' },
+  logoBlank: { backgroundColor: t.goldSoft },
   logoLetter: { ...font('semibold', 16, 20), color: t.text },
 }));
 
@@ -107,9 +99,10 @@ interface Choice {
 function ProviderLogo({ mark, name }: { mark: string; name: string }) {
   const s = useStyles();
   const logo = LOGOS[mark];
+  if (logo) return <LogoCircle source={logo} size={40} />;
   return (
-    <View style={[s.logo, !logo && s.logoBlank]}>
-      {logo ? <Image source={logo} style={s.logoImage} resizeMode="cover" /> : <Text style={s.logoLetter}>{name.slice(0, 1).toUpperCase()}</Text>}
+    <View style={[s.logo, s.logoBlank]}>
+      <Text style={s.logoLetter}>{name.slice(0, 1).toUpperCase()}</Text>
     </View>
   );
 }
@@ -128,8 +121,12 @@ export default function AddAccount() {
   const api = useApi();
   const live = useLive();
   const insets = useSafeAreaInsets();
-  const conns = useLoad(() => api.connections(), 0);
-  const [chosen, setChosen] = useState<ProviderInfo | null>(null);
+  const conns = useLoad(queries.connections(api), live.booksVersion);
+  // opened from an account's menu: the same form, to save a new key for what is already connected
+  const { reconnect } = useLocalSearchParams<{ reconnect?: string }>();
+  const again = reconnect ? conns.data?.connections.find((c) => c.id === reconnect) : undefined;
+  const [picked, setChosen] = useState<ProviderInfo | null>(null);
+  const chosen = picked ?? (again ? (conns.data?.providerInfo.find((p) => p.id === again.provider) ?? null) : null);
   const [values, setValues] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -145,6 +142,7 @@ export default function AddAccount() {
 
   const done = (name: string) => {
     void live.refreshCounts().catch(() => undefined);
+    void conns.refresh();
     Alert.alert('Connected', `${name} is connected. Its transactions are coming in now.`);
     close();
   };
@@ -220,6 +218,13 @@ export default function AddAccount() {
     setBusy(provider.id);
     setError(null);
     try {
+      if (again) {
+        await api.reconnect(again.id, credentials);
+        void conns.refresh();
+        Alert.alert('Reconnected', `${again.displayName} is syncing now.`);
+        close();
+        return;
+      }
       await api.connect(provider.id, credentials);
       done(provider.name);
     } catch (err) {
@@ -250,11 +255,34 @@ export default function AddAccount() {
   return (
     <Screen>
       <View style={[s.bar, { marginTop: Platform.OS === 'ios' ? 0 : insets.top }]}>
-        <Text style={s.barTitle}>{chosen ? chosen.name : 'Add an account'}</Text>
+        {chosen ? (
+          <Text style={[s.barTitle, { flex: 1 }]} numberOfLines={1} accessibilityRole="header">
+            {again ? `Reconnect ${again.displayName}` : chosen.name}
+          </Text>
+        ) : (
+          <View style={[s.search, { flex: 1 }, searching && s.searchFocused]}>
+            <SearchIcon size={18} color={t.textTertiary} />
+            <TextInput
+              value={query}
+              onChangeText={setQuery}
+              placeholder="Search banks, cards and more"
+              placeholderTextColor={t.textTertiary}
+              selectionColor={t.text}
+              autoCapitalize="none"
+              autoCorrect={false}
+              returnKeyType="search"
+              clearButtonMode="while-editing"
+              accessibilityLabel="Search banks, cards and more"
+              onFocus={() => setSearching(true)}
+              onBlur={() => setSearching(false)}
+              style={s.searchInput}
+            />
+          </View>
+        )}
         <Pressable
-          onPress={chosen ? () => setChosen(null) : close}
+          onPress={picked ? () => setChosen(null) : close}
           accessibilityRole="button"
-          accessibilityLabel={chosen ? 'Back to the list' : 'Close'}
+          accessibilityLabel={picked ? 'Back to the list' : 'Close'}
           hitSlop={8}
           style={s.close}
         >
@@ -262,7 +290,16 @@ export default function AddAccount() {
         </Pressable>
       </View>
       {conns.loading && !conns.data ? (
-        <Loading />
+        <Placeholder label="Loading what you can connect" style={s.content}>
+          {[5, 3].map((count, i) => (
+            <View key={i}>
+              <LabelBone width={84} />
+              <CardBones>
+                <RowBones count={count} logo={40} figure={false} />
+              </CardBones>
+            </View>
+          ))}
+        </Placeholder>
       ) : (
         <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <ScrollView
@@ -325,7 +362,7 @@ export default function AddAccount() {
                   <Note title="If the key is limited to some addresses, allow">{chosen.allowIps.join('\n')}</Note>
                 ) : null}
                 <Button
-                  label={`Connect ${chosen.name}`}
+                  label={again ? 'Save the new key' : `Connect ${chosen.name}`}
                   loading={busy === chosen.id}
                   disabled={missing.length > 0}
                   onPress={() => {
@@ -340,25 +377,6 @@ export default function AddAccount() {
               </View>
             ) : (
               <>
-                <Text style={s.lead}>Connect a bank, card, payment processor or wallet. Ducat only reads from it, and never moves money.</Text>
-                <View style={[s.search, searching && s.searchFocused]}>
-                  <SearchIcon size={18} color={t.textTertiary} />
-                  <TextInput
-                    value={query}
-                    onChangeText={setQuery}
-                    placeholder="Search banks, cards and more"
-                    placeholderTextColor={t.textTertiary}
-                    selectionColor={t.text}
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    returnKeyType="search"
-                    clearButtonMode="while-editing"
-                    accessibilityLabel="Search banks, cards and more"
-                    onFocus={() => setSearching(true)}
-                    onBlur={() => setSearching(false)}
-                    style={s.searchInput}
-                  />
-                </View>
                 {sections.length === 0 ? (
                   <Note>{`Nothing matches “${query.trim()}”. Most banks are under Other banks, through Plaid.`}</Note>
                 ) : (

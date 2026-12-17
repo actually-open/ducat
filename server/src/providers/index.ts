@@ -231,7 +231,7 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
   {
     id: 'wallet',
     name: 'Crypto wallet',
-    description: 'A wallet address on Ethereum, Base, Hyperliquid or Solana, or a portfolio of them, read from Etherscan or Solscan.',
+    description: 'A wallet address on Ethereum, Base, Hyperliquid or Solana, or a portfolio of them, read from its public address.',
     flow: 'credentials',
     fields: [
       { key: 'network', label: 'Network', secret: false },
@@ -253,7 +253,7 @@ export function providerInfo(): ProviderInfo[] {
     if (info.id === 'wallet') {
       const networks = WALLET_CHAINS.map((c) => ({ id: c.id, name: c.name, ...chainReadiness(c) }));
       const any = networks.some((n) => n.available);
-      return { ...info, networks, available: any, ...(any ? {} : { note: 'Needs ETHERSCAN_API_KEY or SOLSCAN_API_KEY on the server.' }) };
+      return { ...info, networks, available: any, ...(any ? {} : { note: 'Needs ETHERSCAN_API_KEY or HELIUS_API_KEY on the server.' }) };
     }
     return {
       ...info,

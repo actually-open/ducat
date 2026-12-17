@@ -2,7 +2,7 @@ import type { CompanyClient } from '@florin/shared';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { Topic } from '../state/company';
-import { isoToday } from '@florin/shared';
+import { isoToday, yearOfMonths } from '@florin/shared';
 import { startOfFiscalYear } from './dates';
 import { prefetch, type Version } from './query';
 
@@ -114,6 +114,8 @@ export function preloadPage(
       run(q.connections(api, v));
       run(q.checks(api, v));
       run(q.activity(api, v));
+      // Home's profit and spending charts, so their pills open at once
+      run(q.profitAndLoss(api, v, yearOfMonths(isoToday())));
       break;
     case 'transactions':
       run(q.transactions(api, v, { status: 'needs_review', page: 1 }));
