@@ -11,7 +11,7 @@ const DRAFTS: Draft[] = [
     title: 'Small Business Bookkeeping Basics: A Short Guide',
     description: 'How to do bookkeeping for a small business: set up accounts, categorize weekly, reconcile and close monthly, and read the two reports that matter.',
     h1: 'Small business bookkeeping basics',
-    lede: 'Bookkeeping is recording what came in, what went out and where it belongs, then checking the record against the bank. Done weekly, it takes most small businesses well under an hour.',
+    lede: 'Bookkeeping is recording what came in, what went out and where it belongs, then checking the record against the bank.',
     sections: [
       {
         title: '1. Separate business and personal money',
@@ -51,7 +51,7 @@ const DRAFTS: Draft[] = [
     title: 'Bookkeeping vs. Accounting: What Is the Difference?',
     description: 'Bookkeeping records what happened. Accounting explains it and files on it. See who does what, what AI can take on and which one you need first.',
     h1: 'Bookkeeping vs. accounting',
-    lede: 'Bookkeeping records and sorts transactions. Accounting uses that record to report, advise and file taxes. You need the first before the second can be any good.',
+    lede: 'Bookkeeping records and sorts transactions. Accounting uses that record to report, advise and file taxes.',
     sections: [
       { title: 'What a bookkeeper does', list: ['Records and categorizes transactions', 'Matches transfers and attaches receipts', 'Reconciles accounts to statements', 'Closes the month and prepares basic reports'] },
       { title: 'What an accountant does', list: ['Decides how unusual items should be treated', 'Makes adjustments such as depreciation and accruals', 'Prepares tax returns and plans for taxes', 'Explains results and helps with decisions', 'If a CPA in public practice, may issue audits and reviews'] },
@@ -79,7 +79,7 @@ const DRAFTS: Draft[] = [
     lede: 'A month-end close makes sure the month is complete, agrees with the bank and will not change. Work through these ten steps in order.',
     sections: [
       { title: 'Get everything in', list: ['Check that each bank, card and processor has synced through the last day of the month.', 'Categorize every transaction that is still waiting.', 'Match transfers between your own accounts.', 'Attach receipts for large or unusual purchases.'] },
-      { title: 'Check it against the outside world', list: ['Reconcile each bank and card account to its statement.', 'Reconcile processor balances such as Stripe or Shopify.', 'Compare loan balances with the lender’s statement.'] },
+      { title: 'Check the balances against statements', list: ['Reconcile each bank and card account to its statement.', 'Reconcile processor balances such as Stripe or Shopify.', 'Compare loan balances with the lender’s statement.'] },
       { title: 'Adjust, review, lock', list: ['Post adjustments: prepaid costs, depreciation, deferred revenue, and bills you owe but have not paid.', 'Read the profit and loss and the balance sheet beside last month and look into anything surprising.', 'Close the period and send out the reports.'] },
       {
         title: 'How to make it faster',
@@ -137,7 +137,7 @@ const DRAFTS: Draft[] = [
       },
     ],
     faq: [
-      { question: 'Can Claude do my taxes?', answer: 'It can help you organize the books and find questions to ask. Have a tax professional prepare or review the return.' },
+      { question: 'Can Claude do my taxes?', answer: 'Claude can help organize your books. With Ducat’s filing service, we prepare the return and an enrolled tax professional reviews and files it for you.' },
       { question: 'Do I need a paid Claude plan?', answer: 'That depends on Anthropic’s current plans and limits. Ducat’s side of the connection is free.' },
     ],
     related: ['/integrations/claude', '/product/ai-agents', '/product/ai-bookkeeping'],
@@ -180,7 +180,7 @@ const DRAFTS: Draft[] = [
     title: 'Cash vs. Accrual Accounting: How to Choose',
     description: 'Cash accounting counts money when it moves. Accrual counts it when it is earned or owed. Compare them with one example and see which suits you.',
     h1: 'Cash vs. accrual accounting',
-    lede: 'Cash accounting records income when you are paid and costs when you pay. Accrual records them when they are earned or owed. Cash is simpler. Accrual shows more truthfully how a month went.',
+    lede: 'Cash accounting records income when you are paid and costs when you pay. Accrual records them when they are earned or owed. Cash is simpler. Accrual puts related income and expenses in the same period.',
     sections: [
       {
         title: 'One example, both ways',

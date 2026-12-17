@@ -1,12 +1,8 @@
-/**
- * The tabs across the top of every public page, and the addresses they cover. Kept apart from the pages' own
- * words, so that the app can tell a public address from its own without loading all of them.
- */
-
+/** Keep navigation separate from the page content so the app can recognize public URLs cheaply. */
 export interface NavGroup {
   label: string;
-  /** The page that lists everything in the group. */
   path?: string;
+  feature: { path: string; label: string };
   links: { path: string; label: string; text: string }[];
 }
 
@@ -14,50 +10,53 @@ export const NAV: NavGroup[] = [
   {
     label: 'Product',
     path: '/product',
+    feature: { path: '/product', label: 'Explore Ducat' },
     links: [
-      { path: '/product/ai-bookkeeping', label: 'AI bookkeeping', text: 'Categorized and posted for you' },
-      { path: '/product/ai-agents', label: 'AI agents', text: 'Claude, Codex and others, over MCP' },
-      { path: '/product/text-your-accountant', label: 'Text your accountant', text: 'iMessage and Telegram' },
-      { path: '/product/reporting', label: 'Reporting', text: 'P&L, balance sheet and cash' },
-      { path: '/product/month-end-close', label: 'Month-end close', text: 'A checklist to a locked month' },
-      { path: '/product/catch-up-bookkeeping', label: 'Catch-up bookkeeping', text: 'Clean up months of backlog' },
+      { path: '/product/ai-bookkeeping', label: 'AI bookkeeping', text: 'Review categories suggested from past transactions.' },
+      { path: '/product/ai-agents', label: 'AI agents', text: 'Let Claude, Codex or another agent work in your ledger.' },
+      { path: '/product/text-your-accountant', label: 'Text your accountant', text: 'Ask questions and send receipts by iMessage or Telegram.' },
+      { path: '/product/reporting', label: 'Financial reports', text: 'Trace any total back to the transactions behind it.' },
+      { path: '/product/month-end-close', label: 'Month-end close', text: 'Reconcile your accounts and lock the month.' },
+      { path: '/product/catch-up-bookkeeping', label: 'Catch-up bookkeeping', text: 'Sort a backlog of charges by merchant.' },
     ],
   },
   {
     label: 'Services',
     path: '/services',
+    feature: { path: '/services', label: 'All services' },
     links: [
-      { path: '/services/verified-books', label: 'Verified books', text: 'A person signs off every month' },
-      { path: '/services/business-taxes', label: 'Business taxes', text: 'A return prepared from your books' },
-      { path: '/services/mergers-and-acquisitions', label: 'Mergers & acquisitions', text: 'Books ready for diligence' },
+      { path: '/services/business-taxes', label: 'Business tax filing', text: 'We prepare and file your return.' },
+      { path: '/services/verified-books', label: 'Verified books', text: 'Our team reviews each month.' },
+      { path: '/services/mergers-and-acquisitions', label: 'Mergers & acquisitions', text: 'Prepare your books for a buyer.' },
     ],
   },
   {
     label: 'Industries',
     path: '/industries',
+    feature: { path: '/industries', label: 'All industries' },
     links: [
-      { path: '/industries/startups', label: 'Startups', text: 'Burn, runway and investor questions' },
-      { path: '/industries/ecommerce', label: 'E-commerce', text: 'Sales, fees and payouts, untangled' },
-      { path: '/industries/agencies', label: 'Agencies', text: 'Margin by client or team' },
-      { path: '/industries/crypto', label: 'Crypto', text: 'Wallets and banks in one ledger' },
-      { path: '/industries/law-firms', label: 'Law firms', text: 'Operating books, kept current' },
-      { path: '/industries/recruiting', label: 'Recruiting firms', text: 'Cash between placements' },
-      { path: '/industries/multi-entity', label: 'Multiple companies', text: 'Separate books, one sign-in' },
+      { path: '/industries/startups', label: 'Startups', text: 'Track burn and runway between funding rounds.' },
+      { path: '/industries/ecommerce', label: 'E-commerce', text: 'Match Shopify and Stripe payouts to bank deposits.' },
+      { path: '/industries/agencies', label: 'Agencies', text: 'Compare margins across clients and teams.' },
+      { path: '/industries/crypto', label: 'Crypto', text: 'Keep wallets and bank accounts in the same ledger.' },
+      { path: '/industries/law-firms', label: 'Law firms', text: 'Track operating costs and client reimbursements.' },
+      { path: '/industries/recruiting', label: 'Recruiting firms', text: 'Compare placement fees and commissions by desk.' },
+      { path: '/industries/multi-entity', label: 'Multiple companies', text: 'Switch between separate ledgers with one sign-in.' },
     ],
   },
   {
     label: 'Resources',
+    feature: { path: '/guides/month-end-close-checklist', label: 'Month-end checklist' },
     links: [
-      { path: '/guides', label: 'Guides', text: 'Bookkeeping, explained plainly' },
-      { path: '/glossary', label: 'Glossary', text: 'Accounting terms with examples' },
-      { path: '/tools', label: 'Calculators', text: 'Runway, break-even, margin, fees' },
-      { path: '/integrations', label: 'Integrations', text: 'Banks, cards, processors, wallets' },
-      { path: '/integrations/quickbooks', label: 'Coming from QuickBooks', text: 'Bring your categories along' },
+      { path: '/guides', label: 'Guides', text: 'Bookkeeping guides with worked examples' },
+      { path: '/glossary', label: 'Glossary', text: 'Accounting terms and formulas' },
+      { path: '/tools', label: 'Calculators', text: 'Runway, break-even, margin and fees' },
+      { path: '/integrations', label: 'Integrations', text: 'Connect your business accounts' },
+      { path: '/integrations/quickbooks', label: 'Switch from QuickBooks', text: 'Import your categories and payees' },
     ],
   },
 ];
 
 const SITE = /^\/(product|services|industries|integrations|guides|glossary|tools|pricing)(\/|$)/;
 
-/** Whether an address is one of the public pages, and not the app's. */
 export const isSitePath = (pathname: string): boolean => SITE.test(pathname);

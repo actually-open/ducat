@@ -27,6 +27,8 @@ interface Base {
 /** A worked example shown in a page's opening. */
 export type Demo = { title: string } & (
   | { kind: 'table'; rows: { label: string; value: string }[]; total?: { label: string; value: string }; note?: string }
+  | { kind: 'filing'; company: string; year: number }
+  | { kind: 'bars'; unit: '%' | '$'; rows: { label: string; value: number }[]; note: string }
   | { kind: 'steps'; steps: { text: string; note?: string; done: boolean }[] }
   | { kind: 'trail'; steps: { label: string; value: string }[] }
   | { kind: 'chat'; lines: { from: 'you' | 'ducat'; text: string }[] }
@@ -36,13 +38,19 @@ export type Demo = { title: string } & (
 export interface LandingPage extends Base {
   kind: 'landing';
   lede: string;
-  /** Which picture of the app to show under the opening. */
+  /** The product screenshot to show in place of a worked example. */
   shot?: 'home' | 'transactions' | 'review';
   /** Three or four short points. */
   points: Item[];
   /** What goes wrong today, and what Ducat does about it. */
   fixes?: { title: string; rows: { problem: string; answer: string }[] };
-  sections: { title: string; text?: string; items?: Item[] }[];
+  sections: {
+    title: string;
+    text?: string;
+    items?: Item[];
+    steps?: string[];
+    link?: { path: string; label: string };
+  }[];
   faq: Faq[];
   related: string[];
 }

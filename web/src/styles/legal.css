@@ -1,0 +1,113 @@
+.legal-page {
+  display: grid;
+  grid-template-columns: minmax(180px, 24%) minmax(0, 720px);
+  gap: 6%;
+  padding-block: 68px 90px;
+}
+.lp .legal-nav {
+  position: sticky;
+  top: calc(var(--nav-height) + 36px);
+  display: grid;
+  align-self: start;
+  justify-items: start;
+  gap: 16px;
+  color: var(--body);
+  padding-top: 10px;
+  font-size: 15px;
+}
+.legal-nav a.active {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 6px;
+  text-decoration-color: var(--gold);
+}
+.legal-body {
+  line-height: 1.75;
+  overflow-wrap: anywhere;
+}
+.lp .legal-body h1 {
+  font-size: clamp(36px, 4vw, 54px);
+  margin: 0 0 20px;
+}
+.legal-body h1 + :is(p, div) {
+  margin-bottom: 28px;
+  font-size: 14px;
+}
+.lp .legal-body h2 {
+  font-size: clamp(25px, 2.2vw, 32px);
+  margin: 44px 0 16px;
+  line-height: 1.24;
+  letter-spacing: -.035em;
+}
+.legal-body h3 {
+  margin: 26px 0 8px;
+  font-size: 16px;
+  font-weight: 600;
+}
+.legal-body h4 {
+  margin: 20px 0 6px;
+  font-size: 15px;
+  font-weight: 600;
+}
+.legal-body p,
+.legal-body .legal-p {
+  margin-bottom: 14px;
+  color: var(--body);
+}
+.legal-body b,
+.legal-body strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.legal-body ul,
+.legal-body ol {
+  margin: 0 0 16px;
+  padding-left: 22px;
+  list-style: revert;
+  color: var(--body);
+}
+.legal-body li {
+  margin-bottom: 6px;
+}
+.legal-body a {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.legal-body table {
+  width: 100%;
+  margin: 8px 0 20px;
+  border-collapse: collapse;
+  font-size: 14px;
+}
+.legal-body th,
+.legal-body td {
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--rule);
+  text-align: left;
+  vertical-align: top;
+}
+.legal-body th {
+  color: var(--ink);
+  font-weight: 600;
+}
+.legal-body td {
+  color: var(--body);
+}
+@media (max-width: 800px) {
+  .legal-page {
+    grid-template-columns: 100%;
+    gap: 32px;
+    padding-block: 26px 56px;
+  }
+  .lp .legal-nav {
+    position: static;
+    display: flex;
+    gap: 20px;
+    font-size: 14px;
+  }
+  .legal-body table {
+    display: block;
+    overflow-x: auto;
+  }
+}

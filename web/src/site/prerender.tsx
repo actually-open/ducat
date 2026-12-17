@@ -55,7 +55,7 @@ function appPage(shell: string, page: (typeof APP_PAGES)[number]): string {
 const HOME_TEXT = renderToStaticMarkup(
   <>
     <h1>Get your books done for free</h1>
-    <p>Chat with your AI accountant on iMessage or Telegram. Use Ducat with Claude, Codex, or your own AI agent.</p>
+    <p>Chat with your AI accountant on iMessage or Telegram. Use Ducat with Claude, Codex, or your own AI agent. We can also prepare and file your business tax return.</p>
     <ul>
       {NAV.flatMap((group) => group.links).map((link) => (
         <li key={link.path}>
@@ -85,7 +85,7 @@ const llms = () => {
   return [
     '# Ducat',
     '',
-    '> Ducat is double-entry accounting software that people and AI agents can both work in. It is free with your own AI agent or API key. Pro is $50 a month with Ducat’s AI. Verified is $250 a month and a person reviews the books.',
+    '> Ducat is double-entry accounting software that people and AI agents can both work in. It is free with your own AI agent or API key. Pro is $50 a month with Ducat’s AI. Verified is $250 a month and a person reviews the books. Ducat also prepares business tax returns and an enrolled professional files them.',
     '',
     ...PAGES.filter((p) => p.kind === 'pricing').map(line),
     ...groups.flatMap(([name, prefix]) => ['', `## ${name}`, '', ...PAGES.filter((p) => p.path.startsWith(prefix)).map(line)]),
@@ -100,8 +100,8 @@ export interface Output {
   files: Record<string, string>;
 }
 
-/** @param shell the built index.html @param styles the addresses of the stylesheets these pages need @param calculators the calculators' script */
-export function render(shell: string, styles: string[], calculators: string): Output {
+/** @param shell the built index.html @param styles the addresses of the stylesheets these pages need @param scripts small standalone modules */
+export function render(shell: string, styles: string[], scripts: { site: string; calculators: string }): Output {
   const bodies = new Map(PAGES.map((page) => [page.path, renderToStaticMarkup(<SitePage page={page} />)]));
   check(bodies);
   const links = styles.map((href) => `<link rel="stylesheet" href="${href}" />`).join('\n    ');
@@ -121,7 +121,8 @@ export function render(shell: string, styles: string[], calculators: string): Ou
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     ${headOf(page)}
     ${retry}
-    ${links}${page.kind === 'tool' ? `\n    <script type="module" src="${calculators}"></script>` : ''}
+    ${links}
+    <script type="module" src="${scripts.site}"></script>${page.kind === 'tool' ? `\n    <script type="module" src="${scripts.calculators}"></script>` : ''}
   </head>
   <body>${bodies.get(page.path)}</body>
 </html>

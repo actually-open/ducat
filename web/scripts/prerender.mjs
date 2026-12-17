@@ -26,7 +26,10 @@ const collect = (key) => {
 collect('index.html');
 collect('src/site/SiteRoute.tsx');
 
-const { pages, files } = render(readFileSync(join(dist, 'index.html'), 'utf8'), [...styles], `/${manifest['src/site/calculator-page.ts'].file}`);
+const { pages, files } = render(readFileSync(join(dist, 'index.html'), 'utf8'), [...styles], {
+  site: `/${manifest['src/site/static-page.ts'].file}`,
+  calculators: `/${manifest['src/site/calculator-page.ts'].file}`,
+});
 for (const [path, html] of pages) {
   const file = join(dist, 'pages', path === '/' ? 'index.html' : `${path.slice(1)}.html`);
   mkdirSync(dirname(file), { recursive: true });

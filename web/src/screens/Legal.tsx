@@ -1,26 +1,23 @@
 import type { ReactNode } from 'react';
-import { Link, NavLink } from 'react-router-dom';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useDocumentTitle } from '../lib/hooks';
-import { Mark } from '../ui/Icon';
+import { SiteFrame } from '../site/SiteFrame';
 import { PrivacyPolicy } from './legal/PrivacyPolicy';
 import { TermsOfService } from './legal/TermsOfService';
+import '../styles/legal.css';
 
-/** The frame around a legal page: the mark home, and the way to the other page. Open to anyone. */
 function LegalPage({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
   return (
-    <div className="legal-page">
-      <header className="legal-top">
-        <Link to="/" className="legal-brand">
-          <Mark size={24} />
-          <span>Ducat</span>
-        </Link>
-        <nav className="legal-nav">
-          <NavLink to="/privacy">Privacy</NavLink>
-          <NavLink to="/terms">Terms</NavLink>
+    <SiteFrame path={pathname}>
+      <div className="legal-page lp-wrap">
+        <nav className="legal-nav" aria-label="Legal">
+          <NavLink to="/privacy">Privacy Policy</NavLink>
+          <NavLink to="/terms">Terms of Service</NavLink>
         </nav>
-      </header>
-      <article className="legal-body">{children}</article>
-    </div>
+        <article className="legal-body">{children}</article>
+      </div>
+    </SiteFrame>
   );
 }
 
