@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import {
   ALL_SCOPES, bookRecalculated, connect, createCompany, createConnection, type CryptoImport, type Ctx, type Db, getCryptoTransaction, getEntry,
-  linkCrypto, listTransactions, migrate, registerProvider, signUp, syncConnection, type SyncOptions, unlinkCrypto,
+  linkCrypto, listTransactions, migrate, onWalletArriving, registerProvider, signUp, syncConnection, type SyncOptions, unlinkCrypto,
 } from '../src';
 
 let db: Db;
@@ -106,4 +106,63 @@ it('links a send and its arrival, and books them again once the recalculation is
   expect(await unlinkCrypto(owner, b)).toMatchObject({ link: null, recalculating: true });
   expect(await getCryptoTransaction(owner, a)).toMatchObject({ link: null, recalculating: true });
   expect(calls.at(-1)).toBe('unlink into');
+});
+
+it("gives each wallet its own row of one transaction that moved money in both, and waits for a wallet still being read", async () => {
+  const swap = { usdc: [line('usdc', BASE, 500, 0), line('usdc', SOL, 0, 500)] }.usdc;
+  const moved = (kind: 'transfer', direction: string, fromWallet: string | null, toWallet: string | null) =>
+    ({ kind, direction, fromWallet, toWallet, assetSymbol: 'USDC', assetName: null, amount: '5', value: 500, gain: null, income: null });
+  const merged = (rows: { accountExternalId: string; externalId: string }[]) =>
+    ({ ...txn('merged', BASE, swap), rows, transfers: [moved('transfer', 'sent', SOL, null), moved('transfer', 'received', null, BASE)] }) as CryptoImport['transactions'][number];
+  const asked: string[] = [];
+  let arriving = true;
+  registerProvider({
+    id: 'wallet',
+    connect: async (c) => ({ displayName: c.address!, externalId: c.address!, accounts: [c.address!] }),
+    sync: async (c: Record<string, string>, _cursor: unknown, o?: SyncOptions) => {
+      const wallet = c.address!;
+      const version = (await o!.cryptoVersions!()).get('merged');
+      asked.push(`${wallet.split(':')[0]} ${version ?? 'unknown'}`);
+      // as the wallet provider does: Base finds it, Solana only reads it when it is known and has no version
+      const reads = o?.recalculated && (wallet === BASE ? version !== 'v1' : version === '');
+      const row = { accountExternalId: wallet, externalId: `${wallet}-merged` };
+      return {
+        accounts: [{ externalId: wallet, name: wallet, kind: 'wallet' as const, balance: 0 }],
+        transactions: reads ? [{ accountExternalId: wallet, transaction: { externalId: row.externalId, postedDate: '2026-07-14', amount: wallet === BASE ? 500 : -500, description: 'USDC' } }] : [],
+        crypto: { ledgerAccounts: reads ? chart : [], transactions: reads ? [merged([row])] : [], removedKeys: [] },
+        cursor: 'c',
+        ...(arriving && !o?.recalculated ? { arriving: true } : {}),
+      };
+    },
+  });
+  const waits: string[] = [];
+  onWalletArriving(async (id) => void waits.push(id));
+  const user = await signUp(db, { email: 'crypto-merged@example.com', name: 'Owner', password: 'correct horse battery' });
+  const { id: companyId } = await createCompany(db, user.id, { name: 'Merged Co', postingPolicy: 'review_all' });
+  const owner: Ctx = { db, companyId, actor: { kind: 'user', id: user.id, label: 'Owner', channel: 'web' }, role: 'owner', scopes: new Set(ALL_SCOPES) };
+  for (const address of [SOL, BASE]) {
+    const { id } = await createConnection(owner, { provider: 'wallet', credentials: { address } });
+    // a new wallet is not called synced while it is still being read
+    expect(await syncConnection(owner, id)).toMatchObject({ arriving: true, newTransactions: 0 });
+  }
+  const synced = async () => (await db.query(`select id from connections where company_id = $1 and last_synced_at is not null`, [companyId])).length;
+  expect(waits).toEqual([companyId, companyId]);
+  expect(await synced()).toBe(0);
+
+  arriving = false;
+  asked.length = 0;
+  // whichever wallet is read first, both rows are there at the end
+  await bookRecalculated(owner);
+  expect((await listTransactions(owner, { limit: 50 })).transactions).toHaveLength(2);
+  await bookRecalculated(owner);
+  onWalletArriving(null);
+  expect(await synced()).toBe(2);
+  expect(waits).toHaveLength(2);
+  expect(asked.slice(-2).sort()).toEqual(['base v1', 'solana v1']);
+  const rows = (await listTransactions(owner, { limit: 50 })).transactions;
+  expect(rows.map((t) => [t.amount, t.status]).sort()).toEqual([[-500, 'posted'], [500, 'posted']]);
+  expect(new Set(rows.map((t) => t.entryId)).size).toBe(1);
+  const entry = await getEntry(owner, rows[0]!.entryId!);
+  expect(entry.reversedByEntryId).toBeNull();
+  expect(entry.lines.map((l) => [l.debit, l.credit]).sort()).toEqual([[0, 500], [500, 0]]);
 });

@@ -461,7 +461,11 @@ async function bookOneIn(ctx: Ctx, tx: Db, id: string, why: string): Promise<{ b
   );
   if (!t) return {};
   const want = await wanted(tx, ctx.companyId, id);
-  if (t.entry_id && t.booked_version === want.fingerprint) return {};
+  if (t.entry_id && t.booked_version === want.fingerprint) {
+    // a row that came after it was booked: the other wallet's half of a cross-chain swap
+    await tx.query(`update source_transactions set status = 'posted', entry_id = $2 where crypto_transaction_id = $1 and status = 'needs_review'`, [id, t.entry_id]);
+    return {};
+  }
   if (!t.entry_id && want.status !== 'booked') {
     await tx.query(`update crypto_transactions set status = $2, updated_at = now() where id = $1`, [id, want.status]);
     // its feed rows wait with it, out of the categorizer's way
@@ -850,11 +854,27 @@ export async function listCryptoTransactions(
   }));
 }
 
-/** What each company keeps of Awaken's ledger versions, for a provider to find what Awaken recalculated. */
-export async function cryptoVersions(db: Db, companyId: string): Promise<Map<string, string>> {
-  const rows = await db.query<{ awaken_key: string; ledger_version: string | null; awaken_id: string }>(
-    `select awaken_key, ledger_version, awaken_id from crypto_transactions where company_id = $1`,
-    [companyId],
+/**
+ * What each company keeps of Awaken's ledger versions, for a provider to find what Awaken recalculated. One that moved
+ * money in a wallet of this connection and another's (a cross-chain swap) has no version until its row is here too, so
+ * it is read again whichever wallet brought it in first.
+ */
+export async function cryptoVersions(db: Db, companyId: string, connectionId?: string): Promise<Map<string, string>> {
+  const rows = await db.query<{ awaken_key: string; ledger_version: string | null }>(
+    `select c.awaken_key, case when c.id = any(array(
+              select x.crypto_transaction_id from crypto_transfers x
+                join source_accounts sa on sa.company_id = x.company_id and sa.connection_id = $2::uuid
+                     and sa.id in (x.from_source_account_id, x.to_source_account_id)
+               where x.company_id = $1 and x.kind = 'transfer' and x.value <> 0
+                 and x.from_source_account_id is distinct from x.to_source_account_id
+                 and exists (select 1 from crypto_transfers y
+                               join source_accounts o on o.id in (y.from_source_account_id, y.to_source_account_id) and o.connection_id <> $2::uuid
+                              where y.crypto_transaction_id = x.crypto_transaction_id)
+                 and not exists (select 1 from source_transactions s
+                                  where s.company_id = $1 and s.crypto_transaction_id = x.crypto_transaction_id and s.source_account_id = sa.id)
+            )) then null else c.ledger_version end as ledger_version
+       from crypto_transactions c where c.company_id = $1`,
+    [companyId, connectionId ?? null],
   );
   return new Map(rows.map((r) => [r.awaken_key, r.ledger_version ?? '']));
 }

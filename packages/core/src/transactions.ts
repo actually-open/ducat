@@ -372,7 +372,7 @@ export async function ingestTransactions(
           ],
         );
         settled.push(existing.id);
-      } else if (onchain && !existing.onchain_type) {
+      } else if (onchain && (!existing.onchain_type || (onchain.hash && !existing.onchain?.hash && existing.onchain?.network === onchain.network))) {
         // the same row imported again, this time with its network or hash: worth keeping
         await tx.query(SET_ONCHAIN_SQL, [existing.id, JSON.stringify(onchain)]);
       }

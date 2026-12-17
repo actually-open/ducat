@@ -75,7 +75,7 @@ const changed = (tx: Db, companyId: string, which: string, values: string[], lin
     [companyId, link ? JSON.stringify(link) : 'null', values],
   );
 
-/** Whether Awaken is still recalculating this company's crypto. */
+/** Whether Awaken is still reading this company's wallets, or recalculating. */
 export async function cryptoRecalculating(companyId: string): Promise<boolean> {
   return (await getProvider('wallet').recalculating?.({ companyId })) ?? false;
 }
@@ -87,10 +87,13 @@ export async function bookRecalculated(ctx: Ctx, opts: { model?: ModelSuggester 
     [ctx.companyId],
   );
   let failed = 0;
-  for (const w of wallets) {
+  let last = -1;
+  const sync = async (id: string) =>
     // the sync records its own error on the connection; its daily check reads what this one missed
-    await syncConnection(ctx, w.id, { model: opts.model, recalculated: true }).catch(() => failed++);
-  }
+    (await syncConnection(ctx, id, { model: opts.model, recalculated: true }).catch(() => (failed++, null)))?.newTransactions ?? 0;
+  for (const [i, w] of wallets.entries()) if (await sync(w.id)) last = i;
+  // what one wallet brought in may have moved money in a wallet read before it, whose row is still to come
+  for (const w of wallets.slice(0, Math.max(last, 0))) await sync(w.id);
   if (!failed) {
     await ctx.db.query(`update crypto_transactions set raw = raw - 'recalculating' where company_id = $1 and raw ? 'recalculating'`, [ctx.companyId]);
   }
