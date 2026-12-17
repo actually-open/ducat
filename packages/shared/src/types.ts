@@ -180,6 +180,11 @@ export interface SourceTransaction {
   logo: MerchantLogo | null;
   /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
   cryptoTransactionId: string | null;
+  /**
+   * For a wallet's row: the tokens that moved, amount and value (minor units) signed from the wallet's side. Tokens
+   * with no price are not among them. Empty for anything else, a network fee included.
+   */
+  tokens: { symbol: string; amount: number; value: number | null }[];
 }
 
 export interface TransferCandidate {

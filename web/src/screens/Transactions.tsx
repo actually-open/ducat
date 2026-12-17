@@ -12,7 +12,7 @@ import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
 import { CategoryPicker } from '../shell/AddAccount';
 import { ReviewGroups } from './ReviewGroups';
-import { CryptoBreakdown } from './CryptoLedger';
+import { CryptoBreakdown, TokenFlow } from './CryptoLedger';
 import { TrackingSelect, useTracking } from '../lib/tracking';
 import { Icon } from '../ui/Icon';
 import { Drawer, Tip, useConfirm, useToast } from '../ui/overlay';
@@ -142,26 +142,26 @@ export function TxnAvatar({ name, logo, companyId }: { name: string; logo: Sourc
 /** A hash short enough for a row: its start and its end. */
 const shortHash = (hash: string): string => (hash.length > 18 ? `${hash.slice(0, 8)}…${hash.slice(-6)}` : hash);
 
-/** Where a transaction sits on a chain. A link to the explorer when one can be made, plain text otherwise. */
+/** Where a transaction sits on a chain: a link to the explorer when one can be made, its network and hash otherwise. */
 function OnchainLink({ onchain }: { onchain: OnchainRef }) {
-  const label = (
-    <>
-      <span className="chain-dot" aria-hidden="true" />
-      {onchain.networkName && <span>{onchain.networkName}</span>}
-      {onchain.hash && <span className="chain-hash">{shortHash(onchain.hash)}</span>}
-    </>
-  );
-  if (!onchain.explorerUrl) return <span className="chain-link">{label}</span>;
+  if (!onchain.explorerUrl)
+    return (
+      <span className="chain-link">
+        <span className="chain-dot" aria-hidden="true" />
+        {onchain.networkName && <span>{onchain.networkName}</span>}
+        {onchain.hash && <span className="chain-hash">{shortHash(onchain.hash)}</span>}
+      </span>
+    );
   return (
     <a
       className="chain-link"
       href={onchain.explorerUrl}
       target="_blank"
       rel="noreferrer noopener"
-      title={`View on ${onchain.explorerName ?? 'the block explorer'}`}
+      title={[onchain.networkName, onchain.hash].filter(Boolean).join(' · ')}
       onClick={(e) => e.stopPropagation()}
     >
-      {label}
+      View in {onchain.explorerName ?? 'explorer'}
       <Icon name="external" size={12} />
     </a>
   );
@@ -1634,6 +1634,8 @@ function TransactionDrawer({
             </Badge>
           </div>
 
+          <TokenFlow txn={txn} />
+
           <Facts
             items={[
               { label: 'Date', value: day(txn.date) },
@@ -1645,16 +1647,15 @@ function TransactionDrawer({
                 ? [
                     {
                       label: 'Transaction hash',
-                      value: (
+                      value: txn.onchain.explorerUrl ? (
+                        <a href={txn.onchain.explorerUrl} target="_blank" rel="noreferrer noopener" className="link fact-hash-link" title={txn.onchain.hash}>
+                          View in {txn.onchain.explorerName ?? 'explorer'}
+                          <Icon name="external" size={12} />
+                        </a>
+                      ) : (
                         <span className="fact-hash">
                           <code title={txn.onchain.hash}>{shortHash(txn.onchain.hash)}</code>
                           <CopyButton text={txn.onchain.hash} label="Copy" />
-                          {txn.onchain.explorerUrl && (
-                            <a href={txn.onchain.explorerUrl} target="_blank" rel="noreferrer noopener" className="link fact-hash-link">
-                              View on {txn.onchain.explorerName ?? 'explorer'}
-                              <Icon name="external" size={12} />
-                            </a>
-                          )}
                         </span>
                       ),
                     },
