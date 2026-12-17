@@ -15,7 +15,7 @@ import phoneReview from '../assets/landing/phone-approvals.webp';
 import { useDocumentTitle } from '../lib/hooks';
 import { QUESTIONS } from '../site/home';
 import { Plans } from '../site/Plans';
-import { SiteFooter, SiteHeader } from '../site/SiteFrame';
+import { FlorentineLily, SiteFooter, SiteHeader } from '../site/SiteFrame';
 import { Icon } from '../ui/Icon';
 import { LandingChat } from './LandingChat';
 
@@ -45,22 +45,6 @@ const STEPS = [
     description: 'Journal entries and rules awaiting approval',
   },
 ] as const;
-
-function FlorentineLily() {
-  return (
-    <div className="lp-ornament" aria-hidden="true">
-      <svg width="44" height="24" viewBox="0 0 44 24" fill="currentColor">
-        <path d="M22 0c-1 3-3.6 4.7-3.6 7.1 0 2.2 2.4 4.5 2.5 7.3h2.2c.1-2.8 2.5-5.1 2.5-7.3C25.6 4.7 23 3 22 0ZM18 15h8v1.6h-8zM21.3 17.2h1.4c0 2.1 1.1 2.9 1.1 3.9 0 .8-1 2-1.8 2.9-.8-.9-1.8-2.1-1.8-2.9 0-1 1.1-1.8 1.1-3.9Z" />
-        {[1, -1].map((side) => (
-          <g key={side} transform={side === 1 ? undefined : 'translate(44) scale(-1 1)'}>
-            <path d="M20 14.4c-.8-3.8-3.4-6.5-6.3-6.5-4.2 0-4.9 5.7-1.2 6.4-1.6-1.8.8-4.8 3.9-2.7a7 7 0 0 1 2.2 2.8Zm-.3 2.8c-.1 2-2.1 3.9-4.6 2.5 2 .1 2.9-1.2 3.2-2.5Z" />
-            <path d="M0 12l2-2 2 2-2 2Z" />
-          </g>
-        ))}
-      </svg>
-    </div>
-  );
-}
 
 function Panorama() {
   const [loaded, setLoaded] = useState(false);
@@ -131,9 +115,12 @@ export function LandingPage() {
               <p className="lp-lede">
                 Chat with your AI accountant on iMessage or Telegram. Use Ducat with Claude, Codex, or your own AI agent.
               </p>
-              <Link className="lp-start" to="/signup">
-                Get started <Icon name="arrowRight" size={19} strokeWidth={1.9} />
-              </Link>
+              <div className="lp-actions">
+                <Link className="lp-start" to="/signup">
+                  Get started <Icon name="arrowRight" size={19} strokeWidth={1.9} />
+                </Link>
+                <a href="/services/business-taxes">We also file business taxes</a>
+              </div>
             </div>
             <Panorama />
             <LandingChat />

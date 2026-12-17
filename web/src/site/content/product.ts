@@ -7,20 +7,20 @@ export const PRODUCT: LandingPage[] = [
     name: 'AI bookkeeping',
     title: 'AI Bookkeeping Software for Small Business',
     description: 'AI bookkeeping on a real double-entry ledger. Ducat categorizes your bank and card activity, and you approve what gets posted. Free to start.',
-    h1: 'Bookkeeping your AI does and you approve',
-    lede: 'Connect your accounts. Ducat reads each transaction, suggests where it belongs and posts it to a double-entry ledger once you agree.',
+    h1: 'AI bookkeeping you control.',
+    lede: 'Ducat suggests categories for your bank and card transactions. Check one charge at a time or approve every purchase from a merchant at once.',
     shot: 'transactions',
     points: [
-      { title: 'Categories with reasons', text: 'Every suggestion is made from the merchant, the amount and how you booked similar payments before.' },
-      { title: 'Rules that stick', text: 'Set a rule once and everything it matches is handled the same way from then on.' },
-      { title: 'Nothing lost', text: 'Posted entries are never edited. A correction reverses the old one, so the trail stays whole.' },
+      { title: 'Category suggestions', text: 'Ducat looks at the merchant, the amount and how you recorded similar purchases.' },
+      { title: 'Recurring purchases', text: 'Set a rule once and everything it matches is handled the same way from then on.' },
+      { title: 'Corrections', text: 'Posted entries are never edited. When you correct an entry, Ducat records the reversal and the replacement in History.' },
     ],
     fixes: {
-      title: 'What changes when AI keeps the books',
+      title: 'Everyday transactions',
       rows: [
         { problem: 'You categorize a month of card charges in one sitting.', answer: 'Suggestions arrive with the transactions. You approve one, or every charge from the same merchant, at once.' },
         { problem: 'Transfers between your own accounts show up as income or spending.', answer: 'Ducat finds both sides of a transfer and matches them, so neither reaches the profit and loss.' },
-        { problem: 'An annual software bill makes one month look terrible.', answer: 'Spread the payment over the months it covers. Each month carries its share.' },
+        { problem: 'One month carries the full cost of an annual software subscription.', answer: 'Spread the payment over the months it covers. Each month carries its share.' },
       ],
     },
     sections: [
@@ -47,12 +47,12 @@ export const PRODUCT: LandingPage[] = [
     name: 'AI agents',
     title: 'Accounting MCP Server for Claude and AI Agents',
     description: 'Connect Claude, Codex or any MCP agent to your accounting. It reads the ledger, proposes entries and waits for your approval. Free with your own agent.',
-    h1: 'Give your AI agent a real set of books',
-    lede: 'Ducat speaks the Model Context Protocol, so the agent you already use can read your ledger and do the accounting in it.',
+    h1: 'Connect your AI agent to Ducat.',
+    lede: 'Use Claude, Codex or another MCP agent to read reports and draft entries. You choose which company it can see and what it can change.',
     shot: 'review',
     points: [
-      { title: 'Your choice of agent', text: 'Claude, Codex, Muse, Grok Bot and others that support MCP can connect.' },
-      { title: 'Access you set', text: 'Pick the company and what the agent may do: read, propose or post.' },
+      { title: 'Supported agents', text: 'Claude, Codex, Muse, Grok Bot and others that support MCP can connect.' },
+      { title: 'Permissions', text: 'Give the agent permission to read, propose changes or post entries for a specific company.' },
       { title: 'Proposals first', text: 'An agent’s changes wait as proposals with a reason attached. You approve or reject them.' },
     ],
     sections: [
@@ -66,8 +66,8 @@ export const PRODUCT: LandingPage[] = [
         ],
       },
       {
-        title: 'Why a ledger matters to an agent',
-        text: 'An agent working in a spreadsheet can overwrite a formula and nobody would notice. In Ducat every entry has to balance, closed months cannot change, and each action is recorded with who made it and can be undone.',
+        title: 'What happens after approval',
+        text: 'Every entry has to balance. A closed month stays locked. History shows which agent made a change and lets you undo it.',
       },
     ],
     faq: [
@@ -83,10 +83,10 @@ export const PRODUCT: LandingPage[] = [
     name: 'Text your accountant',
     title: 'Text Your AI Accountant on iMessage or Telegram',
     description: 'Ask about spending, approve transactions and send receipts by text. Ducat is an AI accountant on iMessage and Telegram that works from your real books.',
-    h1: 'An AI accountant you can text',
-    lede: 'Ask what you spent, send a receipt or clear the review queue, all from a chat you already have open.',
+    h1: 'Text your AI accountant.',
+    lede: 'Ask about a charge, send a photo of a receipt or approve an entry in iMessage or Telegram. Ducat answers from your books.',
     points: [
-      { title: 'Ask anything', text: '“What did we spend last month?” Then “without payroll?” Ducat keeps up with the thread.' },
+      { title: 'Follow-up questions', text: '“What did we spend last month?” Then “without payroll?” Ducat keeps up with the thread.' },
       { title: 'Send receipts', text: 'Text a photo. Ducat finds the matching charge and attaches it when you say yes.' },
       { title: 'Approve by text', text: 'Look over what is waiting, leave out the ones you doubt and approve the rest.' },
     ],
@@ -95,7 +95,7 @@ export const PRODUCT: LandingPage[] = [
         title: 'Made for a small screen',
         items: [
           { title: 'Charts as pictures', text: 'Ask for spending over time and a chart comes back in the chat.' },
-          { title: 'Recaps if you want them', text: 'A daily or weekly recap, spending insights and merchant alerts are there to turn on. They are off until you ask.' },
+          { title: 'Scheduled recaps', text: 'A daily or weekly recap, spending insights and merchant alerts are there to turn on. They are off until you ask.' },
           { title: 'Limits on approvals', text: 'You set how large an approval by text can be. Approving takes a typed reply to a preview.' },
         ],
       },
@@ -113,13 +113,13 @@ export const PRODUCT: LandingPage[] = [
     name: 'Reporting',
     title: 'Financial Reporting Software for Small Business',
     description: 'Profit and loss, balance sheet, trial balance and cash, live from your ledger. Open any number to see the transactions behind it, or export to CSV.',
-    h1: 'Reports you can open all the way down',
-    lede: 'Every figure comes from posted entries. Click one to see the transactions that made it.',
+    h1: 'See what’s behind every total.',
+    lede: 'Open a line on your profit and loss or balance sheet to see the entries behind it. Compare months, clients or departments side by side.',
     shot: 'home',
     points: [
       { title: 'Always current', text: 'Reports read the ledger as it stands. There is nothing to refresh or rebuild.' },
       { title: 'Compare periods', text: 'Set this month beside the last one, or this year beside the year before.' },
-      { title: 'Slice by class', text: 'Tag income and expenses by class or department and see a column for each.' },
+      { title: 'Results by class', text: 'Tag income and expenses by class or department and see a column for each.' },
     ],
     sections: [
       {
@@ -132,7 +132,7 @@ export const PRODUCT: LandingPage[] = [
         ],
       },
       {
-        title: 'Or ask for the one you need',
+        title: 'Custom reports',
         text: 'Ask for “software spend by month, with the five largest vendors” and Ducat makes a page with the figures, a chart and the transactions. It stays under Views until you delete it.',
       },
     ],
@@ -149,12 +149,12 @@ export const PRODUCT: LandingPage[] = [
     name: 'Month-end close',
     title: 'Month-End Close Software With a Checklist',
     description: 'Close your books each month with a checklist: clear the queue, reconcile to statements and lock the period so reported numbers stay put.',
-    h1: 'Close the month and keep it closed',
-    lede: 'Ducat shows what stands between you and a finished month, helps you clear it, then locks the period.',
+    h1: 'Close the books each month.',
+    lede: 'See which charges still need a category and which accounts are missing statements. Lock the month when the balances agree.',
     points: [
-      { title: 'A clear list', text: 'See what is left to review, match or reconcile before the month is done.' },
-      { title: 'Reconcile to the bank', text: 'Check each account against its statement and see any difference.' },
-      { title: 'Locked means locked', text: 'Nothing dated in a closed month can change, whether a person, a rule or an agent tries.' },
+      { title: 'Open items', text: 'See what is left to review, match or reconcile before the month is done.' },
+      { title: 'Reconciliation', text: 'Check each account against its statement and see any difference.' },
+      { title: 'Closed periods', text: 'Nothing dated in a closed month can change, whether a person, a rule or an agent tries.' },
     ],
     sections: [
       {
@@ -180,11 +180,11 @@ export const PRODUCT: LandingPage[] = [
     name: 'Catch-up bookkeeping',
     title: 'Catch-Up Bookkeeping: Clean Up Your Books',
     description: 'Months behind on your books? Pull in your bank history, categorize it in bulk with AI and close each month in order. Start free with Ducat.',
-    h1: 'Months behind? Catch up in bulk',
-    lede: 'Connect your accounts, bring in the history and work through it by merchant instead of line by line.',
+    h1: 'Catch up on the months you missed.',
+    lede: 'Import your bank history and group recurring charges by merchant. Choose a category once for every matching payment.',
     points: [
-      { title: 'The history comes in', text: 'A new connection shows recent activity first, then fetches what came before, as far back as the bank provides.' },
-      { title: 'Sort by merchant', text: 'Decide once for a vendor and apply it to every matching transaction.' },
+      { title: 'Bank history', text: 'A new connection shows recent activity first, then fetches what came before, as far back as the bank provides.' },
+      { title: 'Bulk review', text: 'Decide once for a vendor and apply it to every matching transaction.' },
       { title: 'Close in order', text: 'Finish the oldest month, lock it and move to the next.' },
     ],
     sections: [
@@ -201,7 +201,7 @@ export const PRODUCT: LandingPage[] = [
     faq: [
       { question: 'How far back can I go?', answer: 'As far as your bank’s feed reaches. Many banks share up to two years. For anything older, import a CSV from the bank.' },
       { question: 'Will a person do the cleanup for me?', answer: 'Ducat’s AI does the sorting and you approve it. On the Verified plan, a person then reviews your books each month.' },
-      { question: 'Should I catch up before tax season?', answer: 'Yes. A return is prepared from the books, so the year needs to be categorized and reconciled first.' },
+      { question: 'Can you file my return once I catch up?', answer: 'Yes. Once you’ve reviewed and reconciled the year, we prepare your business return and an enrolled tax professional files it for you.' },
     ],
     related: ['/services/business-taxes', '/integrations/quickbooks', '/product/month-end-close'],
   },

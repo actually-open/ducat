@@ -7,17 +7,17 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Startups',
     title: 'Startup Bookkeeping Software: Burn and Runway',
     description: 'Free bookkeeping for startups. Connect Mercury, Brex, Ramp and Stripe, see cash and burn from a real ledger, and answer investors without a spreadsheet.',
-    h1: 'Startup books that answer investors',
-    lede: 'Connect the bank, the card and Stripe. Ducat keeps the ledger, so cash, burn and margin are ready when someone asks.',
+    h1: 'Bookkeeping for startups.',
+    lede: 'See how many months of cash you have left. Ducat tracks burn across your bank, cards and Stripe. We can also file your business tax return.',
     points: [
-      { title: 'Free while you are small', text: 'Bring your own AI agent and keep the books for $0, with up to 3 connections.' },
-      { title: 'Works with your stack', text: 'Mercury, Brex, Ramp, Rho, Slash, Meow and Stripe connect directly, and other banks through Plaid.' },
-      { title: 'Burn from the ledger', text: 'Cash and monthly net change come from posted and incoming transactions, with no model to update.' },
+      { title: 'Free connections', text: 'Bring your own AI agent and keep the books for $0, with up to 3 connections.' },
+      { title: 'Banks and cards', text: 'Mercury, Brex, Ramp, Rho, Slash, Meow and Stripe connect directly, and other banks through Plaid.' },
+      { title: 'Monthly burn', text: 'Compare monthly spending with customer payments to see how much cash you use each month.' },
     ],
     fixes: {
-      title: 'Founder bookkeeping, before and after',
+      title: 'Getting ready to raise',
       rows: [
-        { problem: 'The books get done once a year, by whoever files the taxes.', answer: 'Transactions are categorized as they arrive, and a month takes minutes to review.' },
+        { problem: 'Your last financials are from tax season.', answer: 'Bring in the missing months from your bank and review recurring payments by merchant.' },
         { problem: 'A SAFE lands in the bank and shows up as income.', answer: 'Book it to equity or a liability once, and it stays out of revenue.' },
         { problem: 'An investor asks for monthly financials by Friday.', answer: 'Export the reports, or invite them as a viewer.' },
       ],
@@ -25,8 +25,9 @@ export const INDUSTRIES: LandingPage[] = [
     sections: [
       {
         title: 'What to set up first',
+        link: { path: '/tools/runway-calculator', label: 'Calculate your runway' },
         items: [
-          { title: 'Separate accounts', text: 'Run every company cost through company accounts, so the feed is the whole story.' },
+          { title: 'Separate accounts', text: 'Use a business card for company spending so the bank feed captures each purchase.' },
           { title: 'Simple categories', text: 'Payroll, contractors, software, hosting, marketing and legal cover most early spending.' },
           { title: 'A monthly close', text: 'Lock each month once it is reconciled. Diligence gets much easier later.' },
         ],
@@ -45,12 +46,12 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'E-commerce',
     title: 'E-commerce Bookkeeping for Shopify and Stripe',
     description: 'E-commerce bookkeeping that splits each payout into sales, fees, refunds and chargebacks. Connect Shopify Payments, Stripe and your bank to Ducat.',
-    h1: 'See what is inside every payout',
-    lede: 'A Shopify deposit is sales minus fees, refunds and chargebacks. Ducat books each part, so revenue and costs are both right.',
+    h1: 'Bookkeeping for online stores.',
+    lede: 'A bank deposit only tells you what you kept. See the sales, fees, refunds and chargebacks behind each Shopify or Stripe payout.',
     points: [
-      { title: 'Payouts, split', text: 'Charges, fees, refunds, chargebacks and payouts each get a line of their own.' },
-      { title: 'Deposits that match', text: 'The payout leaving Shopify and the deposit reaching your bank are matched as one transfer.' },
-      { title: 'Fees in the open', text: 'Processing costs get their own account, where you can watch them as a share of sales.' },
+      { title: 'Payout details', text: 'Charges, fees, refunds, chargebacks and payouts each get a line of their own.' },
+      { title: 'Bank deposits', text: 'The payout leaving Shopify and the deposit reaching your bank are matched as one transfer.' },
+      { title: 'Processing costs', text: 'Processing costs get their own account, where you can watch them as a share of sales.' },
     ],
     fixes: {
       title: 'Common e-commerce bookkeeping mistakes',
@@ -62,7 +63,7 @@ export const INDUSTRIES: LandingPage[] = [
     },
     sections: [
       {
-        title: 'Know before you start',
+        title: 'Inventory and cost of goods sold',
         text: 'Ducat does not count stock or calculate landed cost. Keep quantities in Shopify or your inventory tool and bring the monthly cost of goods sold over as a journal entry. Your agent can draft it for you to approve.',
       },
     ],
@@ -79,12 +80,12 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Agencies',
     title: 'Agency Bookkeeping Software for Creative Teams',
     description: 'Bookkeeping for marketing, design and creative agencies. Track margin by client or team, keep pass-through costs apart and close every month in Ducat.',
-    h1: 'Know which clients make you money',
-    lede: 'Agencies run on people and pass-through costs. Ducat keeps the two apart, so you can see what each client or team leaves behind.',
+    h1: 'Which clients earn you the most?',
+    lede: 'Compare fees with the people and production costs behind each account. Keep client ad spend separate from your agency’s overhead.',
     points: [
       { title: 'Margin by client', text: 'Give a client or team its own class and read the profit and loss with a column for each.' },
-      { title: 'Pass-through costs', text: 'Keep media and production you bill on in their own accounts, away from overhead.' },
-      { title: 'Contractors in view', text: 'See what you have paid each freelancer on the Vendors page.' },
+      { title: 'Pass-through costs', text: 'Give media and production costs you bill to clients their own accounts.' },
+      { title: 'Freelancers', text: 'Open a freelancer on the Vendors page to see their payments for the year.' },
     ],
     fixes: {
       title: 'Where agency numbers go wrong',
@@ -96,7 +97,8 @@ export const INDUSTRIES: LandingPage[] = [
     },
     sections: [
       {
-        title: 'A simple setup for an agency',
+        title: 'Your agency’s accounts',
+        link: { path: '/tools/gross-margin-calculator', label: 'Calculate gross margin' },
         items: [
           { title: 'Income', text: 'Retainers, projects and pass-through billings, each in its own account.' },
           { title: 'Cost of delivery', text: 'Salaries of people who do client work, freelancers and production.' },
@@ -117,12 +119,12 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Crypto',
     title: 'Crypto Accounting Software for Web3 Companies',
     description: 'Crypto accounting for companies with wallets and bank accounts. Ethereum, Base, Solana, Hyperliquid and Coinbase in one ledger. From the Awaken team.',
-    h1: 'Wallets and bank accounts in one ledger',
-    lede: 'Ducat books each on-chain transaction in dollars at the price on the day, next to your bank and card activity.',
+    h1: 'Crypto and cash in one ledger.',
+    lede: 'Record a contractor payment in USDC alongside a wire in dollars. Ducat prices each transfer on the day it happened and tracks the network fee separately.',
     points: [
-      { title: 'Chains and Coinbase', text: 'Connect wallets on Ethereum, Base, Solana and Hyperliquid, and Coinbase Business with a read-only key.' },
-      { title: 'Gas kept apart', text: 'On EVM chains the network fee is its own line, so it can be booked as a cost.' },
-      { title: 'Proof attached', text: 'Keep the network and transaction hash on an entry, with a link to the block explorer.' },
+      { title: 'Supported networks', text: 'Connect wallets on Ethereum, Base, Solana and Hyperliquid, and Coinbase Business with a read-only key.' },
+      { title: 'Network fees', text: 'On EVM chains the network fee is its own line, so it can be booked as a cost.' },
+      { title: 'Transaction history', text: 'Keep the network and transaction hash on an entry, with a link to the block explorer.' },
     ],
     fixes: {
       title: 'What makes crypto books hard',
@@ -151,12 +153,12 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Law firms',
     title: 'Law Firm Bookkeeping Software for Small Firms',
     description: 'Bookkeeping for small law firms. Keep operating accounts current, separate client costs from overhead and see results by partner or practice area.',
-    h1: 'Firm books that keep up with the caseload',
-    lede: 'Ducat keeps a small firm’s operating books current, so partners can see where the firm stands without waiting for year end.',
+    h1: 'Your firm’s operating books.',
+    lede: 'Compare income by practice area, track expenses you advance for clients and see how much cash is available for partner draws.',
     points: [
       { title: 'By practice area', text: 'Use classes or departments to see income and costs by practice, office or partner.' },
-      { title: 'Client costs apart', text: 'Filing fees and experts you advance sit in their own account until you are repaid.' },
-      { title: 'A record of everything', text: 'Each entry shows who made it, when and why.' },
+      { title: 'Client expenses', text: 'Filing fees and experts you advance sit in their own account until you are repaid.' },
+      { title: 'Entry history', text: 'Each entry shows who made it, when and why.' },
     ],
     sections: [
       {
@@ -185,12 +187,12 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Recruiting firms',
     title: 'Bookkeeping for Recruiting and Staffing Firms',
     description: 'Bookkeeping for recruiting and staffing firms. See cash between placements, keep commissions and contractor pay in order, and compare desks in Ducat.',
-    h1: 'Steady books for lumpy placement fees',
-    lede: 'Placement fees arrive in bursts while payroll does not. Ducat shows the cash you have, what went out and how each desk is doing.',
+    h1: 'Cash between placements.',
+    lede: 'See how much each desk earns after commissions and how far your cash will stretch before the next placement fee arrives.',
     points: [
-      { title: 'Cash first', text: 'See balances and monthly money in and out from the moment you connect your bank.' },
+      { title: 'Cash on hand', text: 'See balances and monthly money in and out from the moment you connect your bank.' },
       { title: 'Results by desk', text: 'Give each recruiter or desk a class and compare fees with their costs.' },
-      { title: 'Commissions in place', text: 'Book commissions in the month the fee was earned, so margins line up.' },
+      { title: 'Commissions', text: 'Book commissions in the month the fee was earned, so margins line up.' },
     ],
     fixes: {
       title: 'What makes recruiting finances uneven',
@@ -219,12 +221,12 @@ export const INDUSTRIES: LandingPage[] = [
     name: 'Multiple companies',
     title: 'Bookkeeping for Multiple Companies, One Login',
     description: 'Run more than one business? Keep separate double-entry books for each company in Ducat and switch between them with one sign-in.',
-    h1: 'Separate books for every company you run',
-    lede: 'Each company gets its own ledger, accounts, people and plan. You switch between them from one sign-in.',
+    h1: 'One login for all your companies.',
+    lede: 'Each business has its own accounts, reports and team. Switch companies to see both sides of a payment between them.',
     points: [
-      { title: 'Cleanly apart', text: 'Transactions, rules and reports belong to one company and never mix.' },
+      { title: 'Separate ledgers', text: 'Transactions, rules and reports belong to one company and never mix.' },
       { title: 'One sign-in', text: 'Move between companies from the menu or the command bar.' },
-      { title: 'The right people', text: 'Invite a partner or accountant to one company without showing them the others.' },
+      { title: 'Team access', text: 'Invite a partner or accountant to one company without showing them the others.' },
     ],
     sections: [
       {

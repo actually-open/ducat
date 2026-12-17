@@ -138,7 +138,7 @@ export function App() {
   const open = PUBLIC_PAGE.test(pathname) || isSitePath(pathname);
   if (loading && !open) return <FullscreenSpinner />;
   // Visitors can still read the public pages if the session service is unavailable.
-  if (error !== undefined && !session && pathname !== '/' && !isSitePath(pathname)) {
+  if (error !== undefined && !session && pathname !== '/' && !open) {
     return (
       <div className="fullscreen-state">
         {signedOut ? (

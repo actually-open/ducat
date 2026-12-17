@@ -12,6 +12,11 @@ export interface Calculator {
 const money = (n: number, cents = true) =>
   n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
 const percent = (n: number) => `${(n * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
+const runway = (cash: number, burn: number) => {
+  if (burn <= 0) return 'Not burning cash';
+  const months = (cash / burn).toLocaleString('en-US', { maximumFractionDigits: 1 });
+  return `${months} ${months === '1' ? 'month' : 'months'}`;
+};
 
 export const CALCULATORS = {
   runway: {
@@ -22,11 +27,10 @@ export const CALCULATORS = {
     ],
     compute: ({ cash = 0, out = 0, in: received = 0 }) => {
       const burn = out - received;
-      const months = burn > 0 ? cash / burn : Infinity;
       return [
-        { label: 'Runway', value: burn > 0 ? `${months.toLocaleString('en-US', { maximumFractionDigits: 1 })} months` : 'Not burning cash' },
+        { label: 'Runway', value: runway(cash, burn) },
         { label: 'Net burn', value: `${money(Math.max(burn, 0), false)} a month` },
-        { label: 'Runway if you cut spending by 10%', value: out * 0.9 > received ? `${(cash / (out * 0.9 - received)).toLocaleString('en-US', { maximumFractionDigits: 1 })} months` : 'Not burning cash' },
+        { label: 'Runway if you cut spending by 10%', value: runway(cash, out * 0.9 - received) },
       ];
     },
   },
@@ -41,7 +45,7 @@ export const CALCULATORS = {
       const units = Math.ceil(fixed / each);
       const ok = each > 0;
       return [
-        { label: 'Break-even', value: ok ? `${units.toLocaleString('en-US')} units a month` : 'Price must be above cost' },
+        { label: 'Break-even', value: ok ? `${units.toLocaleString('en-US')} ${units === 1 ? 'unit' : 'units'} a month` : 'Price must be above cost' },
         { label: 'Sales at break-even', value: ok ? money(units * price) : '–' },
         { label: 'Each sale contributes', value: money(each) },
       ];
@@ -101,6 +105,8 @@ export function startCalculators(): () => void {
         form.querySelector(`[data-answer="${i}"]`)!.textContent = line.value;
       });
     };
+    // The browser restores the defaults after dispatching the reset event.
+    form.addEventListener('reset', () => requestAnimationFrame(update), { signal: stop.signal });
     form.addEventListener('input', update, { signal: stop.signal });
     form.addEventListener('submit', (e) => e.preventDefault(), { signal: stop.signal });
     update(); // a browser may have kept what was typed before a reload
