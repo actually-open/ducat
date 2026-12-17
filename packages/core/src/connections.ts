@@ -1,4 +1,4 @@
-import { type CryptoImport, type LedgerResync, CRYPTO_CLEARING, cryptoVersions, importCrypto, REALIZED_GAINS } from './crypto-ledger';
+import { type CryptoImport, type LedgerResync, CRYPTO_CLEARING, cryptoVersions, importCrypto, REALIZED_GAINS, settleCryptoDefaults } from './crypto-ledger';
 import { CONNECTION_COVERED, mayAddConnection, plansEnforced, requireCoveredConnection, requireRoomForConnection } from './plans';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { accountByCode, nextChildCode, SYSTEM } from './accounts';
@@ -688,7 +688,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   );
   if (!conn) fail('not_found', `No connection ${connectionId}.`);
   if (conn!.status === 'disconnected') fail('conflict', 'This connection has been disconnected.');
-  if (opts.resyncLedger && conn!.provider !== 'wallet') fail('validation', 'Only a crypto wallet has a ledger to sync from Awaken.');
+  if (opts.resyncLedger && conn!.provider !== 'wallet') fail('validation', 'Only a crypto wallet has a ledger to sync.');
   // a company that went back to the free plan keeps every connection and its history; those past its limit stop syncing
   await requireCoveredConnection(ctx.db, connectionId);
   const provider = getProvider(conn!.provider);
@@ -767,6 +767,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
     fresh.push(...keep);
     if (opts.resyncLedger) ledger = { read: result.crypto.transactions.length, removed: result.crypto.removedKeys.length, ...booking };
   }
+  if (conn!.provider === 'wallet') await settleCryptoDefaults(ctx);
   return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory, ...(ledger ? { ledger } : {}) };
 }
 

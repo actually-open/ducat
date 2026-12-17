@@ -5241,5 +5241,3 @@ tr:hover .connection-rename {
 .token-flow-line .crypto-token > :first-child { flex: none; }
 .delete-wallet { display: flex; flex-direction: column; gap: 12px; }
 .delete-wallet ul { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; list-style: disc; }
-.crypto-mapping { display: flex; flex-direction: column; gap: 12px; }
-.crypto-map-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

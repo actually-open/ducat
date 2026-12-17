@@ -46,7 +46,7 @@ export function CryptoDetails({ id, currency }: { id: string; currency: string }
   return (
     <View style={{ gap: space.sm }}>
       {t.status === 'needs_mapping' && (
-        <Note title="Waiting on account mapping">One of Awaken's accounts here has no account in your chart yet. Map it on the web, in Settings → Crypto.</Note>
+        <Note title="Waiting on account mapping">A crypto account here has no account in your chart yet. Map it on the web, in More → Crypto.</Note>
       )}
       <SectionLabel>Transfers</SectionLabel>
       <Card style={{ paddingHorizontal: space.lg }}>
@@ -75,7 +75,7 @@ export function CryptoDetails({ id, currency }: { id: string; currency: string }
           <View key={i} style={[s.row, i > 0 && s.divider]}>
             <View style={{ flexShrink: 1 }}>
               <Text style={s.main}>{l.account ? `${l.account.code} ${l.account.name}` : 'Not mapped'}</Text>
-              <Text style={l.account ? s.sub : s.warn}>Awaken: {l.awakenAccount.name}</Text>
+              <Text style={l.account ? s.sub : s.warn}>{l.awakenAccount.name}</Text>
             </View>
             <Text style={s.num}>{l.debit ? `Dr ${money(l.debit)}` : `Cr ${money(l.credit)}`}</Text>
           </View>

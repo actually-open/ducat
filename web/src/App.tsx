@@ -44,6 +44,7 @@ const ViewScreen = lazy(() => import('./screens/View').then((m) => ({ default: m
 const History = lazy(() => import('./screens/History').then((m) => ({ default: m.History })));
 const Vendors = lazy(() => import('./screens/Vendors').then((m) => ({ default: m.Vendors })));
 const Support = lazy(() => import('./screens/Support').then((m) => ({ default: m.Support })));
+const CryptoMapping = lazy(() => import('./screens/CryptoLedger').then((m) => ({ default: m.CryptoMapping })));
 const QuickBooks = lazy(() => import('./screens/QuickBooks').then((m) => ({ default: m.QuickBooks })));
 const FixScreen = lazy(() => import('./screens/Fix').then((m) => ({ default: m.FixScreen })));
 
@@ -192,6 +193,7 @@ export function App() {
             <Route path="proposals" element={<Proposals />} />
             <Route path="proposals/:proposalId" element={<ProposalDetail />} />
             <Route path="rules" element={<Rules />} />
+            <Route path="crypto" element={<CryptoMapping />} />
             <Route path="vendors" element={<Vendors />} />
             <Route path="history" element={<History />} />
             <Route path="close" element={<Close />} />

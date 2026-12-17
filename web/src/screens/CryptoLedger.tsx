@@ -1,11 +1,12 @@
+import { type ReactNode, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { Connection, CryptoLedgerAccount, CryptoTransactionView, SourceTransaction } from '@florin/shared';
-import { useAction, useQuery } from '../lib/hooks';
+import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
-import { AccountPicker } from '../ui/AccountPicker';
-import { Badge, Button, ErrorState, FormError, Money, Notice, SkeletonRows } from '../ui/primitives';
+import { Badge, Button, Card, ErrorState, FormError, Money, Notice, PageHeader, Select, SkeletonRows } from '../ui/primitives';
 import { plural } from '../lib/format';
 import { Modal, useToast } from '../ui/overlay';
+import '../styles/quickbooks.css';
 
 /**
  * Crypto booked from Awaken's ledger (see packages/core/src/crypto-ledger.ts): what moved in a wallet transaction,
@@ -13,11 +14,11 @@ import { Modal, useToast } from '../ui/overlay';
  */
 
 const STATUS: Record<CryptoTransactionView['status'], { label: string; tone: 'pos' | 'warn' | 'neutral' | 'neg' }> = {
-  booked: { label: "Booked from Awaken's ledger", tone: 'pos' },
+  booked: { label: 'Booked', tone: 'pos' },
   needs_mapping: { label: 'Needs mapping', tone: 'warn' },
   closed: { label: 'In a closed month', tone: 'neutral' },
   excluded: { label: 'Not booked', tone: 'neutral' },
-  unbalanced: { label: "Awaken's lines do not balance", tone: 'neg' },
+  unbalanced: { label: 'Its lines do not balance', tone: 'neg' },
 };
 
 const tokens = (amount: string | null, symbol: string | null) =>
@@ -111,8 +112,8 @@ export function CryptoBreakdown({ id }: { id: string }) {
         <Badge tone={status.tone}>{status.label}</Badge>
       </div>
       {t.status === 'needs_mapping' && (
-        <Notice tone="warn" title="Waiting on account mapping" action={<Link className="btn btn-secondary btn-sm" to={path('settings/crypto')}><span>Map accounts</span></Link>}>
-          One of Awaken's accounts in this transaction has no account in your chart yet. Map it once and every transaction that uses it is booked.
+        <Notice tone="warn" title="Waiting on account mapping" action={<Link className="btn btn-secondary btn-sm" to={path('crypto')}><span>Map accounts</span></Link>}>
+          A crypto account in this transaction has no account in your chart yet. Map it once and every transaction that uses it is booked.
         </Notice>
       )}
       {t.status === 'closed' && <Notice>It falls in a closed month, so it is not booked. Reopen the month to book it.</Notice>}
@@ -159,7 +160,7 @@ export function CryptoBreakdown({ id }: { id: string }) {
       <table className="table crypto-lines">
         <thead>
           <tr>
-            <th>Awaken account</th>
+            <th>Crypto account</th>
             <th>Booked to</th>
             <th className="num">Debit</th>
             <th className="num">Credit</th>
@@ -181,7 +182,7 @@ export function CryptoBreakdown({ id }: { id: string }) {
         <tfoot>
           <tr>
             <td colSpan={2} className="muted">
-              Cost basis follows Awaken: when it recalculates, this is reversed and booked again.
+              When its cost basis is recalculated, this is reversed and booked again.
             </td>
             <td className="num">
               <Money value={debits} currency={currency} />
@@ -283,77 +284,119 @@ export function DeleteWalletDialog({ connection, onClose }: { connection: Connec
 
 const CLASS_LABEL: Record<string, string> = { asset: 'Assets', liability: 'Liabilities', equity: 'Equity', revenue: 'Revenue', expense: 'Expenses' };
 
-/** Settings → Crypto: Awaken's chart beside Ducat's, unmapped first. */
+type CryptoTarget = Parameters<ReturnType<typeof useCompany>['api']['mapCryptoAccount']>[1];
+
+/** What a sale brought in, and what the assets sold had cost: in one account they leave only the gain or loss. */
+const isGain = (a: CryptoLedgerAccount) =>
+  a.type === 'cost_of_goods_sold' ? !a.subType : a.classification === 'revenue' && (a.subType === 'investments' || a.subType === 'sales');
+
+const mappedCount = (rows: CryptoLedgerAccount[]) => `${rows.filter((a) => a.target !== null).length} of ${rows.length} mapped`;
+
+/** More → Crypto: each of Awaken's accounts with the one it books to here, those in use first. */
 export function CryptoMapping() {
   const { api, accounts, versions, invalidate, canPost } = useCompany();
   const toast = useToast();
   const action = useAction();
+  useDocumentTitle('Crypto');
   const query = useQuery(() => api.cryptoAccounts(), [api, versions.accounts, versions.transactions]);
+  const [separately, setSeparately] = useState(false);
   const rows = query.data ?? [];
+  const chart = accounts.filter((x) => x.isActive);
 
-  const map = (a: CryptoLedgerAccount, to: Parameters<typeof api.mapCryptoAccount>[1]) =>
+  const map = (group: CryptoLedgerAccount[], name: string, to: CryptoTarget) =>
     void action.run(async () => {
-      const done = await api.mapCryptoAccount(a.id, to);
+      const done = await api.mapCryptoAccount(group[0]!.id, to, group.slice(1).map((a) => a.id));
       invalidate('transactions', 'entries', 'accounts');
       const said = [done.booked && `${done.booked} booked`, done.rebooked && `${done.rebooked} booked again`, done.waiting && `${done.waiting} still waiting`].filter(Boolean);
-      toast({ tone: 'success', title: `${a.name} mapped`, ...(said.length ? { body: said.join(', ') } : {}) });
+      toast({ tone: 'success', title: `${name} mapped`, ...(said.length ? { body: said.join(', ') } : {}) });
     });
 
-  if (query.loading) return <SkeletonRows rows={6} height={44} />;
-  if (query.error !== undefined) return <ErrorState error={query.error} onRetry={() => void query.reload()} />;
-  if (!rows.length)
-    return <Notice>Once a wallet syncs through Awaken, its accounts (coins, fees, income, sales) show here, each with where it goes in your chart.</Notice>;
+  const gain = rows.filter(isGain);
+  // already sent to different accounts by someone: shown as they are
+  const differ = new Set(gain.filter((a) => a.target !== null).map((a) => a.accountId ?? a.target)).size > 1;
+  const joined = gain.length > 1 && !differ && !separately;
+  const single = joined ? rows.filter((a) => !isGain(a)) : rows;
+  const used = single.filter((a) => a.lines > 0);
+  const unused = single.filter((a) => a.lines === 0);
 
-  const waiting = rows.filter((a) => a.target === null);
-  return (
-    <div className="crypto-mapping">
-      <FormError message={action.error} />
-      {waiting.length > 0 && (
-        <Notice tone="warn" title={`${waiting.length} of Awaken's accounts ${waiting.length === 1 ? 'needs' : 'need'} a place in your chart`}>
-          Their transactions wait, unbooked, until they are mapped.
-        </Notice>
-      )}
-      <table className="table">
-        <thead>
-          <tr>
-            <th>Awaken account</th>
-            <th>Kind</th>
-            <th>Books to</th>
-            <th className="num">Waiting</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((a) => (
-            <tr key={a.id}>
-              <td>{a.name}</td>
-              <td className="muted">
-                {CLASS_LABEL[a.classification] ?? a.classification}
-                {a.subType ? ` · ${a.subType.replaceAll('_', ' ')}` : ''}
-              </td>
-              <td>
-                <div className="crypto-map-cell">
-                  {a.classification === 'asset' && (
-                    <Button size="sm" variant={a.target === 'wallet' ? 'primary' : 'secondary'} disabled={!canPost || action.busy} onClick={() => map(a, { target: 'wallet' })}>
-                      Each wallet's account
-                    </Button>
-                  )}
-                  <AccountPicker
-                    accounts={accounts.filter((x) => x.isActive)}
-                    value={a.target === 'account' ? a.accountId : null}
-                    onChange={(accountId) => map(a, { target: 'account', accountId })}
-                    placeholder={a.target === 'wallet' ? 'Or one account' : 'Choose an account'}
-                    disabled={!canPost || action.busy}
-                    variant="inline"
-                    invalid={a.target === null}
-                  />
-                  {a.mappedBy === 'default' && a.target !== null && <Badge>Default</Badge>}
-                </div>
-              </td>
-              <td className="num">{a.waiting ? <Badge tone="warn">{a.waiting}</Badge> : <span className="muted">0</span>}</td>
-            </tr>
+  const line = (key: string, name: string, about: ReactNode, group: CryptoLedgerAccount[]) => {
+    const first = group.find((a) => a.target !== null) ?? group[0]!;
+    const unmapped = group.some((a) => a.target === null);
+    // the others in a waiting transaction have a place already: only the one without is what it waits on
+    const waiting = unmapped ? Math.max(...group.map((a) => a.waiting)) : 0;
+    return (
+      <div className="qb-map" key={key}>
+        <span>
+          {name}
+          <span className="qb-muted"> · {about}</span>
+          {waiting > 0 && (
+            <>
+              {' '}
+              <Badge tone="warn">{waiting.toLocaleString('en-US')} waiting</Badge>
+            </>
+          )}
+        </span>
+        <Select
+          disabled={!canPost || action.busy}
+          aria-label={`Ducat account for ${name}`}
+          value={unmapped ? '' : first.target === 'wallet' ? 'wallet' : (first.accountId ?? '')}
+          onChange={(e) => {
+            const v = e.target.value;
+            if (v) map(group, name, v === 'wallet' ? { target: 'wallet' } : { target: 'account', accountId: v });
+          }}
+        >
+          {unmapped && <option value="">Choose an account</option>}
+          {group.every((a) => a.classification === 'asset') && <option value="wallet">Each wallet’s own account</option>}
+          {chart.map((x) => (
+            <option key={x.id} value={x.id}>
+              {x.code} · {x.name}
+            </option>
           ))}
-        </tbody>
-      </table>
-    </div>
+        </Select>
+      </div>
+    );
+  };
+  const one = (a: CryptoLedgerAccount) => line(a.id, a.name, CLASS_LABEL[a.classification] ?? a.classification, [a]);
+
+  return (
+    <>
+      <PageHeader title="Crypto" subtitle="Where each kind of crypto activity is booked." actions={rows.length > 0 && <Badge tone={rows.some((a) => a.target === null && a.waiting > 0) ? 'warn' : 'neutral'}>{mappedCount(rows)}</Badge>} />
+      <div className="qb">
+        <FormError message={action.error} />
+        {query.loading ? (
+          <SkeletonRows rows={6} height={44} />
+        ) : query.error !== undefined ? (
+          <ErrorState error={query.error} onRetry={() => void query.reload()} />
+        ) : !rows.length ? (
+          <Notice>Once a wallet syncs, its coins, fees, income and gains show here, each with where it goes in your chart.</Notice>
+        ) : (
+          <>
+            {(gain.length > 0 || used.length > 0) && (
+              <Card title="In use">
+                <p className="qb-muted">Changing one books its past transactions again to match.</p>
+                {joined && line('gain', 'Gain or loss on sales and swaps', 'what it sold for, less what it cost', gain)}
+                {used.map(one)}
+                {gain.length > 1 && !differ && (
+                  <p className="qb-muted">
+                    <button type="button" className="link" onClick={() => setSeparately(!separately)}>
+                      {separately ? 'Map the gain or loss as one' : 'Map sales and cost separately'}
+                    </button>
+                  </p>
+                )}
+              </Card>
+            )}
+            {unused.length > 0 && (
+              <Card title="Not used yet">
+                <p className="qb-muted">None of your transactions use these. They matter only if one ever does.</p>
+                <details>
+                  <summary>Show {plural(unused.length, 'account')}</summary>
+                  {unused.map(one)}
+                </details>
+              </Card>
+            )}
+          </>
+        )}
+      </div>
+    </>
   );
 }

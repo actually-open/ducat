@@ -212,6 +212,8 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'save_point.created': 'Named a save point',
   'change_set.proposed': 'Proposed a change set',
 };
+/** Who did it. Entries posted before the crypto ledger had this name carry its source's, and cannot be changed. */
+export const actorName = (label: string): string => (label === 'Awaken ledger' ? 'Crypto ledger' : label);
 export const auditActionLabel = (action: string): string => AUDIT_ACTIONS[action] ?? humanize(action.replace(/\./g, ' '));
 
 export function humanize(text: string): string {

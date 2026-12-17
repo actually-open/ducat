@@ -753,9 +753,9 @@ export function createClient(options: ClientOptions = {}) {
         askQuickBooksHelp: (note: string | null) => post<MigrationRequest>(`${c}/quickbooks/help`, { note }),
         /** Awaken's chart for the company's wallets, each with the Ducat account it books to. */
         cryptoAccounts: () => get<CryptoLedgerAccount[]>(`${c}/crypto/accounts`),
-        /** Where one of Awaken's accounts goes; every transaction that uses it is booked again to match. */
-        mapCryptoAccount: (id: string, to: { target: 'wallet' } | { target: 'account'; accountId: string } | { target: null }) =>
-          patch<{ account: CryptoLedgerAccount; booked: number; rebooked: number; waiting: number }>(`${c}/crypto/accounts/${id}`, to),
+        /** Where one of Awaken's accounts goes, and any in `also` with it; every transaction that uses them is booked again to match. */
+        mapCryptoAccount: (id: string, to: { target: 'wallet' } | { target: 'account'; accountId: string } | { target: null }, also: string[] = []) =>
+          patch<{ account: CryptoLedgerAccount; booked: number; rebooked: number; waiting: number }>(`${c}/crypto/accounts/${id}`, { ...to, also }),
         /** What moved in a wallet transaction, and Awaken's lines for it. */
         cryptoTransaction: (id: string) => get<CryptoTransactionView>(`${c}/crypto/transactions/${id}`),
         scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>
