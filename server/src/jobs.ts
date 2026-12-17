@@ -76,6 +76,9 @@ export const REPLY_RETRIES = 3;
  */
 export const SYNC_EVERY_MS = 6 * 60 * 60_000;
 
+/** How often what wallets hold is read again. Their history is read once a day. */
+export const BALANCES_EVERY_MS = 60 * 60_000;
+
 /** How many days a daily pass reads again. */
 export const DAILY_DAYS = 30;
 /** Transactions categorized per step: one model call's worth. */
@@ -207,6 +210,25 @@ export function inlineJobs(deps: JobDeps): Jobs {
     }
   };
 
+  let refreshing = false;
+  const refreshWallets = async (): Promise<void> => {
+    // a pass still going does this one's work too
+    if (refreshing) return;
+    refreshing = true;
+    try {
+      for (const w of await core.walletsToRefresh(deps.db)) {
+        // one that fails keeps the balance it has until the next pass
+        await core
+          .refreshBalances(core.systemCtx(deps.db, w.company_id, 'Wallet balances'), w.id)
+          .catch((err) => log(`wallet balances: connection ${w.id} failed: ${(err as Error).message}`));
+      }
+    } catch (err) {
+      log(`wallet balances failed: ${(err as Error).message}`);
+    } finally {
+      refreshing = false;
+    }
+  };
+
   const threads = new Map<string, Promise<void>>();
   const answer = async (request: ReplyRequest): Promise<void> => {
     const replier = deps.replier;
@@ -242,6 +264,8 @@ export function inlineJobs(deps: JobDeps): Jobs {
       // the polling fallback: webhooks make most syncs immediate; this catches providers without them
       const poll = setInterval(() => void sweep('Scheduled sync', { syncedBefore: new Date(Date.now() - everyMs) }), Math.min(everyMs, 60_000));
       poll.unref?.();
+      const balances = setInterval(() => void refreshWallets(), BALANCES_EVERY_MS);
+      balances.unref?.();
       let daily: NodeJS.Timeout | undefined;
       const scheduleDaily = (): void => {
         daily = setTimeout(() => {
@@ -255,6 +279,7 @@ export function inlineJobs(deps: JobDeps): Jobs {
       scheduleDaily();
       return () => {
         clearInterval(poll);
+        clearInterval(balances);
         if (daily) clearTimeout(daily);
       };
     },
@@ -424,6 +449,36 @@ export function inngestJobs(
     },
   );
 
+  const walletBalances = inngest.createFunction(
+    // away from the daily pass at 07:00, which reads them too
+    { id: 'wallet-balances', name: 'Read what wallets hold again', triggers: [{ cron: '30 * * * *' }], singleton: { mode: 'skip' } },
+    async ({ step }) => {
+      const due = await step.run('find wallets due', () => core.walletsToRefresh(deps.db));
+      if (due.length) {
+        await step.sendEvent(
+          'refresh each',
+          due.map((w) => ({ name: 'ducat/wallet.balances', data: { companyId: w.company_id, connectionId: w.id } })),
+        );
+      }
+      return { wallets: due.length };
+    },
+  );
+  const walletBalance = inngest.createFunction(
+    {
+      id: 'wallet-balance',
+      name: "Read one wallet connection's balances",
+      triggers: [{ event: 'ducat/wallet.balances' }],
+      // a few at a time, so an hour's wallets do not run into DeBank's and Helius's limits together
+      concurrency: { limit: 3 },
+      // one that fails keeps the balance it has, and the next hour asks again
+      retries: 1,
+    },
+    async ({ event, step }) => {
+      const { companyId, connectionId } = event.data as { companyId: string; connectionId: string };
+      return step.run('read balances', () => core.refreshBalances(core.systemCtx(deps.db, companyId, 'Wallet balances'), connectionId));
+    },
+  );
+
   const research = inngest.createFunction(
     {
       id: 'research-company',
@@ -519,11 +574,13 @@ export function inngestJobs(
     reply: (request) => send('ducat/imessage.reply', { ...request }, `reply-${request.messageId}`),
     vendorSites: ({ companyId }) => send('ducat/vendor-sites.find', { companyId }),
     start: () => () => undefined,
-    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, research, reply, vendorSites, dailyVendorSites] }),
+    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, walletBalances, walletBalance, research, reply, vendorSites, dailyVendorSites] }),
     functions: {
       'sync-connection': syncFn,
       'scheduled-sync': scheduled,
       'daily-sync': daily,
+      'wallet-balances': walletBalances,
+      'wallet-balance': walletBalance,
       'research-company': research,
       'imessage-reply': reply,
       'vendor-sites': vendorSites,

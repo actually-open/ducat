@@ -522,7 +522,14 @@ describe('feeds, categorization and reports', () => {
     // it is an investment at what it is worth today, and not cash
     const summary = await cashSummary(owner);
     expect(summary.totalCash).toBe(0);
-    expect(summary.investments).toMatchObject({ total: 150_000, crypto: 150_000, accounts: [{ balance: 150_000, crypto: true }] });
+    expect(summary.investments).toMatchObject({ total: 150_000, accounts: [{ balance: 150_000 }] });
+    // never what the books say went in: not for a wallet nobody could read, nor one no longer connected
+    await db.query(`update source_accounts set reported_balance = null where connection_id = $1`, [single.id]);
+    expect((await cashSummary(owner)).investments).toEqual({ total: 0, accounts: [] });
+    await db.query(`update source_accounts set reported_balance = 150000 where connection_id = $1`, [single.id]);
+    await db.query(`update connections set status = 'disconnected' where id = $1`, [single.id]);
+    expect((await cashSummary(owner)).investments.total).toBe(0);
+    await db.query(`update connections set status = 'active' where id = $1`, [single.id]);
     expect(await db.query(`select 1 from journal_entries where company_id = $1 and source_type = 'opening'`, [owner.companyId])).toHaveLength(0);
     // a wallet links to its address on the chain's explorer, but only when the address fits the chain
     const walletAccount = async () => (await listConnections(owner)).find((c) => c.id === single.id)!.accounts[0]!;

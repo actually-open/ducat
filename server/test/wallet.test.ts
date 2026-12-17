@@ -1,7 +1,7 @@
 import type { IncomingTransaction } from '@florin/core';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { providerInfo } from '../src/providers';
-import { walletProvider } from '../src/providers/wallet';
+import { forgetPrices, walletProvider } from '../src/providers/wallet';
 
 /**
  * No network: Etherscan, DeBank, Helius, Solscan and CoinGecko are stood in for by answers shaped like their documented
@@ -100,6 +100,7 @@ function baseWallet(url: URL) {
 const rows = (result: { transactions: { transaction: IncomingTransaction }[] }) => new Map(result.transactions.map((t) => [t.transaction.externalId, t.transaction]));
 
 beforeEach(() => {
+  forgetPrices();
   vi.stubEnv('ETHERSCAN_API_KEY', 'test-etherscan-key');
   vi.stubEnv('SOLSCAN_API_KEY', 'test-solscan-key');
   vi.stubEnv('COINGECKO_API_KEY', 'test-coingecko-key');
@@ -381,6 +382,61 @@ describe('a Solana wallet', () => {
       },
     };
   }
+});
+
+describe('balances between syncs', () => {
+  const SOL_WALLET = '7Np41oeYqPefeNQEHSv1UDhYrehxin3NStELsSKCT4K2';
+
+  it('asks DeBank and Helius only for the wallets a sync has found, and never for history', async () => {
+    vi.stubEnv('DEBANK_ACCESS_KEY', 'test-debank-key');
+    vi.stubEnv('HELIUS_API_KEY', 'test-helius-key');
+    const calls = stubFetch((url) => {
+      if (url.hostname === 'pro-openapi.debank.com') return { body: [{ id: 'base', price: 3000, amount: 0.5, logo_url: 'https://static.debank.com/eth.png' }] };
+      if (url.hostname === 'mainnet.helius-rpc.com') return { body: { result: { nativeBalance: { lamports: 1_000_000_000, price_per_sol: 180 }, items: [{ id: 'Jup', content: { files: [{ cdn_uri: 'https://cdn.helius-rpc.com/cdn-cgi/image//https://static.jup.ag/icon.png' }] }, token_info: { symbol: 'JUP', balance: 1, decimals: 0, price_info: { price_per_token: 1 } } }] } } };
+      throw new Error(`unexpected call to ${url}`);
+    });
+    const cursor = JSON.stringify({ v: 1, wallets: { [`base:${ME}`]: { block: 5 }, [`solana:${SOL_WALLET}`]: { time: DAY } } });
+    expect(await walletProvider.balances!({ addresses: `${ME}\n${SOL_WALLET}` }, cursor)).toEqual([
+      { externalId: `base:${ME}`, balance: 150_000, holdings: [{ token: 'native', symbol: 'ETH', amount: 0.5, value: 150_000, logo: 'https://static.debank.com/eth.png' }] },
+      { externalId: `solana:${SOL_WALLET}`, balance: 18_100, holdings: [
+        { token: 'native', symbol: 'SOL', amount: 1, value: 18_000, logo: expect.stringMatching(/^https:\/\/cdn\.helius-rpc\.com\//) },
+        { token: 'Jup', symbol: 'JUP', amount: 1, value: 100, logo: 'https://cdn.helius-rpc.com/cdn-cgi/image/width=96/https://static.jup.ag/icon.png' },
+      ] },
+    ]);
+    expect(calls).toHaveLength(2);
+  });
+
+  it('leaves out a wallet that cannot be read, fails when none can, and waits for the daily sync without a key', async () => {
+    vi.stubEnv('DEBANK_ACCESS_KEY', 'test-debank-key');
+    let down = ['eth'];
+    const calls = stubFetch((url) => (down.includes(url.searchParams.get('chain_id')!) ? { status: 401, body: {} } : { body: [] }));
+    const cursor = JSON.stringify({ v: 1, wallets: { [`ethereum:${ME}`]: {}, [`base:${ME}`]: {} } });
+    expect(await walletProvider.balances!({ addresses: ME }, cursor)).toEqual([{ externalId: `base:${ME}`, balance: 0, holdings: [] }]);
+    down = ['eth', 'base'];
+    await expect(walletProvider.balances!({ addresses: ME }, cursor)).rejects.toThrow(/DeBank/);
+    calls.length = 0;
+    vi.stubEnv('DEBANK_ACCESS_KEY', '');
+    expect(await walletProvider.balances!({ network: 'base', address: ME }, null)).toEqual([]);
+    expect(calls).toHaveLength(0);
+  });
+
+  it('shares prices between wallets for five minutes', async () => {
+    const calls = stubFetch(baseWallet);
+    const gecko = () => calls.filter((c) => c.url.hostname === 'pro-api.coingecko.com' && !c.url.pathname.includes(SPAM)).length;
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null);
+    const asked = gecko();
+    expect(asked).toBeGreaterThan(0);
+    const second = await walletProvider.sync({ network: 'base', address: ME }, null);
+    expect(second).toEqual(first);
+    expect(gecko()).toBe(asked);
+    vi.useFakeTimers({ now: Date.now() + 6 * 60_000, toFake: ['Date'] });
+    try {
+      await walletProvider.sync({ network: 'base', address: ME }, null);
+      expect(gecko()).toBe(asked * 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });
 
 describe('a portfolio', () => {

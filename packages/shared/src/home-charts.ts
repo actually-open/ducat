@@ -38,6 +38,24 @@ export function monthlyProfit(report: ProfitAndLoss): MonthProfit[] {
   return start < 0 ? [] : all.slice(start);
 }
 
+/** How many months the profit and spending charts can cover. The report is by the month, so 1M is this month so far. */
+export const MONTH_RANGES = [
+  { key: '1M', months: 1, label: 'This month' },
+  { key: '3M', months: 3, label: 'Last 3 months' },
+  { key: '6M', months: 6, label: 'Last 6 months' },
+  { key: '1Y', months: 12, label: 'Last 12 months' },
+] as const;
+export type MonthRange = (typeof MONTH_RANGES)[number];
+
+/** The ranges worth offering for this many months of books, and the one to show. One month is for spending only: it would leave profit a single pair of bars. */
+export function monthRanges(view: 'profit' | 'spending', months: number, picked: MonthRange['key']): { offered: MonthRange[]; span: MonthRange } {
+  const all = MONTH_RANGES.filter((m) => view === 'spending' || m.months > 1);
+  // a longer one only once there is more than the one before it covers
+  const offered = all.filter((_, i) => i === 0 || months > all[i - 1]!.months);
+  const span = offered.find((m) => m.key === picked) ?? (picked === '1M' ? offered[0]! : offered[offered.length - 1]!);
+  return { offered, span };
+}
+
 export interface Spending {
   /** null for the rest, added up. */
   accountId: string | null;

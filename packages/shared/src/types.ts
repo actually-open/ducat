@@ -393,14 +393,13 @@ export interface CashSummary {
   /** The part of creditCardsOwed that is still waiting in review, so not in the ledger yet. */
   cardsNotYetPosted: number;
   /**
-   * What the company holds besides cash: crypto wallets, and asset accounts named as investments. A connected
-   * wallet counts at what it is worth today; the rest, and any earlier day, at what the books say.
+   * What the company's connected crypto is worth: the sum of each wallet's balance in dollars when it was last read,
+   * never what the books say went in. A wallet that has not been read is left out. For an earlier day, which nobody
+   * can read now, it is what the books say.
    */
   investments: {
     total: number;
-    /** The part of total held in crypto. */
-    crypto: number;
-    accounts: { accountId: string; code: string; name: string; balance: number; crypto: boolean }[];
+    accounts: { accountId: string; code: string; name: string; balance: number }[];
   };
   thisMonth: { moneyIn: number; moneyOut: number; net: number };
   /**
@@ -683,6 +682,8 @@ export interface Holding {
   amount: number;
   /** What it was worth then, in minor units. */
   value: number;
+  /** A picture of it, on DeBank's or Helius's own image server, when they have one. */
+  logo?: string;
 }
 
 export interface SourceAccount {
@@ -1130,6 +1131,8 @@ export type EventType =
   | 'proposal.resolved'
   | 'connection.error'
   | 'connection.synced'
+  /** What a wallet holds was read again, and came to something else. */
+  | 'connection.balances'
   | 'balance.low'
   | 'period.locked'
   | 'fix.finished'

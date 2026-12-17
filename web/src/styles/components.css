@@ -1888,10 +1888,10 @@ div + .picker-create {
   color: var(--text-3);
 }
 .col-revenue {
-  fill: var(--chart-revenue);
+  fill: var(--pos);
 }
 .col-expenses {
-  fill: var(--chart-expenses);
+  fill: var(--neg);
 }
 .col-pos {
   fill: var(--accent);

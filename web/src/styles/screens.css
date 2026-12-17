@@ -200,10 +200,10 @@
   border-radius: 3px;
 }
 .key-revenue {
-  background: var(--chart-revenue);
+  background: var(--pos);
 }
 .key-expenses {
-  background: var(--chart-expenses);
+  background: var(--neg);
 }
 /* the largest expense accounts, longest bar first */
 .spend-rows {
@@ -234,7 +234,7 @@ a.spend-row:hover {
   display: block;
   height: 10px;
   border-radius: 0 4px 4px 0;
-  background: var(--chart-expenses);
+  background: var(--neg);
 }
 .spend-share {
   color: var(--text-2);
@@ -243,8 +243,8 @@ a.spend-row:hover {
 /* what the company has and owes, under the chart */
 .home-balances {
   display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(0, 1fr);
+  /* four across while the figures fit; a large one moves the rest to a second row rather than running into them */
+  grid-template-columns: repeat(auto-fit, minmax(max(150px, calc(var(--balance-chars, 12) * 0.62em)), 1fr));
   gap: 16px;
   margin: auto -8px -6px;
   padding: 16px 8px 10px;
@@ -4892,6 +4892,16 @@ tr:hover .connection-rename {
 }
 .wallet-token td:first-child {
   padding-left: 40px;
+}
+.wallet-token-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wallet-token-name .txn-avatar {
+  width: 24px;
+  height: 24px;
+  font-size: 10px;
 }
 
 .closed-mark {

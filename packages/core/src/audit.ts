@@ -79,6 +79,8 @@ export type EventType =
   | 'proposal.resolved'
   | 'connection.error'
   | 'connection.synced'
+  /** What a wallet holds was read again, and came to something else. */
+  | 'connection.balances'
   | 'balance.low'
   | 'period.locked'
   | 'fix.finished'

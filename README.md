@@ -119,7 +119,7 @@ The server holds one connection to Photon for texts in both directions (Photon h
 
 ## Bank and payment feeds
 
-Mercury, Brex, Slash, Rho, Stripe and Coinbase Business connect with an API token or key entered in Settings, Connections. Other banks go through Plaid (`PLAID_CLIENT_ID`, `PLAID_SECRET`). CSV import works for anything else. Connections are read every six hours, when a provider webhook arrives, or when someone presses Sync. A new connection carries on every few minutes until its older history is in. Crypto wallets are read less: Etherscan, Helius and DeBank limit how many calls a plan has, so a wallet is read once a day, in the daily pass, or when someone presses Sync; after a failure it waits six hours.
+Mercury, Brex, Slash, Rho, Stripe and Coinbase Business connect with an API token or key entered in Settings, Connections. Other banks go through Plaid (`PLAID_CLIENT_ID`, `PLAID_SECRET`). CSV import works for anything else. Connections are read every six hours, when a provider webhook arrives, or when someone presses Sync. A new connection carries on every few minutes until its older history is in. Crypto wallets are read less: Etherscan, Helius and DeBank limit how many calls a plan has, so a wallet's history is read once a day, in the daily pass, or when someone presses Sync; after a failure it waits six hours. What it holds is read again every hour, one call a wallet, where there is a DeBank or Helius key; token prices are shared between wallets for five minutes.
 
 ## Plans and payments
 
