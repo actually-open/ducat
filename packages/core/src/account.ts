@@ -70,7 +70,7 @@ export async function deleteAccount(db: Db, userId: string, channel: Channel = '
       await tx.query(`select set_config('florin.erasing_company', $1, true)`, [companyId]);
       // the ledger's references are checked as each table empties, so the tables that point at others go first;
       // the company's other tables then go with it by cascade
-      for (const table of ['proposals', 'files', 'connections', 'entry_lines', 'journal_entries', 'contacts', 'accounts']) {
+      for (const table of ['reconciliations', 'proposals', 'files', 'connections', 'entry_lines', 'journal_entries', 'contacts', 'accounts']) {
         await tx.query(`delete from ${table} where company_id = $1`, [companyId]);
       }
       await tx.query(`delete from companies where id = $1`, [companyId]);

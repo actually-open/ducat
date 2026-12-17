@@ -4143,105 +4143,209 @@ a.setup-step-link:hover .setup-step-dot {
 }
 
 /* ---------------------------------------------------------------- taxes */
-.taxes-hero {
+.tax-stages {
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 36px 36px 38px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--surface);
-}
-.taxes-hero-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 6px;
-  border-radius: 14px;
-  background: var(--accent-soft);
-  color: var(--accent-text, var(--accent));
-}
-.taxes-hero h2 {
-  font-size: 30px;
-  font-weight: 650;
-  letter-spacing: -0.02em;
-}
-.taxes-hero p {
-  max-width: 560px;
-  color: var(--text-2);
-  font-size: 16px;
-  line-height: 1.5;
-}
-.taxes-steps {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 16px;
-  margin: 16px 0 0;
+  gap: 8px;
+  margin: 0 0 20px;
   padding: 0;
   list-style: none;
 }
-.taxes-step {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 22px;
-  border: 1px solid var(--line);
-  border-radius: 14px;
-  background: var(--surface);
+.tax-stages li {
+  flex: 1;
+  border-top: 3px solid var(--line-strong);
 }
-.taxes-step-icon {
-  display: grid;
-  place-items: center;
-  width: 36px;
-  height: 36px;
-  margin-bottom: 8px;
-  border-radius: 10px;
-  background: var(--surface-2);
-  color: var(--text-2);
-}
-.taxes-step-n {
-  color: var(--text-3);
-  font-size: 12px;
-  font-weight: 550;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-}
-.taxes-step h3 {
-  font-size: 15.5px;
-  font-weight: 600;
-}
-.taxes-step p {
-  color: var(--text-2);
-  font-size: 13.5px;
-  line-height: 1.5;
-}
-.taxes-ready {
+.tax-stages a {
   display: flex;
   align-items: center;
-  gap: 10px;
-  margin-top: 16px;
-  padding: 13px 16px;
-  border-radius: 12px;
-  background: var(--pos-soft);
-  color: var(--pos);
-  font-size: 14px;
-}
-.taxes-ready.is-waiting {
-  background: var(--surface-2);
-  color: var(--text-2);
-}
-.taxes-ready a {
-  color: var(--text);
+  gap: 8px;
+  padding-top: 10px;
+  color: var(--text-3);
+  font-size: 13px;
   font-weight: 550;
 }
-@media (max-width: 900px) {
-  .taxes-steps {
+.tax-stages span {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--active);
+  font-size: 11px;
+}
+.tax-stages .is-done {
+  border-color: var(--pos);
+}
+.tax-stages .is-done a {
+  color: var(--text-2);
+}
+.tax-stages .is-done span {
+  background: var(--pos);
+  color: var(--on-accent);
+}
+.tax-stages .is-now {
+  border-color: var(--text);
+}
+.tax-stages .is-now a {
+  color: var(--text);
+}
+.tax-stages .is-now span {
+  background: var(--text);
+  color: var(--on-accent);
+}
+.tax-split {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+.tax-form {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.tax-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 16px;
+}
+.tax-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line);
+}
+.card-head + .tax-row,
+.tax-row:first-child {
+  border-top: 0;
+}
+.tax-row > :first-child {
+  min-width: 0;
+}
+.tax-row > :last-child:not(:first-child) {
+  flex: none;
+}
+.tax-row small,
+.tax-sub {
+  display: block;
+  color: var(--text-3);
+  font-size: 12.5px;
+  font-weight: 400;
+  line-height: 1.45;
+}
+.tax-late {
+  color: var(--neg);
+}
+.tax-row.is-sum {
+  font-weight: 600;
+}
+.tax-row.is-total {
+  padding-bottom: 0;
+  border-top: 2px solid var(--text);
+  font-size: 19px;
+  font-weight: 620;
+}
+.tax-row .input {
+  width: 170px;
+}
+.tax-item {
+  padding: 18px 20px;
+  border-bottom: 1px solid var(--line);
+}
+.tax-item:last-child {
+  border-bottom: 0;
+}
+.tax-item-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 4px;
+  font-weight: 550;
+}
+.tax-item p {
+  color: var(--text-2);
+  overflow-wrap: anywhere;
+}
+.tax-text {
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.tax-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+.tax-check .checkbox {
+  flex: none;
+  margin-top: 2px;
+}
+.tax-table-name {
+  font-weight: 550;
+}
+.tax-returns td:nth-child(2) {
+  white-space: nowrap;
+}
+.tax-line-select {
+  width: 300px;
+}
+.tax-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin: 0;
+  padding-left: 18px;
+  color: var(--text-2);
+  line-height: 1.5;
+}
+.taxes .notice {
+  margin-bottom: 16px;
+}
+.taxes .tabs {
+  margin-bottom: 20px;
+  overflow-x: auto;
+}
+@media (max-width: 1000px) {
+  .tax-split {
     grid-template-columns: minmax(0, 1fr);
   }
-  .taxes-hero {
-    padding: 26px 22px;
+}
+@media (max-width: 640px) {
+  .tax-form {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* the name opens the return, so a phone keeps the date and the status */
+  .tax-returns :is(th, td):is(:nth-child(3), :nth-child(5)),
+  .tax-returns .tax-table-name + .tax-sub {
+    display: none;
+  }
+  .card-flush > * > .table.tax-returns {
+    min-width: 0;
+  }
+  .tax-returns .badge {
+    height: auto;
+    padding-block: 3px;
+    line-height: 1.3;
+    white-space: normal;
+  }
+  .tax-stages a {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    font-size: 11.5px;
+  }
+  .tax-row.is-input {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .tax-row.is-input .input {
+    width: 100%;
   }
 }
 

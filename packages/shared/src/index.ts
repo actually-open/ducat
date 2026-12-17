@@ -81,6 +81,19 @@ import type {
   QbMapping,
   QbReview,
   QbRun,
+  TaxAdjustment,
+  TaxAnswers,
+  TaxDetails,
+  TaxFigures,
+  TaxOwner,
+  TaxRdCost,
+  TaxRdEstimate,
+  TaxRdKind,
+  TaxRdProject,
+  TaxReview,
+  TaxSignature,
+  TaxReturnView,
+  TaxYearView,
   User,
 } from './types';
 
@@ -108,6 +121,27 @@ export interface ClientOptions {
   client?: 'web' | 'mobile';
   onUnauthorized?: () => void;
   fetch?: typeof fetch;
+}
+
+/** A frozen tax package as it is downloaded: the figures the professional copies into their own software. */
+export interface TaxPackageFile {
+  version: number;
+  hash: string;
+  createdAt: string;
+  review: TaxReview | null;
+  signature: TaxSignature | null;
+  snapshot: {
+    year: number;
+    company: TaxDetails & { einLast4: string | null };
+    owners: TaxOwner[];
+    answers: TaxAnswers;
+    figures: TaxFigures;
+    attention: string[];
+    trialBalance: { code: string; name: string; type: AccountType; amount: number; opening: number; line: string | null }[];
+    adjustments: Pick<TaxAdjustment, 'id' | 'label' | 'amount' | 'reason' | 'status' | 'automatic'>[];
+    rd: { projects: Omit<TaxRdProject, 'decidedBy'>[]; costs: TaxRdCost[]; estimate: TaxRdEstimate } | null;
+    returns: Pick<TaxReturnView, 'key' | 'form' | 'jurisdiction' | 'handling' | 'confirmed' | 'answers' | 'tax' | 'amountDue'>[];
+  };
 }
 
 export interface Session {
@@ -814,6 +848,49 @@ export function createClient(options: ClientOptions = {}) {
         removeFile: (fileId: string) => del(`${c}/files/${fileId}`),
         /** Where a file opens: a picture or PDF in the browser, anything else as a download. */
         fileUrl: (fileId: string) => `${base}/api${c}/files/${fileId}`,
+
+        /** Corporate tax returns. Every change answers with the whole year as it now stands. */
+        taxes: {
+          get: (year?: number) => get<TaxYearView>(year ? `${c}/taxes/${year}` : `${c}/taxes`),
+          details: (year: number, details: Partial<TaxDetails>) => patch<TaxYearView>(`${c}/taxes/${year}/details`, details),
+          answers: (year: number, answers: Partial<TaxAnswers>) => patch<TaxYearView>(`${c}/taxes/${year}/answers`, answers),
+          ein: (year: number, ein: string) => put<TaxYearView>(`${c}/taxes/${year}/ein`, { ein }),
+          /** The full EIN, or an owner's full tax ID. Looking is recorded. */
+          reveal: (year: number, ownerId?: string) => post<{ taxId: string }>(`${c}/taxes/${year}/reveal`, { ownerId }),
+          saveOwner: (year: number, owner: { name: string; title: string | null; shareBps: number; usPerson: boolean; taxId?: string }, id?: string) =>
+            id ? put<TaxYearView>(`${c}/taxes/${year}/owners/${id}`, owner) : post<TaxYearView>(`${c}/taxes/${year}/owners`, owner),
+          removeOwner: (year: number, id: string) => request<TaxYearView>('DELETE', `${c}/taxes/${year}/owners/${id}`),
+          preparer: (year: number, preparer: { name: string; email: string } | null) => put<TaxYearView>(`${c}/taxes/${year}/preparer`, { preparer }),
+          saveReturn: (year: number, key: string, input: { handling?: TaxReturnView['handling']; answers?: TaxReturnView['answers'] }) =>
+            put<TaxYearView>(`${c}/taxes/${year}/returns/${key}`, input),
+          filing: (
+            year: number,
+            key: string,
+            input: { status: 'extension' | 'filed' | 'accepted' | 'rejected' | 'paid'; on: string; confirmation?: string; note?: string | null; signedForm?: boolean },
+          ) => post<TaxYearView>(`${c}/taxes/${year}/returns/${key}/filing`, input),
+          map: (year: number, rows: { accountId: string; line: string }[]) => put<TaxYearView>(`${c}/taxes/${year}/mappings`, { rows }),
+          addAdjustment: (year: number, input: { label: string; amount: number; reason: string }) => post<TaxYearView>(`${c}/taxes/${year}/adjustments`, input),
+          decideAdjustment: (year: number, id: string, input: { status: 'proposed' | 'approved' | 'declined'; amount?: number; reason?: string }) =>
+            put<TaxYearView>(`${c}/taxes/${year}/adjustments/${id}`, input),
+          saveProject: (year: number, project: { name: string; uncertainty: string; experiments: string; evidence: string }, id?: string) =>
+            id ? put<TaxYearView>(`${c}/taxes/${year}/projects/${id}`, project) : post<TaxYearView>(`${c}/taxes/${year}/projects`, project),
+          decideProject: (year: number, id: string, status: 'draft' | 'qualified' | 'excluded') => post<TaxYearView>(`${c}/taxes/${year}/projects/${id}/decide`, { status }),
+          removeProject: (year: number, id: string) => request<TaxYearView>('DELETE', `${c}/taxes/${year}/projects/${id}`),
+          addCost: (year: number, cost: { projectId: string; kind: TaxRdKind; label: string; amount: number; shareBps: number; evidence: string }) =>
+            post<TaxYearView>(`${c}/taxes/${year}/costs`, cost),
+          removeCost: (year: number, id: string) => request<TaxYearView>('DELETE', `${c}/taxes/${year}/costs/${id}`),
+          ask: (year: number, body: string) => post<TaxYearView>(`${c}/taxes/${year}/questions`, { body }),
+          answer: (year: number, id: string, answer: string) => post<TaxYearView>(`${c}/taxes/${year}/questions/${id}/answer`, { answer }),
+          prepare: (year: number) => post<TaxYearView>(`${c}/taxes/${year}/package`),
+          package: (year: number) => get<TaxPackageFile>(`${c}/taxes/${year}/package`),
+          review: (year: number, input: { packageId: string; credential: 'ea' | 'cpa' | 'attorney'; confirm: boolean; expectedDue: number }) =>
+            post<TaxYearView>(`${c}/taxes/${year}/package/review`, input),
+          sign: (year: number, input: { packageId: string; hash: string; name: string; title: string; examined: boolean; authorize: boolean }) =>
+            post<TaxYearView>(`${c}/taxes/${year}/package/sign`, input),
+          addDocument: (year: number, kind: string, blob: Blob, name: string) => request<TaxYearView>('POST', `${c}/taxes/${year}/documents/${kind}`, { file: { blob, name } }),
+          removeDocument: (year: number, id: string) => request<TaxYearView>('DELETE', `${c}/taxes/${year}/documents/${id}`),
+          documentUrl: (year: number, id: string) => `${base}/api${c}/taxes/${year}/documents/${id}`,
+        },
 
         /** answer is null and configured false when the server has no model credentials. */
         ask: (question: string, history?: { role: 'user' | 'assistant'; content: string }[]) =>

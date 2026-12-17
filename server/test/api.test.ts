@@ -2060,3 +2060,54 @@ describe('customer service', () => {
     expect((await call('GET', `${owner.c}/company`, { cookie: owner.cookie })).json.supportAccess).toBe(false);
   });
 });
+
+describe('taxes', () => {
+  const year = new Date().getUTCFullYear() - 1;
+
+  it('is for the people working on the return, and keeps tax IDs and documents sealed', async () => {
+    const a = await newOwner();
+    const other = await newOwner();
+    const t = `${a.c}/taxes`;
+    const first = await call('GET', `${t}/${year}`, { cookie: a.cookie });
+    expect(first.status).toBe(200);
+    expect(first.headers.get('cache-control')).toBe('no-store');
+    expect(first.json).toMatchObject({ year, stage: 'books', einLast4: null, can: { edit: true, sign: true, review: false } });
+    expect((await call('GET', t, { cookie: other.cookie })).status).not.toBe(200);
+    expect((await call('GET', t)).status).toBe(401);
+
+    const ein = await call('PUT', `${t}/${year}/ein`, { cookie: a.cookie, body: { ein: '12-3454821' } });
+    expect(ein.json.einLast4).toBe('4821');
+    expect(JSON.stringify(ein.json)).not.toContain('123454821');
+    expect((await call('POST', `${t}/${year}/reveal`, { cookie: a.cookie, body: {} })).json).toEqual({ taxId: '123454821' });
+    expect((await call('PUT', `${t}/${year}/ein`, { cookie: a.cookie, body: { ein: '12' } })).status).toBe(400);
+
+    const bad = await call('PATCH', `${t}/${year}/details`, { cookie: a.cookie, body: { ein: '123454821' } });
+    expect(bad.status).toBe(400);
+    const good = await call('PATCH', `${t}/${year}/details`, { cookie: a.cookie, body: { legalName: 'Acme, Inc.', formationState: 'DE' } });
+    expect(good.json.returns.map((r: any) => r.key)).toEqual(['US', 'DE-franchise']);
+
+    const up = await upload('POST', `${t}/${year}/documents/prior_return`, a.cookie, PDF, '1120.pdf', 'application/pdf');
+    expect(up.status).toBe(200);
+    const doc = up.json.documents[0];
+    expect(doc).toMatchObject({ name: '1120.pdf', kind: 'prior_return' });
+    const read = await fetch(`${base}${t}/${year}/documents/${doc.id}`, { headers: { cookie: a.cookie } });
+    expect(Buffer.from(await read.arrayBuffer())).toEqual(Buffer.from(PDF));
+    expect((await call('GET', `${other.c}/taxes/${year}/documents/${doc.id}`, { cookie: other.cookie })).status).toBe(404);
+    // nor through the route for receipts
+    expect((await call('GET', `${a.c}/files/${doc.id}`, { cookie: a.cookie })).status).toBe(404);
+    expect((await upload('POST', `${t}/${year}/documents/passport`, a.cookie, PDF, 'x.pdf', 'application/pdf')).status).toBe(400);
+    expect((await call('DELETE', `${t}/${year}/documents/${doc.id}`, { cookie: a.cookie })).json.documents).toEqual([]);
+  });
+
+  it('gives an API token the status and the suggestions, never the return', async () => {
+    const a = await newOwner();
+    await call('PUT', `${a.c}/taxes/${year}/ein`, { cookie: a.cookie, body: { ein: '12-3454821' } });
+    const token = (await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'bot', scopes: ['ledger:read', 'ledger:propose', 'ledger:post'] } })).json.token as string;
+    expect((await call('GET', `${a.c}/taxes/${year}`, { token })).status).toBe(403);
+    expect((await call('POST', `${a.c}/taxes/${year}/reveal`, { token, body: {} })).status).toBe(403);
+    const status = await mcp(token, 'tools/call', { name: 'get_tax_status', arguments: { year } });
+    expect(status.status).toBe(200);
+    expect(JSON.stringify(status.json)).toContain('openItems');
+    expect(JSON.stringify(status.json)).not.toContain('4821');
+  });
+});

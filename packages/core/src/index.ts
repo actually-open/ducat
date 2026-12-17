@@ -52,4 +52,6 @@ export * from './filecrypt';
 export * from './kms';
 export * from './secretkeys';
 export * from './encryption';
+export * from './tax-rules';
+export * from './taxes';
 export * from './account';

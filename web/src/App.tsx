@@ -36,7 +36,7 @@ const Privacy = lazy(() => import('./screens/Legal').then((m) => ({ default: m.P
 const Terms = lazy(() => import('./screens/Legal').then((m) => ({ default: m.Terms })));
 const Reports = lazy(() => import('./screens/Reports').then((m) => ({ default: m.Reports })));
 const ApiKeys = lazy(() => import('./screens/ApiKeys').then((m) => ({ default: m.ApiKeys })));
-const Taxes = lazy(() => import('./screens/Taxes').then((m) => ({ default: m.Taxes })));
+const Taxes = lazy(() => import('./screens/taxes/Taxes').then((m) => ({ default: m.Taxes })));
 const BuildOwn = lazy(() => import('./screens/BuildOwn').then((m) => ({ default: m.BuildOwn })));
 const Changelog = lazy(() => import('./screens/Changelog').then((m) => ({ default: m.Changelog })));
 const ViewsScreen = lazy(() => import('./screens/View').then((m) => ({ default: m.ViewsScreen })));
@@ -199,7 +199,7 @@ export function App() {
             <Route path="close" element={<Close />} />
             <Route path="close/:month" element={<Close />} />
             <Route path="api-keys" element={<ApiKeys />} />
-            <Route path="taxes" element={<Taxes />} />
+            <Route path="taxes/*" element={<Taxes />} />
             <Route path="build" element={<BuildOwn />} />
             <Route path="changelog" element={<Changelog />} />
             <Route path="views" element={<ViewsScreen />} />

@@ -45,6 +45,12 @@ const WANTED = {
   'model-settings.ts': ['ModelProvider', 'ModelSettings'],
   'plans.ts': ['Plan', 'PlanStatus'],
   'account.ts': ['AccountDeletionCompany'],
+  'tax-rules.ts': ['TaxLine', 'TaxRdKind', 'TaxRdEstimate', 'FederalTax', 'DelawareTax', 'CaliforniaTax'],
+  'taxes.ts': [
+    'TaxDetails', 'TaxStateAnswer', 'TaxAnswers', 'TaxOwner', 'TaxPreparer', 'TaxCheck', 'TaxReturnView', 'TaxMappingRow', 'TaxAdjustment',
+    'TaxLineTotal', 'TaxFigures', 'TaxRdProject', 'TaxRdCost', 'TaxRd', 'TaxQuestion', 'TaxDocument', 'TaxReview', 'TaxSignature',
+    'TaxPackageView', 'TaxStage', 'TaxYearView',
+  ],
   'amortization.ts': ['AmortizationMonth', 'AmortizationEntryRef', 'AmortizationSchedule'],
 };
 

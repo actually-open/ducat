@@ -142,7 +142,7 @@ export function preloadPage(
       void import('../screens/View');
       break;
     case 'taxes':
-      void import('../screens/Taxes');
+      void import('../screens/taxes/Taxes');
       break;
     case 'api-keys':
       void import('../screens/ApiKeys');
