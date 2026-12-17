@@ -4,6 +4,7 @@ import { getCompany } from './auth';
 import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, summarizeChart } from './charts';
 import type { ModelSuggester } from './categorizer';
 import { balanceCheck, importCsv, listConnections } from './connections';
+import { proposeDigitalAssetRevaluation } from './crypto';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
 import { createView } from './views';
@@ -879,6 +880,27 @@ export const TOOLS: ToolDef<any>[] = [
         proposals: created,
         next: 'A person approves these in the app. Use list_proposals to see comments or decisions.',
         url: link(env, ctx, '/proposals'),
+      };
+    },
+  }),
+  tool({
+    name: 'propose_crypto_revaluation',
+    title: 'Revalue crypto to what the wallets hold',
+    description:
+      'Crypto is kept at fair value. Proposes one journal entry that books each wallet\'s gain or loss since its lines came in to Unrealized Gain (Loss) on Digital Assets (7310), so each wallet\'s books match what it holds. Lines waiting for review are counted as booked. Nothing posts until a person approves; asking again for the same changes on the same day finds the same proposal.',
+    scope: 'propose',
+    input: {
+      date: date('The day of the entry. Defaults to today.').optional(),
+      change_set: z.string().max(80).optional(),
+    },
+    run: async (ctx, i, env) => {
+      const r = await proposeDigitalAssetRevaluation(ctx, { date: i.date, changeSet: i.change_set });
+      return {
+        date: r.date,
+        total: money(r.total),
+        wallets: r.lines.map((l) => ({ account: l.name, holds: money(l.reported), booked: money(l.booked), change: money(l.change) })),
+        proposal: r.proposal ? proposalView(r.proposal, env, ctx) : null,
+        ...(r.proposal ? {} : { note: 'Every wallet already matches what it holds.' }),
       };
     },
   }),

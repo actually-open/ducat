@@ -24,6 +24,8 @@ export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
   'chain-ethereum': require('../../assets/providers/ethereum.png'),
   'chain-base': require('../../assets/providers/base.png'),
   'chain-hyperevm': require('../../assets/providers/hyperliquid.png'),
+  'chain-avalanche': require('../../assets/providers/avalanche.png'),
+  'chain-tempo': require('../../assets/providers/tempo.png'),
   'chain-solana': require('../../assets/providers/solana.png'),
 };
 
@@ -32,6 +34,8 @@ const CHAINS: [string, string][] = [
   ['ethereum', 'Ethereum'],
   ['base', 'Base'],
   ['hyperevm', 'Hyperliquid'],
+  ['avalanche', 'Avalanche'],
+  ['tempo', 'Tempo'],
   ['solana', 'Solana'],
 ];
 

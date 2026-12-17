@@ -468,7 +468,7 @@ export function inngestJobs(
       id: 'wallet-balance',
       name: "Read one wallet connection's balances",
       triggers: [{ event: 'ducat/wallet.balances' }],
-      // a few at a time, so an hour's wallets do not run into DeBank's and Helius's limits together
+      // a few at a time, so an hour's wallets do not all ask Awaken at once
       concurrency: { limit: 3 },
       // one that fails keeps the balance it has, and the next hour asks again
       retries: 1,
