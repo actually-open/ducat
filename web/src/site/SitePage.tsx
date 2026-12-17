@@ -11,7 +11,7 @@ import { CALCULATORS, type Calculator, startCalculators, startingAnswer } from '
 import { DEMOS } from './content/demos';
 import { DemoCard } from './DemoCard';
 import { Definition, GuideArticle, Hub } from './Library';
-import { BackLink, Related } from './PageLinks';
+import { BackLink } from './PageLinks';
 import { Plans } from './Plans';
 import { SiteFrame } from './SiteFrame';
 import type { Faq, LandingPage, Page, ToolPage } from './types';
@@ -57,28 +57,16 @@ function Actions({ page }: { page: LandingPage }) {
 
 function Hero({ page }: { page: Page }) {
   const art = painting(page.path);
-  const sky = page.kind === 'landing' && 'sky' in art ? art.sky : undefined;
   const reference = page.kind === 'guide' || page.kind === 'term' || page.kind === 'tool';
   return (
-    <header className="site-hero" data-kind={page.kind} data-placement={sky ? 'sky' : 'foreground'} style={{ backgroundColor: sky }}>
-      <img src={art.src} alt="" fetchPriority="high" style={{ objectPosition: page.kind === 'landing' ? art.focus : undefined }} />
-      <div className="site-intro">
-        <div className="lp-wrap">
-          {reference && <BackLink page={page} />}
-          <h1>{page.h1}</h1>
-          {!reference && <p className="lp-lede">{page.lede}</p>}
-          {page.kind === 'landing' && <Actions page={page} />}
-        </div>
+    <header className="site-hero" data-kind={page.kind}>
+      <img src={art.src} alt="" fetchPriority="high" style={{ objectPosition: art.focus }} />
+      <div className="site-intro lp-wrap">
+        {reference && <BackLink page={page} />}
+        <h1>{page.h1}</h1>
+        {!reference && <p className="lp-lede">{page.lede}</p>}
+        {page.kind === 'landing' && <Actions page={page} />}
       </div>
-      <a
-        className="site-credit"
-        href={`https://www.clevelandart.org/art/${art.accession}`}
-        target="_blank"
-        rel="noreferrer"
-        aria-label={`${art.title} by ${art.artist}, ${art.year}. View at the Cleveland Museum of Art`}
-      >
-        <cite>{art.title}</cite> {art.artist}, {art.year}
-      </a>
     </header>
   );
 }
@@ -220,7 +208,6 @@ export function SitePage({ page }: { page: Page }) {
       <Hero page={page} />
       <Body page={page} />
       {'faq' in page && <Questions faq={page.faq} />}
-      {'related' in page && <Related paths={page.related} />}
     </SiteFrame>
   );
 }

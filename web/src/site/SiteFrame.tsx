@@ -1,8 +1,8 @@
 import { type ReactNode, useEffect } from 'react';
 import bridge from '../assets/landing/landscape-2.jpg';
 import arno from '../assets/landing/landscape-5.jpg';
-import hills from '../assets/landing/landscape-6.jpg';
-import ledger from '../assets/landing/income.jpg';
+import panorama from '../assets/landing/florence-panorama.webp';
+import sunset from '../assets/paintings/florence.webp';
 import { Icon, Wordmark } from '../ui/Icon';
 import { NAV, type NavGroup } from './nav';
 import { startNavigation } from './navigation';
@@ -33,9 +33,15 @@ function Brand() {
   );
 }
 
-const PAINTINGS: Record<string, string> = { Product: ledger, Services: bridge, Industries: arno, Resources: hills };
+const PAINTINGS: Record<string, { src: string; focus?: string }> = {
+  Product: { src: panorama, focus: '16% 50%' },
+  Services: { src: bridge },
+  Industries: { src: arno },
+  Resources: { src: sunset, focus: '90% 50%' },
+};
 
 function Menu({ group, path }: { group: NavGroup; path: string }) {
+  const art = PAINTINGS[group.label];
   return (
     <div className="site-menu">
       <div className="site-links">
@@ -50,7 +56,7 @@ function Menu({ group, path }: { group: NavGroup; path: string }) {
         ))}
       </div>
       <a className="site-feature" href={group.feature.path} aria-current={path === group.feature.path ? 'page' : undefined}>
-        <img src={PAINTINGS[group.label]} alt="" loading="lazy" />
+        {art && <img src={art.src} style={{ objectPosition: art.focus }} alt="" loading="lazy" />}
         {group.feature.label} <Icon name="arrowRight" />
       </a>
     </div>

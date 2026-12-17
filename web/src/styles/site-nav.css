@@ -49,6 +49,8 @@
 }
 .site-tab {
   position: relative;
+  --menu-width: 448px;
+  --menu-gap: 8px;
 }
 .site-tab > summary,
 .lp .site-tabs > a {
@@ -85,7 +87,7 @@
 }
 .site-menu {
   position: absolute;
-  top: calc(100% + 8px);
+  top: calc(100% + var(--menu-gap));
   left: 50%;
   translate: -50% 0;
   display: grid;
@@ -93,7 +95,7 @@
   align-items: stretch;
   gap: 14px;
   padding: 12px;
-  width: 448px;
+  width: var(--menu-width);
   max-height: calc(100dvh - var(--nav-height) - 10px);
   overflow: auto;
   background: #fffdf7;
@@ -101,13 +103,15 @@
   border-radius: 16px;
   box-shadow: 0 3px 7px #42321109, 0 20px 44px -12px #3e2e152b;
 }
+/* Keep the entire gap above the panel inside its hover area. */
 .site-tab[open]::after {
   content: '';
   position: absolute;
   top: 100%;
-  left: -16px;
-  right: -16px;
-  height: 10px;
+  left: 50%;
+  translate: -50% 0;
+  width: var(--menu-width);
+  height: var(--menu-gap);
 }
 .site-links {
   display: grid;

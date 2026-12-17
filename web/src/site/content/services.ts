@@ -14,19 +14,12 @@ export const SERVICES: LandingPage[] = [
       { title: 'Tax preparation', text: 'We use the income, expenses and supporting records in your ledger. Receipts stay with the charges they document.' },
       { title: 'Professional filing', text: 'An enrolled tax professional reviews the completed return and submits it on your behalf.' },
     ],
-    sections: [
-      {
-        title: 'Missing a few months?',
-        link: { path: '/product/catch-up-bookkeeping', label: 'Catch up on your books' },
-        text: 'Start with the months you’re missing. Bring in older bank statements by CSV or import categories from QuickBooks. Reconcile each account through year end so your return covers the full tax year.',
-      },
-    ],
+    sections: [],
     faq: [
       { question: 'Can I use my own CPA?', answer: 'Yes. Invite them as an accountant or viewer, or export the trial balance and reports to CSV.' },
       { question: 'Do I need to submit the return myself?', answer: 'No. An enrolled tax professional reviews and files the return for you.' },
       { question: 'What about crypto taxes?', answer: 'Ducat keeps the books for a company’s wallets. For gains and losses on crypto, use Awaken Tax, made by the same company.' },
     ],
-    related: ['/integrations/quickbooks', '/services/verified-books', '/guides/cash-vs-accrual-accounting'],
   },
   {
     kind: 'landing',
@@ -56,7 +49,6 @@ export const SERVICES: LandingPage[] = [
       { question: 'Can I start on another plan?', answer: 'Yes. Start on Free or Pro and move to Verified when you want the review. Your books stay as they are.' },
       { question: 'Can my own accountant do the review instead?', answer: 'Yes. Invite them as an accountant on any plan.' },
     ],
-    related: ['/pricing', '/product/month-end-close', '/services/business-taxes'],
   },
   {
     kind: 'landing',
@@ -101,6 +93,5 @@ export const SERVICES: LandingPage[] = [
       { question: 'What will a buyer ask for?', answer: 'Monthly profit and loss statements and balance sheets, bank statements and reconciliations, tax returns, revenue by customer, debts, and an explanation of unusual items.' },
       { question: 'Can a buyer see my books directly?', answer: 'You can invite them as a viewer, who can read everything and change nothing. Talk to your lawyer first about when to share what.' },
     ],
-    related: ['/guides/due-diligence-bookkeeping-checklist', '/glossary/quality-of-earnings', '/services/verified-books'],
   },
 ];

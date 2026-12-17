@@ -31,7 +31,6 @@ function check(html: Map<string, string>): void {
     }
     if (titleOf(page).length > 65) problems.push(`${page.path}: the title is ${titleOf(page).length} characters, over 65`);
     if (page.description.length > 160) problems.push(`${page.path}: the description is ${page.description.length} characters, over 160`);
-    for (const path of 'related' in page ? page.related : []) if (!known.has(path)) problems.push(`${page.path}: no page at ${path}`);
   }
   for (const [path, body] of html) {
     for (const [, href] of body.matchAll(/href="(\/(?!assets\/)[^"#]*)/g)) if (!known.has(href!)) problems.push(`${path} links to ${href}, which is not a page`);

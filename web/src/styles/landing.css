@@ -566,6 +566,8 @@
   color: var(--ink);
 }
 .lp-steps img {
+  object-fit: cover;
+  object-position: 14% 50%;
   border-radius: 50%;
   outline: 1px solid var(--gold);
   outline-offset: 2px;
@@ -930,6 +932,7 @@
   border-radius: 16px;
 }
 .lp-filing img {
+  object-fit: cover;
   border-radius: 50%;
   outline: 1px solid var(--gold);
   outline-offset: 3px;
