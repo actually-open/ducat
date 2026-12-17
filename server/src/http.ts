@@ -72,7 +72,7 @@ export interface Deps {
   /** Paying for a plan, through Stripe. Unset, there is nothing to buy and nothing is held back. */
   billing?: Billing;
   /** Where team logs go: a Slack bot and the channel for migration requests. Unset, nothing is posted. */
-  slack?: { bot: Slack; migrations: string };
+  slack?: { bot: Slack; migrations: string; users?: string };
   /** Optional delivery for confirmation links. Invitations always require a verified address. */
   sendMail?: SendMail;
   /** Where files are kept: R2, or this machine's disk in development. Unset, nothing can be uploaded. */

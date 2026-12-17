@@ -62,3 +62,22 @@ export function migrationConnectedMessage(company: { id: string; name: string },
       `:white_check_mark: <${webUrl}/c/${company.id}|${esc(company.name)}> connected QuickBooks: *${esc(quickBooks.name)}* · company ending ${esc(quickBooks.realm.slice(-4))}. Ready to migrate.` } }],
   };
 }
+
+/** The #logs-users post for a new account: who, how they signed up, and the company they made, if any. */
+export function signupMessage(u: { name: string; email: string; via: string; company?: string | null }): { text: string; blocks: unknown[] } {
+  const text = `New signup: ${u.name} (${u.email})`;
+  const fields = [
+    { type: 'mrkdwn', text: `*Name*\n${esc(u.name)}` },
+    { type: 'mrkdwn', text: `*Email*\n${esc(u.email)}` },
+    { type: 'mrkdwn', text: `*Signed up with*\n${esc(u.via)}` },
+    ...(u.company ? [{ type: 'mrkdwn', text: `*Company*\n${esc(u.company)}` }] : []),
+  ];
+  return { text, blocks: [{ type: 'section', text: { type: 'mrkdwn', text: `:wave: *New signup*` } }, { type: 'section', fields }] };
+}
+
+/** Tells #logs-users about a new account. Never waits on Slack and never fails the signup. */
+export function tellTeamSignedUp(slack: { bot: Slack; users?: string } | undefined, u: Parameters<typeof signupMessage>[0]): void {
+  if (!slack?.users) return;
+  const m = signupMessage(u);
+  void slack.bot.post(slack.users, m.text, m.blocks);
+}

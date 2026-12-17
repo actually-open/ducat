@@ -3,6 +3,7 @@ import { type Request, type Response, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
 import { appRedirect as appLink, body, type Deps, setSessionCookie, withParams } from './http';
+import { tellTeamSignedUp } from './slack';
 
 /**
  * Sign-in with Google or Apple (OpenID Connect, authorization-code flow).
@@ -364,6 +365,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
         throw err;
       }
 
+      if (result.created) tellTeamSignedUp(deps.slack, { name: result.user.name, email: result.user.email, via: provider.name });
       const toApp = pending.client === 'mobile' && pending.redirect && pending.challenge;
       // An account with a security key is asked for it here too. The web app's verify page takes over, and
       // sends the person on to where this sign-in was headed: the page they wanted, or back into the phone app.

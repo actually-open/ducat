@@ -43,7 +43,7 @@ export const env = {
   /** The built web app. In production the API serves it, so the app and its API share one origin. */
   webDir: join(root, 'web', 'dist'),
   /** Team logs in Slack. SLACK_MIGRATIONS_CHANNEL is a channel name or ID the bot has been added to. */
-  slack: process.env.SLACK_BOT_TOKEN ? { token: process.env.SLACK_BOT_TOKEN, migrations: process.env.SLACK_MIGRATIONS_CHANNEL || 'logs-migrations' } : undefined,
+  slack: process.env.SLACK_BOT_TOKEN ? { token: process.env.SLACK_BOT_TOKEN, migrations: process.env.SLACK_MIGRATIONS_CHANNEL || 'logs-migrations', users: process.env.SLACK_USERS_CHANNEL || 'logs-users' } : undefined,
   quickBooks: process.env.QUICKBOOKS_CLIENT_ID && process.env.QUICKBOOKS_CLIENT_SECRET ? {
     clientId: process.env.QUICKBOOKS_CLIENT_ID,
     secret: process.env.QUICKBOOKS_CLIENT_SECRET,

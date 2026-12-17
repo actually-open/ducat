@@ -94,7 +94,7 @@ const deps: Deps = {
   webUrl: env.webUrl,
   apiUrl: env.apiUrl,
   quickBooks: env.quickBooks,
-  slack: env.slack ? { bot: slackBot(env.slack.token), migrations: env.slack.migrations } : undefined,
+  slack: env.slack ? { bot: slackBot(env.slack.token), migrations: env.slack.migrations, users: env.slack.users } : undefined,
   mcpUrl: env.mcpUrl,
   production: env.production,
   passkeyRpId: env.passkeyRpId,

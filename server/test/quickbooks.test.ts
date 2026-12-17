@@ -33,6 +33,8 @@ async function call(path: string, body?: unknown, method = body ? 'POST' : 'GET'
   return { status: response.status, headers: response.headers, json };
 }
 
+let signupPosts: unknown[][] = [];
+
 beforeEach(async () => {
   cookie = '';
   posts = [];
@@ -42,7 +44,7 @@ beforeEach(async () => {
     db, webUrl: 'http://web.test', apiUrl: 'http://api.test', production: false, model: null, ask: null,
     messaging: { configured: false, lineNumber: null, assign: async () => null },
     quickBooks: { clientId: 'fixture-id', secret: 'fixture-secret', environment: 'sandbox' },
-    slack: { bot: { post: async (channel, text, blocks) => { posts.push([channel, text, blocks]); } }, migrations: 'logs-migrations' },
+    slack: { bot: { post: async (channel, text, blocks) => { posts.push([channel, text, blocks]); } }, migrations: 'logs-migrations', users: 'logs-users' },
   };
   const app = createApp(deps, { root: [mcpRouter(deps)] });
   server = app.listen(0, '127.0.0.1');
@@ -54,6 +56,8 @@ beforeEach(async () => {
   cookie = user.headers.get('set-cookie')!.split(';')[0]!;
   const companyId = user.json.companies[0].id;
   base = '/api/c/' + companyId + '/quickbooks';
+  signupPosts = posts.filter(([channel]) => channel === 'logs-users');
+  posts = [];
   ctx = { ...core.systemCtx(db, companyId), actor: { kind: 'user', label: 'Owner', channel: 'web', id: user.json.user.id }, userId: user.json.user.id };
   const [connection] = await db.query<{ id: string }>(
     "insert into connections(company_id,provider,display_name) values ($1,'csv','Fixture') returning id", [companyId],
@@ -528,5 +532,15 @@ describe('QuickBooks transaction updates', () => {
     } finally {
       remote.mockRestore();
     }
+  });
+});
+
+describe('a new signup', () => {
+  it('is posted to #logs-users with who signed up, how, and their company', () => {
+    expect(signupPosts).toHaveLength(1);
+    const [, text, blocks] = signupPosts[0] as [string, string, unknown];
+    expect(text).toBe('New signup: Owner (imports@example.test)');
+    expect(JSON.stringify(blocks)).toContain('Email and password');
+    expect(JSON.stringify(blocks)).toContain('Northwind');
   });
 });
