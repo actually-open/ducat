@@ -1,10 +1,11 @@
 import { Link } from 'react-router-dom';
-import type { CryptoLedgerAccount, CryptoTransactionView, SourceTransaction } from '@florin/shared';
+import type { Connection, CryptoLedgerAccount, CryptoTransactionView, SourceTransaction } from '@florin/shared';
 import { useAction, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
 import { Badge, Button, ErrorState, FormError, Money, Notice, SkeletonRows } from '../ui/primitives';
-import { useToast } from '../ui/overlay';
+import { plural } from '../lib/format';
+import { Modal, useToast } from '../ui/overlay';
 
 /**
  * Crypto booked from Awaken's ledger (see packages/core/src/crypto-ledger.ts): what moved in a wallet transaction,
@@ -192,6 +193,91 @@ export function CryptoBreakdown({ id }: { id: string }) {
         </tfoot>
       </table>
     </div>
+  );
+}
+
+/** Deleting a crypto wallet: what it takes out of the books, read first, then done exactly as shown. */
+export function DeleteWalletDialog({ connection, onClose }: { connection: Connection; onClose: () => void }) {
+  const { api, money, invalidate } = useCompany();
+  const toast = useToast();
+  const action = useAction();
+  const query = useQuery(() => api.walletDeletion(connection.id), [api, connection.id]);
+  const d = query.data;
+  const closed = (d?.closedMonths.length ?? 0) > 0;
+
+  const remove = () =>
+    void action.run(async () => {
+      try {
+        const done = await api.deleteWallet(connection.id, d!.revision);
+        invalidate('connections', 'accounts', 'transactions', 'entries', 'proposals');
+        toast({
+          tone: 'success',
+          title: `${done.name} deleted`,
+          body: `${plural(done.entries, 'entry', 'entries')} reversed and ${plural(done.transactions, 'transaction')} removed. Connect it again to start fresh.`,
+        });
+        onClose();
+      } catch (err) {
+        // the books may have moved on since: show what it would do now
+        void query.reload();
+        throw err;
+      }
+    });
+
+  return (
+    <Modal
+      title={`Delete ${connection.displayName}?`}
+      width={480}
+      busy={action.busy}
+      onClose={onClose}
+      footer={
+        <>
+          <Button onClick={onClose} disabled={action.busy}>
+            Cancel
+          </Button>
+          <Button variant="danger" onClick={remove} busy={action.busy} disabled={!d || closed || query.refreshing}>
+            Delete wallet
+          </Button>
+        </>
+      }
+    >
+      {query.loading && <SkeletonRows rows={4} height={24} />}
+      {query.error !== undefined && <ErrorState error={query.error} onRetry={() => void query.reload()} title="What this would change could not be worked out" />}
+      {d && (
+        <div className="delete-wallet">
+          <p>It comes out of your books as if it had never been connected. Connect it again to read its history from the start.</p>
+          <ul>
+            <li>
+              {plural(d.transactions, 'transaction')} removed{d.files > 0 && `, with ${plural(d.files, 'attached file')}`}
+            </li>
+            <li>
+              {plural(d.entries, 'ledger entry', 'ledger entries')} reversed
+              {d.byHand > 0 && `, ${d.byHand.toLocaleString('en-US')} of them posted by a person`}
+            </li>
+            {d.otherEntryCount > 0 && (
+              <li>
+                {d.otherEntryCount === 1 ? 'One of those is not from a transaction:' : `${d.otherEntryCount.toLocaleString('en-US')} of those are not from its transactions:`}{' '}
+                {d.otherEntries.map((e) => `#${e.number} ${e.memo}`).join(', ')}
+                {d.otherEntryCount > d.otherEntries.length && ' and more'}
+              </li>
+            )}
+            {d.backToReview > 0 && <li>{plural(d.backToReview, 'matched transaction')} in your other accounts will need review again</li>}
+            {d.netIncomeChange !== 0 && (
+              <li>
+                Net income goes {d.netIncomeChange > 0 ? 'up' : 'down'} by {money(Math.abs(d.netIncomeChange))}
+              </li>
+            )}
+          </ul>
+          {closed ? (
+            <Notice tone="warn" title="Some of it is in closed months">
+              Reopen {d.closedMonths.join(', ')} first, then delete the wallet.
+            </Notice>
+          ) : (
+            <p className="muted">This cannot be undone. The old entries and their reversals stay in the ledger to look back on.</p>
+          )}
+        </div>
+      )}
+      <FormError message={action.error} />
+    </Modal>
   );
 }
 

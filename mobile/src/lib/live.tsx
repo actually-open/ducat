@@ -88,11 +88,11 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       const needsInput: FlorinEvent[] = [];
       const proposed: FlorinEvent[] = [];
       for (const e of events) {
-        if (e.type.startsWith('transaction.') || e.type === 'connection.synced' || e.type === 'books.restored') transactions = true;
+        if (e.type.startsWith('transaction.') || e.type === 'connection.synced' || e.type === 'books.restored' || e.type === 'wallet.deleted') transactions = true;
         if (e.type.startsWith('proposal.')) proposals = true;
         // what a wallet is worth shows in the cash summary and on Accounts, which both follow the ledger's version
         if (e.type === 'connection.balances') balances = true;
-        if (e.type === 'entry.posted' || e.type === 'books.restored' || e.type === 'transaction.posted' || e.type === 'proposal.resolved') ledger = true;
+        if (e.type === 'entry.posted' || e.type === 'books.restored' || e.type === 'wallet.deleted' || e.type === 'transaction.posted' || e.type === 'proposal.resolved') ledger = true;
         if (e.type === 'transaction.needs_input') needsInput.push(e);
         if (e.type === 'proposal.created') proposed.push(e);
       }

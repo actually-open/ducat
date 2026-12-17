@@ -1,5 +1,5 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CryptoMapping } from './CryptoLedger';
+import { CryptoMapping, DeleteWalletDialog } from './CryptoLedger';
 import { Popover } from '../ui/AccountPicker';
 import { TrackingBlock } from './Tracking';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -1687,12 +1687,14 @@ function ConnectionCard({
   const syncing = firstSyncRunning(connection);
   const [renaming, setRenaming] = useState<{ kind: 'connection' | 'account'; id: string; name: string } | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const menuRef = useRef<HTMLSpanElement>(null);
   const reconnect = useReconnect(connection, provider);
   const closeMenu = useCallback(() => setMenuOpen(false), []);
   return (
     <Card flush className="connection-card">
       {reconnect.dialog}
+      {deleting && <DeleteWalletDialog connection={connection} onClose={() => setDeleting(false)} />}
       {renaming && (
         <RenameDialog
           title={renaming.kind === 'connection' ? 'Rename connection' : 'Rename account'}
@@ -1803,6 +1805,23 @@ function ConnectionCard({
                     <Icon name="x" size={15} />
                     <span>Disconnect</span>
                   </button>
+                  {connection.provider === 'wallet' && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item is-danger"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setDeleting(true);
+                      }}
+                    >
+                      <Icon name="trash" size={15} />
+                      <span className="menu-item-text">
+                        <span>Delete wallet</span>
+                        <span className="menu-item-detail">Reverse its entries and start over</span>
+                      </span>
+                    </button>
+                  )}
                 </div>
               </Popover>
             )}

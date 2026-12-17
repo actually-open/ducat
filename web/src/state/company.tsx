@@ -29,6 +29,7 @@ const EVENT_TOPICS: Record<EventType, Topic[]> = {
   'period.locked': ['periods', 'proposals', 'transactions'],
   'period.reopened': ['periods', 'transactions'],
   'books.restored': ['transactions', 'entries', 'proposals', 'connections'],
+  'wallet.deleted': ['connections', 'accounts', 'transactions', 'entries', 'proposals'],
   'fix.finished': ['proposals', 'transactions', 'entries', 'connections'],
 };
 

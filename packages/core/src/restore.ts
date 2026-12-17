@@ -2,7 +2,7 @@ import { audit, emit } from './audit';
 import { type Ctx, fail } from './ctx';
 import type { Db } from './db';
 import { closedThrough, monthName } from './periods';
-import { applyPlan, type BooksChange, describe, digest, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget } from './rewind';
+import { applyPlan, type BooksChange, describe, digest, entriesOfDeletedWallets, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget } from './rewind';
 
 /**
  * Putting the books back to how they were at an earlier moment.
@@ -13,7 +13,7 @@ import { applyPlan, type BooksChange, describe, digest, MICROS, type Plan, type 
  *
  * Bank activity that arrived after the moment stays as it is, with its categories and opening balances: it is
  * what the bank says happened, not a change someone made to the books. Rules, account names and settings are not
- * touched either. A closed month is never changed; the restore is refused until it is reopened.
+ * touched either. A wallet deleted since stays deleted, with its entries reversed. A closed month is never changed; the restore is refused until it is reopened.
  */
 
 /** A moment, to the microsecond as the database wrote it. The books go back to everything strictly before it. */
@@ -108,7 +108,8 @@ async function planRestore(ctx: Ctx, db: Db, point: string): Promise<Plan> {
   let undo = entries.filter((e) => e.stands && !belongsToNewActivity(e)).map((e) => planned(e, e.entry_date));
   // Reposted on the date it was reversed on, not its own: a correction made in a later month cancelled it there,
   // so that is where putting it back belongs, and every month's balance comes out as it was.
-  let redo = entries.filter((e) => !e.stands).map((e) => planned(e, e.reversed_on));
+  const walletGone = await entriesOfDeletedWallets(ctx, db, entries.filter((e) => !e.stands).map((e) => e.id));
+  let redo = entries.filter((e) => !e.stands && !walletGone.has(e.id)).map((e) => planned(e, e.reversed_on));
 
   // an identical entry already standing in its place needs neither, as after an undone import
   const same = new Map<string, string>();
@@ -138,6 +139,11 @@ async function planRestore(ctx: Ctx, db: Db, point: string): Promise<Plan> {
       continue;
     }
     if (t.status === 'pending') continue;
+    if (t.then!.status === 'posted' && walletGone.has(t.then!.entry_id!)) {
+      // it was matched to a wallet that is gone: what it has been booked to since is taken back, and it waits for review
+      if (t.entry_id && undone.has(t.entry_id)) transactions.push({ id: t.id, status: 'needs_review', entryId: null });
+      continue;
+    }
     if (t.then!.status === 'posted') {
       const entryId = standsIn(t.then!.entry_id!);
       if (t.entry_id !== entryId || reposted.has(entryId)) transactions.push({ id: t.id, status: 'posted', entryId });
@@ -154,7 +160,7 @@ async function planRestore(ctx: Ctx, db: Db, point: string): Promise<Plan> {
   });
   const linkTargets = links.flatMap((l) => {
     if (!arrived.has(l.transaction_id)) return [];
-    const row = l.then ? { ...l.then, entry_id: standsIn(l.then.entry_id) } : null;
+    const row = l.then && !walletGone.has(l.then.entry_id) ? { ...l.then, entry_id: standsIn(l.then.entry_id) } : null;
     if (!row && !l.now) return [];
     if (row && l.now && !reposted.has(row.entry_id) && digest(Object.entries(row).sort()) === digest(Object.entries(l.now).sort())) return [];
     return [{ transactionId: l.transaction_id, row }];

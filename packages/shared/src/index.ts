@@ -70,6 +70,7 @@ import type {
   PlanStatus,
   SupportCompany,
   SyncOutcome,
+  WalletDeletion,
   TransferCandidate,
   TrialBalance,
   TxnStatus,
@@ -735,6 +736,9 @@ export function createClient(options: ClientOptions = {}) {
         /** A crypto wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match. */
         syncLedger: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/ledger-sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
+        /** What deleting a crypto wallet would reverse and remove. Hand its revision to deleteWallet. */
+        walletDeletion: (connectionId: string) => get<WalletDeletion>(`${c}/connections/${connectionId}/deletion`),
+        deleteWallet: (connectionId: string, revision: string) => post<WalletDeletion>(`${c}/connections/${connectionId}/deletion`, { revision }),
         /** Stripe payouts the bank feed already booked as income: connecting Stripe rebooks each that matches as a transfer. */
         bookedDeposits: (provider: 'stripe' | 'shopify' | 'whop') => get<{ count: number; total: number }>(`${c}/connections/${provider}/booked-deposits`),
         renameConnection: (connectionId: string, displayName: string) =>

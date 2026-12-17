@@ -207,6 +207,7 @@ const AUDIT_ACTIONS: Record<string, string> = {
   'categorizer.model_failed': 'The categorizer could not reach the model',
   'company.updated': 'Changed company settings',
   'books.restored': 'Put the books back to an earlier version',
+  'wallet.deleted': 'Deleted a crypto wallet',
   'change.undone': 'Undid a change',
   'save_point.created': 'Named a save point',
   'change_set.proposed': 'Proposed a change set',

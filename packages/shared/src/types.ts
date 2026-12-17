@@ -752,6 +752,38 @@ export interface LedgerResync {
   waiting: number;
 }
 
+// ---- from core/delete-wallet.ts
+
+/**
+ * Deleting a crypto wallet, as if it had never been connected, so it can be added again and booked afresh.
+ *
+ * Disconnecting stops the feed and keeps everything. This takes the wallet out: every entry that stands for it is
+ * reversed on its own date, and its transactions, what Awaken said about them and the connection are removed. The
+ * ledger is append-only, so the entries and their reversals stay to be read, and the wallet's ledger account is
+ * retired rather than removed. It cannot be undone or restored past (see entriesOfDeletedWallets); adding the
+ * wallet again reads its history from the start.
+ */
+
+export interface WalletDeletion {
+  /** Hand this back to delete exactly what was previewed; it stops matching once the books change. */
+  revision: string;
+  name: string;
+  transactions: number;
+  /** Entries to be reversed, and how many of them a person posted or categorized by hand. */
+  entries: number;
+  byHand: number;
+  /** Among the entries, ones that only touch the wallet: revaluations and journal entries. */
+  otherEntries: { number: number; date: string; memo: string }[];
+  otherEntryCount: number;
+  /** Bank transactions matched to the wallet as transfers, which go back to be reviewed. */
+  backToReview: number;
+  /** Receipts and files attached to its transactions, deleted with them. */
+  files: number;
+  netIncomeChange: number;
+  /** Closed months it would change. While there are any it cannot be deleted. */
+  closedMonths: string[];
+}
+
 // ---- from core/connections.ts
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'coinbase' | 'slash' | 'rho' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -1226,7 +1258,8 @@ export type EventType =
   | 'period.locked'
   | 'fix.finished'
   | 'period.reopened'
-  | 'books.restored';
+  | 'books.restored'
+  | 'wallet.deleted';
 
 export interface FlorinEvent {
   id: number;

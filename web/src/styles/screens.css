@@ -5239,5 +5239,7 @@ tr:hover .connection-rename {
 .token-flow-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .token-flow-line .crypto-token { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
 .token-flow-line .crypto-token > :first-child { flex: none; }
+.delete-wallet { display: flex; flex-direction: column; gap: 12px; }
+.delete-wallet ul { display: flex; flex-direction: column; gap: 6px; padding-left: 18px; list-style: disc; }
 .crypto-mapping { display: flex; flex-direction: column; gap: 12px; }
 .crypto-map-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
