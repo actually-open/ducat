@@ -120,6 +120,10 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versi
     }
     if (c.path === `/api/users/${REF}/holdings`) return { body: opts.holdings ?? HOLDINGS };
     if (c.path === `/api/users/${REF}/ledger_accounts`) return { body: { accounts: CHART } };
+    if (c.path === `/api/users/${REF}/ledger_versions`) {
+      // every transaction's key and version, spam included
+      return { body: { versions: (opts.versions ?? history).map((t: any) => ({ id: t.id, key: t.key, version: t.ledgerVersion ?? 'v1' })), nextCursor: null, hasMore: false } };
+    }
     if (c.path === `/api/users/${REF}/ledger_sync` && c.method === 'POST') {
       // Awaken compares the versions Ducat sends: what changed comes back whole, what it no longer has by key
       const now = new Map((opts.versions ?? history).map((t: any) => [t.key, t]));
@@ -319,8 +323,9 @@ describe("Awaken's ledger for the books", () => {
     expect(swap.transfers[0]).toMatchObject({ kind: 'transfer', fromWallet: `base:${ME}`, assetSymbol: 'USDC', value: 10_000, gain: 0 });
     // the transfer to the company's Ethereum wallet names it, whichever connection holds it
     expect(result.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:4')!.transfers[0]).toMatchObject({ toWallet: `ethereum:${OTHER}` });
-    // spam never comes in
-    expect(result.crypto!.transactions.some((t) => t.awakenKey === 'base:idp:5')).toBe(false);
+    // spam never becomes a row; it is kept, excluded, so the daily check knows it
+    expect(result.transactions.some((r) => r.transaction.externalId.includes('hash5'))).toBe(false);
+    expect(result.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:5')).toMatchObject({ excluded: true, rows: [] });
   });
 
   it('once a day finds what Awaken recalculated or removed, and reads just those again', async () => {
@@ -332,12 +337,13 @@ describe("Awaken's ledger for the books", () => {
       t.id === 't2' ? { ...t, ledgerVersion: 'v2', entries: [entry('debit', 'l-eth', 9_990), entry('credit', 'l-sales', 9_990), entry('debit', 'l-cogs', 9_000), entry('credit', 'l-usdc', 9_000)] } : t,
     );
     const calls = awakenWithBase({ versions: recalculated });
-    const known = new Map(HISTORY.filter((t: any) => !t.isSpam).map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
+    const known = new Map(HISTORY.map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
     const next = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
-    // one call compares them all, and only the swap comes back
+    // Awaken's whole list is compared here, and only the swap is read again
+    expect(calls.filter((c) => c.path.endsWith('/ledger_versions'))).toHaveLength(1);
     const compared = calls.filter((c) => c.path.endsWith('/ledger_sync'));
     expect(compared).toHaveLength(1);
-    expect(compared[0]!.body.transactions).toContainEqual({ key: 'base:idp:2', version: 'v1' });
+    expect(compared[0]!.body.transactions).toEqual([{ key: 'base:idp:2', version: '' }]);
     const swap = next.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:2')!;
     expect(swap.ledgerVersion).toBe('v2');
     expect(swap.lines.find((l) => l.awakenLedgerAccountId === 'l-cogs')!.debit).toBe(9_000);
@@ -346,6 +352,23 @@ describe("Awaken's ledger for the books", () => {
     calls.length = 0;
     await walletProvider.sync({ network: 'base', address: ME }, next.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
     expect(calls.some((c) => c.path.endsWith('/ledger_sync'))).toBe(false);
+  });
+
+  it('finds a transaction imported behind the paging cursor, with its rows, and leaves other chains alone', async () => {
+    awakenWithBase();
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    vi.setSystemTime(NOW + 24 * 3_600_000);
+    // a re-import brought in an older Base transaction the cursor has passed, and one on Solana (another connection's)
+    const backfilled = { ...(HISTORY as any[])[0], id: 't-old', key: 'base:idp:old', hash: '0xold', timestamp: '2025-01-01T00:00:00.000Z' };
+    const elsewhere = { ...(HISTORY as any[])[0], id: 't-sol', key: 'solana:idp:sol', hash: 'solsig' };
+    const now = [...HISTORY, backfilled, elsewhere];
+    const calls = awakenWithBase({ history: HISTORY, versions: now });
+    const known = new Map(HISTORY.map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
+    const next = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
+    expect(calls.find((c) => c.path.endsWith('/ledger_sync'))!.body.transactions).toEqual([{ key: 'base:idp:old', version: '' }]);
+    expect(next.crypto!.transactions.map((t) => t.awakenKey)).toContain('base:idp:old');
+    expect(next.transactions.some((r) => r.transaction.externalId === 'base:0xold')).toBe(true);
+    expect(next.crypto!.removedKeys).toEqual([]);
   });
 
   it('Sync ledger reads every transaction again, 200 to a call, whatever its version, and asks Awaken to read the wallets', async () => {

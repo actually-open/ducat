@@ -193,6 +193,13 @@ export const transactionsPage = (ref: string, cursor: string | null, limit = 500
 
 export const holdings = (ref: string): Promise<AwakenHoldings> => call<AwakenHoldings>(`${user(ref)}/holdings`);
 
+/** Every transaction's key and ledger version, 5,000 to a page, in the order /transactions pages. */
+export const ledgerVersions = (
+  ref: string,
+  cursor: string | null,
+): Promise<{ versions: { id: string; key: string; version: string }[]; nextCursor: string | null; hasMore: boolean }> =>
+  call(`${user(ref)}/ledger_versions`, { query: { cursor, limit: 5000 } });
+
 /** How many transactions Awaken compares in one call. */
 export const LEDGER_BATCH = 200;
 

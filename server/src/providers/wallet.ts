@@ -296,7 +296,6 @@ function walletResolver(all: awaken.AwakenAccount[]): WalletOf {
  * it (what moved, the lines it booked) for the books. Null for spam and for one none of these wallets is in.
  */
 function toRows(targets: Target[], accounts: Record<string, string>, txn: awaken.AwakenTransaction, currency: string, walletOf: WalletOf) {
-  if (txn.isSpam) return null;
   const byAccount = new Map(targets.filter((t) => accounts[keyOf(t)]).map((t) => [accounts[keyOf(t)]!, t]));
   const involved = new Set([
     ...txn.transfers.flatMap((x) => [x.fromAccountId, x.toAccountId]),
@@ -305,6 +304,8 @@ function toRows(targets: Target[], accounts: Record<string, string>, txn: awaken
   ]);
   const mine = [...involved].filter((id): id is string => !!id && byAccount.has(id));
   if (!mine.length) return null;
+  // spam never becomes a row, but is kept, excluded, so the daily check knows it and does not read it again
+  if (txn.isSpam) return { rows: [], crypto: cryptoOf(txn, walletOf, []) };
   const rows: { accountExternalId: string; transaction: IncomingTransaction }[] = [];
   for (const id of mine) {
     const t = byAccount.get(id)!;
@@ -329,7 +330,7 @@ function cryptoOf(txn: awaken.AwakenTransaction, walletOf: WalletOf, rows: { acc
     label: txn.label,
     title: txn.title,
     ledgerVersion: txn.ledgerVersion ?? null,
-    excluded: txn.isHidden,
+    excluded: txn.isHidden || txn.isSpam,
     rows: rows.map((r) => ({ accountExternalId: r.accountExternalId, externalId: r.transaction.externalId })),
     transfers: [
       ...txn.transfers.map((x) => ({
@@ -386,25 +387,38 @@ function cryptoOf(txn: awaken.AwakenTransaction, walletOf: WalletOf, rows: { acc
 const VERSIONS_EVERY_MS = 20 * 3_600_000;
 
 /**
- * What Awaken changed in what Ducat already holds: a recalculation rewrites a transaction's lines (a cost basis
- * moves when an earlier lot does), and a transaction can be removed. Sends Awaken the versions Ducat booked, 200 to
- * a call, and gets back whole only those that differ. `everything` (Sync ledger) sends no versions, so every one
- * comes back.
+ * Everything that differs between Awaken and what Ducat holds, found both ways. Awaken lists every transaction's key
+ * and ledger version (5,000 to a page); against what Ducat booked:
+ * - a key Ducat lacks is new: one a re-import or a late backfill put behind the paging cursor, which pages by when a
+ *   transaction happened;
+ * - a different version was recalculated (a cost basis moved, a sale took another lot);
+ * - a key Awaken no longer lists was removed.
+ * New and changed ones are then read whole, 200 to a call. `everything` (Sync ledger) reads every one again.
+ * `chains` keeps out new keys on chains this connection does not read: another connection's wallets.
  */
-async function readChanged(ref: string, known: Map<string, string>, everything = false) {
-  const items = [...known].map(([key, version]) => ({ key, version: everything ? '' : version }));
-  const txns: awaken.AwakenTransaction[] = [];
-  const removed: string[] = [];
-  let currency = 'USD';
-  for (let i = 0; i < items.length; i += awaken.LEDGER_BATCH) {
-    const got = await awaken.compareLedger(ref, items.slice(i, i + awaken.LEDGER_BATCH));
-    currency = got.currency;
-    txns.push(...got.transactions);
-    removed.push(...got.removed);
+async function readChanged(ref: string, known: Map<string, string>, chains: Set<string>, everything = false) {
+  const theirs = new Map<string, string>();
+  let cursor: string | null = null;
+  for (let page = 0; page < 1_000; page++) {
+    const got = await awaken.ledgerVersions(ref, cursor);
+    for (const v of got.versions) theirs.set(v.key, v.version);
+    cursor = got.nextCursor;
+    if (!got.hasMore) break;
   }
-  // an Awaken user that has lost every one of many transactions was more likely reset than emptied: nothing is removed on its word
-  const lostAll = items.length > 1 && removed.length === items.length;
-  return { txns, removed: lostAll ? [] : removed, currency };
+  const wanted = [...theirs]
+    .filter(([key, version]) => (known.has(key) ? everything || known.get(key) !== version : chains.has(key.slice(0, key.indexOf(':')))))
+    .map(([key]) => ({ key, version: '' }));
+  // an Awaken user that lists nothing at all was more likely reset than emptied: nothing is removed on its word
+  const removed = theirs.size ? [...known.keys()].filter((k) => !theirs.has(k)) : [];
+  const txns: awaken.AwakenTransaction[] = [];
+  let currency = 'USD';
+  for (let i = 0; i < wanted.length; i += awaken.LEDGER_BATCH) {
+    const got = await awaken.compareLedger(ref, wanted.slice(i, i + awaken.LEDGER_BATCH));
+    currency = got.currency;
+    // a new one Awaken is still valuing waits: it is still new next time
+    txns.push(...got.transactions.filter((t) => t.valued || known.has(t.key)));
+  }
+  return { txns, removed, currency, isNew: (key: string) => !known.has(key) };
 }
 
 // ---------------------------------------------------------------- what the wallets hold now
@@ -531,12 +545,14 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
   let versionsAt = from?.versionsAt;
   const changedTxns: awaken.AwakenTransaction[] = [];
   if (from && opts?.cryptoVersions && (opts.resyncLedger || !versionsAt || now - versionsAt > VERSIONS_EVERY_MS)) {
-    const changed = await readChanged(ref, await opts.cryptoVersions(), opts.resyncLedger);
+    const changed = await readChanged(ref, await opts.cryptoVersions(), new Set(targets.map((t) => t.chain.awaken)), opts.resyncLedger);
     changedTxns.push(...changed.txns);
     for (const txn of changed.txns) {
       const made = toRows(targets, accounts, txn, changed.currency, walletOf);
-      // rows already here keep their keys: these only say which rows the transaction is
-      if (made) crypto.transactions.push(made.crypto);
+      if (!made) continue;
+      crypto.transactions.push(made.crypto);
+      // one the paging cursor had passed brings its rows too; rows already here keep theirs
+      if (changed.isNew(txn.key)) read.rows.push(...made.rows);
     }
     crypto.removedKeys = changed.removed;
     versionsAt = now;
