@@ -443,6 +443,34 @@ describe('feeds, categorization and reports', () => {
     expect(after.cashNotYetPosted).toBe(reported - stripe.amount);
   });
 
+  it('lists connections and their accounts by what they are worth, highest first', async () => {
+    const banks: Record<string, { externalId: string; name: string; kind: 'checking' | 'savings' | 'credit_card'; balance: number | null }[]> = {
+      small: [{ externalId: 's1', name: 'Petty', kind: 'checking', balance: 5_000 }],
+      big: [
+        { externalId: 'b1', name: 'Card', kind: 'credit_card', balance: 90_000 },
+        { externalId: 'b2', name: 'Savings', kind: 'savings', balance: 400_000 },
+        { externalId: 'b3', name: 'Checking', kind: 'checking', balance: 100_000 },
+        { externalId: 'b4', name: 'New', kind: 'checking', balance: null },
+      ],
+      unread: [{ externalId: 'u1', name: 'Pending', kind: 'checking', balance: null }],
+    };
+    registerProvider({
+      id: 'brex',
+      connect: async (c) => ({ displayName: c.which!, externalId: c.which! }),
+      sync: async (c) => ({ accounts: banks[c.which!]!, transactions: [], cursor: 'done' }),
+    });
+    const { owner } = await newCompany('Sorted Co');
+    // made smallest first, so the order is not the order they were connected in
+    for (const which of ['unread', 'small', 'big']) {
+      const { id } = await createConnection(owner, { provider: 'brex', credentials: { which } });
+      await syncConnection(owner, id);
+    }
+    const listed = await listConnections(owner);
+    expect(listed.map((c) => c.displayName)).toEqual(['big', 'small', 'unread']);
+    // a card is owed, so it counts against and comes after the accounts holding money; one not read yet is last
+    expect(listed[0]!.accounts.map((a) => a.name)).toEqual(['Savings', 'Checking', 'Card', 'New']);
+  });
+
   it('starts a connected account from what it held before its history begins', async () => {
     // a bank that hands over only its recent history: the balance is not the sum of what it sent
     registerProvider({

@@ -579,7 +579,10 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
     [ctx.companyId, asOf, today],
   );
   const [cashAccounts, waitingBank, waiting, [firstRow], held] = await Promise.all([cashAccountsP, waitingBankP, waitingP, firstP, investmentsP]);
-  const investments = held.map((a) => ({ accountId: a.id as string, code: a.code as string, name: a.name as string, balance: Number(a.balance) }));
+  const investments = held
+    .map((a) => ({ accountId: a.id as string, code: a.code as string, name: a.name as string, balance: Number(a.balance) }))
+    // the most valuable first
+    .sort((a, b) => b.balance - a.balance);
   const waitingByAccount = new Map<string, number>();
   let cashNotYetPosted = 0;
   let cashTransactionsInReview = 0;
