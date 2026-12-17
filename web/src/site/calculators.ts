@@ -11,8 +11,9 @@ export interface Calculator {
 
 const money = (n: number, cents = true) =>
   n.toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: cents ? 2 : 0, maximumFractionDigits: cents ? 2 : 0 });
-const percent = (n: number) => `${(n * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
-const runway = (cash: number, burn: number) => {
+export const dollars = (n: number) => money(n, false);
+export const percent = (n: number) => `${(n * 100).toLocaleString('en-US', { maximumFractionDigits: 1 })}%`;
+export const runway = (cash: number, burn: number) => {
   if (burn <= 0) return 'Not burning cash';
   const months = (cash / burn).toLocaleString('en-US', { maximumFractionDigits: 1 });
   return `${months} ${months === '1' ? 'month' : 'months'}`;

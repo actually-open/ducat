@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { Icon } from '../ui/Icon';
 import { LOGOS } from './art';
-import { startGlossarySearch } from './glossary-search';
+import { startChecklist, startGlossarySearch } from './library-controls';
 import { NAV } from './nav';
 import { findPage } from './pages';
 import type { Guide, HubPage, Page, Term } from './types';
@@ -51,18 +51,20 @@ export function Hub({ page }: { page: HubPage }) {
       {page.path === '/glossary' ? (
         <Glossary terms={children} />
       ) : (
-        <ul className="site-index" aria-label={page.name}>
+        <ul className="site-index" aria-label={page.name} data-directory={page.path.slice(1)}>
           {children.map((child) => {
             const link = group?.links.find((item) => item.path === child.path);
             const logo = LOGOS[child.path];
             return (
               <li key={child.path}>
                 <a href={child.path}>
-                  {logo && <img src={logo} alt="" width="36" height="36" />}
+                  {logo ? <img src={logo} alt="" width="48" height="48" /> : <span className="site-vignette" aria-hidden="true" />}
                   <div>
                     <h2>{link?.label ?? child.name}</h2>
                     {link && <p>{link.text}</p>}
                     {child.kind === 'tool' && <p>{child.lede}</p>}
+                    {child.kind === 'guide' && <p>{child.path.endsWith('-checklist') ? 'Checklist' : 'Guide'} · {child.sections.length} sections</p>}
+                    {logo && child.kind === 'landing' && <p>{child.lede}</p>}
                   </div>
                   <Icon name="arrowRight" size={22} />
                 </a>
@@ -77,11 +79,18 @@ export function Hub({ page }: { page: HubPage }) {
 
 export function GuideArticle({ page }: { page: Guide }) {
   const checklist = page.path.endsWith('-checklist');
+  useEffect(startChecklist, [page.path]);
   return (
     <article className="lp-wrap">
       <div className="site-reading">
         <nav aria-label="In this guide">
           <strong>In this guide</strong>
+          {checklist && (
+            <div className="site-progress" hidden>
+              <output />
+              <progress aria-label="Checklist progress" />
+            </div>
+          )}
           {page.sections.map((section, i) => (
             <a href={`#section-${i + 1}`} key={section.title}>{section.title}</a>
           ))}

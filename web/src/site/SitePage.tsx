@@ -1,27 +1,14 @@
 import { useEffect } from 'react';
-import portalHome from '../assets/landing/portal-home.webp';
-import portalReview from '../assets/landing/portal-review.webp';
-import portalTransactions from '../assets/landing/portal-transactions.webp';
-import phoneHome from '../assets/landing/phone-home.webp';
-import phoneReview from '../assets/landing/phone-approvals.webp';
-import phoneTransactions from '../assets/landing/phone-transactions.webp';
 import { Icon } from '../ui/Icon';
-import { LOGOS, painting } from './art';
+import { painting } from './art';
 import { CALCULATORS, type Calculator, startCalculators, startingAnswer } from './calculators';
-import { DEMOS } from './content/demos';
-import { DemoCard } from './DemoCard';
+import { LandingStories } from './LandingStories';
 import { Definition, GuideArticle, Hub } from './Library';
 import { BackLink } from './PageLinks';
 import { Plans } from './Plans';
 import { SiteFrame } from './SiteFrame';
 import type { Faq, LandingPage, Page, ToolPage } from './types';
 import '../styles/site.css';
-
-const SHOTS = {
-  home: { src: portalHome, phone: phoneHome, alt: 'Cash balance and three months of activity in Ducat' },
-  transactions: { src: portalTransactions, phone: phoneTransactions, alt: 'Transactions with suggested categories' },
-  review: { src: portalReview, phone: phoneReview, alt: 'Journal entries and rules waiting for approval' },
-};
 
 function Questions({ faq }: { faq: Faq[] }) {
   return (
@@ -71,76 +58,6 @@ function Hero({ page }: { page: Page }) {
   );
 }
 
-function Example({ page }: { page: LandingPage }) {
-  const demo = DEMOS[page.path];
-  const shot = page.shot && SHOTS[page.shot];
-  return (
-    <div className="site-example">
-      {demo && <DemoCard demo={demo} logo={LOGOS[page.path]} />}
-      {shot && (
-        <a className="site-shot" href={shot.src} target="_blank" rel="noopener" aria-label={`Open full screenshot. ${shot.alt}`}>
-          <picture>
-            <source media="(max-width: 800px)" srcSet={shot.phone} width="780" height="1580" />
-            <img src={shot.src} alt={shot.alt} loading="lazy" width="2448" height="1560" />
-          </picture>
-          <span><Icon name="arrowUpRight" size={20} /></span>
-        </a>
-      )}
-    </div>
-  );
-}
-
-function Landing({ page }: { page: LandingPage }) {
-  return (
-    <>
-      <section className="site-how lp-wrap" id="how" aria-label="How it works">
-        <ul className="site-points">
-          {page.points.map((point) => (
-            <li key={point.title}>
-              <h2>{point.title}</h2>
-              <p>{point.text}</p>
-            </li>
-          ))}
-        </ul>
-        <Example page={page} />
-      </section>
-      {page.fixes && (
-        <section className="site-section lp-wrap">
-          <h2>{page.fixes.title}</h2>
-          <dl className="site-scenarios">
-            {page.fixes.rows.map(({ problem, answer }) => (
-              <div key={problem}>
-                <dt>{problem}</dt>
-                <dd>{answer}</dd>
-              </div>
-            ))}
-          </dl>
-        </section>
-      )}
-      {page.sections.map(({ title, text, items, steps, link }) => (
-        <section key={title} className="site-section lp-wrap">
-          <h2>{title}</h2>
-          <div>
-            {text && <p>{text}</p>}
-            {items && (
-              <dl className="site-items">
-                {items.map((item) => (
-                  <div key={item.title}>
-                    <dt>{item.title}</dt>
-                    <dd>{item.text}</dd>
-                  </div>
-                ))}
-              </dl>
-            )}
-            {steps && <ol className="site-steps">{steps.map((step) => <li key={step}>{step}</li>)}</ol>}
-            {link && <a className="site-text-link" href={link.path}>{link.label} <Icon name="arrowRight" /></a>}
-          </div>
-        </section>
-      ))}
-    </>
-  );
-}
-
 function Tool({ page }: { page: ToolPage }) {
   const calculator: Calculator = CALCULATORS[page.calculator];
   useEffect(startCalculators, [page.path]);
@@ -184,7 +101,7 @@ function Tool({ page }: { page: ToolPage }) {
 function Body({ page }: { page: Page }) {
   switch (page.kind) {
     case 'landing':
-      return <Landing page={page} />;
+      return <LandingStories key={page.path} page={page} />;
     case 'hub':
       return <Hub page={page} />;
     case 'guide':

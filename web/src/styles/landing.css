@@ -64,13 +64,6 @@
   z-index: 1;
   background: var(--paper);
 }
-@supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
-  .lp-header {
-    background: color-mix(in srgb, var(--paper) 78%, transparent);
-    -webkit-backdrop-filter: blur(12px);
-    backdrop-filter: blur(12px);
-  }
-}
 .lp-nav {
   height: var(--nav-height);
   justify-content: space-between;
@@ -91,20 +84,6 @@
 .lp nav a:hover {
   color: #895529;
 }
-.lp-ornament {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  color: var(--gold);
-}
-.lp-ornament::before,
-.lp-ornament::after {
-  content: '';
-  flex: 1;
-  height: 1px;
-  background: var(--rule);
-}
-
 /* Keep the dome below the call to action and the boat in view. */
 .lp-hero {
   position: relative;
@@ -683,8 +662,9 @@
   row-gap: 80px;
   padding-bottom: 100px;
 }
-.lp-faq .lp-ornament {
-  grid-column: 1 / -1;
+.lp:not(.site) .lp-faq {
+  border-top: 1px solid var(--rule);
+  padding-top: clamp(40px, 6vw, 80px);
 }
 .lp-faq h2 {
   max-width: 9em;
@@ -866,9 +846,6 @@
 @media (max-width: 540px) {
   .lp-brand {
     font-size: 30px;
-  }
-  .lp-ornament svg {
-    width: 35px;
   }
   .lp-intro {
     padding-top: 38px;
