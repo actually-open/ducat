@@ -21,7 +21,8 @@ import { ProviderError, requestJson } from './http';
  * Every answer is { type: 'success', message, data }; an error is { message }.
  */
 
-const NAME = 'Awaken';
+/** What an error calls it. Its own name is not shown in Ducat. */
+const NAME = 'Crypto wallet sync';
 
 export const awakenBaseUrl = (): string => (process.env.AWAKEN_API_URL?.trim() || 'https://api.awaken.tax').replace(/\/$/, '');
 const clientId = (): string => process.env.AWAKEN_CLIENT_ID?.trim() ?? '';

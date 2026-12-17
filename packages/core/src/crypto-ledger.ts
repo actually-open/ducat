@@ -112,12 +112,13 @@ const INCOME = new Set([
   'mining_income', 'nft_royalty_income', 'perpetuals_income',
 ]);
 const GAINS = new Set([
-  'sales', 'investment_capital_gain', 'futures_proceeds', 'derivatives_proceeds', 'prediction_market_proceeds',
+  // 'investments' is Awaken's Sale of Assets: what a swap or a sale brought in, against its cost in Cost of Goods Sold
+  'sales', 'investments', 'investment_capital_gain', 'futures_proceeds', 'derivatives_proceeds', 'prediction_market_proceeds',
   'regulated_futures_sales', 'regulated_futures_cogs', 'wash_sale_expense', 'wash_sale_loss_deferral', 'impermanent_loss',
 ]);
 const OTHER_EXPENSE = new Set(['scams_or_fraud', 'liquidation_expenses', 'gambling_losses', 'donations', 'gifts', 'futures_position_expenses']);
 
-/** Where an Awaken account goes when nobody has said: a Ducat account code, the wallet itself, or nothing yet. */
+/** Where an Awaken account goes when nobody has said: a Ducat account code, or the wallet itself. */
 export function defaultCryptoTarget(a: { classification: string; type: string | null; subType: string | null }): { target: 'wallet' } | { code: string } | null {
   const sub = a.subType ?? '';
   if (a.classification === 'asset') return sub === 'cash_assets' || sub === 'accounts_receivable' ? { code: CRYPTO_CLEARING } : { target: 'wallet' };
@@ -129,6 +130,10 @@ export function defaultCryptoTarget(a: { classification: string; type: string | 
   if (OTHER_EXPENSE.has(sub)) return { code: '8100' };
   // money that came from or went to somewhere outside the wallets: matched against the bank side later
   if (a.classification === 'equity') return { code: CRYPTO_CLEARING };
+  // the plain headings and the rare ones, so that nothing waits on a person: loans, income with no kind, the rest
+  if (a.classification === 'liability') return { code: '2500' };
+  if (a.classification === 'revenue') return { code: sub === 'partner_contributions' ? '4000' : '7200' };
+  if (a.classification === 'expense') return { code: a.type === 'reward_expense' ? '8100' : '6990' };
   return null;
 }
 
@@ -159,6 +164,30 @@ async function upsertLedgerAccounts(db: Db, companyId: string, accounts: CryptoL
   }
   const rows = await db.query<{ id: string; awaken_id: string }>(`select id, awaken_id from crypto_ledger_accounts where company_id = $1`, [companyId]);
   return new Map(rows.map((r) => [r.awaken_id, r.id]));
+}
+
+/**
+ * Gives every account still without a place its default, and books what was waiting only for that. Run with each
+ * wallet sync, so a default added later reaches transactions read before it, and an import that was cut off before
+ * it booked what it read is finished.
+ */
+export async function settleCryptoDefaults(ctx: Ctx): Promise<void> {
+  const open = await ctx.db.query<{ awaken_id: string; name: string; classification: string; type: string | null; sub_type: string | null }>(
+    `select awaken_id, name, classification, type, sub_type from crypto_ledger_accounts where company_id = $1 and target is null and mapped_by = 'default'`,
+    [ctx.companyId],
+  );
+  if (open.length) {
+    await upsertLedgerAccounts(ctx.db, ctx.companyId, open.map((a) => ({ awakenId: a.awaken_id, name: a.name, classification: a.classification, type: a.type, subType: a.sub_type })));
+  }
+  const ready = await ctx.db.query<{ id: string }>(
+    `select t.id from crypto_transactions t
+      where t.company_id = $1 and t.status = 'needs_mapping'
+        and not exists (select 1 from crypto_ledger_lines l join crypto_ledger_accounts a on a.id = l.crypto_ledger_account_id
+                         where l.crypto_transaction_id = t.id and a.target is null)
+      order by t.occurred_at`,
+    [ctx.companyId],
+  );
+  if (ready.length) await bookCrypto(ctx, ready.map((t) => t.id));
 }
 
 async function walletsByExternalId(db: Db, companyId: string): Promise<Map<string, string>> {
@@ -289,8 +318,8 @@ async function wanted(db: Db, companyId: string, txnId: string): Promise<WantedE
         and (s.status = 'proposed' or (s.status = 'posted' and e.source_type <> 'crypto'))`,
     [companyId, txnId],
   );
-  if (t!.raw?.removed) return { status: 'excluded', lines: [], fingerprint: 'removed', reason: 'Awaken no longer has this transaction.' };
-  if (t!.raw?.excluded) return { status: 'excluded', lines: [], fingerprint: 'excluded', reason: 'Spam or hidden at Awaken.' };
+  if (t!.raw?.removed) return { status: 'excluded', lines: [], fingerprint: 'removed', reason: 'It is no longer on record.' };
+  if (t!.raw?.excluded) return { status: 'excluded', lines: [], fingerprint: 'excluded', reason: 'Spam or hidden.' };
   // booked before Awaken (from the feed): left as it is, so nothing counts twice
   if (feedTaken.length) return { status: 'excluded', lines: [], fingerprint: 'feed', reason: 'Already booked from the wallet feed.' };
 
@@ -306,7 +335,7 @@ async function wanted(db: Db, companyId: string, txnId: string): Promise<WantedE
       order by l.position`,
     [txnId],
   );
-  if (!lines.length) return { status: 'excluded', lines: [], fingerprint: 'empty', reason: 'Awaken booked nothing for it.' };
+  if (!lines.length) return { status: 'excluded', lines: [], fingerprint: 'empty', reason: 'There is nothing to book for it.' };
   const codes = await accountIdsByCode(db, companyId);
   const clearing = codes.get(CRYPTO_CLEARING);
   const out: LineInput[] = [];
@@ -327,7 +356,7 @@ async function wanted(db: Db, companyId: string, txnId: string): Promise<WantedE
   const diff = out.reduce((n, l) => n + (l.debit ?? 0) - (l.credit ?? 0), 0);
   if (diff !== 0) {
     const gains = codes.get(REALIZED_GAINS);
-    if (Math.abs(diff) > ROUNDING || !gains) return { status: 'unbalanced', lines: [], fingerprint: `${base}unbalanced`, reason: `Awaken's lines are off by ${diff} cents.` };
+    if (Math.abs(diff) > ROUNDING || !gains) return { status: 'unbalanced', lines: [], fingerprint: `${base}unbalanced`, reason: `Its lines are off by ${diff} cents.` };
     out.push(diff > 0 ? { accountId: gains, credit: diff, memo: 'Rounding' } : { accountId: gains, debit: -diff, memo: 'Rounding' });
   }
   const fingerprint = createHash('sha256')
@@ -346,7 +375,7 @@ const describe = (t: { label: string | null; title: string | null; chain: string
  * that is closed is not touched: a correction to it is booked on the first open day.
  */
 export async function bookCrypto(ctx: Ctx, txnIds: string[]): Promise<{ booked: number; rebooked: number; waiting: number }> {
-  const sys = systemCtx(ctx.db, ctx.companyId, 'Awaken ledger');
+  const sys = systemCtx(ctx.db, ctx.companyId, 'Crypto ledger');
   let booked = 0;
   let rebooked = 0;
   let waiting = 0;
@@ -379,7 +408,7 @@ export async function bookCrypto(ctx: Ctx, txnIds: string[]): Promise<{ booked: 
       }
       const date = closed ? open! : day;
       if (t.entry_id) {
-        await reverseEntryIn(sys, tx, t.entry_id, { date, memo: `Awaken recalculated: ${describe(t)}` });
+        await reverseEntryIn(sys, tx, t.entry_id, { date, memo: `Recalculated: ${describe(t)}` });
         rebooked++;
       }
       let entryId: string | null = null;
@@ -465,28 +494,32 @@ export async function listCryptoAccounts(ctx: Ctx): Promise<CryptoLedgerAccount[
 
 /**
  * Says where one of Awaken's accounts goes in Ducat's chart, for every transaction that uses it: those waiting are
- * booked, and those already booked to somewhere else are reversed and booked again.
+ * booked, and those already booked to somewhere else are reversed and booked again. `also` takes others to the same
+ * place in one go (sales and what they cost, which together are the gain), so a transaction is booked again only once.
  */
 export async function mapCryptoAccount(
   ctx: Ctx,
   id: string,
   to: { target: 'wallet' } | { target: 'account'; accountId: string } | { target: null },
+  also: string[] = [],
 ): Promise<{ account: CryptoLedgerAccount; booked: number; rebooked: number; waiting: number }> {
   requirePost(ctx);
-  const [a] = await ctx.db.query<{ id: string; name: string }>(`select id, name from crypto_ledger_accounts where company_id = $1 and id = $2`, [ctx.companyId, id]);
-  if (!a) fail('not_found', `No Awaken account ${id}.`);
+  const ids = [...new Set([id, ...also])];
+  const found = await ctx.db.query<{ id: string; name: string }>(`select id, name from crypto_ledger_accounts where company_id = $1 and id = any($2::uuid[])`, [ctx.companyId, ids]);
+  const missing = ids.find((x) => !found.some((a) => a.id === x));
+  if (missing) fail('not_found', `No crypto account ${missing}.`);
   if (to.target === 'account') {
     const [acc] = await ctx.db.query(`select 1 from accounts where company_id = $1 and id = $2 and is_active`, [ctx.companyId, to.accountId]);
     if (!acc) fail('validation', 'Choose an active account in this chart.');
   }
   await ctx.db.query(
-    `update crypto_ledger_accounts set target = $3, account_id = $4, mapped_by = 'person', updated_at = now() where company_id = $1 and id = $2`,
-    [ctx.companyId, id, to.target, to.target === 'account' ? to.accountId : null],
+    `update crypto_ledger_accounts set target = $3, account_id = $4, mapped_by = 'person', updated_at = now() where company_id = $1 and id = any($2::uuid[])`,
+    [ctx.companyId, ids, to.target, to.target === 'account' ? to.accountId : null],
   );
-  await audit(ctx, 'crypto.account_mapped', 'crypto_ledger_account', id, { name: a!.name, ...to });
+  for (const a of found) await audit(ctx, 'crypto.account_mapped', 'crypto_ledger_account', a.id, { name: a.name, ...to });
   const txns = await ctx.db.query<{ id: string }>(
-    `select distinct crypto_transaction_id as id from crypto_ledger_lines where company_id = $1 and crypto_ledger_account_id = $2`,
-    [ctx.companyId, id],
+    `select distinct crypto_transaction_id as id from crypto_ledger_lines where company_id = $1 and crypto_ledger_account_id = any($2::uuid[])`,
+    [ctx.companyId, ids],
   );
   const result = await bookCrypto(ctx, txns.map((t) => t.id));
   const account = (await listCryptoAccounts(ctx)).find((x) => x.id === id)!;

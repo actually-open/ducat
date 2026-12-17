@@ -587,12 +587,13 @@ describe('feeds, categorization and reports', () => {
     await expectError(createConnection(owner, { provider: 'wallet', credentials: { address: 'cccc' } }), 'conflict');
   });
 
-  it("books a wallet from Awaken's own lines, waits on an unmapped account, and books again when Awaken recalculates", async () => {
+  it("books a wallet from Awaken's own lines, gives every account a place, waits on one taken away, and books again when Awaken recalculates", async () => {
     const W = 'base:ffff';
     const chart: CryptoImport['ledgerAccounts'] = [
       { awakenId: 'eth', name: 'ETH', classification: 'asset', type: 'current_asset', subType: 'coin_asset' },
       { awakenId: 'usdc', name: 'USDC', classification: 'asset', type: 'current_asset', subType: 'coin_asset' },
-      { awakenId: 'sales', name: 'Sale of Assets', classification: 'revenue', type: 'income', subType: 'sales' },
+      // as Awaken sends it: 'investments', not 'sales'
+      { awakenId: 'sales', name: 'Sale of Assets', classification: 'revenue', type: 'income', subType: 'investments' },
       { awakenId: 'cogs', name: 'Cost of Goods Sold', classification: 'expense', type: 'cost_of_goods_sold', subType: null },
       { awakenId: 'gas', name: 'Gas Fees', classification: 'expense', type: 'expense', subType: 'transfer_fees' },
       { awakenId: 'loan', name: 'Loans', classification: 'liability', type: 'other_liability', subType: 'loan_liabilities' },
@@ -651,13 +652,38 @@ describe('feeds, categorization and reports', () => {
     const by = (code: string) => entry.lines.filter((l) => l.accountId === codes.get(code)!.id).reduce((n, l) => n + l.debit - l.credit, 0);
     expect(by('7300')).toBe(-100_000);
     expect(by('6820')).toBe(50);
-    // the borrowing waits: Awaken's loan account has no place in Ducat's chart yet, and its row is not categorized meanwhile
+    // the loan account has a place by default too, so the borrowing is booked
+    expect((await feed('base:0xs2')).status).toBe('posted');
+    expect((await listCryptoAccounts(owner)).find((a) => a.awakenId === 'loan')).toMatchObject({ target: 'account', accountCode: '2500', mappedBy: 'default' });
+    // one read before its account had a default, or cut off before it was booked, is booked by the next sync
+    const borrowed = (await feed('base:0xs2')).crypto_transaction_id;
+    const booked = (await getCryptoTransaction(owner, borrowed)).entryId!;
+    await reverseEntry(owner, booked, { memo: 'test' });
+    await db.query(`update crypto_transactions set status = 'needs_mapping', entry_id = null, booked_version = null where id = $1`, [borrowed]);
+    await db.query(`update source_transactions set status = 'excluded', entry_id = null where crypto_transaction_id = $1`, [borrowed]);
+    await db.query(`update crypto_ledger_accounts set target = null, account_id = null where company_id = $1 and awaken_id = 'loan'`, [owner.companyId]);
+    const both = crypto;
+    crypto = { ledgerAccounts: [], transactions: [], removedKeys: [] };
+    await syncConnection(owner, conn.id);
+    crypto = both;
+    expect((await feed('base:0xs2')).status).toBe('posted');
+    // a person can take its place away: then it waits, and its row is not categorized meanwhile
+    await mapCryptoAccount(owner, (await listCryptoAccounts(owner)).find((a) => a.awakenId === 'loan')!.id, { target: null });
     const s2 = await feed('base:0xs2');
     expect(s2.status).toBe('excluded');
     expect((await getCryptoTransaction(owner, s2.crypto_transaction_id)).status).toBe('needs_mapping');
     const loan = (await listCryptoAccounts(owner)).find((a) => a.awakenId === 'loan')!;
     expect(loan).toMatchObject({ target: null, waiting: 1 });
     expect((await listCryptoAccounts(owner)).find((a) => a.awakenId === 'cogs')).toMatchObject({ target: 'account', accountCode: '7300' });
+
+    // sales and their cost moved together: booked again once, with the gain in the new account
+    const gains = (await listCryptoAccounts(owner)).filter((a) => ['cogs', 'sales'].includes(a.awakenId));
+    const move = (code: string) => mapCryptoAccount(owner, gains[0]!.id, { target: 'account', accountId: codes.get(code)!.id }, [gains[1]!.id]);
+    expect(await move('7100')).toMatchObject({ rebooked: 1, waiting: 0 });
+    const moved = await getEntry(owner, (await getCryptoTransaction(owner, s1.crypto_transaction_id)).entryId!);
+    expect(moved.lines.filter((l) => l.accountId === codes.get('7100')!.id).reduce((n, l) => n + l.debit - l.credit, 0)).toBe(-100_000);
+    await move('7300');
+    view.entryId = (await getCryptoTransaction(owner, s1.crypto_transaction_id)).entryId;
 
     // mapped once, it is booked
     const liability = (await listAccounts(owner)).find((a) => a.type === 'liability')!;

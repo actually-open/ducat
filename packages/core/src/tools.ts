@@ -886,9 +886,9 @@ export const TOOLS: ToolDef<any>[] = [
   }),
   tool({
     name: 'get_crypto_transaction',
-    title: 'One crypto transaction, as Awaken booked it',
+    title: 'One crypto transaction, as it was booked',
     description:
-      "What moved in an on-chain transaction (tokens, amounts, value, cost basis, gain) and Awaken's balanced ledger lines for it, each with the Ducat account it is booked to (null while unmapped). A wallet's feed transaction names it as crypto_transaction_id.",
+      "What moved in an on-chain transaction (tokens, amounts, value, cost basis, gain) and the balanced ledger lines for it, each with the Ducat account it is booked to (null while unmapped). A wallet's feed transaction names it as crypto_transaction_id.",
     scope: 'read',
     input: { crypto_transaction_id: uuid('From a wallet transaction, or list_crypto_transactions.') },
     run: async (ctx, i) => {
@@ -896,7 +896,7 @@ export const TOOLS: ToolDef<any>[] = [
       return {
         ...t,
         transfers: t.transfers.map((x) => ({ ...x, value: x.value == null ? null : money(x.value), basis: x.basis == null ? null : money(x.basis), gain: x.gain == null ? null : money(x.gain) })),
-        lines: t.lines.map((l) => ({ awaken_account: l.awakenAccount.name, ducat_account: l.account ? `${l.account.code} ${l.account.name}` : null, debit: money(l.debit), credit: money(l.credit), asset: l.assetSymbol, amount: l.amount })),
+        lines: t.lines.map((l) => ({ crypto_account: l.awakenAccount.name, ducat_account: l.account ? `${l.account.code} ${l.account.name}` : null, debit: money(l.debit), credit: money(l.credit), asset: l.assetSymbol, amount: l.amount })),
       };
     },
   }),
@@ -904,7 +904,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'list_crypto_transactions',
     title: 'Crypto transactions by status',
     description:
-      'On-chain transactions booked from Awaken\'s ledger. needs_mapping: one of its Awaken accounts has no Ducat account yet (see list_crypto_accounts); closed: it falls in a closed month; unbalanced: Awaken\'s lines do not add up; excluded: spam, hidden or removed.',
+      'On-chain transactions booked from the crypto ledger. needs_mapping: one of its crypto accounts has no Ducat account yet (see list_crypto_accounts); closed: it falls in a closed month; unbalanced: its lines do not add up; excluded: spam, hidden or removed.',
     scope: 'read',
     input: {
       status: z.enum(['booked', 'needs_mapping', 'closed', 'excluded', 'unbalanced']).optional(),
@@ -914,18 +914,18 @@ export const TOOLS: ToolDef<any>[] = [
   }),
   tool({
     name: 'list_crypto_accounts',
-    title: "Awaken's chart and where each account goes",
+    title: 'Crypto accounts and where each one goes',
     description:
-      "Awaken's ledger accounts for this company's wallets, each with the Ducat account it is booked to: target wallet (the wallet's own account under Digital Assets), account (a chosen account), or null (not mapped; its transactions wait). Unmapped first.",
+      "The crypto ledger's accounts for this company's wallets, each with the Ducat account it is booked to: target wallet (the wallet's own account under Digital Assets), account (a chosen account), or null (not mapped; its transactions wait). Unmapped first.",
     scope: 'read',
     input: {},
     run: async (ctx) => listCryptoAccounts(ctx),
   }),
   tool({
     name: 'map_crypto_account',
-    title: "Map one of Awaken's accounts",
+    title: 'Map a crypto account',
     description:
-      "Says where one of Awaken's ledger accounts goes in Ducat's chart. Every crypto transaction that uses it is booked, or reversed and booked again, to match. target wallet sends asset lines to each wallet's own account.",
+      "Says where one of the crypto ledger's accounts goes in the chart of accounts. Every crypto transaction that uses it is booked, or reversed and booked again, to match. target wallet sends asset lines to each wallet's own account.",
     scope: 'post',
     input: {
       crypto_account_id: uuid('From list_crypto_accounts.'),
@@ -940,9 +940,9 @@ export const TOOLS: ToolDef<any>[] = [
   }),
   tool({
     name: 'sync_crypto_ledger',
-    title: "Sync a wallet's ledger from Awaken",
+    title: "Sync a wallet's ledger",
     description:
-      "Reads every crypto transaction Ducat holds again from Awaken, 200 at a time, whatever its ledger version, along with Awaken's chart, and asks Awaken to read the wallets again. What changed (a recalculated cost basis, a removed transaction) is reversed and booked again. Use after Awaken recalculates, or when the books and Awaken disagree. connection_id is a wallet connection from list_connections.",
+      "Reads every crypto transaction Ducat holds again from its source, 200 at a time, whatever its ledger version, along with the crypto accounts, and reads the wallets again. What changed (a recalculated cost basis, a removed transaction) is reversed and booked again. Use after cost basis is recalculated, or when the books look out of step with a wallet. connection_id is a wallet connection from list_connections.",
     scope: 'post',
     input: { connection_id: uuid('A crypto wallet connection, from list_connections.') },
     run: async (ctx, i) => {

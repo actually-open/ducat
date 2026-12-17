@@ -157,7 +157,7 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
         title: `${name} ledger synced`,
         body: !ledger
           ? 'Nothing to read yet.'
-          : `${ledger.read} read again from Awaken. ${changed ? `${changed} booked` : 'The books already matched'}${
+          : `${ledger.read} read again. ${changed ? `${changed} booked` : 'The books already matched'}${
               ledger.waiting ? `, ${ledger.waiting} waiting on account mapping (Settings → Crypto on the web)` : ''
             }.`,
       });
@@ -224,7 +224,7 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
   };
   const items: { label: string; note?: string; danger?: boolean; onPress: () => void }[] = [
     { label: 'Sync now', onPress: () => void sync() },
-    ...(connection.provider === 'wallet' ? [{ label: 'Sync ledger', note: 'Read every transaction again from Awaken', onPress: () => void syncLedger() }] : []),
+    ...(connection.provider === 'wallet' ? [{ label: 'Sync ledger', note: 'Read every transaction again', onPress: () => void syncLedger() }] : []),
     ...(reconnects && !connection.paused
       ? [{ label: 'Reconnect', note: provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Save a new key', onPress: () => after(() => void reconnect()) }]
       : []),

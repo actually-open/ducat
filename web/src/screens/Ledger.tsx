@@ -4,7 +4,7 @@ import { isoToday, parseMoney } from '@florin/shared';
 import type { Entry, EntryBody } from '@florin/shared';
 import { isNotFound } from '../lib/api';
 import { isIsoDay } from '../lib/dates';
-import { actorKindLabel, auditActionLabel, channelLabel, dateTime, day, decimal, fullDay, sourceTypeLabel, timeAgo } from '../lib/format';
+import { actorName, actorKindLabel, auditActionLabel, channelLabel, dateTime, day, decimal, fullDay, sourceTypeLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery, useQueryParams } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
@@ -174,7 +174,7 @@ export function Ledger() {
                     <td className="nowrap">
                       <span className="actor">
                         <Icon name={e.actorKind === 'agent' || proposer(e) ? 'sparkle' : e.actorKind === 'rule' ? 'rules' : e.actorKind === 'user' ? 'check' : 'refresh'} size={13} />
-                        {e.actorLabel}
+                        {actorName(e.actorLabel)}
                         {proposer(e) && <span className="muted">, proposed by {proposer(e)}</span>}
                       </span>
                     </td>
@@ -374,7 +374,7 @@ function EntryDetailInner({ entryId }: { entryId: string }) {
                     <div>
                       <p className="timeline-title">{auditActionLabel(event.action)}</p>
                       <p className="muted small">
-                        {event.actorLabel} ({actorKindLabel(event.actorKind).toLowerCase()}) · {channelLabel(event.channel)} ·{' '}
+                        {actorName(event.actorLabel)} ({actorKindLabel(event.actorKind).toLowerCase()}) · {channelLabel(event.channel)} ·{' '}
                         <time dateTime={event.createdAt} title={timeAgo(event.createdAt)}>
                           {dateTime(event.createdAt)}
                         </time>
@@ -398,7 +398,7 @@ function EntryDetailInner({ entryId }: { entryId: string }) {
                   label: 'Posted by',
                   value: (
                     <span className="stack-end">
-                      <span>{entry.actorLabel}</span>
+                      <span>{actorName(entry.actorLabel)}</span>
                       <Badge tone={entry.actorKind === 'agent' ? 'accent' : 'neutral'}>{actorKindLabel(entry.actorKind)}</Badge>
                     </span>
                   ),

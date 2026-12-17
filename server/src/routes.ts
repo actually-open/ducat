@@ -978,7 +978,7 @@ export function companyRoutes(deps: Deps): Router {
   });
   /** Where one of Awaken's accounts goes in this chart: every transaction that uses it is booked (again) to match. */
   r.patch('/crypto/accounts/:id', requireSession, async (req, res) => {
-    const input = body(
+    const to = body(
       req,
       z.discriminatedUnion('target', [
         z.object({ target: z.literal('wallet') }),
@@ -986,7 +986,9 @@ export function companyRoutes(deps: Deps): Router {
         z.object({ target: z.null() }),
       ]),
     );
-    res.json(await core.mapCryptoAccount(ctxOf(req), id(req), input));
+    // others to map to the same place with it
+    const { also } = body(req, z.object({ also: z.array(z.string().uuid()).max(50).default([]) }));
+    res.json(await core.mapCryptoAccount(ctxOf(req), id(req), to, also));
   });
   r.get('/crypto/transactions', async (req, res) => {
     const q = z

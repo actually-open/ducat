@@ -607,7 +607,7 @@ export async function excludeTransaction(ctx: Ctx, txnId: string, reason: string
 export async function restoreTransaction(ctx: Ctx, txnId: string): Promise<SourceTransaction> {
   requirePost(ctx);
   const [crypto] = await ctx.db.query(`select 1 from source_transactions where company_id = $1 and id = $2 and crypto_transaction_id is not null`, [ctx.companyId, txnId]);
-  if (crypto) fail('conflict', "This is booked from Awaken's ledger. Map its Awaken accounts instead of categorizing it.");
+  if (crypto) fail('conflict', 'This is booked from the crypto ledger. Map its crypto accounts instead of categorizing it.');
   await ctx.db.query(
     `update source_transactions set status = 'needs_review'
       where company_id = $1 and id = $2 and status = 'excluded'`,

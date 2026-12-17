@@ -1,5 +1,5 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { CryptoMapping, DeleteWalletDialog } from './CryptoLedger';
+import { DeleteWalletDialog } from './CryptoLedger';
 import { Popover } from '../ui/AccountPicker';
 import { TrackingBlock } from './Tracking';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -77,7 +77,6 @@ const SECTIONS = [
   { key: 'people', label: 'People' },
   { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
-  { key: 'crypto', label: 'Crypto' },
   { key: 'profile', label: 'Profile' },
   { key: 'signin', label: 'Account Security' },
 ] as const;
@@ -102,8 +101,6 @@ const ALIASES: Record<string, SectionKey> = {
   '2fa': 'signin',
   account: 'profile',
   team: 'people',
-  awaken: 'crypto',
-  wallets: 'crypto',
   members: 'people',
   users: 'people',
   invite: 'people',
@@ -120,6 +117,8 @@ const ALIASES: Record<string, SectionKey> = {
 };
 /** The keys and the agent setup steps have a page of their own now; old links still land on it. */
 const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-keys']);
+/** Where crypto is booked is a page under More now. */
+const MOVED_TO_CRYPTO = new Set(['crypto', 'wallets']);
 /** Linking a bank is the Accounts page now. */
 const MOVED_TO_ACCOUNTS = new Set(['connections', 'banks', 'bank']);
 
@@ -134,7 +133,6 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
   people: () => <PeopleSection />,
   channels: () => <MessagingSection />,
   ai: () => <AiIntegrationsSection />,
-  crypto: () => <CryptoMapping />,
   profile: () => <ProfileSection />,
   signin: () => <SecuritySection />,
 };
@@ -162,11 +160,14 @@ export function Settings() {
 
   // the address follows the section being read, without telling the router: a new route would scroll the page to the top
   useEffect(() => {
+    // on its way to the page this section moved to
+    if (!known) return;
     const url = path(active === 'company' ? 'settings' : `settings/${active}`) + window.location.search;
     if (window.location.pathname + window.location.search !== url) window.history.replaceState(window.history.state, '', url);
-  }, [active, path]);
+  }, [active, known, path]);
 
   if (MOVED_TO_API_KEYS.has(section ?? '')) return <Navigate to={path('api-keys')} replace />;
+  if (MOVED_TO_CRYPTO.has(section ?? '')) return <Navigate to={path('crypto')} replace />;
   if (MOVED_TO_ACCOUNTS.has(section ?? '')) return <Navigate to={`${path('accounts')}${search}`} replace />;
   if (!known) return <Navigate to={path('settings')} replace />;
 
@@ -1120,15 +1121,15 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
         title: `${c.displayName} ledger synced`,
         body: ledger
           ? [
-              `${plural(ledger.read, 'transaction')} read again from Awaken`,
+              `${plural(ledger.read, 'transaction')} read again`,
               changed ? `${changed} booked` : 'the books already matched',
-              ledger.removed ? `${ledger.removed} removed at Awaken, reversed` : null,
+              ledger.removed ? `${ledger.removed} no longer on record, reversed` : null,
               ledger.waiting ? `${ledger.waiting} waiting on account mapping` : null,
             ]
               .filter(Boolean)
               .join(', ') + '.'
           : 'Nothing to read yet.',
-        action: ledger?.waiting ? { label: 'Map accounts', to: path('settings/crypto') } : undefined,
+        action: ledger?.waiting ? { label: 'Map accounts', to: path('crypto') } : undefined,
       });
     } catch (err) {
       toast({ tone: 'error', title: `${c.displayName} ledger could not sync`, body: errorMessage(err) });
@@ -1776,7 +1777,7 @@ function ConnectionCard({
                       <Icon name="refresh" size={15} />
                       <span className="menu-item-text">
                         <span>Sync ledger</span>
-                        <span className="menu-item-detail">Read every transaction again from Awaken</span>
+                        <span className="menu-item-detail">Read every transaction again</span>
                       </span>
                     </button>
                   )}

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isoToday } from '@florin/shared';
 import type { AuditEvent } from '@florin/shared';
-import { auditActionLabel, channelLabel, monthLabel, plural, splitAccountName, timeAgo } from '../lib/format';
+import { actorName, auditActionLabel, channelLabel, monthLabel, plural, splitAccountName, timeAgo } from '../lib/format';
 import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
 import { quickBooksStarted, setQuickBooksStarted } from '../lib/quickbooks-start';
@@ -301,7 +301,7 @@ export function Home() {
                         <span className="activity-text">
                           <span className="activity-title">{line.title}</span>
                           <span className="activity-detail">
-                            {event.actorLabel} · {channelLabel(event.channel)}
+                            {actorName(event.actorLabel)} · {channelLabel(event.channel)}
                           </span>
                         </span>
                         <time className="activity-time" dateTime={event.createdAt}>

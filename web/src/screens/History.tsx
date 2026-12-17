@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import type { HistoryChange, HistoryItem, RestoreTransactionChange } from '@florin/shared';
 import { errorMessage } from '../lib/api';
-import { channelLabel, dateTime, day, plural } from '../lib/format';
+import { actorName, channelLabel, dateTime, day, plural } from '../lib/format';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { Icon, type IconName } from '../ui/Icon';
@@ -78,7 +78,7 @@ export function History() {
                     <p className="muted history-meta">
                       {[
                         dateTime(item.startedAt),
-                        item.actorLabel,
+                        actorName(item.actorLabel),
                         item.kind === 'save_point' ? 'save point' : item.actorKind === 'system' ? null : `via ${channelLabel(item.channel)}`,
                         item.changes > 1 ? plural(item.changes, 'change') : null,
                       ].filter(Boolean).join(' · ')}
