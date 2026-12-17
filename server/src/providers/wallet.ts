@@ -335,6 +335,7 @@ function cryptoOf(txn: awaken.AwakenTransaction, walletOf: WalletOf, rows: { acc
     title: txn.title,
     ledgerVersion: txn.ledgerVersion ?? null,
     excluded: txn.isHidden || txn.isSpam,
+    link: txn.link ?? null,
     rows: rows.map((r) => ({ accountExternalId: r.accountExternalId, externalId: r.transaction.externalId })),
     transfers: [
       ...txn.transfers.map((x) => ({
@@ -553,7 +554,7 @@ async function sync(credentials: Record<string, string>, cursor: string | null, 
   const crypto: CryptoImport = { ledgerAccounts: [], transactions: read.crypto, removedKeys: [], ...(opts?.resyncLedger ? { refresh: true } : {}) };
   let versionsAt = from?.versionsAt;
   const changedTxns: awaken.AwakenTransaction[] = [];
-  if (from && opts?.cryptoVersions && (opts.resyncLedger || !versionsAt || now - versionsAt > VERSIONS_EVERY_MS)) {
+  if (from && opts?.cryptoVersions && (opts.resyncLedger || opts.recalculated || !versionsAt || now - versionsAt > VERSIONS_EVERY_MS)) {
     const changed = await readChanged(ref, await opts.cryptoVersions(), new Set(targets.map((t) => t.chain.awaken)), opts.resyncLedger);
     changedTxns.push(...changed.txns);
     for (const txn of changed.txns) {
@@ -608,6 +609,18 @@ async function readBalances(credentials: Record<string, string>, cursor: string 
   return out;
 }
 
+// ---------------------------------------------------------------- two transactions that are one move
+
+/** Awaken's ids for these keys now: an id changes when Awaken re-imports the wallet, the key does not. */
+async function idsOf(ref: string, keys: string[]): Promise<string[]> {
+  const found = await awaken.compareLedger(ref, keys.map((key) => ({ key, version: '' })));
+  return keys.map((key) => {
+    const txn = found.transactions.find((t) => t.key === key);
+    if (!txn) throw new ProviderError('One of these transactions is no longer on record. Sync the wallet, then try again.');
+    return txn.id;
+  });
+}
+
 // ---------------------------------------------------------------- the provider
 
 export const walletProvider: Provider = {
@@ -637,4 +650,15 @@ export const walletProvider: Provider = {
   },
   sync: (credentials, cursor, opts) => sync(credentials, cursor, opts),
   balances: (credentials, cursor, context) => readBalances(credentials, cursor, context),
+  async link({ type, keys }, context) {
+    requireAwaken();
+    const ref = userOf(context);
+    return awaken.linkTransactions(ref, type, (await idsOf(ref, keys)) as [string, string]);
+  },
+  async unlink(key, context) {
+    requireAwaken();
+    const ref = userOf(context);
+    await awaken.unlinkTransaction(ref, (await idsOf(ref, [key]))[0]!);
+  },
+  recalculating: (context) => awaken.recalculating(userOf(context)),
 };

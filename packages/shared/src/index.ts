@@ -758,6 +758,9 @@ export function createClient(options: ClientOptions = {}) {
           patch<{ account: CryptoLedgerAccount; booked: number; rebooked: number; waiting: number }>(`${c}/crypto/accounts/${id}`, { ...to, also }),
         /** What crypto sent to or received from outside was for; null puts it back where such money goes by default. */
         categorizeCrypto: (id: string, accountId: string | null) => patch<CryptoTransactionView>(`${c}/crypto/transactions/${id}`, { accountId }),
+        /** Says two crypto transactions are one move of the company's own money; books follow once recalculated. */
+        linkCrypto: (transactionIds: [string, string]) => post<CryptoTransactionView>(`${c}/crypto/links`, { transactionIds }),
+        unlinkCrypto: (id: string) => request<CryptoTransactionView>('DELETE', `${c}/crypto/links/${id}`),
         /** What moved in a wallet transaction, and Awaken's lines for it. */
         cryptoTransaction: (id: string) => get<CryptoTransactionView>(`${c}/crypto/transactions/${id}`),
         scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>

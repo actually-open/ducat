@@ -398,3 +398,53 @@ describe("Awaken's ledger for the books", () => {
     expect(calls.some((c) => c.path.endsWith('/account_syncs'))).toBe(true);
   });
 });
+
+describe('linking two transactions', () => {
+  const LINKS = `/api/users/${REF}/transaction_links`;
+  /** Awaken with the history above, answering its link endpoints with `reply`. */
+  const withLinks = (reply: Handler): Call[] => {
+    awakenWithBase();
+    const base = globalThis.fetch;
+    const calls = stubAwaken((c) => (c.path.startsWith(LINKS) || c.path.endsWith('/active-recalculate-job') ? reply(c) : undefined));
+    const links = globalThis.fetch;
+    vi.stubGlobal('fetch', (input: unknown, init: never) =>
+      (/transaction_links|active-recalculate-job/.test(String(input)) ? links : base)(input as never, init));
+    return calls;
+  };
+
+  it('links by the ids Awaken has now, and takes a link apart', async () => {
+    const calls = withLinks((c) => (c.method === 'POST' ? { status: 201, body: { link: { id: 'bdg_1', type: 'bridge' }, jobId: 'j' } } : { body: { transactionIds: ['t1', 't2'], jobId: 'j' } }));
+    expect(await walletProvider.link!({ type: 'bridge', keys: ['base:idp:2', 'base:idp:1'] }, CONTEXT)).toEqual({ id: 'bdg_1', type: 'bridge' });
+    expect(calls[0]).toMatchObject({ method: 'POST', body: { type: 'bridge', transactionIds: ['t2', 't1'] } });
+    await walletProvider.unlink!('base:idp:1', CONTEXT);
+    expect(calls[1]).toMatchObject({ method: 'DELETE', path: `${LINKS}/t1` });
+    await expect(walletProvider.unlink!('base:idp:99', CONTEXT)).rejects.toThrow('no longer on record');
+  });
+
+  it('says why a link is refused in plain words, and that an older Awaken cannot link', async () => {
+    const link = () => walletProvider.link!({ type: 'bridge', keys: ['base:idp:2', 'base:idp:1'] }, CONTEXT);
+    withLinks(() => ({ status: 400, body: { message: 'Both selected transactions send funds out of your accounts.' } }));
+    await expect(link()).rejects.toThrow(/^Both selected transactions send funds out of your accounts\.$/);
+    withLinks(() => undefined);
+    await expect(link()).rejects.toThrow('not available yet');
+  });
+
+  it('knows whether a recalculation is running, and then looks at the ledger before the daily check', async () => {
+    withLinks(() => ({ body: { status: 'in_progress' } }));
+    expect(await walletProvider.recalculating!(CONTEXT)).toBe(true);
+    withLinks(() => ({ body: null }));
+    expect(await walletProvider.recalculating!(CONTEXT)).toBe(false);
+
+    awakenWithBase();
+    const known = new Map(HISTORY.map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    const second = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
+    const looked = (calls: Call[]) => calls.some((c) => c.path.endsWith('/ledger_versions'));
+    let calls = awakenWithBase();
+    await walletProvider.sync({ network: 'base', address: ME }, second.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
+    expect(looked(calls)).toBe(false);
+    calls = awakenWithBase();
+    await walletProvider.sync({ network: 'base', address: ME }, second.cursor!, { ...CONTEXT, cryptoVersions: async () => known, recalculated: true });
+    expect(looked(calls)).toBe(true);
+  });
+});

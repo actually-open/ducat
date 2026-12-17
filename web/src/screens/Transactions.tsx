@@ -488,6 +488,13 @@ export function Transactions() {
       },
     );
 
+  const linkCrypto = (ids: [string, string], rowIds: string[]) =>
+    act(rowIds, async () => {
+      const { link } = await api.linkCrypto(ids);
+      setSelected(new Set());
+      return `Linked as ${link?.type === 'bridge' ? 'a bridge' : 'a transfer'}. Your books update once the cost basis is recalculated`;
+    });
+
   const runCategorizer = async () => {
     setCategorizing(true);
     try {
@@ -525,6 +532,9 @@ export function Transactions() {
   const acceptable = selectedRows.filter(withSuggestion);
   const excludable = selectedRows.filter((r) => r.status === 'needs_review');
   const recategorizable = selectedRows.filter(categorizable);
+  // two crypto transactions (a network fee is a row of the one that paid it) can be the two sides of one move
+  const cryptoIds = [...new Set(selectedRows.map((r) => r.cryptoTransactionId))];
+  const linkable = cryptoIds.length === 2 && cryptoIds.every((id) => id) ? (cryptoIds as [string, string]) : null;
   const selectable = tab !== 'excluded' && canPost;
   const pageSelected = rows.length > 0 && selected.size === rows.length;
   const everyMatch = allMatching && pageSelected;
@@ -686,6 +696,17 @@ export function Transactions() {
               lead={leadTypes(recategorizable.some((r) => r.amount > 0) && !recategorizable.some((r) => r.amount < 0) ? 1 : -1)}
               onChange={(id, a) => void categorizeMany(recategorizable, id, a.name, everyMatch)}
             />
+            {linkable && !everyMatch && (
+              <Button
+                size="sm"
+                icon="swap"
+                disabled={selectedRows.some((r) => busy.has(r.id))}
+                title="One sent what the other received: the cost carries over, and it does not count as a sale"
+                onClick={() => void linkCrypto(linkable, selectedRows.map((r) => r.id))}
+              >
+                Link as {new Set(selectedRows.map((r) => r.onchain?.network)).size > 1 ? 'bridge' : 'transfer'}
+              </Button>
+            )}
             {(tab === 'review' || excludable.length > 0) && !everyMatch && (
               <Button size="sm" icon="eyeOff" disabled={excludable.length === 0} onClick={() => void exclude(excludable)}>
                 Exclude

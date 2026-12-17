@@ -131,6 +131,45 @@ function PaymentCategory({ id, payment }: { id: string; payment: NonNullable<Cry
   );
 }
 
+/** The other side of a transfer or bridge, and the way to take the two apart. */
+function LinkedWith({ id, txn }: { id: string; txn: CryptoTransactionView }) {
+  const { api, path, invalidate, canPost } = useCompany();
+  const toast = useToast();
+  const action = useAction();
+  const { link, recalculating } = txn;
+  if (!link) return recalculating ? <Notice>The cost basis is being recalculated. This updates by itself when it is done.</Notice> : null;
+  const what = link.type === 'bridge' ? 'bridge' : 'transfer';
+  const other = link.with;
+  const unlink = () =>
+    void action.run(async () => {
+      await api.unlinkCrypto(id);
+      invalidate('transactions', 'entries');
+      toast({ tone: 'success', key: 'txn', title: 'Unlinked. Your books update once the cost basis is recalculated' });
+    });
+  return (
+    <>
+      <Notice
+        title={`Linked as a ${what}`}
+        action={
+          canPost && (
+            <Button size="sm" onClick={unlink} busy={action.busy}>
+              Unlink
+            </Button>
+          )
+        }
+      >
+        {recalculating ? 'The cost basis is being recalculated. This updates by itself when it is done.' : 'The cost carries over to the other side, so it does not count as a sale.'}{' '}
+        {other?.sourceTransactionId && (
+          <Link to={path(`transactions?tab=all&txn=${other.sourceTransactionId}`)} className="link">
+            See the other side
+          </Link>
+        )}
+      </Notice>
+      <FormError message={action.error} />
+    </>
+  );
+}
+
 /** The transfers and ledger impact of one wallet transaction, in its drawer. */
 export function CryptoBreakdown({ id }: { id: string }) {
   const { api, versions, path, currency } = useCompany();
@@ -143,7 +182,8 @@ export function CryptoBreakdown({ id }: { id: string }) {
   const debits = t.lines.reduce((n, l) => n + l.debit, 0);
   return (
     <div className="crypto-breakdown">
-      {t.payment && t.status !== 'excluded' && <PaymentCategory id={id} payment={t.payment} />}
+      <LinkedWith id={id} txn={t} />
+      {t.payment && !t.link && t.status !== 'excluded' && <PaymentCategory id={id} payment={t.payment} />}
       <div className="crypto-breakdown-head">
         <span className="section-label">Transfers</span>
         <Badge tone={status.tone}>{status.label}</Badge>
