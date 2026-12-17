@@ -100,7 +100,7 @@ const HOLDINGS = {
 };
 
 /** Awaken with a user that already has this Base wallet, and the history above. */
-function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versions?: unknown[]; holdings?: unknown } = {}): Call[] {
+function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versions?: unknown[]; listed?: unknown[]; holdings?: unknown } = {}): Call[] {
   const history = opts.history ?? HISTORY;
   return stubAwaken((c) => {
     if (c.path === `/api/users/${REF}/user`) return { body: { id: 'client' } };
@@ -121,8 +121,8 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versi
     if (c.path === `/api/users/${REF}/holdings`) return { body: opts.holdings ?? HOLDINGS };
     if (c.path === `/api/users/${REF}/ledger_accounts`) return { body: { accounts: CHART } };
     if (c.path === `/api/users/${REF}/ledger_versions`) {
-      // every transaction's key and version, spam included
-      return { body: { versions: (opts.versions ?? history).map((t: any) => ({ id: t.id, key: t.key, version: t.ledgerVersion ?? 'v1' })), nextCursor: null, hasMore: false } };
+      // every transaction's key and version, spam included; `listed` is what a list read while Awaken changed shows
+      return { body: { versions: (opts.listed ?? opts.versions ?? history).map((t: any) => ({ id: t.id, key: t.key, version: t.ledgerVersion ?? 'v1' })), nextCursor: null, hasMore: false } };
     }
     if (c.path === `/api/users/${REF}/ledger_sync` && c.method === 'POST') {
       // Awaken compares the versions Ducat sends: what changed comes back whole, what it no longer has by key
@@ -339,11 +339,11 @@ describe("Awaken's ledger for the books", () => {
     const calls = awakenWithBase({ versions: recalculated });
     const known = new Map(HISTORY.map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
     const next = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
-    // Awaken's whole list is compared here, and only the swap is read again
+    // Awaken's whole list is compared here; only the swap is read again, and the missing income is asked about
     expect(calls.filter((c) => c.path.endsWith('/ledger_versions'))).toHaveLength(1);
     const compared = calls.filter((c) => c.path.endsWith('/ledger_sync'));
     expect(compared).toHaveLength(1);
-    expect(compared[0]!.body.transactions).toEqual([{ key: 'base:idp:2', version: '' }]);
+    expect(compared[0]!.body.transactions).toEqual([{ key: 'base:idp:2', version: '' }, { key: 'base:idp:3', version: 'v1' }]);
     const swap = next.crypto!.transactions.find((t) => t.awakenKey === 'base:idp:2')!;
     expect(swap.ledgerVersion).toBe('v2');
     expect(swap.lines.find((l) => l.awakenLedgerAccountId === 'l-cogs')!.debit).toBe(9_000);
@@ -368,6 +368,18 @@ describe("Awaken's ledger for the books", () => {
     expect(calls.find((c) => c.path.endsWith('/ledger_sync'))!.body.transactions).toEqual([{ key: 'base:idp:old', version: '' }]);
     expect(next.crypto!.transactions.map((t) => t.awakenKey)).toContain('base:idp:old');
     expect(next.transactions.some((r) => r.transaction.externalId === 'base:0xold')).toBe(true);
+    expect(next.crypto!.removedKeys).toEqual([]);
+  });
+
+  it('removes nothing that Awaken still has, though its list missed it', async () => {
+    awakenWithBase();
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    vi.setSystemTime(NOW + 24 * 3_600_000);
+    // re-imported while the pages were read: the swap is on none of them, but Awaken has it
+    const calls = awakenWithBase({ listed: HISTORY.filter((t: any) => t.id !== 't2') });
+    const known = new Map(HISTORY.map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
+    const next = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, cryptoVersions: async () => known });
+    expect(calls.find((c) => c.path.endsWith('/ledger_sync'))!.body.transactions).toEqual([{ key: 'base:idp:2', version: 'v1' }]);
     expect(next.crypto!.removedKeys).toEqual([]);
   });
 

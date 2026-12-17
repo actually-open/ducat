@@ -392,7 +392,9 @@ const VERSIONS_EVERY_MS = 20 * 3_600_000;
  * - a key Ducat lacks is new: one a re-import or a late backfill put behind the paging cursor, which pages by when a
  *   transaction happened;
  * - a different version was recalculated (a cost basis moved, a sale took another lot);
- * - a key Awaken no longer lists was removed.
+ * - a key missing from the list may have been removed. The list takes several requests, and a re-import between two of
+ *   them gives a transaction a new id that can land on a page already read, so Awaken is asked about each missing key
+ *   directly, and only those it confirms are gone count as removed.
  * New and changed ones are then read whole, 200 to a call. `everything` (Sync ledger) reads every one again.
  * `chains` keeps out new keys on chains this connection does not read: another connection's wallets.
  */
@@ -409,12 +411,15 @@ async function readChanged(ref: string, known: Map<string, string>, chains: Set<
     .filter(([key, version]) => (known.has(key) ? everything || known.get(key) !== version : chains.has(key.slice(0, key.indexOf(':')))))
     .map(([key]) => ({ key, version: '' }));
   // an Awaken user that lists nothing at all was more likely reset than emptied: nothing is removed on its word
-  const removed = theirs.size ? [...known.keys()].filter((k) => !theirs.has(k)) : [];
+  const missing = theirs.size ? [...known].filter(([key]) => !theirs.has(key)).map(([key, version]) => ({ key, version: everything ? '' : version })) : [];
+  const asked = [...wanted, ...missing];
+  const removed: string[] = [];
   const txns: awaken.AwakenTransaction[] = [];
   let currency = 'USD';
-  for (let i = 0; i < wanted.length; i += awaken.LEDGER_BATCH) {
-    const got = await awaken.compareLedger(ref, wanted.slice(i, i + awaken.LEDGER_BATCH));
+  for (let i = 0; i < asked.length; i += awaken.LEDGER_BATCH) {
+    const got = await awaken.compareLedger(ref, asked.slice(i, i + awaken.LEDGER_BATCH));
     currency = got.currency;
+    removed.push(...got.removed.filter((key) => known.has(key)));
     // a new one Awaken is still valuing waits: it is still new next time
     txns.push(...got.transactions.filter((t) => t.valued || known.has(t.key)));
   }
