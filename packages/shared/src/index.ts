@@ -5,6 +5,8 @@
  */
 import type {
   AmortizationSchedule,
+  CryptoLedgerAccount,
+  CryptoTransactionView,
   AccountDeletionCompany,
   Account,
   AccountPlacement,
@@ -730,6 +732,8 @@ export function createClient(options: ClientOptions = {}) {
         connect: (provider: ProviderId, credentials: Record<string, string> = {}, displayName?: string) =>
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
+        /** A crypto wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match. */
+        syncLedger: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/ledger-sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
         /** Stripe payouts the bank feed already booked as income: connecting Stripe rebooks each that matches as a transfer. */
         bookedDeposits: (provider: 'stripe' | 'shopify' | 'whop') => get<{ count: number; total: number }>(`${c}/connections/${provider}/booked-deposits`),
@@ -743,6 +747,13 @@ export function createClient(options: ClientOptions = {}) {
         disconnectQuickBooks: () => del(`${c}/quickbooks/connection`),
         /** Asks the Ducat team to do the QuickBooks import; also lets the team see the books. */
         askQuickBooksHelp: (note: string | null) => post<MigrationRequest>(`${c}/quickbooks/help`, { note }),
+        /** Awaken's chart for the company's wallets, each with the Ducat account it books to. */
+        cryptoAccounts: () => get<CryptoLedgerAccount[]>(`${c}/crypto/accounts`),
+        /** Where one of Awaken's accounts goes; every transaction that uses it is booked again to match. */
+        mapCryptoAccount: (id: string, to: { target: 'wallet' } | { target: 'account'; accountId: string } | { target: null }) =>
+          patch<{ account: CryptoLedgerAccount; booked: number; rebooked: number; waiting: number }>(`${c}/crypto/accounts/${id}`, to),
+        /** What moved in a wallet transaction, and Awaken's lines for it. */
+        cryptoTransaction: (id: string) => get<CryptoTransactionView>(`${c}/crypto/transactions/${id}`),
         scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>
           post<QbRun>(`${c}/quickbooks/runs`, source),
         quickBooksRun: (id: string) => get<QbRun>(`${c}/quickbooks/runs/${id}`),

@@ -968,6 +968,41 @@ export function companyRoutes(deps: Deps): Router {
   r.post('/connections/:id/sync', heavyLimit, async (req, res) => {
     res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model }));
   });
+  /** Sync ledger, for a crypto wallet: read every transaction again from Awaken in batches and book what changed. */
+  r.post('/connections/:id/ledger-sync', heavyLimit, async (req, res) => {
+    res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model, resyncLedger: true }));
+  });
+  // ------------------------------------------------------------ crypto booked from Awaken's ledger
+  r.get('/crypto/accounts', async (req, res) => {
+    res.json(await core.listCryptoAccounts(ctxOf(req)));
+  });
+  /** Where one of Awaken's accounts goes in this chart: every transaction that uses it is booked (again) to match. */
+  r.patch('/crypto/accounts/:id', requireSession, async (req, res) => {
+    const input = body(
+      req,
+      z.discriminatedUnion('target', [
+        z.object({ target: z.literal('wallet') }),
+        z.object({ target: z.literal('account'), accountId: z.string().uuid() }),
+        z.object({ target: z.null() }),
+      ]),
+    );
+    res.json(await core.mapCryptoAccount(ctxOf(req), id(req), input));
+  });
+  r.get('/crypto/transactions', async (req, res) => {
+    const q = z
+      .object({ status: z.enum(['booked', 'needs_mapping', 'closed', 'excluded', 'unbalanced']).optional(), limit: z.coerce.number().int().min(1).max(500).optional() })
+      .parse(req.query);
+    res.json(await core.listCryptoTransactions(ctxOf(req), q));
+  });
+  r.get('/crypto/transactions/:id', async (req, res) => {
+    res.json(await core.getCryptoTransaction(ctxOf(req), id(req)));
+  });
+  /** Crypto at fair value: what the wallets gained or lost since their lines came in, proposed as one entry to approve. */
+  r.post('/crypto/revaluation', async (req, res) => {
+    const input = body(req, z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).default({}));
+    const made = await core.proposeDigitalAssetRevaluation(ctxOf(req), input);
+    res.status(made.proposal ? 201 : 200).json(made);
+  });
   r.patch('/connections/:id', requireSession, async (req, res) => {
     const { displayName } = body(req, z.object({ displayName: z.string().min(1).max(80) }));
     res.json(await core.renameConnection(ctxOf(req), id(req), displayName));

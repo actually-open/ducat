@@ -51,7 +51,7 @@ export interface AccountPlacement {
 
 // ---- from core/entries.ts
 
-export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
+export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization' | 'crypto';
 
 export interface EntryLine {
   id: string;
@@ -178,6 +178,8 @@ export interface SourceTransaction {
   onchain: OnchainRef | null;
   /** The company's vendor logo, then one from the bank or the business's website. */
   logo: MerchantLogo | null;
+  /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
+  cryptoTransactionId: string | null;
 }
 
 export interface TransferCandidate {
@@ -676,6 +678,75 @@ export interface QbSuggestions {
   categories: { name: string; id: string }[];
 }
 
+// ---- from core/crypto-ledger.ts
+
+export interface CryptoLedgerAccount {
+  id: string;
+  awakenId: string;
+  name: string;
+  classification: string;
+  type: string | null;
+  subType: string | null;
+  /** 'wallet': each line goes to the wallet's own account; 'account': to accountId; null: not mapped. */
+  target: 'wallet' | 'account' | null;
+  accountId: string | null;
+  accountName: string | null;
+  accountCode: string | null;
+  mappedBy: 'default' | 'person';
+  /** Crypto transactions waiting on this account to be mapped. */
+  waiting: number;
+  /** Lines booked through it. */
+  lines: number;
+}
+
+export interface CryptoTransactionView {
+  id: string;
+  awakenKey: string;
+  chain: string | null;
+  txHash: string | null;
+  occurredAt: string;
+  label: string | null;
+  title: string | null;
+  status: 'booked' | 'needs_mapping' | 'closed' | 'excluded' | 'unbalanced';
+  entryId: string | null;
+  transfers: {
+    kind: 'transfer' | 'fee';
+    direction: string | null;
+    from: { sourceAccountId: string; name: string } | null;
+    to: { sourceAccountId: string; name: string } | null;
+    assetSymbol: string | null;
+    assetName: string | null;
+    assetLogo: string | null;
+    amount: string | null;
+    value: number | null;
+    basis: number | null;
+    proceeds: number | null;
+    gain: number | null;
+    income: number | null;
+  }[];
+  /** Awaken's lines and the Ducat account each goes to (null while unmapped). */
+  lines: {
+    awakenAccount: { id: string; name: string; classification: string; subType: string | null };
+    account: { id: string; name: string; code: string } | null;
+    debit: number;
+    credit: number;
+    assetSymbol: string | null;
+    amount: string | null;
+    lots: unknown[];
+  }[];
+}
+
+/** What a Sync ledger read again from Awaken, and what changed in the books for it. */
+export interface LedgerResync {
+  /** Transactions Awaken sent back, in batches. */
+  read: number;
+  /** Ones Awaken no longer has, whose entries are reversed. */
+  removed: number;
+  booked: number;
+  rebooked: number;
+  waiting: number;
+}
+
 // ---- from core/connections.ts
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'coinbase' | 'slash' | 'rho' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -691,8 +762,10 @@ export interface Holding {
   amount: number;
   /** What it was worth then, in minor units. */
   value: number;
-  /** A picture of it, on DeBank's or Helius's own image server, when they have one. */
+  /** A picture of it, from an image server Awaken or a price service runs, when there is one. */
   logo?: string;
+  /** What it cost, in minor units, from Awaken's ledger; it moves when Awaken recalculates. */
+  costBasis?: number;
 }
 
 export interface SourceAccount {
@@ -751,6 +824,8 @@ export interface SyncOutcome extends CategorizeResult {
   newTransactions: number;
   /** Set when a new connection's first sync is still running and the counts are not in yet. */
   syncing?: boolean;
+  /** Set by a Sync ledger: what was read again from Awaken and what changed in the books. */
+  ledger?: LedgerResync;
 }
 
 // ---- from core/categorizer.ts

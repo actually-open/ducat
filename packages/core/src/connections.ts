@@ -1,3 +1,4 @@
+import { type CryptoImport, type LedgerResync, CRYPTO_CLEARING, cryptoVersions, importCrypto, REALIZED_GAINS } from './crypto-ledger';
 import { CONNECTION_COVERED, mayAddConnection, plansEnforced, requireCoveredConnection, requireRoomForConnection } from './plans';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
 import { accountByCode, nextChildCode, SYSTEM } from './accounts';
@@ -25,8 +26,10 @@ export interface Holding {
   amount: number;
   /** What it was worth then, in minor units. */
   value: number;
-  /** A picture of it, on DeBank's or Helius's own image server, when they have one. */
+  /** A picture of it, from an image server Awaken or a price service runs, when there is one. */
   logo?: string;
+  /** What it cost, in minor units, from Awaken's ledger; it moves when Awaken recalculates. */
+  costBasis?: number;
 }
 
 export interface ProviderAccount {
@@ -54,6 +57,8 @@ export interface SyncResult {
    * the history import: quiet, and moving the opening balance back as older lines arrive.
    */
   historyPending?: boolean;
+  /** For wallets read through Awaken: what moved, the lines Awaken booked, and its chart (see crypto-ledger.ts). */
+  crypto?: CryptoImport;
 }
 
 /**
@@ -70,6 +75,7 @@ export interface Provider {
    */
   connect(
     credentials: Record<string, string>,
+    context?: ProviderContext,
   ): Promise<{
     displayName: string;
     externalId?: string | null;
@@ -90,7 +96,12 @@ export interface Provider {
    * What the accounts are worth now, without reading their history: for holdings whose price moves between syncs.
    * One that cannot be read is left out, and keeps the balance it has. Throws when none could be.
    */
-  balances?(credentials: Record<string, string>, cursor: string | null): Promise<ReadBalance[]>;
+  balances?(credentials: Record<string, string>, cursor: string | null, context?: ProviderContext): Promise<ReadBalance[]>;
+}
+
+/** Who a provider is working for, for one that keeps its own record of each company (Awaken, for wallets). */
+export interface ProviderContext {
+  companyId: string;
 }
 
 /** A balance read between syncs. */
@@ -104,6 +115,12 @@ export interface ReadBalance {
 export interface SyncOptions {
   /** Read from this day (YYYY-MM-DD) instead of where the cursor says, and return the cursor as usual. */
   from?: string;
+  /** The company the connection belongs to. */
+  companyId?: string;
+  /** Each crypto transaction Ducat holds, by Awaken key, with the ledger version it holds. */
+  cryptoVersions?: () => Promise<Map<string, string>>;
+  /** Sync ledger: read every crypto transaction Ducat holds again from Awaken, in batches, whatever its version. */
+  resyncLedger?: boolean;
 }
 
 /** How far back a connection's one full-history read asks: before any feed Ducat reads was opened. */
@@ -125,14 +142,37 @@ export const availableProviders = (): ProviderId[] => [...providers.keys()];
 
 /** Where wallets go in the chart: an asset account of their own, beside cash. */
 export const DIGITAL_ASSETS = '1400';
+/** What a wallet pays to have its transactions on chain. */
+export const NETWORK_FEES = '6820';
+/** Staking, rewards and airdrops a wallet received. */
+export const CRYPTO_INCOME = '7200';
+/**
+ * Crypto is kept at fair value (ASU 2023-08): what it gained or lost since it came in is booked here, each time
+ * the books are brought to what the wallets hold. A sale needs no account of its own: what it realized is already
+ * in the value booked before it.
+ */
+export const DIGITAL_ASSET_GAINS = '7310';
+
+/** The accounts crypto needs, made the first time a company has a wallet; an account already at a code is kept. */
+const CRYPTO_ACCOUNTS: [code: string, name: string, type: string, subtype: string][] = [
+  [DIGITAL_ASSETS, 'Digital Assets', 'asset', 'digital_asset'],
+  [NETWORK_FEES, 'Blockchain Network Fees', 'expense', 'operating'],
+  [CRYPTO_INCOME, 'Crypto Income', 'other_income', 'other'],
+  [DIGITAL_ASSET_GAINS, 'Unrealized Gain (Loss) on Digital Assets', 'other_income', 'other'],
+  [REALIZED_GAINS, 'Realized Gain (Loss) on Digital Assets', 'other_income', 'other'],
+  // crypto that came from or went to somewhere outside the wallets, until it is matched with the other side
+  [CRYPTO_CLEARING, 'Crypto Clearing', 'asset', 'current_asset'],
+];
 
 async function ensureDigitalAssets(db: Db, companyId: string): Promise<void> {
-  await db.query(
-    `insert into accounts (company_id, code, name, type, subtype)
-     select $1, $2, 'Digital Assets', 'asset', 'digital_asset'
-      where not exists (select 1 from accounts where company_id = $1 and code = $2)`,
-    [companyId, DIGITAL_ASSETS],
-  );
+  for (const [code, name, type, subtype] of CRYPTO_ACCOUNTS) {
+    await db.query(
+      `insert into accounts (company_id, code, name, type, subtype)
+       select $1, $2, $3, $4, $5
+        where not exists (select 1 from accounts where company_id = $1 and code = $2)`,
+      [companyId, code, name, type, subtype],
+    );
+  }
 }
 
 // ---------------------------------------------------------------- credentials at rest
@@ -336,7 +376,7 @@ export async function createConnection(
   let externalId: string | null = null;
   let claims: string[] = [];
   if (input.provider !== 'csv') {
-    const info = await getProvider(input.provider).connect(credentials);
+    const info = await getProvider(input.provider).connect(credentials, { companyId: ctx.companyId });
     displayName = input.displayName ?? info.displayName;
     externalId = info.externalId ?? null;
     credentials = info.credentials ?? credentials;
@@ -450,7 +490,7 @@ export async function reconnectConnection(
   if (!row || row.status === 'disconnected') fail('not_found', 'No such connection.');
   await requireCoveredConnection(ctx.db, connectionId);
   if (credentials) {
-    const info = await getProvider(row!.provider).connect(credentials);
+    const info = await getProvider(row!.provider).connect(credentials, { companyId: ctx.companyId });
     // a key for a different login would bring in someone else's accounts under these
     if (row!.external_id && info.externalId && info.externalId !== row!.external_id) {
       fail('validation', 'This key is for a different account than the one connected here. Connect it as a new account instead.');
@@ -602,6 +642,8 @@ export interface SyncOutcome extends CategorizeResult {
   newTransactions: number;
   /** Set when a new connection's first sync is still running and the counts are not in yet. */
   syncing?: boolean;
+  /** Set by a Sync ledger: what was read again from Awaken and what changed in the books. */
+  ledger?: LedgerResync;
 }
 
 /**
@@ -611,12 +653,12 @@ export interface SyncOutcome extends CategorizeResult {
 export async function syncConnection(
   ctx: Ctx,
   connectionId: string,
-  opts: { model?: ModelSuggester | null; from?: string } = {},
+  opts: { model?: ModelSuggester | null; from?: string; resyncLedger?: boolean } = {},
 ): Promise<SyncOutcome> {
-  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from });
+  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from, resyncLedger: opts.resyncLedger });
   const categorized = await categorizeTransactions(ctx, fetched.fresh, { model: opts.model, quiet: fetched.quiet || undefined });
   await finishSync(ctx, fetched, categorized.posted.length);
-  return { connectionId, newTransactions: fetched.fresh.length, ...categorized };
+  return { connectionId, newTransactions: fetched.fresh.length, ...categorized, ...(fetched.ledger ? { ledger: fetched.ledger } : {}) };
 }
 
 /** What a sync brought in, before it is categorized: small enough to hand from one job step to the next. */
@@ -627,6 +669,8 @@ export interface FetchedSync {
   fresh: string[];
   /** Old history being filled in: categorize without telling anyone about each. */
   quiet: boolean;
+  /** Set by a Sync ledger. */
+  ledger?: LedgerResync;
 }
 
 /**
@@ -634,7 +678,7 @@ export interface FetchedSync {
  * transaction already stored is matched on the bank's own id. `from` re-reads from that day on providers that
  * can, which a daily pass uses to pick up anything a webhook or a cursor missed.
  */
-export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string } = {}): Promise<FetchedSync> {
+export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string; resyncLedger?: boolean } = {}): Promise<FetchedSync> {
   // a sync can post to the ledger and spend on the model: not for viewers or read-only keys
   requirePropose(ctx);
   if (opts.from) assertDate(opts.from, 'from');
@@ -644,9 +688,12 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   );
   if (!conn) fail('not_found', `No connection ${connectionId}.`);
   if (conn!.status === 'disconnected') fail('conflict', 'This connection has been disconnected.');
+  if (opts.resyncLedger && conn!.provider !== 'wallet') fail('validation', 'Only a crypto wallet has a ledger to sync from Awaken.');
   // a company that went back to the free plan keeps every connection and its history; those past its limit stop syncing
   await requireCoveredConnection(ctx.db, connectionId);
   const provider = getProvider(conn!.provider);
+  // a company whose wallets came before the crypto accounts gets them now, so fees and income have somewhere to go
+  if (conn!.provider === 'wallet') await ensureDigitalAssets(ctx.db, ctx.companyId);
   // after the first sync, once: everything the provider has from before the first year
   const history = conn!.history_synced_at == null && conn!.sync_cursor != null;
   const fullHistory = history && provider.history === true;
@@ -654,7 +701,12 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   let result: SyncResult;
   try {
     const from = fullHistory ? HISTORY_FROM : provider.history && opts.from ? opts.from : undefined;
-    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, from ? { from } : undefined);
+    result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, {
+      ...(from ? { from } : {}),
+      companyId: ctx.companyId,
+      cryptoVersions: () => cryptoVersions(ctx.db, ctx.companyId),
+      ...(opts.resyncLedger ? { resyncLedger: true } : {}),
+    });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     // The provider did not answer, was down, or asked us to slow down: the next scheduled sync will
@@ -706,7 +758,16 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   );
   if (older.size) await moveOpeningBalances(ctx, older);
   await postOpeningBalances(ctx, connectionId);
-  return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory };
+  // a wallet's rows are booked from Awaken's own lines, not categorized one by one
+  let ledger: LedgerResync | undefined;
+  if (result.crypto) {
+    const { linked, ...booking } = await importCrypto(ctx, sourceIds, result.crypto);
+    const keep = fresh.filter((id) => !linked.has(id));
+    fresh.length = 0;
+    fresh.push(...keep);
+    if (opts.resyncLedger) ledger = { read: result.crypto.transactions.length, removed: result.crypto.removedKeys.length, ...booking };
+  }
+  return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory, ...(ledger ? { ledger } : {}) };
 }
 
 /** The last of a sync, once what it brought in is categorized: tell whoever is listening, and check balances. */
@@ -721,8 +782,8 @@ export async function finishSync(ctx: Ctx, fetched: FetchedSync, posted: number)
 }
 
 /**
- * Whether a wallet is due in a pass that runs every few minutes, in SQL, for a row of connections called n. Explorers
- * (Etherscan, Helius, DeBank) limit how many calls a plan has, and books are kept by the day, so a wallet is read once a day, by the
+ * Whether a wallet is due in a pass that runs every few minutes, in SQL, for a row of connections called n. Awaken
+ * reads wallets on its own schedule, and books are kept by the day, so a wallet is read once a day, by the
  * daily pass; this only picks up one that pass missed. One that failed waits hours, not minutes, to be asked for again.
  */
 const WALLET_DUE = `coalesce(greatest(n.last_attempted_at, n.last_synced_at) < now() - case
@@ -794,7 +855,7 @@ export async function refreshBalances(ctx: Ctx, connectionId: string): Promise<{
   const provider = getProvider(conn.provider);
   if (!provider.balances) return { read: 0, changed: 0 };
   await requireCoveredConnection(ctx.db, connectionId);
-  const balances = await provider.balances(decryptCredentials(conn.credentials), conn.sync_cursor);
+  const balances = await provider.balances(decryptCredentials(conn.credentials), conn.sync_cursor, { companyId: ctx.companyId });
   let changed = 0;
   for (const b of balances) {
     // only accounts a sync has already brought in, and still on this connection

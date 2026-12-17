@@ -84,6 +84,8 @@ const KNOWN: Known[] = [
   out('6600', 'expense', /\b(legal|llp|law (firm|office|group)|attorney|clerky|stripe atlas)\b/),
   out('6700', 'expense', /\b(insurance|vouch|embroker|hiscox|the hartford)\b/),
   out('6800', 'expense', /\b(wire fee|monthly (service|maintenance) fee|service charge|overdraft|bank fee|foreign transaction fee)\b/),
+  // what a wallet's sync calls its fees and its income (see the wallet provider)
+  { ...out('6820', 'expense', /\bnetwork fee\b/, 0.95), why: 'A fee paid to the blockchain for a transaction.' },
   out('6810', 'expense', /\b(irs|franchise tax|secretary of state|state tax|dept of revenue|department of revenue)\b/),
   // money in
   // money raised is equity, not sales: a guess at the account, for the owner to confirm
@@ -91,6 +93,7 @@ const KNOWN: Known[] = [
     ...inn('3100', 'equity', /\b(seed|series [a-f]|safe note|financing|investment|investors?|capital contribution|venture)\b/, 0.6),
     why: 'Looks like money raised, which is equity rather than income.',
   },
+  { ...inn('7200', 'other_income', /^crypto income\b/, 0.9), why: 'Staking, rewards or an airdrop the wallet received.' },
   inn('7000', 'other_income', /\binterest\b/),
   // a fee the processor gave back, a sale it took, a chargeback the company won
   { ...inn('5200', 'cogs', /^(stripe|shopify) (?!charge|payment).*\bfees? on\b/, 0.95), why: 'A processing fee given back.' },

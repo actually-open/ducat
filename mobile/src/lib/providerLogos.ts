@@ -23,7 +23,13 @@ export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
   amex: require('../../assets/providers/amex.png'),
   'chain-ethereum': require('../../assets/providers/ethereum.png'),
   'chain-base': require('../../assets/providers/base.png'),
+  'chain-arbitrum': require('../../assets/providers/arbitrum.png'),
+  'chain-polygon': require('../../assets/providers/polygon.png'),
+  'chain-bsc': require('../../assets/providers/bnb.png'),
+  'chain-optimism': require('../../assets/providers/optimism.png'),
   'chain-hyperevm': require('../../assets/providers/hyperliquid.png'),
+  'chain-avalanche': require('../../assets/providers/avalanche.png'),
+  'chain-tempo': require('../../assets/providers/tempo.png'),
   'chain-solana': require('../../assets/providers/solana.png'),
 };
 
@@ -31,7 +37,13 @@ export const PROVIDER_LOGOS: Record<string, ImageSourcePropType> = {
 const CHAINS: [string, string][] = [
   ['ethereum', 'Ethereum'],
   ['base', 'Base'],
+  ['arbitrum', 'Arbitrum'],
+  ['polygon', 'Polygon'],
+  ['bsc', 'BNB Chain'],
+  ['optimism', 'Optimism'],
   ['hyperevm', 'Hyperliquid'],
+  ['avalanche', 'Avalanche'],
+  ['tempo', 'Tempo'],
   ['solana', 'Solana'],
 ];
 

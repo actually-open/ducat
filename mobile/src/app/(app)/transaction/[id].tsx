@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategorySheet } from '@/components/CategorySheet';
 import { ChevronRight, CloseIcon } from '@/components/icons';
+import { CryptoDetails } from '@/components/CryptoDetails';
 import { Logo } from '@/components/Logo';
 import { Bone, CardBones, Placeholder, RowBones } from '@/components/Skeleton';
 import { Button, Card, Hairline, Note, Screen, SectionLabel } from '@/components/ui';
@@ -237,10 +238,12 @@ export default function TransactionScreen() {
     }
   };
 
-  const actionable = txn?.status === 'needs_review' && live.canPost;
+  // a wallet's row is booked from Awaken's ledger, never categorized on its own
+  const crypto = txn?.cryptoTransactionId ?? null;
+  const actionable = txn?.status === 'needs_review' && live.canPost && !crypto;
   const suggestion = txn?.suggestion ?? null;
   // splits are changed on the web, where each line has room for its amount
-  const changeable = txn?.status === 'posted' && live.canPost && txn.category.length === 1;
+  const changeable = txn?.status === 'posted' && live.canPost && txn.category.length === 1 && !crypto;
   const pickerOpen = picking && (actionable || changeable);
 
   return (
@@ -332,7 +335,9 @@ export default function TransactionScreen() {
                 ))}
               </Card>
 
-              {txn.status === 'posted' ? null : txn.status !== 'needs_review' ? (
+              {crypto ? <CryptoDetails id={crypto} currency={txn.currency || 'USD'} /> : null}
+
+              {txn.status === 'posted' || crypto ? null : txn.status !== 'needs_review' ? (
                 <Note>{statusText[txn.status]}</Note>
               ) : !live.canPost ? (
                 <Note>You have view-only access to this company, so you can look but not categorize.</Note>
