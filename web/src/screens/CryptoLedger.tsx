@@ -1,5 +1,5 @@
 import { Link } from 'react-router-dom';
-import type { CryptoLedgerAccount, CryptoTransactionView } from '@florin/shared';
+import type { CryptoLedgerAccount, CryptoTransactionView, SourceTransaction } from '@florin/shared';
 import { useAction, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
 import { AccountPicker } from '../ui/AccountPicker';
@@ -23,6 +23,75 @@ const tokens = (amount: string | null, symbol: string | null) =>
   amount == null ? (symbol ?? '') : `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 8 })} ${symbol ?? ''}`.trim();
 
 const where = (side: { name: string } | null, fallback: string) => side?.name ?? fallback;
+
+interface TokenLine {
+  symbol: string | null;
+  amount: string | null;
+  logo: string | null;
+  value: number | null;
+}
+
+/**
+ * What left the wallet and what came into it, told from the side of the wallet the row belongs to. Awaken's transfers
+ * say it best (a logo, a value, tokens with no price); a row without them has the tokens it was read with.
+ */
+function tokenFlow(txn: SourceTransaction, crypto: CryptoTransactionView | undefined): { label: string; sign: string; tokens: TokenLine[] }[] {
+  const sent: TokenLine[] = [];
+  const received: TokenLine[] = [];
+  const fees: TokenLine[] = [];
+  for (const x of crypto?.transfers ?? []) {
+    const out = x.from?.sourceAccountId === txn.sourceAccountId;
+    const into = x.to?.sourceAccountId === txn.sourceAccountId;
+    // within this wallet, or between others
+    if (out === into) continue;
+    (x.kind === 'fee' ? fees : out ? sent : received).push({ symbol: x.assetSymbol, amount: x.amount, logo: x.assetLogo, value: x.value });
+  }
+  if (!sent.length && !received.length)
+    for (const t of txn.tokens) (t.amount < 0 ? sent : received).push({ symbol: t.symbol, amount: String(Math.abs(t.amount)), logo: null, value: t.value });
+  return [
+    { label: 'Sent', sign: '−', tokens: sent },
+    { label: 'Received', sign: '+', tokens: received },
+    { label: 'Network fee', sign: '−', tokens: fees },
+  ].filter((side) => side.tokens.length > 0);
+}
+
+/** The tokens a wallet sent and received, at the top of the transaction's drawer. */
+export function TokenFlow({ txn }: { txn: SourceTransaction }) {
+  const { api, versions, currency } = useCompany();
+  const id = txn.cryptoTransactionId;
+  // the same ask as CryptoBreakdown's, so it is fetched once
+  const query = useQuery(() => api.cryptoTransaction(id!), [api, id, versions.transactions, versions.accounts], !!id);
+  if (query.loading) return <SkeletonRows rows={2} height={36} />;
+  const sides = tokenFlow(txn, query.data);
+  if (!sides.length) return null;
+  return (
+    <dl className="token-flow">
+      {sides.map((side) => (
+        <div key={side.label} className="token-flow-side">
+          <dt>{side.label}</dt>
+          <dd>
+            {side.tokens.map((t, i) => (
+              <div key={i} className="token-flow-line">
+                <span className="crypto-token">
+                  {t.logo ? <img src={t.logo} alt="" width={18} height={18} /> : <span className="crypto-token-blank" />}
+                  <span className={side.label === 'Received' ? 'pos' : undefined}>
+                    {side.sign}
+                    {tokens(t.amount, t.symbol)}
+                  </span>
+                </span>
+                {t.value != null && (
+                  <span className="muted">
+                    <Money value={Math.abs(t.value)} currency={currency} />
+                  </span>
+                )}
+              </div>
+            ))}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
 
 /** The transfers and ledger impact of one wallet transaction, in its drawer. */
 export function CryptoBreakdown({ id }: { id: string }) {

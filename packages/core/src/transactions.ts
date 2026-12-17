@@ -57,6 +57,11 @@ export interface SourceTransaction {
   logo: MerchantLogo | null;
   /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
   cryptoTransactionId: string | null;
+  /**
+   * For a wallet's row: the tokens that moved, amount and value (minor units) signed from the wallet's side. Tokens
+   * with no price are not among them. Empty for anything else, a network fee included.
+   */
+  tokens: { symbol: string; amount: number; value: number | null }[];
 }
 
 /** What a provider hands us for one transaction. */
@@ -132,6 +137,27 @@ function onchainOf(r: Record<string, any>): OnchainRef | null {
   return onchainRef(detectOnchain(`${r.description ?? ''} ${r.external_id ?? ''}`));
 }
 
+/** The tokens a wallet's row is made of, as the wallet provider kept them in its payload. */
+function tokensOf(r: Record<string, any>): SourceTransaction['tokens'] {
+  if (r.source_account_kind !== 'wallet' || !Array.isArray(r.raw?.legs)) return [];
+  const moved = new Map<string, SourceTransaction['tokens'][number]>();
+  for (const l of r.raw.legs) {
+    const symbol = String(l?.symbol ?? '');
+    const amount = Number(l?.amount);
+    if (!symbol || !Number.isFinite(amount) || amount === 0) continue;
+    const value = typeof l.usd === 'number' ? Math.round(l.usd * 100) : null;
+    // one token sent in several pieces is one line; what went out is never netted against what came in
+    const key = `${amount < 0 ? 'out' : 'in'}|${l.token ?? ''}|${symbol}`;
+    const same = moved.get(key);
+    if (!same) moved.set(key, { symbol, amount, value });
+    else {
+      same.amount += amount;
+      same.value = same.value === null || value === null ? null : same.value + value;
+    }
+  }
+  return [...moved.values()];
+}
+
 const QUICKBOOKS_PAYEE = `(select c.name from quickbooks_links q
     join contacts p on p.id = q.payee_id and p.company_id = q.company_id
     join contacts c on c.id = coalesce(p.merged_into, p.id) and c.company_id = q.company_id
@@ -180,6 +206,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
     merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }) ??
     (r.vendor_domain ? { url: null, domain: r.vendor_domain } : null),
   cryptoTransactionId: r.crypto_transaction_id ?? null,
+  tokens: tokensOf(r),
 });
 
 export async function getTransaction(ctx: Ctx, id: string, db: Db = ctx.db): Promise<SourceTransaction> {
