@@ -62,6 +62,10 @@ import whopLogo from '../assets/providers/whop.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
 import ethereumLogo from '../assets/providers/ethereum.svg';
+import arbitrumLogo from '../assets/providers/arbitrum.png';
+import polygonLogo from '../assets/providers/polygon.png';
+import bnbLogo from '../assets/providers/bnb.png';
+import optimismLogo from '../assets/providers/optimism.png';
 import hyperliquidLogo from '../assets/providers/hyperliquid.svg';
 import avalancheLogo from '../assets/providers/avalanche.png';
 import tempoLogo from '../assets/providers/tempo.png';
@@ -617,6 +621,10 @@ const PROVIDER_LOGO: Record<string, string> = {
   // wallets: one tile a chain
   'chain-ethereum': ethereumLogo,
   'chain-base': baseLogo,
+  'chain-arbitrum': arbitrumLogo,
+  'chain-polygon': polygonLogo,
+  'chain-bsc': bnbLogo,
+  'chain-optimism': optimismLogo,
   'chain-hyperevm': hyperliquidLogo,
   'chain-avalanche': avalancheLogo,
   'chain-tempo': tempoLogo,
@@ -949,7 +957,7 @@ function guideFor(provider: ProviderInfo, bank: string | null): Guide {
 const markFor = (provider: string, displayName: string) => {
   // a wallet is named for its chain: "Base wallet 0x12…34"
   if (provider === 'wallet') {
-    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['hyperevm', 'Hyperliquid'], ['avalanche', 'Avalanche'], ['tempo', 'Tempo'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
+    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['polygon', 'Polygon'], ['bsc', 'BNB Chain'], ['optimism', 'Optimism'], ['hyperevm', 'Hyperliquid'], ['avalanche', 'Avalanche'], ['tempo', 'Tempo'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
     return chain ? `chain-${chain[0]}` : provider;
   }
   return (provider === 'plaid' && BANKS.find((b) => displayName.toLowerCase().includes(b.name.toLowerCase()))?.mark) || provider;

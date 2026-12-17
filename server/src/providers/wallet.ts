@@ -26,7 +26,7 @@ import { ProviderError, readCursor } from './http';
  */
 
 export interface WalletChain {
-  id: 'ethereum' | 'base' | 'hyperevm' | 'avalanche' | 'tempo' | 'solana';
+  id: 'ethereum' | 'base' | 'arbitrum' | 'polygon' | 'bsc' | 'optimism' | 'hyperevm' | 'avalanche' | 'tempo' | 'solana';
   name: string;
   family: 'evm' | 'solana';
   /** How Awaken names the chain. */
@@ -36,6 +36,10 @@ export interface WalletChain {
 export const WALLET_CHAINS: WalletChain[] = [
   { id: 'ethereum', name: 'Ethereum', family: 'evm', awaken: 'ethereum' },
   { id: 'base', name: 'Base', family: 'evm', awaken: 'base' },
+  { id: 'arbitrum', name: 'Arbitrum', family: 'evm', awaken: 'arbitrum' },
+  { id: 'polygon', name: 'Polygon', family: 'evm', awaken: 'polygon' },
+  { id: 'bsc', name: 'BNB Chain', family: 'evm', awaken: 'bsc' },
+  { id: 'optimism', name: 'Optimism', family: 'evm', awaken: 'optimism' },
   { id: 'hyperevm', name: 'Hyperliquid', family: 'evm', awaken: 'hyper_evm' },
   { id: 'avalanche', name: 'Avalanche', family: 'evm', awaken: 'avalanche' },
   { id: 'tempo', name: 'Tempo', family: 'evm', awaken: 'tempo' },

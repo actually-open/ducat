@@ -231,7 +231,7 @@ const INFO: Omit<ProviderInfo, 'available'>[] = [
   {
     id: 'wallet',
     name: 'Crypto wallet',
-    description: 'A wallet address on Ethereum, Base, Hyperliquid, Avalanche, Tempo or Solana, or a portfolio of them, read from its public address.',
+    description: 'A wallet address on Ethereum, Base, Arbitrum, Polygon, BNB Chain, Optimism, Hyperliquid, Avalanche, Tempo or Solana, or a portfolio of them, read from its public address.',
     flow: 'credentials',
     fields: [
       { key: 'network', label: 'Network', secret: false },

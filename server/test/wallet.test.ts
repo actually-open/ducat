@@ -156,7 +156,7 @@ afterEach(() => {
 describe('connecting a wallet', () => {
   it('checks the network and the address before asking Awaken anything, and keeps EVM addresses lowercased', async () => {
     const calls = awakenWithBase();
-    await expect(walletProvider.connect({ network: 'polygon', address: ME }, CONTEXT)).rejects.toThrow(/Ethereum, Base, Hyperliquid, Avalanche, Tempo or Solana/);
+    await expect(walletProvider.connect({ network: 'dogecoin', address: ME }, CONTEXT)).rejects.toThrow(/Ethereum, Base, Arbitrum, Polygon, BNB Chain, Optimism, Hyperliquid, Avalanche, Tempo or Solana/);
     await expect(walletProvider.connect({ network: 'base', address: 'nope' }, CONTEXT)).rejects.toThrow(/not a Base address/);
     expect(calls).toHaveLength(0);
     const made = await walletProvider.connect({ network: 'base', address: ME.toUpperCase().replace('0X', '0x') }, CONTEXT);
@@ -180,10 +180,10 @@ describe('connecting a wallet', () => {
     expect(calls.every((c) => c.headers.get('x-client-id') === 'client-id' && c.headers.get('x-api-secret') === 'psk_fixture_secret')).toBe(true);
   });
 
-  it('offers Tempo and Avalanche, and says what the server needs without Awaken\'s keys', async () => {
+  it('offers every chain it reads, and says what the server needs without Awaken\'s keys', async () => {
     vi.stubEnv('AWAKEN_SECRET_KEY', '');
     const wallet = providerInfo().find((p) => p.id === 'wallet')!;
-    expect(wallet.networks!.map((n) => n.id)).toEqual(['ethereum', 'base', 'hyperevm', 'avalanche', 'tempo', 'solana']);
+    expect(wallet.networks!.map((n) => n.id)).toEqual(['ethereum', 'base', 'arbitrum', 'polygon', 'bsc', 'optimism', 'hyperevm', 'avalanche', 'tempo', 'solana']);
     expect(wallet).toMatchObject({ available: false, note: 'Needs AWAKEN_CLIENT_ID and AWAKEN_SECRET_KEY on the server.' });
     await expect(walletProvider.connect({ network: 'tempo', address: ME }, CONTEXT)).rejects.toThrow(/AWAKEN_CLIENT_ID and AWAKEN_SECRET_KEY/);
   });
@@ -296,7 +296,7 @@ describe('a portfolio', () => {
     const credentials = { addresses: `${ME}\n${SOL}` };
     const result = await walletProvider.sync(credentials, null, CONTEXT);
     const added = calls.filter((c) => c.method === 'POST' && c.path.endsWith('/accounts')).map((c) => c.body.wallets[0].chain);
-    expect(added).toEqual(['ethereum', 'hyper_evm', 'avalanche', 'tempo', 'solana']);
+    expect(added).toEqual(['ethereum', 'arbitrum', 'polygon', 'bsc', 'optimism', 'hyper_evm', 'avalanche', 'tempo', 'solana']);
     // only Base has history or money; the rest wait until they do
     expect(result.accounts.map((a) => a.externalId)).toEqual([`base:${ME}`]);
   });
