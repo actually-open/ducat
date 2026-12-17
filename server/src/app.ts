@@ -25,6 +25,7 @@ import { companyRoutes } from './routes';
 import { quickBooksCallback } from './quickbooks';
 import { AVATAR_KINDS, incoming, MAX_AVATAR, noStore, rawBody, sendStored, storeAndRecord } from './files';
 import { securityHeaders, serveWeb } from './webhost';
+import { tellTeamSignedUp } from './slack';
 
 /** Extra routers (MCP, OAuth, webhooks) mounted at the root before the error handler. */
 export interface Mounts {
@@ -126,6 +127,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     );
     const user = await core.signUp(deps.db, input);
     if (input.companyName) await core.createCompany(deps.db, user.id, { name: input.companyName });
+    tellTeamSignedUp(deps.slack, { name: user.name, email: user.email, via: 'Email and password', company: input.companyName });
     // the link goes out with the account; a mail service that is down does not stop anyone signing up
     if (deps.sendMail) {
       await sendVerification(deps.db, deps.sendMail, deps.webUrl, user.id).catch((err) => console.error('confirmation email failed', err));
