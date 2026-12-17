@@ -756,6 +756,8 @@ export function createClient(options: ClientOptions = {}) {
         /** Where one of Awaken's accounts goes, and any in `also` with it; every transaction that uses them is booked again to match. */
         mapCryptoAccount: (id: string, to: { target: 'wallet' } | { target: 'account'; accountId: string } | { target: null }, also: string[] = []) =>
           patch<{ account: CryptoLedgerAccount; booked: number; rebooked: number; waiting: number }>(`${c}/crypto/accounts/${id}`, { ...to, also }),
+        /** What crypto sent to or received from outside was for; null puts it back where such money goes by default. */
+        categorizeCrypto: (id: string, accountId: string | null) => patch<CryptoTransactionView>(`${c}/crypto/transactions/${id}`, { accountId }),
         /** What moved in a wallet transaction, and Awaken's lines for it. */
         cryptoTransaction: (id: string) => get<CryptoTransactionView>(`${c}/crypto/transactions/${id}`),
         scanQuickBooks: (source: { csv: string; label: string } | { from: string; to: string; connectionId: string }) =>

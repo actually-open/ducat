@@ -1,13 +1,14 @@
 import { formatMoney, type CryptoTransactionView } from '@florin/shared';
 import { useEffect, useState } from 'react';
 import { Text, View } from 'react-native';
+import { LogoCircle } from '@/components/Logo';
 import { Card, Note, SectionLabel } from '@/components/ui';
 import { describeError, useApi } from '@/lib/session';
 import { hairlineWidth, space, tabular, themed, type, useTheme } from '@/lib/theme';
 
 /**
  * A wallet transaction booked from Awaken's ledger: what moved (with cost basis and gain), and the lines Awaken
- * booked, each with the account it goes to in the chart. Mapping is done on the web, in Settings → Crypto.
+ * booked, each with the account it goes to in the chart. Mapping is done on the web, in More → Crypto.
  */
 
 const useStyles = themed((t) => ({
@@ -22,6 +23,12 @@ const useStyles = themed((t) => ({
 
 const tokens = (amount: string | null, symbol: string | null) =>
   amount == null ? (symbol ?? '') : `${Number(amount).toLocaleString('en-US', { maximumFractionDigits: 6 })} ${symbol ?? ''}`.trim();
+
+/** A coin's picture; nothing where it will not load. */
+function TokenLogo({ url }: { url: string }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? null : <LogoCircle source={{ uri: url }} size={32} onError={() => setFailed(true)} />;
+}
 
 export function CryptoDetails({ id, currency }: { id: string; currency: string }) {
   const api = useApi();
@@ -52,7 +59,8 @@ export function CryptoDetails({ id, currency }: { id: string; currency: string }
       <Card style={{ paddingHorizontal: space.lg }}>
         {t.transfers.map((x, i) => (
           <View key={i} style={[s.row, i > 0 && s.divider]}>
-            <View style={{ flexShrink: 1 }}>
+            {x.assetLogo ? <TokenLogo url={x.assetLogo} /> : null}
+            <View style={{ flex: 1 }}>
               <Text style={s.main}>
                 {x.kind === 'fee' ? 'Fee: ' : ''}
                 {tokens(x.amount, x.assetSymbol)}
@@ -75,7 +83,7 @@ export function CryptoDetails({ id, currency }: { id: string; currency: string }
           <View key={i} style={[s.row, i > 0 && s.divider]}>
             <View style={{ flexShrink: 1 }}>
               <Text style={s.main}>{l.account ? `${l.account.code} ${l.account.name}` : 'Not mapped'}</Text>
-              <Text style={l.account ? s.sub : s.warn}>{l.awakenAccount.name}</Text>
+              <Text style={l.account ? s.sub : s.warn}>{[l.awakenAccount.name, l.amount && l.assetSymbol ? tokens(l.amount, l.assetSymbol) : null].filter(Boolean).join(' · ')}</Text>
             </View>
             <Text style={s.num}>{l.debit ? `Dr ${money(l.debit)}` : `Cr ${money(l.credit)}`}</Text>
           </View>

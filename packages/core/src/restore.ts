@@ -2,6 +2,7 @@ import { audit, emit } from './audit';
 import { type Ctx, fail } from './ctx';
 import type { Db } from './db';
 import { closedThrough, monthName } from './periods';
+import { relinkCryptoIn } from './crypto-ledger';
 import { applyPlan, type BooksChange, describe, digest, entriesOfDeletedWallets, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget } from './rewind';
 
 /**
@@ -233,6 +234,7 @@ export async function restoreBooks(ctx: Ctx, point: RestorePoint, revision: stri
     if (preview.nothing) fail('conflict', 'The books are already as they were then.');
 
     posted.push(...(await applyPlan(ctx, tx, plan, `Restore · Books as of ${point.slice(0, 16).replace('T', ' ')} UTC`)));
+    await relinkCryptoIn(ctx, tx, [...plan.undo, ...plan.redo].map((e) => e.id));
     const detail = { point, reversals: preview.reversals, reposts: preview.reposts, transactions: preview.transactionsChanged, netIncomeChange: preview.netIncomeChange };
     await audit(ctx, 'books.restored', 'company', ctx.companyId, detail, tx);
     // one event for the whole restore: an entry.posted for each would be a thousand refreshes of every open screen

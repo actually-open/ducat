@@ -1,6 +1,7 @@
 import { audit, emit, emitMany } from './audit';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
+import { categorizeCryptoIn } from './crypto-ledger';
 import { assertNotAmortized, ensureContact, postEntryIn, reverseEntryIn, type LineInput } from './entries';
 import { merchantLogo, type MerchantLogo } from './merchants';
 import { uploadedVendorLogo, vendorKeySql } from './vendors';
@@ -57,6 +58,11 @@ export interface SourceTransaction {
   logo: MerchantLogo | null;
   /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
   cryptoTransactionId: string | null;
+  /**
+   * For a wallet's row: something was sent to or received from outside, so its category (what it was for) can be
+   * changed. False for a swap, a network fee, and anything that is not a wallet's.
+   */
+  cryptoPayment: boolean;
   /**
    * For a wallet's row: the tokens that moved, amount and value (minor units) signed from the wallet's side. Tokens
    * with no price are not among them. Empty for anything else, a network fee included.
@@ -170,6 +176,12 @@ const TXN_SELECT = `
          (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code, 'classId', l.class_id, 'departmentId', l.department_id)), '[]'::json)
             from entry_lines l join accounts a on a.id = l.account_id
            where l.entry_id = t.entry_id and l.account_id <> sa.ledger_account_id) as category,
+         -- for a wallet's row, the account what went outside is booked to; a network fee's row has none
+         case when t.crypto_transaction_id is not null and t.external_id not like '%:fee' then (
+           select coalesce(ct.category_account_id, min(ca.account_id::text)::uuid) from crypto_transactions ct
+             join crypto_ledger_lines cl on cl.crypto_transaction_id = ct.id
+             join crypto_ledger_accounts ca on ca.id = cl.crypto_ledger_account_id and ca.classification = 'equity'
+            where ct.id = t.crypto_transaction_id group by ct.category_account_id having sum(cl.debit - cl.credit) <> 0) end as crypto_payment_account,
          (select v.domain from vendor_sites v where v.name_key = ${vendorKeySql('t.merchant_name')}) as vendor_domain,
          -- Use the posted contact when present. For uncategorized lines, match the name as ensureContact does.
          (select f.id from files f where f.company_id = t.company_id and f.vendor_id = coalesce(
@@ -180,6 +192,14 @@ const TXN_SELECT = `
          )) as logo_file_id
     from source_transactions t
     join source_accounts sa on sa.id = t.source_account_id`;
+
+/** A wallet's row shares its entry with the gain and the fee: its own part is what it was for, or the fee; a swap has each account once. */
+function cryptoCategory(r: Record<string, any>): SourceTransaction['category'] {
+  const all = (r.category ?? []) as SourceTransaction['category'];
+  const once = all.filter((c, i) => all.findIndex((x) => x.accountId === c.accountId) === i);
+  const own = once.filter((c) => (r.crypto_payment_account ? c.accountId === r.crypto_payment_account : String(r.external_id).endsWith(':fee') && c.accountCode === '6820'));
+  return own.length ? own : once;
+}
 
 const toTxn = (r: Record<string, any>): SourceTransaction => ({
   id: r.id,
@@ -199,13 +219,14 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
   status: r.status,
   entryId: r.entry_id,
   suggestion: r.suggestion ?? null,
-  category: r.entry_id ? (r.category ?? []) : [],
+  category: !r.entry_id ? [] : r.crypto_transaction_id ? cryptoCategory(r) : (r.category ?? []),
   onchain: onchainOf(r),
   logo:
     uploadedVendorLogo(r.company_id, r.logo_file_id) ??
     merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }) ??
     (r.vendor_domain ? { url: null, domain: r.vendor_domain } : null),
   cryptoTransactionId: r.crypto_transaction_id ?? null,
+  cryptoPayment: r.crypto_payment_account != null,
   tokens: tokensOf(r),
 });
 
@@ -569,11 +590,22 @@ export async function getTransactions(ctx: Ctx, ids: string[], db: Db = ctx.db):
   return rows.map(toTxn);
 }
 
+async function isCryptoEntry(ctx: Ctx, db: Db, entryId: string): Promise<boolean> {
+  const [row] = await db.query(`select 1 from journal_entries where company_id = $1 and id = $2 and source_type = 'crypto'`, [ctx.companyId, entryId]);
+  return !!row;
+}
+
 /** Reverse a posted transaction's entry and post a corrected one. */
 export async function recategorizeIn(ctx: Ctx, tx: Db, txnId: string, input: CategorizeInput): Promise<string> {
   const txn = await getTransaction(ctx, txnId, tx);
   if (txn.status !== 'posted' || !txn.entryId) {
     fail('conflict', 'Only a posted transaction can be recategorized.');
+  }
+  // a wallet's row is one part of its crypto transaction's entry: only what it was for changes
+  if (txn.cryptoTransactionId && (await isCryptoEntry(ctx, tx, txn.entryId!))) {
+    if (txn.externalId.endsWith(':fee')) fail('validation', 'Network fees all go to one account. Change it in More → Crypto.');
+    if (!input.accountId || input.splits?.length) fail('validation', 'Choose one category for a crypto transaction. It cannot be split.');
+    return (await categorizeCryptoIn(ctx, tx, txn.cryptoTransactionId, input.accountId!))!;
   }
   await assertNotAmortized(ctx, tx, { transactionId: txnId });
   // corrected forward, the old entry is reversed on the same later date: the closed month stays as it was.
@@ -720,7 +752,7 @@ export async function findPostedCounterparts(
       where o.company_id = $1 and o.id = any($2::uuid[])
         and o.status in ('needs_review', 'proposed')
         and o.raw->>'${OWN_TRANSFER_KEY}' = 'true'
-        and d.status = 'posted' and d.entry_id is not null
+        and d.status = 'posted' and d.entry_id is not null and d.crypto_transaction_id is null
         -- a plain categorization: two lines, booked for this one bank line alone, not reversed
         and (select count(*) from entry_lines x where x.company_id = d.company_id and x.entry_id = d.entry_id) = 2
         and not exists (select 1 from source_transactions s where s.company_id = d.company_id and s.entry_id = d.entry_id and s.id <> d.id)

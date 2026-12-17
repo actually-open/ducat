@@ -135,6 +135,7 @@ export async function proposeBulkChange(
     const rows = await tx.query<Record<string, any>>(
       `select t.id, t.amount, t.posted_date::text as date, coalesce(nullif(t.merchant_name, ''), t.description) as label,
               e.memo, e.entry_date::text as entry_date, sa.ledger_account_id,
+              t.crypto_transaction_id is not null as crypto,
               (select count(*)::int from source_transactions o where o.company_id = t.company_id and o.entry_id = t.entry_id) as booked,
               exists (select 1 from amortization_schedules s where s.transaction_id = t.id and s.status = 'active') as spread,
               (select json_agg(json_build_object('accountId', l.account_id, 'amount', l.debit + l.credit, 'debit', l.debit, 'memo', l.memo,
@@ -165,6 +166,7 @@ export async function proposeBulkChange(
       const total = Math.abs(Number(r.amount));
       const side = Number(r.amount) < 0;
       if (through && (r.date <= through || r.entry_date <= through)) { skip('in a closed month'); continue; }
+      if (r.crypto) { skip('crypto, which is categorized on its own'); continue; }
       if (r.spread) { skip('spread over months'); continue; }
       if (r.booked > 1 || category.some((l) => moneyAccount.has(l.accountId))) { skip('a transfer between your own accounts'); continue; }
       if (category.reduce((sum, l) => sum + Number(l.amount), 0) !== total || category.some((l) => Number(l.debit) > 0 !== side)) {

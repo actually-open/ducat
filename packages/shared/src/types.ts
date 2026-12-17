@@ -181,6 +181,11 @@ export interface SourceTransaction {
   /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
   cryptoTransactionId: string | null;
   /**
+   * For a wallet's row: something was sent to or received from outside, so its category (what it was for) can be
+   * changed. False for a swap, a network fee, and anything that is not a wallet's.
+   */
+  cryptoPayment: boolean;
+  /**
    * For a wallet's row: the tokens that moved, amount and value (minor units) signed from the wallet's side. Tokens
    * with no price are not among them. Empty for anything else, a network fee included.
    */
@@ -729,7 +734,12 @@ export interface CryptoTransactionView {
     gain: number | null;
     income: number | null;
   }[];
-  /** Awaken's lines and the Ducat account each goes to (null while unmapped). */
+  /**
+   * What was sent to or received from outside the wallets, and the account it is booked to: the one a person chose
+   * (chosen), else where such money goes by default. Null for a swap, or a move between the company's own wallets.
+   */
+  payment: { direction: 'sent' | 'received'; amount: number; account: { id: string; name: string; code: string } | null; chosen: boolean } | null;
+  /** Its lines, one for each account and coin, and the Ducat account each goes to (null while unmapped). */
   lines: {
     awakenAccount: { id: string; name: string; classification: string; subType: string | null };
     account: { id: string; name: string; code: string } | null;

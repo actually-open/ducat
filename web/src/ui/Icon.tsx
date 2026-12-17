@@ -21,7 +21,8 @@ const PATHS = {
   settings: 'M12 3L19.8 7.5V16.5L12 21L4.2 16.5V7.5ZM12 9a3 3 0 1 0 0 6a3 3 0 0 0 0-6Z',
   search: 'M11 5a6 6 0 1 0 0 12a6 6 0 0 0 0-12ZM20 20L15.5 15.5',
   sparkle: 'M12 4c.4 3.800 2.200 5.600 6 6-3.800.400-5.600 2.200-6 6-.400-3.800-2.200-5.600-6-6 3.800-.400 5.600-2.200 6-6zM18.500 15.500c.150 1.500.900 2.250 2.400 2.400-1.500.150-2.250.900-2.400 2.400-.150-1.500-.900-2.250-2.400-2.400 1.500-.150 2.250-.900 2.400-2.400z',
-  coins: 'M9 4.5a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11ZM16.5 9.200a5.500 5.500 0 1 1-6.800 8.200',
+  // the bitcoin sign: a B with its two strokes showing above and below
+  bitcoin: 'M5.5 5.5H13.5a3.25 3.25 0 0 1 0 6.5H8M13.5 12H14.5a3.25 3.25 0 0 1 0 6.5H5.5M8 5.5V18.5M10 3V5.5M13.500 3V5.500M10 18.500V21M13.500 18.500V21',
   plus: 'M12 5v14M5 12h14',
   hammer: 'M12.2 4L20 11.8L16.8 15L9 7.2ZM12.9 11.1L4.5 19.5',
   check: 'M5 12.500 10 17.500 19.500 7',
@@ -93,7 +94,7 @@ const PATHS = {
 
 export type IconName = keyof typeof PATHS;
 
-const CUT = new Set<IconName>(['home', 'transactions', 'proposals', 'ledger', 'chart', 'accounts', 'reports', 'code', 'settings', 'search', 'key', 'logout', 'menu', 'sidebar', 'user', 'shield', 'changelog', 'panelClose', 'panelOpen']);
+const CUT = new Set<IconName>(['bitcoin', 'home', 'transactions', 'proposals', 'ledger', 'chart', 'accounts', 'reports', 'code', 'settings', 'search', 'key', 'logout', 'menu', 'sidebar', 'user', 'shield', 'changelog', 'panelClose', 'panelOpen']);
 
 export function Icon({
   name,

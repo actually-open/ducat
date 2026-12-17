@@ -706,7 +706,8 @@ export function ruleText(t: { merchantName: string | null; description: string }
  */
 export async function ruleOfferFor(ctx: Ctx, txnId: string): Promise<RuleOffer | null> {
   const txn = await getTransaction(ctx, txnId);
-  if (txn.status !== 'posted' || txn.category.length !== 1) return null;
+  // a wallet's rows are booked from its ledger, so no rule reaches them
+  if (txn.status !== 'posted' || txn.category.length !== 1 || txn.cryptoTransactionId) return null;
   const text = ruleText(txn);
   if (!text) return null;
   if (matchingRules(await listRules(ctx), txn).length > 0) return null;

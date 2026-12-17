@@ -157,7 +157,7 @@ export function Shell() {
     { id: 'ledger', to: path('ledger'), label: 'Ledger', icon: 'ledger' },
     { id: 'history', to: path('history'), label: 'History', icon: 'history' },
     { id: 'vendors', to: path('vendors'), label: 'Vendors', icon: 'building' },
-    { id: 'crypto', to: path('crypto'), label: 'Crypto', icon: 'coins' },
+    { id: 'crypto', to: path('crypto'), label: 'Crypto', icon: 'bitcoin' },
     { id: 'rules', to: path('rules'), label: 'Rules', icon: 'rules' },
     { id: 'close', to: path('close'), label: 'Close books', icon: 'close' },
   ];
