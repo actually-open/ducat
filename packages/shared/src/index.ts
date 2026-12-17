@@ -86,6 +86,7 @@ import type {
 
 export type * from './types';
 export * from './home-charts';
+export * from './crypto';
 
 export class ApiError extends Error {
   constructor(

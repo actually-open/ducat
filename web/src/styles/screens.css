@@ -986,6 +986,50 @@ a.activity-item:hover {
   height: 100%;
   object-fit: cover;
 }
+/* a transaction on two blockchains: the second mark over the edge of the first */
+.chain-pair {
+  display: flex;
+  flex: none;
+  align-items: center;
+}
+.chain-pair img {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 0 0 1.5px var(--surface);
+  object-fit: cover;
+}
+.chain-pair img + img {
+  margin-left: -9px;
+}
+.txn-table .chain-pair {
+  /* centered on the column's other marks, so the titles stay in line */
+  width: 24px;
+  justify-content: center;
+}
+.txn-table .chain-pair img {
+  flex: none;
+}
+/* what moved is the point of the row: it wraps between tokens rather than being cut off */
+.txn-table .txn-sub.is-moves {
+  flex-wrap: wrap;
+  column-gap: 8px;
+  row-gap: 0;
+}
+.txn-sub.is-moves .txn-sub-text {
+  white-space: normal;
+}
+.account-chip.is-route {
+  white-space: normal;
+}
+.account-chip.is-route .account-chip-name {
+  overflow: visible;
+  white-space: normal;
+}
+.chain-pair.is-title {
+  margin-top: 1px;
+}
 .txn-table .col-logo,
 .vendors-table .col-logo {
   width: 40px;

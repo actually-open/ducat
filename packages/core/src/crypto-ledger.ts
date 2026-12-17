@@ -228,6 +228,23 @@ export async function importCrypto(
   const linked = new Set<string>();
   const toBook: string[] = [];
 
+  // A row of a transaction that is already booked (its other wallet brought it in) joins it at once: the rest of this
+  // can take minutes, and until then the row would ask a person for a category.
+  const arrived = imp.transactions.flatMap((t) =>
+    t.rows.map((r) => ({ key: t.awakenKey, account: sourceIds.get(r.accountExternalId) ?? wallets.get(r.accountExternalId), id: r.externalId })).filter((r) => r.account));
+  if (arrived.length) {
+    await db.query(
+      `update source_transactions s
+          set crypto_transaction_id = c.id, entry_id = coalesce(s.entry_id, c.entry_id),
+              status = case when c.entry_id is null then s.status else 'posted' end
+         from unnest($2::text[], $3::uuid[], $4::text[]) as a(key, account, id)
+         join crypto_transactions c on c.company_id = $1 and c.awaken_key = a.key
+        where s.company_id = $1 and s.source_account_id = a.account and s.external_id = a.id
+          and s.status = 'needs_review' and s.crypto_transaction_id is null`,
+      [ctx.companyId, arrived.map((r) => r.key), arrived.map((r) => r.account), arrived.map((r) => r.id)],
+    );
+  }
+
   for (const t of imp.transactions) {
     const id = await db.tx(async (tx) => {
       const [row] = await tx.query<{ id: string; ledger_version: string | null; inserted: boolean }>(

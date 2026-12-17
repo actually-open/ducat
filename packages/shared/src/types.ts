@@ -190,6 +190,22 @@ export interface SourceTransaction {
    * with no price are not among them. Empty for anything else, a network fee included.
    */
   tokens: { symbol: string; amount: number; value: number | null }[];
+  /**
+   * For a wallet's row, the whole transaction as Awaken has it: one that moved money in two of the company's wallets
+   * (a cross-chain swap) is one transaction here, though each wallet keeps its own row. Null for a network fee's row
+   * and anything that is not a wallet's.
+   */
+  crypto: CryptoSummary | null;
+}
+
+export interface CryptoSummary {
+  title: string | null;
+  /** The tokens that left the company's wallets (negative), then those that came in. */
+  moves: { symbol: string; amount: number }[];
+  /** The company's wallets in it, the one whose chain it is on first. */
+  wallets: { name: string; network: string | null; networkName: string | null; sent: boolean }[];
+  /** Where each wallet's side of it can be looked up. */
+  onchain: OnchainRef[];
 }
 
 export interface TransferCandidate {

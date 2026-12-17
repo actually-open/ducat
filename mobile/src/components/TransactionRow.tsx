@@ -1,8 +1,7 @@
-import { formatDate, formatMoney, isoToday, type SourceTransaction } from '@florin/shared';
+import { betweenWallets, cryptoMoves, formatDate, formatMoney, isoToday, type SourceTransaction, transactionAccount, transactionTitle } from '@florin/shared';
 import { Pressable, Text, View } from 'react-native';
 
-import { Logo } from '@/components/Logo';
-import { chainLogo } from '@/lib/providerLogos';
+import { TransactionLogo } from '@/components/Logo';
 import { hairlineWidth, radius, space, tabular, themed, type, useTheme } from '@/lib/theme';
 
 const useStyles = themed((t) => ({
@@ -58,6 +57,7 @@ function standing(txn: SourceTransaction, everyStatus: boolean): { text: string;
   }
   if (!everyStatus) return null;
   if (txn.status === 'posted') {
+    if (txn.category.length === 1 && betweenWallets(txn)) return { text: 'Between your wallets', waiting: false };
     return txn.category.length > 0 ? { text: txn.category.map((c) => c.accountName).join(', '), waiting: false } : null;
   }
   if (txn.status === 'proposed') return { text: 'Proposed, waiting for approval', waiting: true };
@@ -126,12 +126,15 @@ interface TransactionRowProps {
 export function TransactionRow({ txn, first, last, onPress, wide = false, everyStatus = false, dated = false }: TransactionRowProps) {
   const s = useStyles();
   const t = useTheme();
-  const name = txn.merchantName ?? txn.description;
-  const amount = formatMoney(txn.amount, txn.currency, { sign: true });
+  const name = transactionTitle(txn);
+  const moves = cryptoMoves(txn, 2);
+  const across = betweenWallets(txn);
+  const amount = across ? formatMoney(Math.abs(txn.amount), txn.currency) : formatMoney(txn.amount, txn.currency, { sign: true });
+  const from = transactionAccount(txn);
   const note = standing(txn, everyStatus);
-  const account = txn.pending ? `${txn.sourceAccountName} · Pending` : txn.sourceAccountName;
+  const account = txn.pending ? `${from} · Pending` : from;
   const day = txn.pending ? `${dayLabel(txn.date)} · Pending` : dayLabel(txn.date);
-  const amountColor = { color: txn.amount > 0 ? t.positive : t.text };
+  const amountColor = { color: txn.amount > 0 && !across ? t.positive : t.text };
 
   const noteLine = note ? (
     <View style={s.noteRow}>
@@ -148,17 +151,22 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
       key={wide ? 'columns' : 'stacked'}
       onPress={onPress}
       accessibilityRole="button"
-      accessibilityLabel={`${name}, ${amount}, ${formatDate(txn.date)}, ${account}${note ? `. ${note.text}` : ''}`}
+      accessibilityLabel={`${name}${moves ? `, ${moves}` : ''}, ${amount}, ${formatDate(txn.date)}, ${account}${note ? `. ${note.text}` : ''}`}
       accessibilityHint={txn.status === 'needs_review' ? 'Opens it to categorize' : 'Opens it'}
       style={({ pressed }) => [s.row, wide ? s.columns : s.stacked, first && s.first, last && s.last, pressed && s.pressed]}
     >
       {wide ? (
         <>
-          <Logo name={name} logo={txn.logo} local={chainLogo(txn)} size={28} />
+          <TransactionLogo txn={txn} size={28} />
           <View style={s.nameCell}>
             <Text style={s.name} numberOfLines={1}>
               {name}
             </Text>
+            {moves ? (
+              <Text style={s.account} numberOfLines={1}>
+                {moves}
+              </Text>
+            ) : null}
           </View>
           <View style={s.noteCell}>{noteLine}</View>
           <Text style={[s.account, s.accountCell]} numberOfLines={1}>
@@ -170,7 +178,7 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
         </>
       ) : (
         <>
-          <Logo name={name} logo={txn.logo} local={chainLogo(txn)} size={36} />
+          <TransactionLogo txn={txn} size={36} />
           <View style={s.stackedText}>
             <View style={s.line}>
               <Text style={[s.name, s.nameStacked]} numberOfLines={2}>
@@ -178,6 +186,11 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
               </Text>
               <Text style={[s.amount, amountColor]}>{amount}</Text>
             </View>
+            {moves ? (
+              <Text style={s.account} numberOfLines={1}>
+                {moves}
+              </Text>
+            ) : null}
             <View style={s.line}>
               {noteLine}
               <Text style={[s.account, note ? s.accountEnd : null]} numberOfLines={1}>

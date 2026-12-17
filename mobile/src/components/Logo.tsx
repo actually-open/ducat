@@ -1,7 +1,8 @@
-import type { MerchantLogo } from '@florin/shared';
+import { type MerchantLogo, type SourceTransaction, transactionTitle } from '@florin/shared';
 import { useState } from 'react';
 import { Image, type ImageSourcePropType, Text, View } from 'react-native';
 
+import { chainLogo, chainLogos } from '@/lib/providerLogos';
 import { useSession } from '@/lib/session';
 import { font, useTheme } from '@/lib/theme';
 
@@ -82,6 +83,24 @@ export function Logo({ name, logo, local, size = 36 }: LogoProps) {
       importantForAccessibility="no-hide-descendants"
     >
       <Text style={[font('semibold', Math.round(size * 0.36), Math.round(size * 0.44)), { color: t.dark ? `hsl(${hue}, 45%, 80%)` : `hsl(${hue}, 38%, 30%)` }]}>{letters}</Text>
+    </View>
+  );
+}
+
+/** Whoever a transaction was with, or the blockchain it was on: two of them, one over the other, when it crossed. */
+export function TransactionLogo({ txn, size }: { txn: SourceTransaction; size: number }) {
+  const t = useTheme();
+  const marks = chainLogos(txn).slice(0, 2);
+  if (marks.length < 2) return <Logo name={transactionTitle(txn)} logo={txn.logo} local={chainLogo(txn)} size={size} />;
+  // together as wide as one logo, so the names beside them stay in line
+  const each = Math.round(size * 0.66);
+  return (
+    <View style={{ width: size, height: size, justifyContent: 'center' }} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      {marks.map((source, i) => (
+        <View key={i} style={{ position: 'absolute', left: i ? size - each : 0, borderRadius: each, backgroundColor: t.surface, padding: i ? 1.5 : 0, margin: i ? -1.5 : 0 }}>
+          <LogoCircle source={source} size={each} />
+        </View>
+      ))}
     </View>
   );
 }

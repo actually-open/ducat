@@ -1,19 +1,19 @@
-import { formatDate, formatMoney, type Account, type SourceTransaction } from '@florin/shared';
+import { betweenWallets, cryptoMoves, formatDate, formatMoney, type Account, type SourceTransaction, transactionAccount, transactionTitle } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SafeAreaProvider, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategorySheet } from '@/components/CategorySheet';
 import { ChevronRight, CloseIcon } from '@/components/icons';
 import { CryptoDetails } from '@/components/CryptoDetails';
-import { Logo } from '@/components/Logo';
+import { TransactionLogo } from '@/components/Logo';
 import { Bone, CardBones, Placeholder, RowBones } from '@/components/Skeleton';
 import { Button, Card, Hairline, Note, Screen, SectionLabel } from '@/components/ui';
 import { peek } from '@/lib/cache';
 import { useLive } from '@/lib/live';
-import { chainLogo } from '@/lib/providerLogos';
+import { chainLogos } from '@/lib/providerLogos';
 import { openedKey } from '@/lib/queries';
 import { useReview, type Resolution } from '@/lib/review';
 import { describeError, useApi } from '@/lib/session';
@@ -254,6 +254,9 @@ function Transaction() {
 
   // a wallet's row is booked from Awaken's ledger: only what was sent or received for something takes a category
   const crypto = txn?.cryptoTransactionId ?? null;
+  const explorers = (txn?.crypto?.onchain.length ? txn.crypto.onchain : txn?.onchain ? [txn.onchain] : []).filter((ref) => ref.explorerUrl);
+  const crossed = [...new Set((txn?.crypto?.wallets ?? []).map((w) => w.networkName).filter((n): n is string => !!n))];
+  const networks = crossed.length ? crossed : txn?.onchain?.networkName ? [txn.onchain.networkName] : [];
   const actionable = txn?.status === 'needs_review' && live.canPost && !crypto;
   const suggestion = txn?.suggestion ?? null;
   // splits are changed on the web, where each line has room for its amount
@@ -293,21 +296,22 @@ function Transaction() {
           <>
             <ScrollView contentContainerStyle={s.content} keyboardShouldPersistTaps="handled">
               <View style={s.hero}>
-                {txn.logo || chainLogo(txn) ? (
+                {txn.logo || chainLogos(txn).length ? (
                   <View style={s.logo}>
-                    <Logo name={txn.merchantName ?? txn.description} logo={txn.logo} local={chainLogo(txn)} size={60} />
+                    <TransactionLogo txn={txn} size={60} />
                   </View>
                 ) : (
                   <View style={s.avatar}>
-                    <Text style={s.avatarText}>{initials(txn.merchantName ?? txn.description)}</Text>
+                    <Text style={s.avatarText}>{initials(transactionTitle(txn))}</Text>
                   </View>
                 )}
                 <Text style={s.merchant} numberOfLines={2} accessibilityRole="header">
-                  {txn.merchantName ?? txn.description}
+                  {transactionTitle(txn)}
                 </Text>
-                <Text style={[s.amount, { color: txn.amount > 0 ? t.positive : t.text }]} numberOfLines={1} adjustsFontSizeToFit>
-                  {formatMoney(txn.amount, txn.currency, { sign: true })}
+                <Text style={[s.amount, { color: txn.amount > 0 && !betweenWallets(txn) ? t.positive : t.text }]} numberOfLines={1} adjustsFontSizeToFit>
+                  {betweenWallets(txn) ? formatMoney(Math.abs(txn.amount), txn.currency) : formatMoney(txn.amount, txn.currency, { sign: true })}
                 </Text>
+                {cryptoMoves(txn) ? <Text style={s.detailLabel}>{cryptoMoves(txn)}</Text> : null}
                 {(() => {
                   const tone =
                     txn.status === 'posted'
@@ -330,9 +334,9 @@ function Transaction() {
               <Card style={s.details}>
                 {[
                   ['Date', formatDate(txn.date)],
-                  ['Account', txn.sourceAccountName],
-                  ...(txn.onchain?.networkName ? [['Network', txn.onchain.networkName]] : []),
-                  ['Direction', txn.amount > 0 ? 'Money in' : 'Money out'],
+                  ['Account', transactionAccount(txn)],
+                  ...(networks.length ? [[networks.length > 1 ? 'Networks' : 'Network', networks.join(', ')]] : []),
+                  ['Direction', betweenWallets(txn) ? 'Between your wallets' : txn.amount > 0 ? 'Money in' : 'Money out'],
                   ...(txn.merchantName && txn.description && txn.description.toLowerCase() !== txn.merchantName.toLowerCase()
                     ? [['Bank description', txn.description]]
                     : []),
@@ -348,19 +352,19 @@ function Transaction() {
                     </View>
                   </View>
                 ))}
-                {txn.onchain?.explorerUrl ? (
-                  <>
+                {explorers.map((ref) => (
+                  <Fragment key={ref.explorerUrl}>
                     <Hairline />
                     <Pressable
-                      onPress={() => void WebBrowser.openBrowserAsync(txn.onchain!.explorerUrl!).catch(() => undefined)}
+                      onPress={() => void WebBrowser.openBrowserAsync(ref.explorerUrl!).catch(() => undefined)}
                       accessibilityRole="link"
                       style={s.detail}
                     >
                       <Text style={s.detailLabel}>Transaction</Text>
-                      <Text style={s.detailValue}>View in {txn.onchain.explorerName ?? 'explorer'}</Text>
+                      <Text style={s.detailValue}>View in {ref.explorerName ?? 'explorer'}</Text>
                     </Pressable>
-                  </>
-                ) : null}
+                  </Fragment>
+                ))}
               </Card>
 
               {txn.status === 'posted' || crypto ? null : txn.status !== 'needs_review' ? (
