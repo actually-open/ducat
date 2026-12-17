@@ -72,6 +72,70 @@ describe('background jobs', () => {
     await db.query(`delete from connections where id = $1`, [id]);
   });
 
+  it('reads what a wallet holds every hour, without touching its history or calling it broken', async () => {
+    let worth = 100;
+    let fails = false;
+    core.registerProvider({
+      id: 'wallet',
+      connect: async () => ({ displayName: 'Base wallet' }),
+      sync: async () => ({ accounts: [{ externalId: 'base:0x1', name: 'Base wallet', kind: 'wallet', balance: 100, holdings: [] }], transactions: [], cursor: 'c' }),
+      balances: async (_credentials, cursor) => {
+        expect(cursor).toBe('c');
+        if (fails) throw new Error('DeBank did not answer in time.');
+        return [
+          { externalId: 'base:0x1', balance: worth, holdings: [{ token: 'native', symbol: 'ETH', amount: 0.5, value: worth }] },
+          // never synced: not an account here
+          { externalId: 'base:0x2', balance: 5, holdings: null },
+        ];
+      },
+    });
+    const ctx = core.systemCtx(db, companyId, 'Test');
+    const { id } = await core.createConnection({ ...ctx, actor: { kind: 'user', id: 'u', label: 'Owner', channel: 'web' } } as core.Ctx, { provider: 'wallet', credentials: {} });
+    const due = async () => (await core.walletsToRefresh(db)).some((w) => w.id === id);
+    const read = async () => (await db.query<Record<string, any>>(`select * from source_accounts where connection_id = $1`, [id]))[0]!;
+    const told = async () => (await core.listEvents(db, companyId, 0, 10_000)).filter((e) => e.type === 'connection.balances' && e.payload.connectionId === id).length;
+    const later = () => db.query(`update source_accounts set reported_balance_at = now() - interval '1 hour' where connection_id = $1`, [id]);
+
+    // the first sync reads the balance itself
+    expect(await due()).toBe(false);
+    await core.syncConnection(ctx, id);
+    expect(await due()).toBe(false);
+    await later();
+    expect(await due()).toBe(true);
+    const [before] = await db.query<Record<string, any>>(`select * from connections where id = $1`, [id]);
+
+    worth = 250;
+    const jobs = inngestJobs({ db, model: null }, { dev: '1' });
+    const hourly = new InngestTestEngine({ function: jobs.functions!['wallet-balances']!, steps: [{ id: 'refresh each', handler: () => ({ ids: [] }) }] });
+    const pass = await hourly.execute({ events: [{ name: 'inngest/scheduled.timer', data: { cron: '30 * * * *' } }] as never });
+    expect(pass.result).toEqual({ wallets: 1 });
+    const one = () =>
+      new InngestTestEngine({ function: jobs.functions!['wallet-balance']! }).execute({ events: [{ name: 'ducat/wallet.balances', data: { companyId, connectionId: id } }] as never });
+    expect((await one()).result).toEqual({ read: 2, changed: 1 });
+    expect(Number((await read()).reported_balance)).toBe(250);
+    expect((await read()).holdings).toEqual([{ token: 'native', symbol: 'ETH', amount: 0.5, value: 250 }]);
+    expect(await due()).toBe(false);
+    expect(await told()).toBe(1);
+
+    // the same again is not news, though it was read
+    await later();
+    expect((await one()).result).toEqual({ read: 2, changed: 0 });
+    expect(await told()).toBe(1);
+    expect(await due()).toBe(false);
+
+    // a failure leaves the balance and the connection as they were
+    await later();
+    fails = true;
+    expect((await one()).error).toBeTruthy();
+    expect(Number((await read()).reported_balance)).toBe(250);
+    const [after] = await db.query<Record<string, any>>(`select * from connections where id = $1`, [id]);
+    expect(after).toEqual(before);
+
+    await db.query(`update connections set status = 'disconnected', credentials = null where id = $1`, [id]);
+    expect(await due()).toBe(false);
+    expect(await core.refreshBalances(ctx, id)).toEqual({ read: 0, changed: 0 });
+  });
+
   it('reads a bank every few hours, but a new one every few minutes until its history is in', async () => {
     const [row] = await db.query<{ id: string }>(
       `insert into connections (company_id, provider, display_name, sync_cursor, last_synced_at, last_attempted_at, history_synced_at)
@@ -158,7 +222,7 @@ describe('background jobs', () => {
       expect(res.status).toBe(200);
       const body = (await res.json()) as { function_count?: number };
       // the failure handler for answering texts is a function of its own
-      expect(body.function_count).toBe(10);
+      expect(body.function_count).toBe(12);
     } finally {
       server.close();
     }

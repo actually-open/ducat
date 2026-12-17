@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { Holding, IncomingTransaction, Provider, SyncResult } from '@florin/core';
+import type { Holding, IncomingTransaction, Provider, ReadBalance, SyncResult } from '@florin/core';
 import { ProviderError, readCursor, requestJson } from './http';
 
 /**
@@ -533,29 +533,84 @@ async function gecko<T>(path: string, query: Record<string, string | number>): P
   return null;
 }
 
-/** Daily dollar prices for one token, from CoinGecko; empty when it has none or no key is set. */
-async function priceHistory(path: string, from: number, to: number): Promise<[number, number][]> {
-  const reply = await gecko<{ prices?: [number, number][] }>(path, { vs_currency: 'usd', from: from - 86_400, to: to + 86_400 });
-  return Array.isArray(reply?.prices) ? reply.prices : [];
+/** How long a price is shared between wallets, so two that hold the same token ask for it once. */
+const PRICE_TTL_MS = 5 * 60_000;
+const MAX_PRICES = 5000;
+
+/** Answers kept in this process for a few minutes. The answer may be that there is no price, which is worth keeping too. */
+class Recent<T> {
+  private kept = new Map<string, { at: number; value: T }>();
+  get(key: string): T | undefined {
+    const hit = this.kept.get(key);
+    return hit && Date.now() - hit.at < PRICE_TTL_MS ? hit.value : undefined;
+  }
+  set(key: string, value: T): void {
+    // the oldest goes first once it is full
+    this.kept.delete(key);
+    if (this.kept.size >= MAX_PRICES) this.kept.delete(this.kept.keys().next().value!);
+    this.kept.set(key, { at: Date.now(), value });
+  }
+  clear(): void {
+    this.kept.clear();
+  }
 }
+
+/** Dollar prices now, by CoinGecko's platform and contract; null when it has none. */
+const spot = new Recent<number | null>();
+/** Daily prices, by token and the days asked for. */
+const daily = new Recent<[number, number][]>();
+
+/** Forget the prices kept, for tests. */
+export const forgetPrices = (): void => {
+  spot.clear();
+  daily.clear();
+};
+
+const DAY_SECONDS = 86_400;
+
+/** Daily dollar prices for one token, from CoinGecko; empty when it has none or no key is set. Asked for in whole days, so wallets share them. */
+async function priceHistory(path: string, from: number, to: number): Promise<[number, number][]> {
+  const start = (Math.floor(from / DAY_SECONDS) - 1) * DAY_SECONDS;
+  const end = (Math.floor(to / DAY_SECONDS) + 2) * DAY_SECONDS;
+  const key = `${path} ${start} ${end}`;
+  const kept = daily.get(key);
+  if (kept) return kept;
+  const reply = await gecko<{ prices?: [number, number][] }>(path, { vs_currency: 'usd', from: start, to: end });
+  // no answer is not kept: the next wallet asks again
+  if (!Array.isArray(reply?.prices)) return [];
+  daily.set(key, reply.prices);
+  return reply.prices;
+}
+
+const usdOf = (v: { usd?: number } | undefined): number | null => (typeof v?.usd === 'number' && Number.isFinite(v.usd) ? v.usd : null);
 
 /** Today's dollar price for the native coin ('native') and for each contract CoinGecko knows. Stablecoins are a dollar. */
 async function currentPrices(chain: WalletChain, contracts: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>();
-  const native = await gecko<Record<string, { usd?: number }>>('/simple/price', { ids: chain.native.coingecko, vs_currencies: 'usd' });
-  const nativeUsd = native?.[chain.native.coingecko]?.usd;
-  if (typeof nativeUsd === 'number' && Number.isFinite(nativeUsd)) out.set('native', nativeUsd);
+  const coin = chain.native.coingecko;
+  let nativeUsd = spot.get(coin);
+  if (nativeUsd === undefined) {
+    const reply = await gecko<Record<string, { usd?: number }>>('/simple/price', { ids: coin, vs_currencies: 'usd' });
+    nativeUsd = usdOf(reply?.[coin]);
+    if (reply) spot.set(coin, nativeUsd);
+  }
+  if (nativeUsd != null) out.set('native', nativeUsd);
+  const keyFor = (contract: string) => `${chain.platform}:${contract}`;
   const unknown: string[] = [];
   for (const c of contracts) {
-    if (chain.stable[c]) out.set(c, 1);
-    else unknown.push(c);
+    const kept = chain.stable[c] ? 1 : spot.get(keyFor(c));
+    if (kept === undefined) unknown.push(c);
+    else if (kept !== null) out.set(c, kept);
   }
   for (let i = 0; i < unknown.length; i += PRICE_BATCH) {
     const batch = unknown.slice(i, i + PRICE_BATCH);
     const reply = await gecko<Record<string, { usd?: number }>>(`/simple/token_price/${chain.platform}`, { contract_addresses: batch.join(','), vs_currencies: 'usd' });
-    for (const [contract, value] of Object.entries(reply ?? {})) {
-      const match = batch.find((c) => c.toLowerCase() === contract.toLowerCase());
-      if (match && typeof value?.usd === 'number' && Number.isFinite(value.usd)) out.set(match, value.usd);
+    if (!reply) continue;
+    const byContract = new Map(Object.entries(reply).map(([contract, value]) => [contract.toLowerCase(), usdOf(value)]));
+    for (const c of batch) {
+      const usd = byContract.get(c.toLowerCase()) ?? null;
+      spot.set(keyFor(c), usd);
+      if (usd != null) out.set(c, usd);
     }
   }
   return out;
@@ -693,6 +748,15 @@ async function etherscanValue(chain: WalletChain, query: Record<string, string>)
   return reply.result;
 }
 
+/** One token on its way into the list. */
+interface Valued {
+  token: string;
+  symbol: string;
+  amount: number;
+  usd: number;
+  logo?: string;
+}
+
 /** What a wallet holds now: the total in cents, and the tokens that make it up (null when only a total is known). */
 interface Held {
   balance: number;
@@ -703,12 +767,26 @@ interface Held {
 const MAX_HOLDINGS = 100;
 
 /** The most valuable first, without what is worth less than a cent. */
-const listed = (held: { token: string; symbol: string; amount: number; usd: number }[]): Holding[] =>
+const listed = (held: Valued[]): Holding[] =>
   held
-    .map((h) => ({ token: h.token, symbol: h.symbol, amount: h.amount, value: Math.round(h.usd * 100) }))
+    .map((h) => ({ token: h.token, symbol: h.symbol, amount: h.amount, value: Math.round(h.usd * 100), ...(h.logo && { logo: h.logo }) }))
     .filter((h) => h.value > 0)
     .sort((a, b) => b.value - a.value)
     .slice(0, MAX_HOLDINGS);
+
+/**
+ * A token's picture, only from DeBank's and Helius's own image servers: anyone can make a token, and a picture on
+ * its maker's server would tell them who looks at it.
+ */
+const LOGO_HOSTS = new Set(['static.debank.com', 'cdn.helius-rpc.com']);
+const tokenLogo = (url: string | null | undefined): string | undefined => {
+  if (!url || !URL.canParse(url)) return undefined;
+  const { protocol, hostname } = new URL(url);
+  return protocol === 'https:' && LOGO_HOSTS.has(hostname) ? url : undefined;
+};
+/** Helius's image server draws any picture to a size, so a token's full artwork is not loaded for a small circle. */
+const HELIUS_IMAGE = 'https://cdn.helius-rpc.com/cdn-cgi/image/';
+const SOL_LOGO = `${HELIUS_IMAGE}width=96/https://raw.githubusercontent.com/solana-labs/token-list/main/assets/mainnet/So11111111111111111111111111111111111111112/logo.png`;
 
 interface DebankToken {
   id: string;
@@ -717,6 +795,7 @@ interface DebankToken {
   price?: number;
   amount?: number;
   is_suspicious?: boolean;
+  logo_url?: string | null;
 }
 
 /** What an EVM wallet holds today, from DeBank: every token it lists with a price, leaving out those it suspects. */
@@ -735,7 +814,7 @@ async function debankBalance(chain: WalletChain, address: string): Promise<Held>
       const token = t.id === chain.debank ? 'native' : t.id.toLowerCase();
       const amount = Number(t.amount ?? 0);
       const symbol = token === 'native' ? chain.native.symbol : (chain.stable[token] ?? ((t.optimized_symbol || t.symbol)?.trim().slice(0, 16) || short(token)));
-      return { token, symbol, amount, usd: amount * (chain.stable[token] ? 1 : Number(t.price ?? 0)) };
+      return { token, symbol, amount, usd: amount * (chain.stable[token] ? 1 : Number(t.price ?? 0)), logo: tokenLogo(t.logo_url) };
     })
     .filter((h) => Number.isFinite(h.usd) && h.usd > 0);
   return heldOf(held);
@@ -743,22 +822,24 @@ async function debankBalance(chain: WalletChain, address: string): Promise<Held>
 
 interface HeliusAsset {
   id: string;
-  content?: { metadata?: { symbol?: string } };
+  content?: { metadata?: { symbol?: string }; files?: { cdn_uri?: string }[] };
   token_info?: { symbol?: string; balance?: number; decimals?: number; price_info?: { price_per_token?: number } };
 }
 
 const assetSymbol = (a: HeliusAsset | null): string => (a?.token_info?.symbol || a?.content?.metadata?.symbol || '').trim().slice(0, 16);
+
+const assetLogo = (a: HeliusAsset): string | undefined => tokenLogo(a.content?.files?.find((f) => f.cdn_uri)?.cdn_uri?.replace(`${HELIUS_IMAGE}/`, `${HELIUS_IMAGE}width=96/`));
 
 const HELIUS_ASSETS = 1000;
 const HELIUS_ASSET_PAGES = 10;
 
 /** What a Solana wallet holds today, from Helius: its SOL and each token with a price. Null when it holds SOL and there is no price for it. */
 async function heliusBalance(chain: WalletChain, address: string): Promise<Held | null> {
-  const held = new Map<string, { token: string; symbol: string; amount: number; usd: number }>();
-  const add = (token: string, symbol: string, amount: number, usd: number) => {
+  const held = new Map<string, Valued>();
+  const add = (token: string, symbol: string, amount: number, usd: number, logo: string | undefined) => {
     if (!(usd > 0)) return;
     const had = held.get(token);
-    held.set(token, { token, symbol, amount: (had?.amount ?? 0) + amount, usd: (had?.usd ?? 0) + usd });
+    held.set(token, { token, symbol, amount: (had?.amount ?? 0) + amount, usd: (had?.usd ?? 0) + usd, logo: had?.logo ?? logo });
   };
   for (let page = 1; page <= HELIUS_ASSET_PAGES; page++) {
     const reply = await heliusRpc<{ items?: HeliusAsset[]; nativeBalance?: { lamports?: number; price_per_sol?: number } }>('searchAssets', {
@@ -774,7 +855,7 @@ async function heliusBalance(chain: WalletChain, address: string): Promise<Held 
       if (sol > 0) {
         const price = reply.nativeBalance?.price_per_sol ?? (await currentPrices(chain, [])).get('native');
         if (price == null) return null;
-        add('native', chain.native.symbol, sol, sol * price);
+        add('native', chain.native.symbol, sol, sol * price, SOL_LOGO);
       }
     }
     const items = reply.items ?? [];
@@ -784,14 +865,14 @@ async function heliusBalance(chain: WalletChain, address: string): Promise<Held 
       const amount = info.balance / 10 ** (info.decimals ?? 0);
       const wrapped = SOL_NATIVE.has(item.id);
       const price = chain.stable[item.id] ? 1 : (info.price_info?.price_per_token ?? 0);
-      add(wrapped ? 'native' : item.id, wrapped ? chain.native.symbol : (chain.stable[item.id] ?? (assetSymbol(item) || short(item.id))), amount, amount * price);
+      add(wrapped ? 'native' : item.id, wrapped ? chain.native.symbol : (chain.stable[item.id] ?? (assetSymbol(item) || short(item.id))), amount, amount * price, wrapped ? SOL_LOGO : assetLogo(item));
     }
     if (items.length < HELIUS_ASSETS) break;
   }
   return heldOf([...held.values()]);
 }
 
-const heldOf = (held: { token: string; symbol: string; amount: number; usd: number }[]): Held => ({
+const heldOf = (held: Valued[]): Held => ({
   balance: Math.round(held.reduce((sum, h) => sum + h.usd, 0) * 100),
   holdings: listed(held),
 });
@@ -817,7 +898,7 @@ async function tokensSeen(chain: WalletChain, address: string): Promise<{ tokens
  */
 async function etherscanBalance(chain: WalletChain, address: string, tokens: Record<string, number>, symbols: Record<string, string>): Promise<Held | null> {
   const prices = await currentPrices(chain, Object.keys(tokens));
-  const held: { token: string; symbol: string; amount: number; usd: number }[] = [];
+  const held: Valued[] = [];
   const coin = units(await etherscanValue(chain, { action: 'balance', address }), chain.native.decimals);
   if (coin > 0) {
     const p = prices.get('native');
@@ -876,7 +957,7 @@ async function solscanBalance(chain: WalletChain, address: string): Promise<Held
     const price = num(h.token_price);
     return whole != null && price != null ? whole * price : null;
   };
-  const held: { token: string; symbol: string; amount: number; usd: number }[] = [];
+  const held: Valued[] = [];
   // a token worth something whose amount cannot be read counts towards the total, but then the list is not the whole of it
   let complete = true;
   const { native_balance: coin, tokens = [] } = reply.data;
@@ -1053,6 +1134,34 @@ async function syncPortfolio(credentials: Record<string, string>, from: Cursor |
   return result;
 }
 
+// ---------------------------------------------------------------- balances between syncs
+
+/**
+ * What the wallets hold now, read every hour: one call to DeBank or Helius a wallet. Without their key a balance
+ * takes a call for every token, so it waits for the daily sync. Only wallets a sync has found are asked about.
+ */
+async function readBalances(credentials: Record<string, string>, cursor: Cursor | null): Promise<ReadBalance[]> {
+  let targets: Target[];
+  if (isPortfolio(credentials)) targets = portfolioTargets(credentials.addresses).filter((t) => cursor?.wallets?.[keyOf(t)]);
+  else {
+    const chain = walletChain(credentials.network);
+    targets = [{ chain, address: walletAddress(chain, credentials.address) }];
+  }
+  const out: ReadBalance[] = [];
+  let failed: unknown;
+  for (const t of targets) {
+    if (!(t.chain.family === 'solana' ? heliusKey() : debankKey())) continue;
+    try {
+      const held = await (t.chain.family === 'solana' ? heliusBalance : debankBalance)(t.chain, t.address);
+      if (held) out.push({ externalId: keyOf(t), ...held });
+    } catch (err) {
+      failed ??= err;
+    }
+  }
+  if (failed && out.length === 0) throw failed;
+  return out;
+}
+
 // ---------------------------------------------------------------- the provider
 
 /** A connection is a portfolio when it was given a list of addresses, and a single wallet when given a network and an address. */
@@ -1105,4 +1214,5 @@ export const walletProvider: Provider = {
       cursor: JSON.stringify({ v: 1, ...next } satisfies Cursor),
     };
   },
+  balances: async (credentials, cursor) => readBalances(credentials, readCursor<Cursor>(cursor, 1)),
 };

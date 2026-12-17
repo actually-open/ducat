@@ -482,14 +482,13 @@ export interface CashSummary {
   /** The part of creditCardsOwed that is still waiting in review, so not in the ledger yet. */
   cardsNotYetPosted: number;
   /**
-   * What the company holds besides cash: crypto wallets, and asset accounts named as investments. A connected
-   * wallet counts at what it is worth today; the rest, and any earlier day, at what the books say.
+   * What the company's connected crypto is worth: the sum of each wallet's balance in dollars when it was last read,
+   * never what the books say went in. A wallet that has not been read is left out. For an earlier day, which nobody
+   * can read now, it is what the books say.
    */
   investments: {
     total: number;
-    /** The part of total held in crypto. */
-    crypto: number;
-    accounts: { accountId: string; code: string; name: string; balance: number; crypto: boolean }[];
+    accounts: { accountId: string; code: string; name: string; balance: number }[];
   };
   thisMonth: { moneyIn: number; moneyOut: number; net: number };
   /**
@@ -565,41 +564,22 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
       where l.company_id = $1 and a.subtype = 'bank' and e.entry_date <= $2::date`,
     [ctx.companyId, asOf],
   );
-  const investmentsP = ctx.db.query<Record<string, any>>(
-    `select a.id, a.code, a.name, a.subtype = 'digital_asset' as crypto,
-            exists (select 1 from accounts c where c.parent_id = a.id) as is_parent,
-            -- a wallet's value today, while it is still connected
-            (select sum(sa.reported_balance) from source_accounts sa
-               join connections c on c.company_id = sa.company_id and c.id = sa.connection_id
-              where sa.company_id = a.company_id and sa.ledger_account_id = a.id and sa.kind = 'wallet'
-                and c.status <> 'disconnected') as worth,
-            coalesce((select sum(l.debit - l.credit) from entry_lines l join journal_entries e on e.id = l.entry_id
-              where l.company_id = a.company_id and l.account_id = a.id and e.entry_date <= $2::date), 0)
-          + coalesce((select sum(t.amount) from source_transactions t join source_accounts sa on sa.id = t.source_account_id
-              where t.company_id = a.company_id and sa.ledger_account_id = a.id
-                and t.status in ('needs_review', 'proposed') and t.posted_date <= $2::date), 0) as books
-       from accounts a
-      where a.company_id = $1 and a.is_active and a.type = 'asset'
-        and (a.subtype = 'digital_asset'
-             or (coalesce(a.subtype, '') in ('', 'current_asset', 'other_asset') and a.name ~* '\\m(investments?|brokerage|marketable securities)\\M'))
-      order by a.code`,
-    [ctx.companyId, asOf],
-  );
-  const [cashAccounts, waitingBank, waiting, [firstRow], held] = await Promise.all([cashAccountsP, waitingBankP, waitingP, firstP, investmentsP]);
   // what a wallet is worth is only known as of now
   const today = asOf >= isoDate();
-  const investments = held
-    .map((a) => ({
-      accountId: a.id as string,
-      code: a.code as string,
-      name: a.name as string,
-      balance: Number(today && a.worth != null ? a.worth : a.books),
-      crypto: !!a.crypto,
-      is_parent: !!a.is_parent,
-    }))
-    // a parent such as Digital Assets only shows if something was posted to it directly
-    .filter((a) => !(a.is_parent && a.balance === 0))
-    .map(({ is_parent: _, ...a }) => a);
+  const investmentsP = ctx.db.query<Record<string, any>>(
+    `select a.id, a.code, a.name,
+            case when $3::boolean then sum(sa.reported_balance)
+                 else coalesce((select sum(l.debit - l.credit) from entry_lines l join journal_entries e on e.id = l.entry_id
+                                 where l.company_id = a.company_id and l.account_id = a.id and e.entry_date <= $2::date), 0) end as balance
+       from source_accounts sa
+       join connections c on c.company_id = sa.company_id and c.id = sa.connection_id
+       join accounts a on a.company_id = sa.company_id and a.id = sa.ledger_account_id
+      where sa.company_id = $1 and sa.kind = 'wallet' and c.status <> 'disconnected' and sa.reported_balance is not null
+      group by a.id order by a.code`,
+    [ctx.companyId, asOf, today],
+  );
+  const [cashAccounts, waitingBank, waiting, [firstRow], held] = await Promise.all([cashAccountsP, waitingBankP, waitingP, firstP, investmentsP]);
+  const investments = held.map((a) => ({ accountId: a.id as string, code: a.code as string, name: a.name as string, balance: Number(a.balance) }));
   const waitingByAccount = new Map<string, number>();
   let cashNotYetPosted = 0;
   let cashTransactionsInReview = 0;
@@ -727,7 +707,6 @@ export async function cashSummary(ctx: Ctx, opts: { asOf?: string } = {}): Promi
     cardsNotYetPosted,
     investments: {
       total: investments.reduce((s, a) => s + a.balance, 0),
-      crypto: investments.reduce((s, a) => s + (a.crypto ? a.balance : 0), 0),
       accounts: investments,
     },
     thisMonth: { moneyIn, moneyOut, net: moneyIn - moneyOut },

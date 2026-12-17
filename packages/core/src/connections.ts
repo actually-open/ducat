@@ -25,6 +25,8 @@ export interface Holding {
   amount: number;
   /** What it was worth then, in minor units. */
   value: number;
+  /** A picture of it, on DeBank's or Helius's own image server, when they have one. */
+  logo?: string;
 }
 
 export interface ProviderAccount {
@@ -84,6 +86,19 @@ export interface Provider {
    * the sync after that asks such a provider for everything from HISTORY_FROM, once.
    */
   history?: boolean;
+  /**
+   * What the accounts are worth now, without reading their history: for holdings whose price moves between syncs.
+   * One that cannot be read is left out, and keeps the balance it has. Throws when none could be.
+   */
+  balances?(credentials: Record<string, string>, cursor: string | null): Promise<ReadBalance[]>;
+}
+
+/** A balance read between syncs. */
+export interface ReadBalance {
+  externalId: string;
+  /** Minor units. */
+  balance: number;
+  holdings: Holding[] | null;
 }
 
 export interface SyncOptions {
@@ -727,6 +742,61 @@ export async function connectionsToSync(
       limit $2`,
     [opts.syncedBefore?.toISOString() ?? null, opts.limit ?? 500, plansEnforced()],
   );
+}
+
+/** How old a wallet's balance is before it is read again. A little under the hour the refresh runs at, so each pass takes it. */
+const BALANCE_AGE = `interval '50 minutes'`;
+
+/**
+ * Wallets whose balance is due another read, the oldest first: live ones that have been synced, within the plan's
+ * limit. A balance that could not be read stays due, and waits for the next hourly pass.
+ */
+export async function walletsToRefresh(db: Db, limit = 500): Promise<{ id: string; company_id: string }[]> {
+  return db.query(
+    `select n.id, n.company_id from connections n
+       join source_accounts sa on sa.company_id = n.company_id and sa.connection_id = n.id
+      where n.provider = 'wallet' and n.status in ('active', 'error') and n.last_synced_at is not null
+        and (not $2::boolean or ${CONNECTION_COVERED})
+      group by n.id, n.company_id
+     having bool_or(sa.reported_balance_at is null or sa.reported_balance_at < now() - ${BALANCE_AGE})
+      order by min(coalesce(sa.reported_balance_at, '-infinity'::timestamptz))
+      limit $1`,
+    [limit, plansEnforced()],
+  );
+}
+
+/**
+ * Read again what a connection's accounts hold, between syncs. History, the cursor and the books are left alone, and
+ * a failure is not the connection's: its last balance stands until the next read. Returns how many came to something else.
+ */
+export async function refreshBalances(ctx: Ctx, connectionId: string): Promise<{ read: number; changed: number }> {
+  requirePropose(ctx);
+  const [conn] = await ctx.db.query<Record<string, any>>(
+    `select * from connections where company_id = $1 and id = $2 and status <> 'disconnected'`,
+    [ctx.companyId, connectionId],
+  );
+  // disconnected since it was asked for: nothing to do
+  if (!conn) return { read: 0, changed: 0 };
+  const provider = getProvider(conn.provider);
+  if (!provider.balances) return { read: 0, changed: 0 };
+  await requireCoveredConnection(ctx.db, connectionId);
+  const balances = await provider.balances(decryptCredentials(conn.credentials), conn.sync_cursor);
+  let changed = 0;
+  for (const b of balances) {
+    // only accounts a sync has already brought in, and still on this connection
+    const [row] = await ctx.db.query<{ changed: boolean }>(
+      `update source_accounts sa
+          set reported_balance = $4, reported_balance_at = now(), holdings = $5::jsonb
+         from (select id, reported_balance, holdings from source_accounts
+                where company_id = $1 and connection_id = $2 and external_id = $3 for update) was
+        where sa.id = was.id
+        returning (was.reported_balance is distinct from $4::bigint or was.holdings is distinct from $5::jsonb) as changed`,
+      [ctx.companyId, connectionId, b.externalId, b.balance, b.holdings ? JSON.stringify(b.holdings) : null],
+    );
+    if (row?.changed) changed++;
+  }
+  if (changed) await emit(ctx.db, ctx.companyId, 'connection.balances', { connectionId });
+  return { read: balances.length, changed };
 }
 
 /**

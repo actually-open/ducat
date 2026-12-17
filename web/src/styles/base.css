@@ -45,9 +45,6 @@
   --ok: #0a9c35;
   --ok-soft: #e2f6e4;
   --neg: #e2410b;
-  /* revenue beside expenses in a chart: steps that stay apart for colour-blind readers, which the two above do not */
-  --chart-revenue: #067328;
-  --chart-expenses: #f07a45;
   --neg-soft: #ffe8de;
   /* a chart's line is drawn a shade brighter than text can be read in */
   --up: #00c805;
@@ -104,8 +101,6 @@
   --ok: #1fd236;
   --ok-soft: rgba(0, 200, 5, 0.15);
   --neg: #ff6a33;
-  --chart-revenue: #1fb838;
-  --chart-expenses: #c4522a;
   --neg-soft: rgba(255, 80, 0, 0.16);
   --warn: #d5bf90;
   --warn-soft: rgba(213, 191, 144, 0.14);

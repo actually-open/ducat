@@ -39,6 +39,7 @@ import {
 } from '../ui/primitives';
 
 import { SecuritySection } from './SecuritySettings';
+import { TxnAvatar } from './Transactions';
 import amexLogo from '../assets/providers/amex.svg';
 import bankOfAmericaLogo from '../assets/providers/bankofamerica.svg';
 import brexLogo from '../assets/providers/brex.svg';
@@ -1857,6 +1858,7 @@ function WalletAccounts({
   transactionsPath: (accountId: string) => string;
   onRename?: (account: SourceAccount) => void;
 }) {
+  const { company } = useCompany();
   const [open, setOpen] = useState<Set<string>>(new Set(accounts.length === 1 ? [accounts[0]!.id] : []));
   const toggle = (id: string) =>
     setOpen((was) => {
@@ -1934,7 +1936,12 @@ function WalletAccounts({
                 (a.holdings?.length ? (
                   a.holdings.map((h) => (
                     <tr key={h.token} className="wallet-token">
-                      <td title={h.token === 'native' ? undefined : h.token}>{h.symbol}</td>
+                      <td title={h.token === 'native' ? undefined : h.token}>
+                        <span className="wallet-token-name">
+                          <TxnAvatar name={h.symbol} logo={h.logo ? { url: h.logo, domain: null } : null} companyId={company.id} />
+                          {h.symbol}
+                        </span>
+                      </td>
                       <td className="num muted">{tokenAmount(h.amount)}</td>
                       <td className="num">
                         <Money value={h.value} currency={currency} />

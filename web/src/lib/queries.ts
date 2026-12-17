@@ -17,7 +17,7 @@ export const TRANSACTIONS_PAGE = 50;
 export const PROPOSALS_PAGE = 50;
 
 export const q = {
-  cash: (api: CompanyClient, v: Versions) => [() => api.reports.cash(), [api, v.entries, v.transactions]] as Def<Awaited<ReturnType<CompanyClient['reports']['cash']>>>,
+  cash: (api: CompanyClient, v: Versions) => [() => api.reports.cash(), [api, v.entries, v.transactions, v.connections]] as Def<Awaited<ReturnType<CompanyClient['reports']['cash']>>>,
   connections: (api: CompanyClient, v: Versions) =>
     [() => api.connections(), [api, v.connections, v.transactions, v.entries]] as Def<Awaited<ReturnType<CompanyClient['connections']>>>,
   checks: (api: CompanyClient, v: Versions) => [() => api.checks(), [api, v.connections, v.transactions, v.entries]] as Def<Awaited<ReturnType<CompanyClient['checks']>>>,

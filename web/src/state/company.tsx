@@ -24,6 +24,7 @@ const EVENT_TOPICS: Record<EventType, Topic[]> = {
   'proposal.resolved': ['proposals', 'transactions', 'entries', 'rules', 'accounts'],
   'connection.error': ['connections'],
   'connection.synced': ['connections', 'transactions'],
+  'connection.balances': ['connections'],
   'balance.low': ['connections'],
   'period.locked': ['periods', 'proposals', 'transactions'],
   'period.reopened': ['periods', 'transactions'],

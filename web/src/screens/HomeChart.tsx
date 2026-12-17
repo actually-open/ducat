@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { balances, isoToday, monthlyProfit, spendingByCategory, yearOfMonths, type CashSummary, type MonthProfit } from '@florin/shared';
+import { balances, isoToday, type MonthRange, monthlyProfit, monthRanges, spendingByCategory, yearOfMonths, type CashSummary, type MonthProfit } from '@florin/shared';
 import { monthLabel, plural } from '../lib/format';
 import { useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
@@ -32,14 +32,6 @@ type RangeKey = (typeof RANGES)[number]['key'];
 /** The ranges worth offering for a trend this long: each one that shows more than the one before it. */
 const rangesFor = (length: number) =>
   RANGES.filter((r, i) => i === 0 || (r.days === Infinity ? length - 1 > 365 : length - 1 > (RANGES[i - 1]!.days as number)));
-
-/** The profit and spending charts go by whole months, this one included. */
-const MONTHS = [
-  { key: '3M', months: 3, label: 'Last 3 months' },
-  { key: '6M', months: 6, label: 'Last 6 months' },
-  { key: '1Y', months: 12, label: 'Last 12 months' },
-] as const;
-type MonthsKey = (typeof MONTHS)[number]['key'];
 
 /** At most about 400 points, so a long range draws as quickly as a short one; the last day is always kept. */
 function thin<T>(points: T[]): T[] {
@@ -142,7 +134,7 @@ function CashView({ data: c }: { data: CashSummary }) {
 /** The two views read from the month-by-month profit and loss: revenue against expenses, and where the money went. */
 function MonthsView({ view }: { view: 'profit' | 'spending' }) {
   const { api, company, currency, money, path, versions } = useCompany();
-  const [range, setRange] = useState<MonthsKey>('6M');
+  const [range, setRange] = useState<MonthRange['key']>('6M');
   const [pointed, setPointed] = useState<MonthProfit | null>(null);
   const report = useQuery(...q.profitAndLoss(api, versions, yearOfMonths(isoToday())));
   const waiting = company.counts.needs_review + company.counts.proposed;
@@ -151,8 +143,7 @@ function MonthsView({ view }: { view: 'profit' | 'spending' }) {
     <Loadable query={report} skeleton={<div className="skeleton-block" style={{ height: 372 }} />}>
       {(r) => {
         const all = monthlyProfit(r);
-        const offered = MONTHS.filter((m, i) => i === 0 || all.length > MONTHS[i - 1]!.months);
-        const span = offered.find((m) => m.key === range) ?? offered[offered.length - 1]!;
+        const { offered, span } = monthRanges(view, all.length, range);
         const shown = all.slice(-span.months);
         const tabs = offered.length > 1 && <RangeTabs offered={offered} value={span.key} onChange={setRange} label="How many months the chart covers" />;
         const note = waiting > 0 && (
@@ -246,18 +237,18 @@ function Balances({ data }: { data: CashSummary }) {
     { label: 'Cash balance', value: b.cash, sub: plural(data.accounts.filter((a) => a.balance !== 0).length, 'account') },
     ...(b.investments == null
       ? []
-      : [
-          {
-            label: 'Investments',
-            value: b.investments,
-            sub: data.investments.crypto === 0 ? null : data.investments.crypto === b.investments ? 'Crypto' : `${money(data.investments.crypto)} in crypto`,
-          },
-        ]),
+      : [{ label: 'Investments', value: b.investments, sub: 'Crypto' }]),
     { label: 'Cards owed', value: b.cards, sub: b.cards > 0 ? 'In credit' : b.cards === 0 ? 'Nothing owed' : null },
     { label: 'Total', value: b.net, sub: 'After cards' },
   ];
   return (
-    <Link to={path('accounts')} className="home-balances" aria-label="Balances, see accounts">
+    <Link
+      to={path('accounts')}
+      className="home-balances"
+      aria-label="Balances, see accounts"
+      // each column is as wide as the longest figure needs
+      style={{ '--balance-chars': Math.max(...cells.map((c) => money(c.value).length)) } as React.CSSProperties}
+    >
       {cells.map((c) => (
         <span key={c.label} className="home-balance">
           <span className="stat-label">{c.label}</span>

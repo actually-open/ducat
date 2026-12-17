@@ -99,8 +99,8 @@ export function ProfitChart({
             const mid = pad.left + slot * (i + 0.5);
             return (
               <G key={m.month} opacity={active === null || active === i ? 1 : 0.4}>
-                <Path d={columnPath(mid - 1 - bar, bar, y(0), y(m.revenue))} fill={t.chartRevenue} />
-                <Path d={columnPath(mid + 1, bar, y(0), y(m.expenses))} fill={t.chartExpenses} />
+                <Path d={columnPath(mid - 1 - bar, bar, y(0), y(m.revenue))} fill={t.positive} />
+                <Path d={columnPath(mid + 1, bar, y(0), y(m.expenses))} fill={t.negative} />
                 <SvgText x={mid} y={height - 5} textAnchor="middle" fill={active === i ? t.text : t.textTertiary} {...label}>
                   {/* twelve names do not fit a phone's width */}
                   {slot < 26 ? MONTHS[Number(m.month.slice(5, 7)) - 1]!.slice(0, 1) : MONTHS[Number(m.month.slice(5, 7)) - 1]!}

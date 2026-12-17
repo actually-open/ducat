@@ -1,4 +1,4 @@
-import { balances, formatMoney, monthlyProfit, spendingByCategory, type CashSummary, type MonthProfit, type SourceTransaction } from '@florin/shared';
+import { balances, formatMoney, type MonthRange, monthlyProfit, monthRanges, spendingByCategory, type CashSummary, type MonthProfit, type SourceTransaction } from '@florin/shared';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -70,7 +70,7 @@ const useStyles = themed((t) => ({
   spendLine: { flexDirection: 'row', justifyContent: 'space-between', gap: space.md, marginBottom: 5 },
   spendName: { ...type.small, color: t.text, flexShrink: 1 },
   spendAmount: { ...type.smallStrong, ...tabular, color: t.text },
-  spendBar: { height: 8, borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: t.chartExpenses },
+  spendBar: { height: 8, borderTopRightRadius: 4, borderBottomRightRadius: 4, backgroundColor: t.negative },
   flow: { flexDirection: 'row' },
   flowCell: { flex: 1, padding: space.lg },
   flowDivider: { width: hairlineWidth, backgroundColor: t.hairline },
@@ -384,14 +384,6 @@ const VIEWS = [
 ] as const;
 type ViewKey = (typeof VIEWS)[number]['key'];
 
-/** The profit and spending charts go by whole months, this one included. */
-const MONTH_RANGES = [
-  { key: '3M', months: 3, label: 'Last 3 months' },
-  { key: '6M', months: 6, label: 'Last 6 months' },
-  { key: '1Y', months: 12, label: 'Last 12 months' },
-] as const;
-type MonthsKey = (typeof MONTH_RANGES)[number]['key'];
-
 function Ranges<K extends string>({
   offered,
   value,
@@ -522,7 +514,7 @@ function MonthsView({ view, currency, height }: { view: 'profit' | 'spending'; c
   const api = useApi();
   const live = useLive();
   const report = useLoad(queries.profit(api), live.ledgerVersion);
-  const [range, setRange] = useState<MonthsKey>('6M');
+  const [range, setRange] = useState<MonthRange['key']>('6M');
   const [pointed, setPointed] = useState<MonthProfit | null>(null);
 
   if (!report.data) {
@@ -543,8 +535,7 @@ function MonthsView({ view, currency, height }: { view: 'profit' | 'spending'; c
   }
 
   const all = monthlyProfit(report.data);
-  const offered = MONTH_RANGES.filter((m, i) => i === 0 || all.length > MONTH_RANGES[i - 1]!.months);
-  const span = offered.find((m) => m.key === range) ?? offered[offered.length - 1]!;
+  const { offered, span } = monthRanges(view, all.length, range);
   const shown = all.slice(-span.months);
   const foot = (
     <>
@@ -602,8 +593,8 @@ function MonthsView({ view, currency, height }: { view: 'profit' | 'spending'; c
       <View style={s.keys}>
         {(
           [
-            ['Revenue', t.chartRevenue, sum('revenue')],
-            ['Expenses', t.chartExpenses, sum('expenses')],
+            ['Revenue', t.positive, sum('revenue')],
+            ['Expenses', t.negative, sum('expenses')],
           ] as const
         ).map(([name, color, amount]) => (
           <View key={name} style={s.key}>
@@ -639,13 +630,7 @@ function Balances({ data, currency }: { data: CashSummary; currency: string }) {
             <Hairline inset={16} />
             <Row
               title="Investments"
-              subtitle={
-                data.investments.crypto === 0
-                  ? null
-                  : data.investments.crypto === b.investments
-                    ? 'Crypto, at today’s prices'
-                    : `Includes ${formatMoney(data.investments.crypto, currency)} in crypto`
-              }
+              subtitle="Crypto, at today’s prices"
               right={<Money amount={b.investments} currency={currency} style={s.figure} />}
               onPress={open}
             />

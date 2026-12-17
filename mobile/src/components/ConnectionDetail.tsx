@@ -22,7 +22,7 @@ const useStyles = themed((t) => ({
   cell: { flex: 1 },
   label: { ...type.caption, color: t.textSecondary },
   figure: { ...type.smallStrong, ...tabular, color: t.text, marginTop: 2 },
-  holding: { flexDirection: 'row', alignItems: 'baseline', gap: space.md },
+  holding: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   symbol: { ...type.smallMedium, color: t.text, flex: 1 },
   amount: { ...type.small, ...tabular, color: t.textSecondary },
 }));
@@ -153,6 +153,7 @@ function Holdings({ account, currency }: { account: SourceAccount; currency: str
     <View style={{ gap: space.sm }}>
       {account.holdings.map((h) => (
         <View key={h.token} style={s.holding}>
+          <Logo name={h.symbol} logo={h.logo ? { url: h.logo, domain: null } : null} size={24} />
           <Text style={s.symbol} numberOfLines={1}>
             {h.symbol}
           </Text>
