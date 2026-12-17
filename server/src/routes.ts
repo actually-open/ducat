@@ -1004,6 +1004,20 @@ export function companyRoutes(deps: Deps): Router {
     const { accountId } = body(req, z.object({ accountId: z.string().uuid().nullable() }));
     res.json(await core.categorizeCrypto(ctxOf(req), id(req), accountId));
   });
+  /** Two transactions that are one move between the company's own wallets or chains. Booked again once recalculated. */
+  r.post('/crypto/links', heavyLimit, async (req, res) => {
+    const { transactionIds } = body(req, z.object({ transactionIds: z.tuple([z.string().uuid(), z.string().uuid()]) }));
+    const ctx = ctxOf(req);
+    const linked = await core.linkCrypto(ctx, transactionIds);
+    await deps.jobs?.recalculated({ companyId: ctx.companyId });
+    res.status(201).json(linked);
+  });
+  r.delete('/crypto/links/:id', heavyLimit, async (req, res) => {
+    const ctx = ctxOf(req);
+    const unlinked = await core.unlinkCrypto(ctx, id(req));
+    await deps.jobs?.recalculated({ companyId: ctx.companyId });
+    res.json(unlinked);
+  });
   /** Crypto at fair value: what the wallets gained or lost since their lines came in, proposed as one entry to approve. */
   r.post('/crypto/revaluation', async (req, res) => {
     const input = body(req, z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).default({}));

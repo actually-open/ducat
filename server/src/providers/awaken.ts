@@ -18,6 +18,9 @@ import { ProviderError, requestJson } from './http';
  *   GET  /api/users/{ref}/holdings                  -> data: { currency, accounts: [{ accountId, totalFiatAmountCents, totalCostBasisCents, holdings }] }
  *   GET  /api/users/{ref}/ledger_versions ?cursor   -> data: { versions: [{ id, key, version }], nextCursor, hasMore }
  *   GET  /api/users/{ref}/ledger_accounts           -> data: { accounts: [{ id, name, classification, type, subType }] }
+ *   POST /api/users/{ref}/transaction_links { type, transactionIds: [a, b] } -> 201, or 200 when linked already; data: { link, jobId }. Recalculates.
+ *   DELETE /api/users/{ref}/transaction_links/{transactionId} -> data: { transactionIds, jobId }. Recalculates.
+ *   GET  /api/users/{ref}/active-recalculate-job    -> data: the recalculation running, or null
  * Every answer is { type: 'success', message, data }; an error is { message }.
  */
 
@@ -104,6 +107,8 @@ export interface AwakenTransaction {
   ledgerVersion?: string | null;
   /** Awaken's balanced ledger lines for it. */
   entries?: AwakenEntry[];
+  /** The transfer or bridge it is one side of; both sides carry the same id. */
+  link?: { id: string; type: 'internal_transfer' | 'bridge' } | null;
   transfers: AwakenTransfer[];
   fees: { accountId: string | null; asset: AwakenAsset | null; amount: string | null; fiatAmountCents: number | null }[];
 }
@@ -143,7 +148,7 @@ interface Envelope<T> {
   data: T;
 }
 
-async function call<T>(path: string, opts: { method?: 'GET' | 'POST'; json?: unknown; query?: Record<string, string | number | null | undefined> } = {}): Promise<T> {
+async function call<T>(path: string, opts: { method?: 'GET' | 'POST' | 'DELETE'; json?: unknown; query?: Record<string, string | number | null | undefined> } = {}): Promise<T> {
   if (!awakenConfigured()) throw new ProviderError('Crypto wallets are not set up on this server. It needs AWAKEN_CLIENT_ID and AWAKEN_SECRET_KEY.');
   const reply = await requestJson<Envelope<T>>(NAME, `${awakenBaseUrl()}/api${path}`, {
     method: opts.method,
@@ -217,3 +222,28 @@ export const compareLedger = (
 
 export const ledgerAccounts = async (ref: string): Promise<AwakenLedgerAccount[]> =>
   (await call<{ accounts: AwakenLedgerAccount[] }>(`${user(ref)}/ledger_accounts`)).accounts;
+
+/**
+ * A link Awaken will not make says why, in words for a person: shown as they are. A 404 is the endpoint missing from
+ * the Awaken this server talks to, since the transactions were looked up a moment before.
+ */
+async function linking<T>(work: Promise<T>): Promise<T> {
+  try {
+    return await work;
+  } catch (err) {
+    if (!(err instanceof ProviderError)) throw err;
+    const said = (err.body as { message?: unknown } | null)?.message;
+    if ((err.upstreamStatus === 400 || err.upstreamStatus === 409) && typeof said === 'string') throw new ProviderError(said, err.upstreamStatus, err.body);
+    if (err.upstreamStatus === 404) throw new ProviderError('Linking crypto transactions is not available yet. Try again later.', 404, err.body);
+    throw err;
+  }
+}
+
+export const linkTransactions = async (ref: string, type: 'internal_transfer' | 'bridge', transactionIds: [string, string]): Promise<{ id: string; type: string }> =>
+  (await linking(call<{ link: { id: string; type: string } }>(`${user(ref)}/transaction_links`, { method: 'POST', json: { type, transactionIds } }))).link;
+
+export const unlinkTransaction = async (ref: string, transactionId: string): Promise<void> => {
+  await linking(call(`${user(ref)}/transaction_links/${encodeURIComponent(transactionId)}`, { method: 'DELETE' }));
+};
+
+export const recalculating = async (ref: string): Promise<boolean> => (await call<unknown>(`${user(ref)}/active-recalculate-job`)) != null;

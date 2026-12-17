@@ -97,6 +97,12 @@ export interface Provider {
    * One that cannot be read is left out, and keeps the balance it has. Throws when none could be.
    */
   balances?(credentials: Record<string, string>, cursor: string | null, context?: ProviderContext): Promise<ReadBalance[]>;
+  /** For wallets: says two transactions (by Awaken key) are one move of the company's own money, and recalculates. */
+  link?(input: { type: 'internal_transfer' | 'bridge'; keys: [string, string] }, context: ProviderContext): Promise<{ id: string; type: string }>;
+  /** Takes apart the link one transaction is in, and recalculates. */
+  unlink?(key: string, context: ProviderContext): Promise<void>;
+  /** Whether a recalculation is still running. */
+  recalculating?(context: ProviderContext): Promise<boolean>;
 }
 
 /** Who a provider is working for, for one that keeps its own record of each company (Awaken, for wallets). */
@@ -121,6 +127,8 @@ export interface SyncOptions {
   cryptoVersions?: () => Promise<Map<string, string>>;
   /** Sync ledger: read every crypto transaction Ducat holds again from Awaken, in batches, whatever its version. */
   resyncLedger?: boolean;
+  /** Awaken has just recalculated: look for what changed now, not at the daily check. */
+  recalculated?: boolean;
 }
 
 /** How far back a connection's one full-history read asks: before any feed Ducat reads was opened. */
@@ -653,9 +661,9 @@ export interface SyncOutcome extends CategorizeResult {
 export async function syncConnection(
   ctx: Ctx,
   connectionId: string,
-  opts: { model?: ModelSuggester | null; from?: string; resyncLedger?: boolean } = {},
+  opts: { model?: ModelSuggester | null; from?: string; resyncLedger?: boolean; recalculated?: boolean } = {},
 ): Promise<SyncOutcome> {
-  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from, resyncLedger: opts.resyncLedger });
+  const fetched = await fetchConnection(ctx, connectionId, { from: opts.from, resyncLedger: opts.resyncLedger, recalculated: opts.recalculated });
   const categorized = await categorizeTransactions(ctx, fetched.fresh, { model: opts.model, quiet: fetched.quiet || undefined });
   await finishSync(ctx, fetched, categorized.posted.length);
   return { connectionId, newTransactions: fetched.fresh.length, ...categorized, ...(fetched.ledger ? { ledger: fetched.ledger } : {}) };
@@ -678,7 +686,7 @@ export interface FetchedSync {
  * transaction already stored is matched on the bank's own id. `from` re-reads from that day on providers that
  * can, which a daily pass uses to pick up anything a webhook or a cursor missed.
  */
-export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string; resyncLedger?: boolean } = {}): Promise<FetchedSync> {
+export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { from?: string; resyncLedger?: boolean; recalculated?: boolean } = {}): Promise<FetchedSync> {
   // a sync can post to the ledger and spend on the model: not for viewers or read-only keys
   requirePropose(ctx);
   if (opts.from) assertDate(opts.from, 'from');
@@ -706,6 +714,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
       companyId: ctx.companyId,
       cryptoVersions: () => cryptoVersions(ctx.db, ctx.companyId),
       ...(opts.resyncLedger ? { resyncLedger: true } : {}),
+      ...(opts.recalculated ? { recalculated: true } : {}),
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

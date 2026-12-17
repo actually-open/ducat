@@ -46,6 +46,8 @@ export interface Jobs {
   reply(request: ReplyRequest): Promise<void>;
   /** Search for the websites of vendors a company has that have none kept yet, for their logos. */
   vendorSites(input: { companyId: string }): Promise<void>;
+  /** A company's crypto is being recalculated: once it is done, book again what that changed. */
+  recalculated(input: { companyId: string }): Promise<void>;
   /** Start any schedules this process runs itself; returns a stop. */
   start(): () => void;
   /** Mounted at /api/inngest when Inngest runs the jobs. */
@@ -78,6 +80,10 @@ export const SYNC_EVERY_MS = 6 * 60 * 60_000;
 
 /** How often what wallets hold is read again. Their history is read once a day. */
 export const BALANCES_EVERY_MS = 60 * 60_000;
+
+/** How often a recalculation is asked whether it is done, and for how long before the daily check is left to it. */
+export const RECALCULATION_POLL_MS = 15_000;
+const RECALCULATION_POLLS = 120;
 
 /** How many days a daily pass reads again. */
 export const DAILY_DAYS = 30;
@@ -229,6 +235,29 @@ export function inlineJobs(deps: JobDeps): Jobs {
     }
   };
 
+  // companies whose recalculation is being waited for; one linked to again meanwhile goes round once more
+  const recalculations = new Map<string, boolean>();
+  const bookRecalculated = async (companyId: string): Promise<void> => {
+    if (recalculations.has(companyId)) {
+      recalculations.set(companyId, true);
+      return;
+    }
+    recalculations.set(companyId, false);
+    try {
+      do {
+        recalculations.set(companyId, false);
+        for (let i = 0; i < RECALCULATION_POLLS && (await core.cryptoRecalculating(companyId)); i++) {
+          await new Promise((resolve) => setTimeout(resolve, RECALCULATION_POLL_MS).unref?.());
+        }
+        await core.bookRecalculated(core.systemCtx(deps.db, companyId, 'Recalculated'), { model: deps.model });
+      } while (recalculations.get(companyId));
+    } catch (err) {
+      log(`booking a recalculation failed for ${companyId}: ${(err as Error).message}`);
+    } finally {
+      recalculations.delete(companyId);
+    }
+  };
+
   const threads = new Map<string, Promise<void>>();
   const answer = async (request: ReplyRequest): Promise<void> => {
     const replier = deps.replier;
@@ -249,6 +278,9 @@ export function inlineJobs(deps: JobDeps): Jobs {
     },
     vendorSites: async ({ companyId }) => {
       void searchVendors(companyId);
+    },
+    recalculated: async ({ companyId }) => {
+      void bookRecalculated(companyId);
     },
     reply: (request) => {
       // after the text before it from the same phone, so answers go out in order
@@ -479,6 +511,26 @@ export function inngestJobs(
     },
   );
 
+  const recalculated = inngest.createFunction(
+    {
+      id: 'crypto-recalculated',
+      name: 'Book what a crypto recalculation changed',
+      triggers: [{ event: 'ducat/crypto.recalculated' }],
+      // several links in a row end in one recalculation, so they are waited for and booked together
+      debounce: { key: 'event.data.companyId', period: '5s' },
+      concurrency: { key: 'event.data.companyId', limit: 1 },
+      retries: 3,
+    },
+    async ({ event, step }) => {
+      const { companyId } = event.data as { companyId: string };
+      for (let i = 0; i < RECALCULATION_POLLS; i++) {
+        if (!(await step.run(`still going ${i + 1}`, () => core.cryptoRecalculating(companyId)))) break;
+        await step.sleep(`wait ${i + 1}`, RECALCULATION_POLL_MS);
+      }
+      return step.run('book what changed', () => core.bookRecalculated(core.systemCtx(deps.db, companyId, 'Recalculated'), { model: deps.model }));
+    },
+  );
+
   const research = inngest.createFunction(
     {
       id: 'research-company',
@@ -572,15 +624,17 @@ export function inngestJobs(
     research: (input) => send('ducat/company.research', input),
     // the event id makes a text Photon hands over twice one answer
     reply: (request) => send('ducat/imessage.reply', { ...request }, `reply-${request.messageId}`),
+    recalculated: ({ companyId }) => send('ducat/crypto.recalculated', { companyId }),
     vendorSites: ({ companyId }) => send('ducat/vendor-sites.find', { companyId }),
     start: () => () => undefined,
-    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, walletBalances, walletBalance, research, reply, vendorSites, dailyVendorSites] }),
+    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, walletBalances, walletBalance, recalculated, research, reply, vendorSites, dailyVendorSites] }),
     functions: {
       'sync-connection': syncFn,
       'scheduled-sync': scheduled,
       'daily-sync': daily,
       'wallet-balances': walletBalances,
       'wallet-balance': walletBalance,
+      'crypto-recalculated': recalculated,
       'research-company': research,
       'imessage-reply': reply,
       'vendor-sites': vendorSites,

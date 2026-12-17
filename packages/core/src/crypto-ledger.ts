@@ -70,6 +70,8 @@ export interface CryptoTransactionIn {
   ledgerVersion: string | null;
   /** Spam or hidden at Awaken: kept to show, never booked. */
   excluded: boolean;
+  /** The transfer or bridge it is one side of (see crypto-links.ts); both sides carry the same id. */
+  link?: { id: string; type: string } | null;
   /** The feed rows this sync made for it. */
   rows: { accountExternalId: string; externalId: string }[];
   transfers: CryptoTransferIn[];
@@ -236,7 +238,7 @@ export async function importCrypto(
                label = excluded.label, title = excluded.title, raw = excluded.raw, updated_at = now()
          returning id, (select c.ledger_version from crypto_transactions c where c.company_id = $1 and c.awaken_key = $2) as ledger_version,
                    (xmax = 0) as inserted`,
-        [ctx.companyId, t.awakenKey, t.awakenId, t.chain, t.txHash, t.occurredAt, t.label, t.title, t.ledgerVersion, JSON.stringify({ excluded: t.excluded })],
+        [ctx.companyId, t.awakenKey, t.awakenId, t.chain, t.txHash, t.occurredAt, t.label, t.title, t.ledgerVersion, JSON.stringify({ excluded: t.excluded, ...(t.link ? { link: t.link } : {}) })],
       );
       const cid = row!.id;
       // what moved and what Awaken booked, replaced whole when its version changes
@@ -690,6 +692,10 @@ export interface CryptoTransactionView {
   title: string | null;
   status: 'booked' | 'needs_mapping' | 'closed' | 'excluded' | 'unbalanced';
   entryId: string | null;
+  /** Linked with another as one move of the company's own money, and the row to open for the other side. */
+  link: { type: 'internal_transfer' | 'bridge'; with: { sourceTransactionId: string | null; chain: string | null; occurredAt: string } | null } | null;
+  /** Linked or unlinked a moment ago: its cost basis is being worked out again. */
+  recalculating: boolean;
   transfers: {
     kind: 'transfer' | 'fee';
     direction: string | null;
@@ -752,6 +758,17 @@ export async function getCryptoTransaction(ctx: Ctx, id: string): Promise<Crypto
   const outside = lines.filter((l) => isPayment(l.classification));
   const net = outside.reduce((n, l) => n + Number(l.debit) - Number(l.credit), 0);
   const num = (v: unknown) => (v == null ? null : Number(v));
+  const link = t!.raw?.link ?? null;
+  const [other] = link
+    ? await ctx.db.query<Record<string, any>>(
+        `select o.chain, o.occurred_at, (select s.id from source_transactions s where s.company_id = $1 and s.crypto_transaction_id = o.id
+                                          order by (s.external_id like '%:fee'), s.id limit 1) as source_id
+           from crypto_transactions o where o.company_id = $1 and o.id <> $2 and o.raw->'link'->>'id' = $3 order by o.occurred_at limit 1`,
+        [ctx.companyId, id, link.id],
+      )
+    : [];
+  // one that never came back is picked up by the daily check, so it is not said for ever
+  const since = t!.raw?.recalculating ? Date.now() - Date.parse(t!.raw.recalculating) : null;
   return {
     id: t!.id,
     awakenKey: t!.awaken_key,
@@ -762,6 +779,11 @@ export async function getCryptoTransaction(ctx: Ctx, id: string): Promise<Crypto
     title: t!.title,
     status: t!.status,
     entryId: t!.entry_id,
+    link: link && {
+      type: link.type,
+      with: other ? { sourceTransactionId: other.source_id ?? null, chain: other.chain, occurredAt: new Date(other.occurred_at).toISOString() } : null,
+    },
+    recalculating: since != null && since < 3_600_000,
     transfers: transfers.map((x) => ({
       kind: x.kind,
       direction: x.direction,

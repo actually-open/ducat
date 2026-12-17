@@ -719,6 +719,10 @@ export interface CryptoTransactionView {
   title: string | null;
   status: 'booked' | 'needs_mapping' | 'closed' | 'excluded' | 'unbalanced';
   entryId: string | null;
+  /** Linked with another as one move of the company's own money, and the row to open for the other side. */
+  link: { type: 'internal_transfer' | 'bridge'; with: { sourceTransactionId: string | null; chain: string | null; occurredAt: string } | null } | null;
+  /** Linked or unlinked a moment ago: its cost basis is being worked out again. */
+  recalculating: boolean;
   transfers: {
     kind: 'transfer' | 'fee';
     direction: string | null;
