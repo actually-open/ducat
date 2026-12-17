@@ -39,7 +39,6 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'Can Ducat run payroll?', answer: 'No. Keep using your payroll provider. Its withdrawals come in through your bank feed and Ducat categorizes them.' },
       { question: 'Does Ducat claim R&D tax credits?', answer: 'No. It can keep the wages, contractors and cloud costs an R&D credit study starts from in separate accounts.' },
     ],
-    related: ['/glossary/runway', '/glossary/burn-rate', '/services/mergers-and-acquisitions'],
   },
   {
     kind: 'landing',
@@ -73,7 +72,6 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'How should I record Shopify payouts?', answer: 'Record gross sales, fees and refunds in a clearing account for Shopify, then treat the payout as a transfer to your bank. Ducat sets it up that way when you connect.' },
       { question: 'Does Ducat file sales tax?', answer: 'No. Sales tax you collect can sit in a liability account, ready to check against what your sales tax tool files.' },
     ],
-    related: ['/integrations/shopify', '/guides/how-to-record-stripe-payouts', '/glossary/cost-of-goods-sold'],
   },
   {
     kind: 'landing',
@@ -112,7 +110,6 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'How do I see profit by client?', answer: 'Create a class for each client, tag income and direct costs, then show the profit and loss by class.' },
       { question: 'Can each partner have access?', answer: 'Yes. Invite people as owners, accountants or viewers.' },
     ],
-    related: ['/product/reporting', '/glossary/gross-margin', '/glossary/deferred-revenue'],
   },
   {
     kind: 'landing',
@@ -146,7 +143,6 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'How are tokens valued?', answer: 'Stablecoins count at $1. Other tokens use the market price on the day of the transaction. A token with no market price is left out, so book that one with a journal entry.' },
       { question: 'Can Ducat move my crypto?', answer: 'No. A wallet is connected by its public address, and Ducat refuses a Coinbase key that can trade or transfer.' },
     ],
-    related: ['/integrations/crypto-wallets', '/integrations/coinbase', '/product/ai-bookkeeping'],
   },
   {
     kind: 'landing',
@@ -180,7 +176,6 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'Does it bill clients?', answer: 'No. Keep billing in your practice management tool. Ducat records the payments when they reach your bank.' },
       { question: 'Can our outside accountant use it?', answer: 'Yes. Invite them as an accountant and they can review, correct and close.' },
     ],
-    related: ['/product/month-end-close', '/services/verified-books', '/glossary/general-ledger'],
   },
   {
     kind: 'landing',
@@ -214,7 +209,6 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'Does Ducat chase unpaid invoices?', answer: 'No. Keep your invoicing tool for that. Ducat records payments as they arrive.' },
       { question: 'Can I separate contract payroll from staff payroll?', answer: 'Yes. Give each its own account, and split a single payroll withdrawal between them.' },
     ],
-    related: ['/glossary/accrual-accounting', '/glossary/working-capital', '/product/reporting'],
   },
   {
     kind: 'landing',
@@ -248,6 +242,5 @@ export const INDUSTRIES: LandingPage[] = [
       { question: 'Can an AI agent work across companies?', answer: 'Each connection is approved for one company. Connect your agent once for each company it should work on.' },
       { question: 'Does Ducat eliminate intercompany transactions?', answer: 'Not automatically. Track them in due-to and due-from accounts, and remove them when you combine the reports.' },
     ],
-    related: ['/product/month-end-close', '/glossary/chart-of-accounts', '/services/mergers-and-acquisitions'],
   },
 ];

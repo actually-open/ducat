@@ -17,7 +17,6 @@ export const TOOLS: ToolPage[] = [
       { question: 'How much runway should a startup have?', answer: 'Many founders raise enough for 18 to 24 months and start the next raise with nine to twelve left. The right number depends on how long a round takes you and how easily you could cut costs.' },
       { question: 'Should I use gross or net burn?', answer: 'Net burn for runway, because it counts what customers pay you. Also look at gross burn, which shows how exposed you are if that revenue stops.' },
     ],
-    related: ['/glossary/runway', '/glossary/burn-rate', '/industries/startups'],
   },
   {
     kind: 'tool', path: '/tools/break-even-calculator', name: 'Break-even calculator', calculator: 'break-even',
@@ -35,7 +34,6 @@ export const TOOLS: ToolPage[] = [
       { question: 'Can a service business use this?', answer: 'Yes. Use an hour, a project or a client as the unit, and the cost of the people who deliver it as the variable cost.' },
       { question: 'Why does the answer round up?', answer: 'You cannot sell part of a unit, so break-even is the first whole unit that covers your fixed costs.' },
     ],
-    related: ['/glossary/break-even-point', '/glossary/operating-expenses', '/tools/gross-margin-calculator'],
   },
   {
     kind: 'tool', path: '/tools/gross-margin-calculator', name: 'Gross margin calculator', calculator: 'gross-margin',
@@ -53,7 +51,6 @@ export const TOOLS: ToolPage[] = [
       { question: 'What is a good gross margin?', answer: 'It depends on the business. Software is often above 70%, while grocers run far lower. Your own trend and your closest competitors tell you more than an average.' },
       { question: 'Do payment fees count as cost of goods sold?', answer: 'Companies do it both ways. Choose one and keep to it, so your months can be compared.' },
     ],
-    related: ['/glossary/gross-margin', '/glossary/cost-of-goods-sold', '/tools/break-even-calculator'],
   },
   {
     kind: 'tool', path: '/tools/stripe-fee-calculator', name: 'Stripe fee calculator', calculator: 'stripe-fees',
@@ -71,6 +68,5 @@ export const TOOLS: ToolPage[] = [
       { question: 'Does Stripe return the fee when I refund?', answer: 'Generally no. Stripe keeps the original processing fee on a refunded charge, so a full refund still costs you the fee.' },
       { question: 'How do I record Stripe fees?', answer: 'Book the full charge as revenue and the fee as an expense. Ducat does this for you when you connect Stripe.' },
     ],
-    related: ['/guides/how-to-record-stripe-payouts', '/integrations/stripe', '/industries/ecommerce'],
   },
 ];

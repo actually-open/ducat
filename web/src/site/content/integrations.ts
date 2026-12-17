@@ -12,7 +12,6 @@ interface Spec {
   /** How to connect, in order. */
   steps: string[];
   faq: Faq[];
-  related: string[];
 }
 
 const SPECS: Spec[] = [
@@ -34,7 +33,6 @@ const SPECS: Spec[] = [
       { question: 'Does it import journal entries?', answer: 'Not today. Payments that relied on a journal entry in QuickBooks are set aside for you, so costs are not dropped.' },
       { question: 'Can I use both for a while?', answer: 'Yes. Many people run a month or two in both and compare the reports before they switch.' },
     ],
-    related: ['/guides/how-to-switch-from-quickbooks', '/product/catch-up-bookkeeping', '/pricing'],
   },
   {
     slug: 'stripe',
@@ -53,7 +51,6 @@ const SPECS: Spec[] = [
       { question: 'Does a Stripe payout count as revenue?', answer: 'No. It moves money you already earned from Stripe to your bank. Revenue is the charge.' },
       { question: 'Does Ducat calculate MRR?', answer: 'Not as a built-in report. You can ask Ducat or your agent for Stripe income by month from the ledger.' },
     ],
-    related: ['/tools/stripe-fee-calculator', '/guides/how-to-record-stripe-payouts', '/industries/ecommerce', '/industries/startups'],
   },
   {
     slug: 'shopify',
@@ -72,7 +69,6 @@ const SPECS: Spec[] = [
       { question: 'What if I do not use Shopify Payments?', answer: 'Connect the processor you use, such as Stripe, or import a CSV. The Shopify connection reads Shopify Payments only.' },
       { question: 'Does it bring in inventory?', answer: 'No. Keep quantities in Shopify and book the monthly cost of goods sold with a journal entry.' },
     ],
-    related: ['/industries/ecommerce', '/integrations/stripe', '/glossary/cost-of-goods-sold'],
   },
   {
     slug: 'mercury',
@@ -91,7 +87,6 @@ const SPECS: Spec[] = [
       { question: 'Can Ducat send money from Mercury?', answer: 'No. A read-only token cannot move money, and Ducat has no feature that does.' },
       { question: 'How often does it update?', answer: 'Every six hours, when Mercury sends an update, or when you press Sync.' },
     ],
-    related: ['/industries/startups', '/integrations/brex', '/integrations/ramp'],
   },
   {
     slug: 'brex',
@@ -110,7 +105,6 @@ const SPECS: Spec[] = [
       { question: 'Does it import receipts from Brex?', answer: 'No. You can attach receipts in Ducat or text a photo of them.' },
       { question: 'Does it replace Brex’s expense tools?', answer: 'No. Keep limits and approvals in Brex. Ducat keeps the ledger.' },
     ],
-    related: ['/integrations/ramp', '/integrations/mercury', '/industries/startups'],
   },
   {
     slug: 'ramp',
@@ -129,7 +123,6 @@ const SPECS: Spec[] = [
       { question: 'Does it bring in Ramp bill payments?', answer: 'The connection covers the corporate card. Bills paid from your bank account come in with that bank’s feed.' },
       { question: 'Can Ducat change anything in Ramp?', answer: 'No. It reads only.' },
     ],
-    related: ['/integrations/brex', '/integrations/mercury', '/product/month-end-close'],
   },
   {
     slug: 'coinbase',
@@ -148,7 +141,6 @@ const SPECS: Spec[] = [
       { question: 'Is it safe to share the key?', answer: 'Use a view-only key. Ducat refuses one that can trade or move money, and encrypts the key it stores.' },
       { question: 'Does it calculate capital gains?', answer: 'No. Ducat keeps the books. Awaken Tax, from the same company, calculates crypto gains and losses.' },
     ],
-    related: ['/industries/crypto', '/integrations/crypto-wallets', '/services/business-taxes'],
   },
   {
     slug: 'crypto-wallets',
@@ -167,7 +159,6 @@ const SPECS: Spec[] = [
       { question: 'Do I need to connect or sign with my wallet?', answer: 'No. A public address is enough, and Ducat never asks for a private key or seed phrase.' },
       { question: 'How often are wallets updated?', answer: 'Once a day, or when you press Sync.' },
     ],
-    related: ['/industries/crypto', '/integrations/coinbase', '/product/ai-bookkeeping'],
   },
   {
     slug: 'claude',
@@ -186,7 +177,6 @@ const SPECS: Spec[] = [
       { question: 'Does it work with Claude Code?', answer: 'Yes. Create an API token in Ducat’s settings and add Ducat as an MCP server.' },
       { question: 'Will Claude post entries without asking?', answer: 'Only if you give it permission to post. Otherwise its changes wait as proposals.' },
     ],
-    related: ['/guides/how-to-use-claude-for-bookkeeping', '/product/ai-agents', '/pricing'],
   },
   {
     slug: 'banks',
@@ -205,7 +195,6 @@ const SPECS: Spec[] = [
       { question: 'How many accounts can I connect?', answer: 'Up to 3 connections on Free, and as many as you like on Pro and Verified. CSV imports are available on every plan.' },
       { question: 'Can Ducat move money?', answer: 'No. Ducat reads balances and transactions. It cannot make payments.' },
     ],
-    related: ['/integrations/mercury', '/integrations/ramp', '/glossary/bank-reconciliation'],
   },
 ];
 
@@ -220,5 +209,4 @@ export const INTEGRATIONS: LandingPage[] = SPECS.map((spec) => ({
   points: spec.brings,
   sections: [{ title: spec.slug === 'quickbooks' ? 'How to import' : 'How to connect', steps: spec.steps }],
   faq: spec.faq,
-  related: spec.related,
 }));

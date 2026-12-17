@@ -5,11 +5,6 @@ export function startNavigation() {
   const controller = new AbortController();
   const options = { signal: controller.signal };
   const groups = header.querySelectorAll<HTMLDetailsElement>('.site-tab, .site-burger');
-  if (document.querySelector('.site-hero')) {
-    const onScroll = () => header.toggleAttribute('data-scrolled', window.scrollY > 12);
-    onScroll();
-    window.addEventListener('scroll', onScroll, { ...options, passive: true });
-  }
   let hover: HTMLDetailsElement | undefined;
   let timer: number | undefined;
   function close() {
@@ -18,22 +13,33 @@ export function startNavigation() {
     groups.forEach((group) => { group.open = false; });
   }
 
+  // The header and its dropdowns share one hover area, including the gaps between labels.
+  function leaveMenus(event: PointerEvent) {
+    if (event.pointerType !== 'mouse') return;
+    clearTimeout(timer);
+    if (hover && !hover.contains(document.activeElement)) timer = window.setTimeout(close, 300);
+  }
+  header.addEventListener('pointerleave', leaveMenus, options);
+  for (const link of header.querySelectorAll<HTMLElement>('.lp-brand, .site-tabs > a, .site-account')) {
+    link.addEventListener('pointerenter', leaveMenus, options);
+  }
+
   for (const group of groups) {
     if (!group.classList.contains('site-tab')) continue;
     group.addEventListener('pointerenter', (event) => {
       if (event.pointerType !== 'mouse') return;
       clearTimeout(timer);
       if (group.open) return;
+      // A diagonal path into the open panel can briefly cross a neighbouring label.
+      const switching = header.querySelector('.site-tab[open]');
       timer = window.setTimeout(() => {
         close();
         group.open = true;
         hover = group;
-      }, 90);
+      }, switching ? 280 : 70);
     }, options);
     group.addEventListener('pointerleave', (event) => {
-      if (event.pointerType !== 'mouse') return;
-      clearTimeout(timer);
-      if (hover === group && !group.contains(document.activeElement)) timer = window.setTimeout(close, 140);
+      if (event.pointerType === 'mouse') clearTimeout(timer);
     }, options);
     group.querySelector('summary')!.addEventListener('click', (event) => {
       clearTimeout(timer);

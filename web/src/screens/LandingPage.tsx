@@ -3,9 +3,8 @@ import { Link } from 'react-router-dom';
 import awaken from '../assets/landing/awaken.png';
 import motion from '../assets/landing/florence-motion.svg';
 import florence from '../assets/landing/florence-panorama.webp';
-import income from '../assets/landing/income.jpg';
-import payments from '../assets/landing/payments.jpg';
-import summary from '../assets/landing/summary.jpg';
+import bridge from '../assets/landing/landscape-2.jpg';
+import arno from '../assets/landing/landscape-5.jpg';
 import portalHome from '../assets/landing/portal-home.webp';
 import portalTransactions from '../assets/landing/portal-transactions.webp';
 import portalReview from '../assets/landing/portal-review.webp';
@@ -21,7 +20,7 @@ import { LandingChat } from './LandingChat';
 
 const STEPS = [
   {
-    art: payments,
+    art: arno,
     title: 'Accounts',
     text: 'Connect your bank, cards, or Stripe account to see your cash in one place.',
     portal: portalHome,
@@ -29,7 +28,7 @@ const STEPS = [
     description: 'Cash balance and three months of activity',
   },
   {
-    art: income,
+    art: bridge,
     title: 'Transactions',
     text: 'Your AI agent categorizes expenses and flags anything that needs a second look.',
     portal: portalTransactions,
@@ -37,7 +36,7 @@ const STEPS = [
     description: 'Recent transactions with suggested categories',
   },
   {
-    art: summary,
+    art: florence,
     title: 'Approvals',
     text: 'Review the entries your agent drafts, then approve or reject each one.',
     portal: portalReview,

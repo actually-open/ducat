@@ -1,4 +1,4 @@
-import ledger from '../assets/landing/income.jpg';
+import arno from '../assets/landing/landscape-5.jpg';
 import { PLANS } from '../lib/plans';
 import { Icon } from '../ui/Icon';
 
@@ -28,7 +28,7 @@ export function Plans({ heading: Heading }: { heading: 'h2' | 'h3' }) {
         ))}
       </div>
       <a className="lp-filing" href="/services/business-taxes">
-        <img src={ledger} width="78" height="78" alt="" loading="lazy" />
+        <img src={arno} width="78" height="78" alt="" loading="lazy" />
         <div>
           <Heading>Business tax filing</Heading>
           <p>We prepare your return from your books. An enrolled tax professional reviews it and files it for you.</p>

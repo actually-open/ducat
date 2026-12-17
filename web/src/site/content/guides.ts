@@ -43,7 +43,6 @@ const DRAFTS: Draft[] = [
       { question: 'Can I do my own bookkeeping?', answer: 'Yes, if your transactions are straightforward and you keep up with them. Get help when you have inventory, employees in several states, loans with conditions or investors.' },
       { question: 'Is a spreadsheet enough?', answer: 'For a handful of transactions a month, it can be. A spreadsheet will not stop an entry that does not balance, and it will not show who changed what.' },
     ],
-    related: ['/product/ai-bookkeeping', '/guides/month-end-close-checklist', '/glossary/chart-of-accounts'],
   },
   {
     path: '/guides/bookkeeping-vs-accounting',
@@ -68,7 +67,6 @@ const DRAFTS: Draft[] = [
       { question: 'Can a bookkeeper file my taxes?', answer: 'Anyone paid to prepare a US federal return needs a Preparer Tax Identification Number. CPAs, enrolled agents and attorneys can also represent you before the IRS without the limits that apply to other preparers.' },
       { question: 'Is Ducat a bookkeeper or an accountant?', answer: 'Ducat is an AI accountant that does the bookkeeping and answers questions about it. On the Verified plan a person also reviews the books every month.' },
     ],
-    related: ['/services/verified-books', '/services/business-taxes', '/guides/small-business-bookkeeping-basics'],
   },
   {
     path: '/guides/month-end-close-checklist',
@@ -90,7 +88,6 @@ const DRAFTS: Draft[] = [
       { question: 'How many days should a close take?', answer: 'Many small teams aim for the first five to ten business days of the next month. Being consistent matters more than being quick.' },
       { question: 'What if a transaction shows up after I close?', answer: 'If it is small, post it in the open month and say what it belongs to. If it changes the picture, reopen the month and record why.' },
     ],
-    related: ['/product/month-end-close', '/glossary/bank-reconciliation', '/glossary/accrual-accounting'],
   },
   {
     path: '/guides/due-diligence-bookkeeping-checklist',
@@ -115,7 +112,6 @@ const DRAFTS: Draft[] = [
       { question: 'How many years of financials do buyers want?', answer: 'Usually two or three full years, plus the year to date. Smaller deals sometimes accept less.' },
       { question: 'Do I need audited financials to sell?', answer: 'Often not for a small company. Larger buyers or lenders may ask for an audit or a quality of earnings report. Ask your adviser what buyers in your range expect.' },
     ],
-    related: ['/services/mergers-and-acquisitions', '/glossary/due-diligence', '/glossary/quality-of-earnings'],
   },
   {
     path: '/guides/how-to-use-claude-for-bookkeeping',
@@ -140,7 +136,6 @@ const DRAFTS: Draft[] = [
       { question: 'Can Claude do my taxes?', answer: 'Claude can help organize your books. With Ducat’s filing service, we prepare the return and an enrolled tax professional reviews and files it for you.' },
       { question: 'Do I need a paid Claude plan?', answer: 'That depends on Anthropic’s current plans and limits. Ducat’s side of the connection is free.' },
     ],
-    related: ['/integrations/claude', '/product/ai-agents', '/product/ai-bookkeeping'],
   },
   {
     path: '/guides/how-to-record-stripe-payouts',
@@ -172,7 +167,6 @@ const DRAFTS: Draft[] = [
       { question: 'Are Stripe fees deductible?', answer: 'Payment processing fees are generally an ordinary business expense in the US. Check your own situation with a tax professional.' },
       { question: 'Does the same method work for Shopify and PayPal?', answer: 'Yes. Give each processor its own balance account and treat payouts as transfers.' },
     ],
-    related: ['/integrations/stripe', '/integrations/shopify', '/glossary/journal-entry'],
   },
   {
     path: '/guides/cash-vs-accrual-accounting',
@@ -197,7 +191,6 @@ const DRAFTS: Draft[] = [
       { question: 'Can I keep cash books and make a few adjustments?', answer: 'Yes. Many small companies spread annual costs and defer large prepayments and otherwise follow cash. This is often called modified cash accounting. Write down what you adjust and do it every month.' },
       { question: 'Which method does Ducat use?', answer: 'Ducat books bank activity on the day it happens. You can add accruals with journal entries and spread prepaid costs over the months they cover.' },
     ],
-    related: ['/glossary/accrual-accounting', '/glossary/cash-basis-accounting', '/services/business-taxes'],
   },
   {
     path: '/guides/how-to-switch-from-quickbooks',
@@ -229,7 +222,6 @@ const DRAFTS: Draft[] = [
       { question: 'Will I lose my history?', answer: 'Not if you export it first. Bring over as much as you need to compare years, and keep the rest as files.' },
       { question: 'Can my accountant work in Ducat?', answer: 'Yes. Invite them as an accountant. They can review, post and close, and export reports to CSV.' },
     ],
-    related: ['/integrations/quickbooks', '/product/catch-up-bookkeeping', '/pricing'],
   },
 ];
 

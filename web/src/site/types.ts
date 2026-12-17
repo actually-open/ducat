@@ -52,7 +52,6 @@ export interface LandingPage extends Base {
     link?: { path: string; label: string };
   }[];
   faq: Faq[];
-  related: string[];
 }
 
 /** A page that lists the others under it. */
@@ -71,7 +70,6 @@ export interface Guide extends Base {
   lede: string;
   sections: { title: string; text?: string[]; list?: string[]; after?: string }[];
   faq: Faq[];
-  related: string[];
 }
 
 export interface Term extends Base {
@@ -85,7 +83,6 @@ export interface Term extends Base {
   example: string;
   /** Where it turns up in Ducat. */
   inDucat?: { text: string; path: string };
-  related: string[];
 }
 
 export interface ToolPage extends Base {
@@ -95,7 +92,6 @@ export interface ToolPage extends Base {
   formula: string;
   notes: string[];
   faq: Faq[];
-  related: string[];
 }
 
 export interface PricingPage extends Base {

@@ -39,7 +39,6 @@ export const PRODUCT: LandingPage[] = [
       { question: 'What does it cost?', answer: 'The software is free if you bring your own AI agent or API key, with up to 3 connections. Pro is $50 a month and includes Ducat’s AI and unlimited connections.' },
       { question: 'What if the AI gets a category wrong?', answer: 'Recategorize the transaction. Ducat reverses the first entry and posts a new one, and both stay in the history.' },
     ],
-    related: ['/product/month-end-close', '/product/ai-agents', '/guides/small-business-bookkeeping-basics'],
   },
   {
     kind: 'landing',
@@ -75,7 +74,6 @@ export const PRODUCT: LandingPage[] = [
       { question: 'Does it cost anything?', answer: 'Using your own agent is free in Ducat. Your AI provider may charge you separately.' },
       { question: 'Can the agent move money?', answer: 'No. Ducat records money that has moved. It has no way to send a payment.' },
     ],
-    related: ['/guides/how-to-use-claude-for-bookkeeping', '/integrations/claude', '/product/ai-bookkeeping'],
   },
   {
     kind: 'landing',
@@ -105,7 +103,6 @@ export const PRODUCT: LandingPage[] = [
       { question: 'Will it text me all day?', answer: 'No. Recaps and alerts are off by default, and everything respects your quiet hours. Reply STOP to pause alerts.' },
       { question: 'Do I need an app?', answer: 'No. Link your number from Settings and text. There are also a web app and an iPhone app for longer work.' },
     ],
-    related: ['/product/ai-bookkeeping', '/product/reporting', '/pricing'],
   },
   {
     kind: 'landing',
@@ -141,7 +138,6 @@ export const PRODUCT: LandingPage[] = [
       { question: 'Does Ducat have a statement of cash flows?', answer: 'Ducat has a cash report with balances and activity by account. It does not yet produce a formal statement of cash flows.' },
       { question: 'Can I see results by location or product line?', answer: 'Yes. Make a class or department for each one and tag transactions with it as you review them.' },
     ],
-    related: ['/glossary/profit-and-loss-statement', '/glossary/balance-sheet', '/industries/startups'],
   },
   {
     kind: 'landing',
@@ -172,7 +168,6 @@ export const PRODUCT: LandingPage[] = [
       { question: 'Can I reopen a month?', answer: 'Yes. You give a reason, which is kept, and the months after it reopen too.' },
       { question: 'Can someone else review the close?', answer: 'Yes. Invite your accountant, or choose the Verified plan and a person at Ducat reviews your books every month.' },
     ],
-    related: ['/guides/month-end-close-checklist', '/services/verified-books', '/glossary/bank-reconciliation'],
   },
   {
     kind: 'landing',
@@ -203,6 +198,5 @@ export const PRODUCT: LandingPage[] = [
       { question: 'Will a person do the cleanup for me?', answer: 'Ducat’s AI does the sorting and you approve it. On the Verified plan, a person then reviews your books each month.' },
       { question: 'Can you file my return once I catch up?', answer: 'Yes. Once you’ve reviewed and reconciled the year, we prepare your business return and an enrolled tax professional files it for you.' },
     ],
-    related: ['/services/business-taxes', '/integrations/quickbooks', '/product/month-end-close'],
   },
 ];
