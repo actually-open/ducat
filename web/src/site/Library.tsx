@@ -1,9 +1,8 @@
 import { useEffect } from 'react';
 import { Icon } from '../ui/Icon';
-import { LOGOS, painting } from './art';
+import { LOGOS } from './art';
 import { startGlossarySearch } from './glossary-search';
 import { NAV } from './nav';
-import { BackLink } from './PageLinks';
 import { findPage } from './pages';
 import type { Guide, HubPage, Page, Term } from './types';
 
@@ -49,11 +48,6 @@ export function Hub({ page }: { page: HubPage }) {
   const group = NAV.find((item) => item.path === page.path);
   return (
     <div className="site-directory lp-wrap">
-      <header>
-        <h1>{page.h1}</h1>
-        <p className="lp-lede">{page.lede}</p>
-        <img src={painting(page.path)} alt="" />
-      </header>
       {page.path === '/glossary' ? (
         <Glossary terms={children} />
       ) : (
@@ -85,17 +79,6 @@ export function GuideArticle({ page }: { page: Guide }) {
   const checklist = page.path.endsWith('-checklist');
   return (
     <article className="lp-wrap">
-      <header className="site-article-head">
-        <div>
-          <BackLink page={page} />
-          <h1>{page.h1}</h1>
-          <p className="lp-lede">{page.lede}</p>
-          <p className="site-byline">
-            By Ducat <span>Updated <time dateTime={page.updated}>{formatDate(page.updated)}</time></span>
-          </p>
-        </div>
-        <img src={painting(page.path)} alt="" />
-      </header>
       <div className="site-reading">
         <nav aria-label="In this guide">
           <strong>In this guide</strong>
@@ -105,6 +88,10 @@ export function GuideArticle({ page }: { page: Guide }) {
           <a href="#faq">Common questions</a>
         </nav>
         <div className="site-prose">
+          <p className="site-answer">{page.lede}</p>
+          <p className="site-byline">
+            By Ducat <span>Updated <time dateTime={page.updated}>{formatDate(page.updated)}</time></span>
+          </p>
           {page.sections.map((section, i) => (
             <section key={section.title} id={`section-${i + 1}`}>
               <h2>{section.title}</h2>
@@ -131,8 +118,6 @@ export function Definition({ page }: { page: Term }) {
   return (
     <article className="site-definition lp-wrap">
       <div className="site-prose">
-        <BackLink page={page} />
-        <h1>{page.term}</h1>
         <p className="site-answer">{page.lede}</p>
         <p>{page.body}</p>
         {page.formula && <p className="site-formula">{page.formula}</p>}
@@ -145,7 +130,6 @@ export function Definition({ page }: { page: Term }) {
         )}
       </div>
       <aside>
-        <img src={painting(page.path)} alt="" />
         <h2>Example</h2>
         <p>{page.example}</p>
       </aside>

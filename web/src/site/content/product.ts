@@ -8,7 +8,7 @@ export const PRODUCT: LandingPage[] = [
     title: 'AI Bookkeeping Software for Small Business',
     description: 'AI bookkeeping on a real double-entry ledger. Ducat categorizes your bank and card activity, and you approve what gets posted. Free to start.',
     h1: 'AI bookkeeping you control.',
-    lede: 'Ducat suggests categories for your bank and card transactions. Check one charge at a time or approve every purchase from a merchant at once.',
+    lede: 'Ducat suggests a category for each charge. Approve one purchase or a whole month of them at once.',
     shot: 'transactions',
     points: [
       { title: 'Category suggestions', text: 'Ducat looks at the merchant, the amount and how you recorded similar purchases.' },
@@ -47,8 +47,8 @@ export const PRODUCT: LandingPage[] = [
     name: 'AI agents',
     title: 'Accounting MCP Server for Claude and AI Agents',
     description: 'Connect Claude, Codex or any MCP agent to your accounting. It reads the ledger, proposes entries and waits for your approval. Free with your own agent.',
-    h1: 'Connect your AI agent to Ducat.',
-    lede: 'Use Claude, Codex or another MCP agent to read reports and draft entries. You choose which company it can see and what it can change.',
+    h1: 'Connect your AI agent.',
+    lede: 'Give Claude or Codex access to your books. You decide which reports it can read and what it can change.',
     shot: 'review',
     points: [
       { title: 'Supported agents', text: 'Claude, Codex, Muse, Grok Bot and others that support MCP can connect.' },
@@ -84,7 +84,7 @@ export const PRODUCT: LandingPage[] = [
     title: 'Text Your AI Accountant on iMessage or Telegram',
     description: 'Ask about spending, approve transactions and send receipts by text. Ducat is an AI accountant on iMessage and Telegram that works from your real books.',
     h1: 'Text your AI accountant.',
-    lede: 'Ask about a charge, send a photo of a receipt or approve an entry in iMessage or Telegram. Ducat answers from your books.',
+    lede: 'Ask about a charge, send a receipt or approve an entry in iMessage or Telegram.',
     points: [
       { title: 'Follow-up questions', text: '“What did we spend last month?” Then “without payroll?” Ducat keeps up with the thread.' },
       { title: 'Send receipts', text: 'Text a photo. Ducat finds the matching charge and attaches it when you say yes.' },
@@ -113,8 +113,8 @@ export const PRODUCT: LandingPage[] = [
     name: 'Reporting',
     title: 'Financial Reporting Software for Small Business',
     description: 'Profit and loss, balance sheet, trial balance and cash, live from your ledger. Open any number to see the transactions behind it, or export to CSV.',
-    h1: 'See what’s behind every total.',
-    lede: 'Open a line on your profit and loss or balance sheet to see the entries behind it. Compare months, clients or departments side by side.',
+    h1: 'Inside your financial reports.',
+    lede: 'Open a line on your balance sheet or profit and loss statement to see the transactions behind it.',
     shot: 'home',
     points: [
       { title: 'Always current', text: 'Reports read the ledger as it stands. There is nothing to refresh or rebuild.' },
@@ -150,7 +150,7 @@ export const PRODUCT: LandingPage[] = [
     title: 'Month-End Close Software With a Checklist',
     description: 'Close your books each month with a checklist: clear the queue, reconcile to statements and lock the period so reported numbers stay put.',
     h1: 'Close the books each month.',
-    lede: 'See which charges still need a category and which accounts are missing statements. Lock the month when the balances agree.',
+    lede: 'Find missing statements and uncategorized charges. Lock the month once the balances agree.',
     points: [
       { title: 'Open items', text: 'See what is left to review, match or reconcile before the month is done.' },
       { title: 'Reconciliation', text: 'Check each account against its statement and see any difference.' },
@@ -180,8 +180,8 @@ export const PRODUCT: LandingPage[] = [
     name: 'Catch-up bookkeeping',
     title: 'Catch-Up Bookkeeping: Clean Up Your Books',
     description: 'Months behind on your books? Pull in your bank history, categorize it in bulk with AI and close each month in order. Start free with Ducat.',
-    h1: 'Catch up on the months you missed.',
-    lede: 'Import your bank history and group recurring charges by merchant. Choose a category once for every matching payment.',
+    h1: 'Catch up on your books.',
+    lede: 'Import past statements and sort charges by merchant. One decision can cover a year of recurring bills.',
     points: [
       { title: 'Bank history', text: 'A new connection shows recent activity first, then fetches what came before, as far back as the bank provides.' },
       { title: 'Bulk review', text: 'Decide once for a vendor and apply it to every matching transaction.' },

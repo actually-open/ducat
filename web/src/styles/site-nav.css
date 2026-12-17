@@ -135,7 +135,11 @@
   transform: translateX(-4px);
   transition: transform .18s, opacity .18s;
 }
-.lp .site-links a:is(:hover, :focus-visible, [aria-current]) {
+.lp .site-links a[aria-current] {
+  color: #855128;
+  font-weight: 580;
+}
+.lp .site-links a:is(:hover, :focus-visible) {
   color: var(--ink);
   background: #f3efe4;
 }
