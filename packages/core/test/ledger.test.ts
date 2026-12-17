@@ -34,6 +34,7 @@ import {
   ingestTransactions,
   isQuiet,
   knownMerchant,
+  proposeDigitalAssetRevaluation,
   merchantLogo,
   listAccounts,
   listAudit,
@@ -580,6 +581,45 @@ describe('feeds, categorization and reports', () => {
     const holdsB = await createConnection(owner, { provider: 'wallet', credentials: { addresses: 'cccc' } });
     await syncConnection(owner, holdsB.id);
     await expectError(createConnection(owner, { provider: 'wallet', credentials: { address: 'cccc' } }), 'conflict');
+  });
+
+  it('keeps crypto at fair value: a wallet brings its accounts, and a revaluation books what it gained', async () => {
+    registerProvider({
+      id: 'wallet',
+      connect: async (c) => ({ displayName: `Base wallet ${c.address}`, externalId: `base:${c.address}`, accounts: [`base:${c.address}`] }),
+      sync: async (c) => ({
+        accounts: [{ externalId: `base:${c.address}`, name: 'Base wallet', kind: 'wallet' as const, balance: 150_000 }],
+        transactions: [
+          { accountExternalId: `base:${c.address}`, transaction: { externalId: 'base:0x1', postedDate: '2026-03-10', amount: 100_000, description: 'Received 0.05 ETH' } },
+          { accountExternalId: `base:${c.address}`, transaction: { externalId: 'base:0x1:fee', postedDate: '2026-03-10', amount: -40, description: 'Base network fee: 0.00001 ETH', merchantName: 'Base network fee' } },
+        ],
+        cursor: 'done',
+      }),
+    });
+    const { owner } = await newCompany('Fair Value Co');
+    const conn = await createConnection(owner, { provider: 'wallet', credentials: { address: 'dddd' } });
+    await syncConnection(owner, conn.id);
+    const codes = new Map((await listAccounts(owner)).map((a) => [a.code, a]));
+    expect(['1400', '6820', '7200', '7310'].map((c) => codes.get(c)?.name)).toEqual([
+      'Digital Assets', 'Blockchain Network Fees', 'Crypto Income', 'Unrealized Gain (Loss) on Digital Assets',
+    ]);
+    expect(knownMerchant({ merchantName: 'Base network fee', description: 'Base network fee: 0.00001 ETH', amount: -40 })).toMatchObject({ code: '6820' });
+    expect(knownMerchant({ merchantName: 'Crypto income', description: 'Crypto income: received 0.01 ETH', amount: 3_000 })).toMatchObject({ code: '7200' });
+
+    // $999.60 came in at that day's value (waiting for review counts as booked); it is worth $1,500 now
+    const first = await proposeDigitalAssetRevaluation(owner, { date: '2026-03-31' });
+    expect(first).toMatchObject({ total: 50_040, lines: [{ reported: 150_000, booked: 99_960, change: 50_040 }] });
+    const lines = first.proposal!.payload as { lines: { accountId: string; debit?: number; credit?: number }[] };
+    expect(lines.lines).toEqual([
+      expect.objectContaining({ debit: 50_040 }),
+      expect.objectContaining({ accountId: codes.get('7310')!.id, credit: 50_040 }),
+    ]);
+    // asked again, it is the same proposal
+    expect((await proposeDigitalAssetRevaluation(owner, { date: '2026-03-31' })).proposal!.id).toBe(first.proposal!.id);
+    await approveProposal(owner, first.proposal!.id);
+    const [check] = await balanceCheck(owner);
+    expect(check!.difference).toBe(0);
+    expect((await proposeDigitalAssetRevaluation(owner, { date: '2026-03-31' })).proposal).toBeNull();
   });
 
   it('reconnects a connection in place: a new key is checked first, and its accounts stay', async () => {

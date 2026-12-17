@@ -968,6 +968,12 @@ export function companyRoutes(deps: Deps): Router {
   r.post('/connections/:id/sync', heavyLimit, async (req, res) => {
     res.json(await core.syncConnection(ctxOf(req), id(req), { model: deps.model }));
   });
+  /** Crypto at fair value: what the wallets gained or lost since their lines came in, proposed as one entry to approve. */
+  r.post('/crypto/revaluation', async (req, res) => {
+    const input = body(req, z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).default({}));
+    const made = await core.proposeDigitalAssetRevaluation(ctxOf(req), input);
+    res.status(made.proposal ? 201 : 200).json(made);
+  });
   r.patch('/connections/:id', requireSession, async (req, res) => {
     const { displayName } = body(req, z.object({ displayName: z.string().min(1).max(80) }));
     res.json(await core.renameConnection(ctxOf(req), id(req), displayName));

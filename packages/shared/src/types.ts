@@ -691,7 +691,7 @@ export interface Holding {
   amount: number;
   /** What it was worth then, in minor units. */
   value: number;
-  /** A picture of it, on DeBank's or Helius's own image server, when they have one. */
+  /** A picture of it, from an image server Awaken or a price service runs, when there is one. */
   logo?: string;
 }
 

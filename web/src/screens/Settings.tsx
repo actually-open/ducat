@@ -62,6 +62,8 @@ import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
 import ethereumLogo from '../assets/providers/ethereum.svg';
 import hyperliquidLogo from '../assets/providers/hyperliquid.svg';
+import avalancheLogo from '../assets/providers/avalanche.png';
+import tempoLogo from '../assets/providers/tempo.png';
 import solanaLogo from '../assets/providers/solana.svg';
 
 const SECTIONS = [
@@ -611,6 +613,8 @@ const PROVIDER_LOGO: Record<string, string> = {
   'chain-ethereum': ethereumLogo,
   'chain-base': baseLogo,
   'chain-hyperevm': hyperliquidLogo,
+  'chain-avalanche': avalancheLogo,
+  'chain-tempo': tempoLogo,
   'chain-solana': solanaLogo,
 };
 /** The banks people look for by name. Each one opens the same Plaid window as "Other banks", where they pick it. */
@@ -940,7 +944,7 @@ function guideFor(provider: ProviderInfo, bank: string | null): Guide {
 const markFor = (provider: string, displayName: string) => {
   // a wallet is named for its chain: "Base wallet 0x12…34"
   if (provider === 'wallet') {
-    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['hyperevm', 'Hyperliquid'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
+    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['hyperevm', 'Hyperliquid'], ['avalanche', 'Avalanche'], ['tempo', 'Tempo'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
     return chain ? `chain-${chain[0]}` : provider;
   }
   return (provider === 'plaid' && BANKS.find((b) => displayName.toLowerCase().includes(b.name.toLowerCase()))?.mark) || provider;
