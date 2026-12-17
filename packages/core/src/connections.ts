@@ -274,7 +274,7 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
     ctx.db,
     rows.filter((r) => r.provider === 'plaid').map((r) => r.display_name),
   );
-  return rows.map((r) => ({
+  const list = rows.map((r) => ({
     id: r.id,
     provider: r.provider,
     displayName: r.display_name,
@@ -302,9 +302,23 @@ export async function listConnections(ctx: Ctx): Promise<Connection[]> {
         reportedBalanceAt: a.reported_balance_at ? new Date(a.reported_balance_at).toISOString() : null,
         explorer: walletExplorer(a.kind, a.external_id),
         holdings: a.holdings ?? null,
-      })),
+      }))
+      .sort(byWorth),
   }));
+  // the most valuable connection first; one with nothing read yet goes after any with a balance
+  const worth = (c: Connection) => (c.accounts.some((a) => a.reportedBalance != null) ? c.accounts.reduce((sum, a) => sum + (accountWorth(a) ?? 0), 0) : null);
+  const totals = new Map(list.map((c) => [c.id, worth(c)]));
+  return list.sort((a, b) => descending(totals.get(a.id)!, totals.get(b.id)!));
 }
+
+/** What an account is worth in dollars: a card's balance is owed, so it counts against. Null before it has been read. */
+const accountWorth = (a: Pick<SourceAccount, 'kind' | 'reportedBalance'>): number | null =>
+  a.reportedBalance == null ? null : a.kind === 'credit_card' ? -Number(a.reportedBalance) : Number(a.reportedBalance);
+
+/** Highest first, nothing known last. Sorting is stable, so equals keep the order they were made in. */
+const descending = (a: number | null, b: number | null): number => (a == null ? (b == null ? 0 : 1) : b == null ? -1 : b - a);
+
+const byWorth = (a: SourceAccount, b: SourceAccount): number => descending(accountWorth(a), accountWorth(b));
 
 export async function createConnection(
   ctx: Ctx,
@@ -975,7 +989,8 @@ export async function balanceCheck(ctx: Ctx): Promise<BalanceCheck[]> {
                  or exists (select 1 from journal_entries r where r.company_id = e.company_id and r.reverses_entry_id = e.id))
        ) orphan
       where sa.company_id = $1
-      order by sa.created_at`,
+      -- the most valuable first, as on the Accounts page: a card is owed, so it counts against
+      order by case when sa.kind = 'credit_card' then -sa.reported_balance else sa.reported_balance end desc nulls last, sa.created_at, sa.id`,
     [ctx.companyId],
   );
   return rows.map((r) => {
