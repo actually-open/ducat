@@ -186,12 +186,19 @@ export const transactionsPage = (ref: string, cursor: string | null, limit = 500
 
 export const holdings = (ref: string): Promise<AwakenHoldings> => call<AwakenHoldings>(`${user(ref)}/holdings`);
 
-/** Up to 100 transactions read again, such as the ones a recalculation changed. */
-export const transactionsByIds = (ref: string, ids: string[]): Promise<AwakenTransactionsPage> =>
-  call<AwakenTransactionsPage>(`${user(ref)}/transactions`, { query: { ids: ids.join(',') } });
+/** How many transactions Awaken compares in one call. */
+export const LEDGER_BATCH = 200;
 
-export const ledgerVersions = (ref: string, cursor: string | null): Promise<{ versions: { id: string; key: string; version: string }[]; nextCursor: string | null; hasMore: boolean }> =>
-  call(`${user(ref)}/ledger_versions`, { query: { cursor, limit: 5000 } });
+/**
+ * Compares up to 200 transactions Ducat holds, as key and the ledger version it booked, with Awaken's: those that
+ * changed come back whole and keys Awaken no longer has come back in `removed`. An empty version asks for it back
+ * whatever its version.
+ */
+export const compareLedger = (
+  ref: string,
+  transactions: { key: string; version: string }[],
+): Promise<{ currency: string; transactions: AwakenTransaction[]; removed: string[]; unchanged: number }> =>
+  call(`${user(ref)}/ledger_sync`, { method: 'POST', json: { transactions } });
 
 export const ledgerAccounts = async (ref: string): Promise<AwakenLedgerAccount[]> =>
   (await call<{ accounts: AwakenLedgerAccount[] }>(`${user(ref)}/ledger_accounts`)).accounts;

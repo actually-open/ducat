@@ -614,13 +614,14 @@ describe('feeds, categorization and reports', () => {
     registerProvider({
       id: 'wallet',
       connect: async (c) => ({ displayName: `Base wallet ${c.address}`, externalId: `base:${c.address}`, accounts: [`base:${c.address}`] }),
-      sync: async () => ({
+      sync: async (_c, _cursor, o) => ({
         accounts: [{ externalId: W, name: 'Base wallet', kind: 'wallet' as const, balance: 0 }],
         transactions: [
           { accountExternalId: W, transaction: { externalId: 'base:0xs1', postedDate: '2026-04-02', amount: -50, description: 'Swapped 1 ETH for 3,000 USDC' } },
           { accountExternalId: W, transaction: { externalId: 'base:0xs2', postedDate: '2026-04-03', amount: 1_000, description: 'Received 0.0003 ETH' } },
         ],
-        crypto,
+        // a Sync ledger reads everything again
+        crypto: o?.resyncLedger ? { ...crypto, refresh: true } : crypto,
         cursor: 'c',
       }),
     });
@@ -667,6 +668,17 @@ describe('feeds, categorization and reports', () => {
     // the same version again changes nothing
     await syncConnection(owner, conn.id);
     expect((await getCryptoTransaction(owner, s1.crypto_transaction_id)).entryId).toBe(again.entryId);
+
+    // Sync ledger stores Awaken's lines again even at the same version, and books nothing twice
+    await db.query(`delete from crypto_ledger_lines where crypto_transaction_id = $1`, [s1.crypto_transaction_id]);
+    const resynced = await syncConnection(owner, conn.id, { resyncLedger: true });
+    expect(resynced.ledger).toMatchObject({ read: 1, removed: 0, rebooked: 0 });
+    const restored = await getCryptoTransaction(owner, s1.crypto_transaction_id);
+    expect(restored.lines).toHaveLength(again.lines.length);
+    expect(restored.entryId).toBe(again.entryId);
+    // only a wallet has a ledger to sync
+    const bank = await createConnection(owner, { provider: 'demo', credentials: { origin: 'http://demo.invalid' } });
+    await expect(syncConnection(owner, bank.id, { resyncLedger: true })).rejects.toThrow(/crypto wallet/);
 
     // Awaken removed the borrowing: it comes out of the books
     crypto = { ledgerAccounts: chart, transactions: [], removedKeys: ['base:borrow'] };

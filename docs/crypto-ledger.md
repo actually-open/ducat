@@ -6,8 +6,14 @@ Decisions made when building it:
 - A fully mapped transaction posts on its own; one with an unmapped account waits as "needs mapping".
 - Realized gains have their own account (7300); 7310 is only the fair-value revaluation.
 - Recalculation is found by comparing **ledger versions**, not timestamps: Awaken deletes and rewrites a
-  transaction's entries when it recalculates, so `ledger_versions` gives a hash of what each one books (its lines'
-  accounts, wallets, assets, amounts and values, not their ids) and Ducat reads again only those that differ, once a day.
+  transaction's entries when it recalculates, so each transaction carries a hash of what it books (its lines'
+  accounts, wallets, assets, amounts and values, not their ids). Once a day Ducat sends the versions it booked to
+  `POST /ledger_sync`, 200 to a call; Awaken answers each batch with the transactions that changed, whole, and the
+  keys it no longer has.
+- **Sync ledger** (a wallet's menu on the web and the phone, `POST /connections/:id/ledger-sync`, MCP
+  `sync_crypto_ledger`) sends every key with no version, so every transaction comes back, 200 to a call. What moved
+  and Awaken's lines are stored again even at the same version, Awaken is asked to read the wallets again, and only
+  what changed is reversed and booked again.
 
 ## What Awaken sends today, and what is missing
 

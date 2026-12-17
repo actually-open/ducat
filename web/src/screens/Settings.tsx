@@ -1100,6 +1100,35 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     }
   };
 
+  // a wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match
+  const syncLedger = async (c: Connection) => {
+    setBusy((b) => ({ ...b, [c.id]: 'sync' }));
+    try {
+      const { ledger } = await api.syncLedger(c.id);
+      invalidate('transactions', 'entries', 'accounts', 'connections');
+      const changed = ledger ? ledger.booked + ledger.rebooked : 0;
+      toast({
+        tone: 'success',
+        title: `${c.displayName} ledger synced`,
+        body: ledger
+          ? [
+              `${plural(ledger.read, 'transaction')} read again from Awaken`,
+              changed ? `${changed} booked` : 'the books already matched',
+              ledger.removed ? `${ledger.removed} removed at Awaken, reversed` : null,
+              ledger.waiting ? `${ledger.waiting} waiting on account mapping` : null,
+            ]
+              .filter(Boolean)
+              .join(', ') + '.'
+          : 'Nothing to read yet.',
+        action: ledger?.waiting ? { label: 'Map accounts', to: path('settings/crypto') } : undefined,
+      });
+    } catch (err) {
+      toast({ tone: 'error', title: `${c.displayName} ledger could not sync`, body: errorMessage(err) });
+    } finally {
+      setBusy(({ [c.id]: _, ...rest }) => rest);
+    }
+  };
+
   const disconnect = async (c: Connection) => {
     const ok = await confirm({
       title: `Disconnect ${c.displayName}?`,
@@ -1294,6 +1323,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                         busy={busy[shown!.id]}
                         canEdit={canPost}
                         onSync={() => void sync(shown!)}
+                        onSyncLedger={() => void syncLedger(shown!)}
                         onDisconnect={() => void disconnect(shown!)}
                       />
                     </div>
@@ -1359,6 +1389,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                           busy={busy[c.id]}
                           canEdit={canPost}
                           onSync={() => void sync(c)}
+                          onSyncLedger={() => void syncLedger(c)}
                           onDisconnect={() => void disconnect(c)}
                         />
                       ))}
@@ -1618,6 +1649,7 @@ function ConnectionCard({
   busy,
   canEdit,
   onSync,
+  onSyncLedger,
   onDisconnect,
 }: {
   connection: Connection;
@@ -1631,6 +1663,8 @@ function ConnectionCard({
   busy: 'sync' | 'disconnect' | undefined;
   canEdit: boolean;
   onSync: () => void;
+  /** A crypto wallet's: read its whole ledger again from Awaken. */
+  onSyncLedger?: () => void;
   onDisconnect: () => void;
 }) {
   const { api, currency, money, path, invalidate } = useCompany();
@@ -1716,6 +1750,23 @@ function ConnectionCard({
                       <span className="menu-item-text">
                         <span>Reconnect</span>
                         <span className="menu-item-detail">{provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Save a new key'}</span>
+                      </span>
+                    </button>
+                  )}
+                  {connection.provider === 'wallet' && onSyncLedger && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSyncLedger();
+                      }}
+                    >
+                      <Icon name="refresh" size={15} />
+                      <span className="menu-item-text">
+                        <span>Sync ledger</span>
+                        <span className="menu-item-detail">Read every transaction again from Awaken</span>
                       </span>
                     </button>
                   )}

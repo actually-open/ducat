@@ -736,6 +736,17 @@ export interface CryptoTransactionView {
   }[];
 }
 
+/** What a Sync ledger read again from Awaken, and what changed in the books for it. */
+export interface LedgerResync {
+  /** Transactions Awaken sent back, in batches. */
+  read: number;
+  /** Ones Awaken no longer has, whose entries are reversed. */
+  removed: number;
+  booked: number;
+  rebooked: number;
+  waiting: number;
+}
+
 // ---- from core/connections.ts
 
 export type ProviderId = 'mercury' | 'brex' | 'stripe' | 'stripe_treasury' | 'shopify' | 'whop' | 'coinbase' | 'slash' | 'rho' | 'meow' | 'ramp' | 'plaid' | 'csv' | 'demo' | 'wallet';
@@ -813,6 +824,8 @@ export interface SyncOutcome extends CategorizeResult {
   newTransactions: number;
   /** Set when a new connection's first sync is still running and the counts are not in yet. */
   syncing?: boolean;
+  /** Set by a Sync ledger: what was read again from Awaken and what changed in the books. */
+  ledger?: LedgerResync;
 }
 
 // ---- from core/categorizer.ts
