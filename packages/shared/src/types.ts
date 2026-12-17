@@ -877,6 +877,8 @@ export interface SyncOutcome extends CategorizeResult {
   syncing?: boolean;
   /** Set by a Sync ledger: what was read again from Awaken and what changed in the books. */
   ledger?: LedgerResync;
+  /** A wallet is still being read: anything more comes in by itself once that is done. */
+  arriving?: boolean;
 }
 
 // ---- from core/categorizer.ts

@@ -128,14 +128,16 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
     setShown(false);
     onSyncing(true);
     try {
-      const { newTransactions, syncing: still } = await api.sync(connection.id);
+      const { newTransactions, syncing: still, arriving } = await api.sync(connection.id);
       notify({
         tone: 'success',
         title: `${name} synced`,
         body: still
           ? 'Its first transactions are still coming in.'
           : newTransactions === 0
-            ? 'Nothing new.'
+            ? arriving
+              ? 'Still checking the wallet: anything new shows up by itself.'
+              : 'Nothing new.'
             : `${newTransactions} new ${newTransactions === 1 ? 'transaction' : 'transactions'}.`,
       });
     } catch (err) {

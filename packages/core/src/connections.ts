@@ -59,6 +59,8 @@ export interface SyncResult {
   historyPending?: boolean;
   /** For wallets read through Awaken: what moved, the lines Awaken booked, and its chart (see crypto-ledger.ts). */
   crypto?: CryptoImport;
+  /** For wallets: Awaken is still reading or valuing transactions, so there is more to come in a moment. */
+  arriving?: boolean;
 }
 
 /**
@@ -101,7 +103,7 @@ export interface Provider {
   link?(input: { type: 'internal_transfer' | 'bridge'; keys: [string, string] }, context: ProviderContext): Promise<{ id: string; type: string }>;
   /** Takes apart the link one transaction is in, and recalculates. */
   unlink?(key: string, context: ProviderContext): Promise<void>;
-  /** Whether a recalculation is still running. */
+  /** Whether wallets are still being read from the chain, or a recalculation is still running. */
   recalculating?(context: ProviderContext): Promise<boolean>;
 }
 
@@ -127,7 +129,7 @@ export interface SyncOptions {
   cryptoVersions?: () => Promise<Map<string, string>>;
   /** Sync ledger: read every crypto transaction Ducat holds again from Awaken, in batches, whatever its version. */
   resyncLedger?: boolean;
-  /** Awaken has just recalculated: look for what changed now, not at the daily check. */
+  /** Awaken has just finished reading and recalculating: take what it has now, without asking it to start again. */
   recalculated?: boolean;
 }
 
@@ -144,6 +146,12 @@ export function getProvider(id: ProviderId): Provider {
   const p = providers.get(id);
   if (!p) return fail('validation', `The ${id} integration is not available on this server.`);
   return p;
+}
+
+let whenArriving: ((companyId: string) => Promise<void>) | null = null;
+/** What to do when a wallet's sync ends before Awaken is done: the server waits for it, then books the rest (bookRecalculated). */
+export function onWalletArriving(run: ((companyId: string) => Promise<void>) | null): void {
+  whenArriving = run;
 }
 
 export const availableProviders = (): ProviderId[] => [...providers.keys()];
@@ -652,6 +660,8 @@ export interface SyncOutcome extends CategorizeResult {
   syncing?: boolean;
   /** Set by a Sync ledger: what was read again from Awaken and what changed in the books. */
   ledger?: LedgerResync;
+  /** A wallet is still being read: anything more comes in by itself once that is done. */
+  arriving?: boolean;
 }
 
 /**
@@ -666,7 +676,7 @@ export async function syncConnection(
   const fetched = await fetchConnection(ctx, connectionId, { from: opts.from, resyncLedger: opts.resyncLedger, recalculated: opts.recalculated });
   const categorized = await categorizeTransactions(ctx, fetched.fresh, { model: opts.model, quiet: fetched.quiet || undefined });
   await finishSync(ctx, fetched, categorized.posted.length);
-  return { connectionId, newTransactions: fetched.fresh.length, ...categorized, ...(fetched.ledger ? { ledger: fetched.ledger } : {}) };
+  return { connectionId, newTransactions: fetched.count, ...categorized, ...(fetched.ledger ? { ledger: fetched.ledger } : {}), ...(fetched.arriving ? { arriving: true } : {}) };
 }
 
 /** What a sync brought in, before it is categorized: small enough to hand from one job step to the next. */
@@ -675,10 +685,14 @@ export interface FetchedSync {
   displayName: string;
   /** New and newly settled transactions, to categorize. */
   fresh: string[];
+  /** How many came in altogether: `fresh`, and a wallet's, which are booked already. */
+  count: number;
   /** Old history being filled in: categorize without telling anyone about each. */
   quiet: boolean;
   /** Set by a Sync ledger. */
   ledger?: LedgerResync;
+  /** A wallet is still being read. */
+  arriving?: boolean;
 }
 
 /**
@@ -712,7 +726,7 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
     result = await provider.sync(decryptCredentials(conn!.credentials), conn!.sync_cursor, {
       ...(from ? { from } : {}),
       companyId: ctx.companyId,
-      cryptoVersions: () => cryptoVersions(ctx.db, ctx.companyId),
+      cryptoVersions: () => cryptoVersions(ctx.db, ctx.companyId, connectionId),
       ...(opts.resyncLedger ? { resyncLedger: true } : {}),
       ...(opts.recalculated ? { recalculated: true } : {}),
     });
@@ -759,14 +773,17 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
   }
   // the history import is done once the provider has nothing older left to read
   const historyDone = history && !result.historyPending;
+  // a wallet added a moment ago is not synced until it has been read: it says so, and is tried again in an hour if need be
+  const synced = result.arriving && conn!.last_synced_at == null && whenArriving ? '' : 'last_synced_at = now(), ';
   await ctx.db.query(
-    `update connections set status = 'active', last_error = null, last_synced_at = now(), sync_cursor = $2${
+    `update connections set status = 'active', last_error = null, ${synced}sync_cursor = $2${
       historyDone ? ', history_synced_at = now()' : ''
     } where id = $1`,
     [connectionId, result.cursor ?? conn!.sync_cursor ?? null],
   );
   if (older.size) await moveOpeningBalances(ctx, older);
   await postOpeningBalances(ctx, connectionId);
+  const count = fresh.length;
   // a wallet's rows are booked from Awaken's own lines, not categorized one by one
   let ledger: LedgerResync | undefined;
   if (result.crypto) {
@@ -777,7 +794,9 @@ export async function fetchConnection(ctx: Ctx, connectionId: string, opts: { fr
     if (opts.resyncLedger) ledger = { read: result.crypto.transactions.length, removed: result.crypto.removedKeys.length, ...booking };
   }
   if (conn!.provider === 'wallet') await settleCryptoDefaults(ctx);
-  return { connectionId, displayName: conn!.display_name, fresh, quiet: fullHistory, ...(ledger ? { ledger } : {}) };
+  // what is here is kept whether or not the wait can be started; the next pass reads the rest
+  if (result.arriving) await whenArriving?.(ctx.companyId).catch(() => undefined);
+  return { connectionId, displayName: conn!.display_name, fresh, count, quiet: fullHistory, ...(ledger ? { ledger } : {}), ...(result.arriving ? { arriving: true } : {}) };
 }
 
 /** The last of a sync, once what it brought in is categorized: tell whoever is listening, and check balances. */
@@ -785,7 +804,7 @@ export async function finishSync(ctx: Ctx, fetched: FetchedSync, posted: number)
   await emit(ctx.db, ctx.companyId, 'connection.synced', {
     connectionId: fetched.connectionId,
     displayName: fetched.displayName,
-    newTransactions: fetched.fresh.length,
+    newTransactions: fetched.count,
     posted,
   });
   await checkLowBalance(ctx);

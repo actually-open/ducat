@@ -46,7 +46,7 @@ export interface Jobs {
   reply(request: ReplyRequest): Promise<void>;
   /** Search for the websites of vendors a company has that have none kept yet, for their logos. */
   vendorSites(input: { companyId: string }): Promise<void>;
-  /** A company's crypto is being recalculated: once it is done, book again what that changed. */
+  /** A company's wallets are being read or recalculated: once that is done, bring in and book what it changed. */
   recalculated(input: { companyId: string }): Promise<void>;
   /** Start any schedules this process runs itself; returns a stop. */
   start(): () => void;
@@ -84,6 +84,8 @@ export const BALANCES_EVERY_MS = 60 * 60_000;
 /** How often a recalculation is asked whether it is done, and for how long before the daily check is left to it. */
 export const RECALCULATION_POLL_MS = 15_000;
 const RECALCULATION_POLLS = 120;
+/** Awaken starts recalculating some seconds after it has read a wallet, so it is done once it has been quiet twice running. */
+const RECALCULATION_QUIET = 2;
 
 /** How many days a daily pass reads again. */
 export const DAILY_DAYS = 30;
@@ -246,7 +248,9 @@ export function inlineJobs(deps: JobDeps): Jobs {
     try {
       do {
         recalculations.set(companyId, false);
-        for (let i = 0; i < RECALCULATION_POLLS && (await core.cryptoRecalculating(companyId)); i++) {
+        for (let i = 0, quiet = 0; i < RECALCULATION_POLLS; i++) {
+          quiet = (await core.cryptoRecalculating(companyId)) ? 0 : quiet + 1;
+          if (quiet >= RECALCULATION_QUIET) break;
           await new Promise((resolve) => setTimeout(resolve, RECALCULATION_POLL_MS).unref?.());
         }
         await core.bookRecalculated(core.systemCtx(deps.db, companyId, 'Recalculated'), { model: deps.model });
@@ -372,7 +376,7 @@ export function inngestJobs(
       if (fetched.fresh.length > 0) {
         await step.sendEvent('find vendor websites', { name: 'ducat/vendor-sites.find', data: { companyId } });
       }
-      return { newTransactions: fetched.fresh.length, posted };
+      return { newTransactions: fetched.count, posted };
     },
   );
 
@@ -523,8 +527,9 @@ export function inngestJobs(
     },
     async ({ event, step }) => {
       const { companyId } = event.data as { companyId: string };
-      for (let i = 0; i < RECALCULATION_POLLS; i++) {
-        if (!(await step.run(`still going ${i + 1}`, () => core.cryptoRecalculating(companyId)))) break;
+      for (let i = 0, quiet = 0; i < RECALCULATION_POLLS; i++) {
+        quiet = (await step.run(`still going ${i + 1}`, () => core.cryptoRecalculating(companyId))) ? 0 : quiet + 1;
+        if (quiet >= RECALCULATION_QUIET) break;
         await step.sleep(`wait ${i + 1}`, RECALCULATION_POLL_MS);
       }
       return step.run('book what changed', () => core.bookRecalculated(core.systemCtx(deps.db, companyId, 'Recalculated'), { model: deps.model }));
@@ -645,5 +650,8 @@ export function inngestJobs(
 
 /** Inngest when it is configured, this process otherwise. */
 export function createJobs(deps: JobDeps, config: { eventKey?: string; signingKey?: string; dev?: string }): Jobs {
-  return (config.eventKey && config.signingKey) || config.dev ? inngestJobs(deps, config) : inlineJobs(deps);
+  const jobs = (config.eventKey && config.signingKey) || config.dev ? inngestJobs(deps, config) : inlineJobs(deps);
+  // a wallet's sync that ends before Awaken is done is finished by the same wait a recalculation has
+  core.onWalletArriving((companyId) => jobs.recalculated({ companyId }));
+  return jobs;
 }

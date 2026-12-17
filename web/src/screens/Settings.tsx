@@ -1008,6 +1008,8 @@ function describeOutcome(outcome: Outcome): string {
   const added = outcome.imported ?? outcome.newTransactions ?? 0;
   const skipped = outcome.duplicates ?? 0;
   const skippedNote = skipped > 0 ? `${plural(skipped, 'row')} already imported, skipped` : null;
+  const more = outcome.arriving ? ' Still checking the wallet: anything more shows up here by itself.' : '';
+  if (added === 0 && more) return more.trim();
   if (added === 0) return skippedNote ? `Nothing new: ${skippedNote}.` : 'No new transactions.';
   const parts = [`${plural(added, 'new transaction')}`];
   const posted = outcome.posted?.length ?? 0;
@@ -1018,7 +1020,7 @@ function describeOutcome(outcome: Outcome): string {
   if (queued - unsure) parts.push(`${queued - unsure} with a suggestion to accept`);
   if (unsure) parts.push(`${unsure} ${unsure === 1 ? 'needs' : 'need'} a category from you`);
   if (skippedNote) parts.push(skippedNote);
-  return `${parts.join(', ')}.`;
+  return `${parts.join(', ')}.${more}`;
 }
 
 /** Connected, credentials accepted, and the first pull of its history not finished yet. */

@@ -21,6 +21,7 @@ import { ProviderError, requestJson } from './http';
  *   POST /api/users/{ref}/transaction_links { type, transactionIds: [a, b] } -> 201, or 200 when linked already; data: { link, jobId }. Recalculates.
  *   DELETE /api/users/{ref}/transaction_links/{transactionId} -> data: { transactionIds, jobId }. Recalculates.
  *   GET  /api/users/{ref}/active-recalculate-job    -> data: the recalculation running, or null
+ *   GET  /api/users/{ref}/account_syncs             -> data: { accounts: [{ account_id, account_status }] }
  * Every answer is { type: 'success', message, data }; an error is { message }.
  */
 
@@ -109,6 +110,8 @@ export interface AwakenTransaction {
   entries?: AwakenEntry[];
   /** The transfer or bridge it is one side of; both sides carry the same id. */
   link?: { id: string; type: 'internal_transfer' | 'bridge' } | null;
+  /** The transactions merged into this one, such as the other chain's half of a cross-chain swap. Awaken keeps those, hidden. */
+  mergedFrom?: { id: string; provider: string; hash: string | null }[];
   transfers: AwakenTransfer[];
   fees: { accountId: string | null; asset: AwakenAsset | null; amount: string | null; fiatAmountCents: number | null }[];
 }
@@ -244,6 +247,12 @@ export const linkTransactions = async (ref: string, type: 'internal_transfer' | 
 
 export const unlinkTransaction = async (ref: string, transactionId: string): Promise<void> => {
   await linking(call(`${user(ref)}/transaction_links/${encodeURIComponent(transactionId)}`, { method: 'DELETE' }));
+};
+
+/** Whether Awaken is still reading any of these wallets from the chain. */
+export const importing = async (ref: string): Promise<boolean> => {
+  const { accounts } = await call<{ accounts?: { account_status: string }[] }>(`${user(ref)}/account_syncs`);
+  return (accounts ?? []).some((a) => a.account_status === 'syncing' || a.account_status === 'queued');
 };
 
 export const recalculating = async (ref: string): Promise<boolean> => (await call<unknown>(`${user(ref)}/active-recalculate-job`)) != null;

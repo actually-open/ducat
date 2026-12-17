@@ -247,6 +247,55 @@ describe('syncing a wallet from Awaken', () => {
     expect(later.transactions.map((t) => t.transaction.externalId)).toEqual(['base:0xhash7']);
   });
 
+  it('says more is coming when it has asked for new history or a value is outstanding, and takes what there is once Awaken is done', async () => {
+    const pending = txn(7, { valued: false, addedAt: '2026-12-16T11:00:00.000Z', transfers: [xfer({ fromAccountId: 'a-base', amount: '1', fiatAmountCents: 100 })] });
+    awakenWithBase();
+    const first = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    expect(first.arriving).toBe(true);
+    // asked moments ago and nothing outstanding: that is all of it
+    expect((await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, CONTEXT)).arriving).toBeUndefined();
+    let calls = awakenWithBase({ history: [...HISTORY, pending] });
+    expect(await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, CONTEXT)).toMatchObject({ arriving: true, transactions: [] });
+
+    // the sync that follows never asks again, however long ago the last time was, so it cannot go round forever
+    vi.setSystemTime(NOW + 5 * 3_600_000);
+    calls = awakenWithBase({ history: [...HISTORY, pending] });
+    const done = await walletProvider.sync({ network: 'base', address: ME }, first.cursor!, { ...CONTEXT, recalculated: true });
+    expect(calls.some((c) => c.path.endsWith('/account_syncs'))).toBe(false);
+    expect(done.arriving).toBeUndefined();
+    expect(done.transactions.map((t) => t.transaction.externalId)).toEqual(['base:0xhash7']);
+  });
+
+  it('a cross-chain swap merged into one transaction: the hidden half holds nothing up, and each wallet gets its row and its own hash', async () => {
+    const accounts = [{ id: 'a-base', provider: 'base', walletAddress: ME }, { id: 'a-sol', provider: 'solana', walletAddress: SOL }];
+    const half = txn(8, { key: 'solana:idp:8', provider: 'solana', hash: 'solsig', isHidden: true, valued: false, addedAt: '2026-12-16T11:00:00.000Z', transfers: [xfer({ fromAccountId: 'a-sol', amount: '5', fiatAmountCents: 500 })] });
+    const merged = txn(9, {
+      transfers: [xfer({ fromAccountId: 'a-sol', amount: '5', fiatAmountCents: 500 }), xfer({ direction: 'received', toAccountId: 'a-base', amount: '4.94', fiatAmountCents: 500 })],
+      mergedFrom: [{ id: 't8', provider: 'solana', hash: 'solsig' }],
+    });
+    const solana = { network: 'solana', address: SOL };
+    awakenWithBase({ accounts, history: [half, txn(10, {})] });
+    const before = await walletProvider.sync(solana, null, CONTEXT);
+    expect(JSON.parse(before.cursor!).awaken).toBe('c10');
+    expect(before.transactions).toEqual([]);
+    expect(before.crypto!.transactions).toMatchObject([{ awakenKey: 'solana:idp:8', excluded: true, rows: [] }]);
+
+    awakenWithBase({ accounts, history: [half, txn(10, {}), merged] });
+    const onBase = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    expect(onBase.transactions.map((t) => [t.transaction.description, t.transaction.amount, t.transaction.txHash])).toEqual([['Received 4.94 USDC', 500, '0xhash9']]);
+
+    // Base brought it in first; with no version held for it, the Solana wallet reads it again and adds its side
+    const cursor = JSON.stringify({ ...JSON.parse(before.cursor!), awaken: 'c9' });
+    const known = new Map([['solana:idp:8', 'v1'], ['base:idp:10', 'v1'], ['base:idp:9', '']]);
+    const side = await walletProvider.sync(solana, cursor, { ...CONTEXT, cryptoVersions: async () => known, recalculated: true });
+    expect(side.transactions).toMatchObject([
+      { accountExternalId: `solana:${SOL}`, transaction: { externalId: 'solana:0xhash9', description: 'Sent 5 USDC', amount: -500, network: 'solana', txHash: 'solsig' } },
+    ]);
+    // told of no other hash, it gives none rather than Base's
+    awakenWithBase({ accounts, history: [{ ...merged, mergedFrom: undefined }] });
+    expect((await walletProvider.sync(solana, null, CONTEXT)).transactions[0]!.transaction.txHash).toBeNull();
+  });
+
   it('starts a wallet read before Awaken from the beginning, with the keys its rows already have', async () => {
     awakenWithBase();
     const before = JSON.stringify({ v: 1, block: 123, tokens: {} });
@@ -402,13 +451,14 @@ describe("Awaken's ledger for the books", () => {
 describe('linking two transactions', () => {
   const LINKS = `/api/users/${REF}/transaction_links`;
   /** Awaken with the history above, answering its link endpoints with `reply`. */
+  let importing = 'synced';
   const withLinks = (reply: Handler): Call[] => {
     awakenWithBase();
     const base = globalThis.fetch;
-    const calls = stubAwaken((c) => (c.path.startsWith(LINKS) || c.path.endsWith('/active-recalculate-job') ? reply(c) : undefined));
+    const calls = stubAwaken((c) => (c.path.startsWith(LINKS) || c.path.endsWith('/active-recalculate-job') ? reply(c) : c.path.endsWith('/account_syncs') ? { body: { accounts: [{ account_id: 'a-base', account_status: importing }] } } : undefined));
     const links = globalThis.fetch;
     vi.stubGlobal('fetch', (input: unknown, init: never) =>
-      (/transaction_links|active-recalculate-job/.test(String(input)) ? links : base)(input as never, init));
+      (/transaction_links|active-recalculate-job|account_syncs/.test(String(input)) ? links : base)(input as never, init));
     return calls;
   };
 
@@ -434,6 +484,10 @@ describe('linking two transactions', () => {
     expect(await walletProvider.recalculating!(CONTEXT)).toBe(true);
     withLinks(() => ({ body: null }));
     expect(await walletProvider.recalculating!(CONTEXT)).toBe(false);
+    // nothing recalculates yet, but a wallet is still being read
+    importing = 'syncing';
+    expect(await walletProvider.recalculating!(CONTEXT)).toBe(true);
+    importing = 'synced';
 
     awakenWithBase();
     const known = new Map(HISTORY.map((t: any) => [t.key, t.ledgerVersion ?? 'v1']));
