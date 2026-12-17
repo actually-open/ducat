@@ -617,7 +617,9 @@ describe('feeds, categorization and reports', () => {
       sync: async (_c, _cursor, o) => ({
         accounts: [{ externalId: W, name: 'Base wallet', kind: 'wallet' as const, balance: 0 }],
         transactions: [
-          { accountExternalId: W, transaction: { externalId: 'base:0xs1', postedDate: '2026-04-02', amount: -50, description: 'Swapped 1 ETH for 3,000 USDC' } },
+          { accountExternalId: W, transaction: { externalId: 'base:0xs1', postedDate: '2026-04-02', amount: -50, description: 'Swapped 1 ETH for 3,000 USDC', raw: { legs: [
+            { symbol: 'ETH', amount: -0.4, usd: -1_200.2 }, { symbol: 'ETH', amount: -0.6, usd: -1_800.3 }, { symbol: 'ETH', amount: 0.1, usd: 300 }, { symbol: 'USDC', amount: 3_000 },
+          ] } } },
           { accountExternalId: W, transaction: { externalId: 'base:0xs2', postedDate: '2026-04-03', amount: 1_000, description: 'Received 0.0003 ETH' } },
         ],
         // a Sync ledger reads everything again
@@ -635,6 +637,13 @@ describe('feeds, categorization and reports', () => {
     // the sale is booked from Awaken's lines: proceeds and cost both to Realized Gain (Loss), gas to network fees
     const s1 = await feed('base:0xs1');
     expect(s1.status).toBe('posted');
+    // its tokens: pieces of one token added up, out and in kept apart, a missing value left unknown
+    const [swapped] = (await listTransactions(owner, { text: 'Swapped 1 ETH' })).transactions;
+    expect(swapped!.tokens).toEqual([
+      { symbol: 'ETH', amount: -1, value: -300_050 },
+      { symbol: 'ETH', amount: 0.1, value: 30_000 },
+      { symbol: 'USDC', amount: 3_000, value: null },
+    ]);
     const view = await getCryptoTransaction(owner, s1.crypto_transaction_id);
     expect(view.status).toBe('booked');
     expect(view.transfers[0]).toMatchObject({ assetSymbol: 'ETH', basis: 200_000, gain: 100_000 });

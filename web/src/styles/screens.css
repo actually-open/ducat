@@ -671,6 +671,9 @@ a.activity-item:hover {
   .txn-table .col-account {
     width: 150px;
   }
+  .txn-table .col-category {
+    width: 30%;
+  }
 }
 .category-cell {
   display: flex;
@@ -5228,5 +5231,13 @@ tr:hover .connection-rename {
 .crypto-token img { border-radius: 50%; }
 .crypto-token-blank { display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: var(--surface-2, rgba(127, 127, 127, 0.15)); }
 .crypto-breakdown tfoot td { border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
+.token-flow { display: flex; flex-direction: column; margin: 0; border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.token-flow-side { display: flex; gap: 16px; padding: 12px 14px; }
+.token-flow-side + .token-flow-side { border-top: 1px solid var(--line); }
+.token-flow-side dt { flex: none; width: 88px; color: var(--text-2); }
+.token-flow-side dd { flex: 1; min-width: 0; margin: 0; display: flex; flex-direction: column; gap: 8px; }
+.token-flow-line { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.token-flow-line .crypto-token { min-width: 0; font-weight: 550; overflow-wrap: anywhere; }
+.token-flow-line .crypto-token > :first-child { flex: none; }
 .crypto-mapping { display: flex; flex-direction: column; gap: 12px; }
 .crypto-map-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
