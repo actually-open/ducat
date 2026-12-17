@@ -1,4 +1,4 @@
-import { useEffect, type CSSProperties } from 'react';
+import { useEffect } from 'react';
 import portalHome from '../assets/landing/portal-home.webp';
 import portalReview from '../assets/landing/portal-review.webp';
 import portalTransactions from '../assets/landing/portal-transactions.webp';
@@ -9,7 +9,8 @@ import { Icon, Mark } from '../ui/Icon';
 import { LOGOS } from './art';
 import { dollars, runway } from './calculators';
 import { DEMOS } from './content/demos';
-import { ConnectionArt, Connections, Statement } from './Illustrations';
+import { Connections } from './Illustrations';
+import { productScreens, type Screen } from './productScreens';
 import { budget, startStories } from './story-controls';
 import type { Demo, Exchange, Item, LandingPage } from './types';
 import '../styles/stories.css';
@@ -148,50 +149,37 @@ function Conversation({ title, examples, logo }: { title: string; examples: Exch
   );
 }
 
-function Folio({ demo, points }: { demo: Extract<Demo, { kind: 'folio' }>; points: Item[] }) {
+function ProductScreen({ screen }: { screen: Screen }) {
+  const { src, alt } = productScreens[screen];
   return (
-    <section className="story filing" data-deck={points.length} data-index="0">
-      <div className="folios" aria-hidden="true">
-        <div className="folder">
-          {demo.sheets.map(({ heading, rows }, i) => (
-            <div key={i} className="paper" data-view={i} hidden={i !== 0}>
-              <div className="folio-brand">
-                <Mark />
-                Ducat <span>{demo.period}</span>
-              </div>
-              <h3>{heading}</h3>
-              {rows.map(({ label, value }) => (
-                <div className="line" key={label}>
-                  {label}
-                  <b>{value}</b>
-                </div>
-              ))}
-            </div>
+    <a className="screen-preview" href={src} target="_blank" rel="noopener" aria-label={`Enlarge screenshot. ${alt}`}>
+      <img src={src} alt={alt} loading="lazy" />
+    </a>
+  );
+}
+
+function ProductTour({ title, steps }: NonNullable<LandingPage['tour']>) {
+  return (
+    <section className="story walkthrough" data-deck={steps.length} data-index="0">
+      <div className="copy">
+        <h2>{title}</h2>
+        <ol className="tour-steps">
+          {steps.map((step, i) => (
+            <li key={step.title}>
+              <button type="button" data-choice aria-pressed={i === 0}>
+                <strong>{step.title}</strong>
+                <span>{step.text}</span>
+              </button>
+            </li>
           ))}
-          <div className="pocket" />
-        </div>
+        </ol>
       </div>
-      <div className="filing-copy">
-        <h2>{demo.title}</h2>
-        <div className="phase" aria-live="polite" aria-atomic="true">
-          {points.map(({ title, text }, i) => (
-            <div key={title} data-view={i} hidden={i !== 0}>
-              <h3>{title}</h3>
-              <p>{text}</p>
-            </div>
-          ))}
-        </div>
-        <div className="switches">
-          <button type="button" aria-label="Previous step" data-turn="-1">
-            <Icon name="arrowLeft" size={20} />
-          </button>
-          <span className="num" data-counter>
-            1 of {points.length}
-          </span>
-          <button type="button" aria-label="Next step" data-turn="1">
-            <Icon name="arrowRight" size={20} />
-          </button>
-        </div>
+      <div className="tour-screens" aria-live="polite">
+        {steps.map((step, i) => (
+          <div key={step.screen} data-view={i} hidden={i !== 0}>
+            <ProductScreen screen={step.screen} />
+          </div>
+        ))}
       </div>
     </section>
   );
@@ -264,10 +252,11 @@ function Example({ page }: { page: LandingPage }) {
   const logo = LOGOS[page.path];
   const shot = page.shot && SHOTS[page.shot];
   const points = page.points ?? [];
-  if ((shot || demo?.kind === 'statement') && !points.length) throw new Error(`Missing annotations on ${page.path}`);
+  if (page.tour) return <ProductTour {...page.tour} />;
+  if ((shot || demo?.kind === 'screen') && !points.length) throw new Error(`Missing annotations on ${page.path}`);
   if (shot)
     return (
-      <section className="story scenic product-shot">
+      <section className="story product-example product-shot">
         <Breakdown title={shot.title} points={points} />
         <a
           className="site-shot"
@@ -288,18 +277,15 @@ function Example({ page }: { page: LandingPage }) {
     );
   if (!demo) throw new Error(`Missing example on ${page.path}`);
   switch (demo.kind) {
-    case 'statement':
+    case 'screen':
       return (
-        <section className="story scenic">
+        <section className="story product-example">
           <Breakdown title={demo.title} points={points} />
-          <Statement demo={demo} logo={logo} />
+          <ProductScreen screen={demo.screen} />
         </section>
       );
     case 'match':
       return <Match demo={demo} />;
-    case 'folio':
-      if (points.length !== demo.sheets.length) throw new Error(`Missing document or step on ${page.path}`);
-      return <Folio demo={demo} points={points} />;
     case 'chat':
       return <Conversation {...demo} logo={logo} />;
     case 'runway':
@@ -309,43 +295,38 @@ function Example({ page }: { page: LandingPage }) {
   }
 }
 
-function Gallery({ section, logo }: { section: LandingPage['sections'][number]; logo?: string }) {
-  const { title, items, link } = section;
-  const position = (i: number) => ({ '--pos': `${(100 * i) / (items.length - 1)}%` }) as CSSProperties;
-  return (
-    <section className="story loggia" data-deck={logo && items.length} data-index="0">
-      <h2>{title}</h2>
-      {logo ? (
-        <>
-          <div className="bays" role="group" aria-label="Connection steps">
-            {items.map((item, i) => (
-              <button className="bay" type="button" key={item.title} data-choice aria-pressed={i === 0}>
-                <span className="fresco" style={position(i)} aria-hidden="true">
-                  <ConnectionArt index={i} logo={logo} />
-                </span>
-                <span className="caption">{item.title}</span>
-              </button>
+function Gallery({ section }: { section: LandingPage['sections'][number] }) {
+  if ('screen' in section) {
+    return (
+      <section className="story walkthrough setup-guide">
+        <div className="copy">
+          <h2>{section.title}</h2>
+          <ol className="connection-steps">
+            {section.items.map(({ title, text }) => (
+              <li key={title}>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </li>
             ))}
-          </div>
-          <div className="step-text" aria-live="polite">
-            {items.map((item, i) => (
-              <p key={item.title} data-view={i} hidden={i !== 0}>
-                {item.text}
-              </p>
-            ))}
-          </div>
-        </>
-      ) : (
-        <div className="panorama" data-count={items.length}>
-          {items.map(({ title, text }, i) => (
-            <div key={title}>
-              <div className="fresco" style={position(i)} />
-              <h3>{title}</h3>
-              <p>{text}</p>
-            </div>
-          ))}
+          </ol>
         </div>
-      )}
+        <ProductScreen screen={section.screen} />
+      </section>
+    );
+  }
+  const { title, items, link } = section;
+  return (
+    <section className="story features">
+      <h2>{title}</h2>
+      <div className="feature-grid" data-count={items.length}>
+        {items.map((item) => (
+          <article key={item.title}>
+            <ProductScreen screen={item.screen} />
+            <h3>{item.title}</h3>
+            <p>{item.text}</p>
+          </article>
+        ))}
+      </div>
       {link && (
         <a className="site-text-link" href={link.path}>
           {link.label} <Icon name="arrowRight" />
@@ -357,13 +338,19 @@ function Gallery({ section, logo }: { section: LandingPage['sections'][number]; 
 
 export function LandingStories({ page }: { page: LandingPage }) {
   useEffect(startStories, [page.path]);
+  const gallery = page.sections.map((section) => <Gallery section={section} key={section.title} />);
+  const chatExample = DEMOS[page.path]?.kind === 'chat';
   return (
     <div id="how" className="site-how">
+      {chatExample && gallery}
       <Example page={page} />
       {page.conversation && <Conversation {...page.conversation} />}
-      {page.sections.map((section) => (
-        <Gallery section={section} logo={LOGOS[page.path]} key={section.title} />
-      ))}
+      {!chatExample && gallery}
+      <dialog className="screen-viewer" aria-label="Product screenshot">
+        <form method="dialog">
+          <button type="submit" aria-label="Close screenshot"><Icon name="x" size={21} /></button>
+        </form>
+      </dialog>
     </div>
   );
 }

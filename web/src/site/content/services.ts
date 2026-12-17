@@ -7,13 +7,16 @@ export const SERVICES: LandingPage[] = [
     name: 'Business tax filing',
     title: 'Business Tax Preparation and Filing',
     description: 'Ducat prepares your business tax return from the books you already keep, and an enrolled tax professional reviews and files it.',
-    h1: 'We’ll file your business taxes.',
-    lede: 'We prepare your return from your books in Ducat. An enrolled tax professional reviews and files it for you.',
-    points: [
-      { title: 'Review your books', text: 'Connect your accounts and check the transactions flagged in Ducat. The Taxes page shows how many still need your attention.' },
-      { title: 'Tax preparation', text: 'We use the income, expenses and supporting records in your ledger. Receipts stay with the charges they document.' },
-      { title: 'Professional filing', text: 'An enrolled tax professional reviews the completed return and submits it on your behalf.' },
-    ],
+    h1: 'Business tax filing',
+    lede: 'We prepare your return using the books you keep in Ducat. An enrolled tax professional reviews it and files it for you.',
+    tour: {
+      title: 'How it works',
+      steps: [
+        { screen: 'reviewQueue', title: 'Check your transactions', text: 'Confirm the categories for any charges flagged in Ducat. You can attach a receipt to each one.' },
+        { screen: 'year', title: 'We prepare your return', text: 'We work from the income, expenses and receipts already in your books.' },
+        { screen: 'taxPortal', title: 'We file on your behalf', text: 'An enrolled tax professional reviews your return and submits it for you.' },
+      ],
+    },
     sections: [],
     faq: [
       { question: 'Can I use my own CPA?', answer: 'Yes. Invite them as an accountant or viewer, or export the trial balance and reports to CSV.' },
@@ -29,18 +32,21 @@ export const SERVICES: LandingPage[] = [
     description: 'AI keeps your books current and a person reviews and signs off on them every month. Verified by Ducat is $250 a month, with everything in Pro.',
     h1: 'A monthly review of your books.',
     lede: 'On the Verified plan, our team checks your entries and signs off on each month before you share the numbers.',
-    points: [
-      { title: 'Monthly review', text: 'Once you’ve approved the charges in your queue, our team checks the month’s entries.' },
-      { title: 'Shared records', text: 'You see the same books the reviewer sees, and every change is recorded.' },
-      { title: 'Sign-off', text: 'The Ducat team signs off on the month. Verified costs $250 a month and includes Ducat’s AI, unlimited connections and customer support.' },
-    ],
+    tour: {
+      title: 'Your monthly review',
+      steps: [
+        { screen: 'reviewQueue', title: 'Monthly review', text: 'Once you’ve approved the charges in your queue, our team checks the month’s entries.' },
+        { screen: 'activity', title: 'Shared records', text: 'You see the same books the reviewer sees, and every change is recorded.' },
+        { screen: 'checklist', title: 'Sign-off', text: 'The Ducat team signs off on the month. Verified costs $250 a month and includes Ducat’s AI, unlimited connections and customer support.' },
+      ],
+    },
     sections: [
       {
         title: 'When a review is worth it',
         items: [
-          { title: 'Sharing reports', text: 'A lender, partner or investor reads your reports and you want a second pair of eyes on them first.' },
-          { title: 'Doing it yourself', text: 'You know the purchases. A reviewer can check how they fit together across the month.' },
-          { title: 'Selling a business', text: 'A run of reviewed months is easier to defend than a rushed cleanup.' },
+          { screen: 'viewer', title: 'Sharing reports', text: 'A lender, partner or investor reads your reports and you want a second pair of eyes on them first.' },
+          { screen: 'suggestion', title: 'Doing it yourself', text: 'You know the purchases. A reviewer can check how they fit together across the month.' },
+          { screen: 'checklist', title: 'Selling a business', text: 'A run of reviewed months is easier to defend than a rushed cleanup.' },
         ],
       },
     ],
@@ -58,11 +64,14 @@ export const SERVICES: LandingPage[] = [
     description: 'Selling, buying or raising? Get books a buyer can check: reconciled months, locked periods and a source behind every number. See how Ducat helps.',
     h1: 'Books a buyer can check.',
     lede: 'When a buyer asks about a number, show them the original charge, the receipt and who approved it.',
-    points: [
-      { title: 'Closed periods', text: 'Locked periods mean the figures you shared in March are the same in June.' },
-      { title: 'Traceable numbers', text: 'Open any total to the transactions behind it, with receipts and an approval history.' },
-      { title: 'Viewer access', text: 'Invite a buyer’s accountant or your adviser as a viewer, and remove them when the deal is done.' },
-    ],
+    tour: {
+      title: 'Inside a buyer’s review',
+      steps: [
+        { screen: 'closePortal', title: 'Closed periods', text: 'Locked periods mean the figures you shared in March are the same in June.' },
+        { screen: 'ledger', title: 'Traceable numbers', text: 'Open any total to the transactions behind it, with receipts and an approval history.' },
+        { screen: 'invite', title: 'Viewer access', text: 'Invite a buyer’s accountant or your adviser as a viewer, and remove them when the deal is done.' },
+      ],
+    },
     conversation: {
       title: 'What will a buyer ask?',
       examples: [
@@ -76,10 +85,10 @@ export const SERVICES: LandingPage[] = [
       {
         title: 'Before and after a deal',
         items: [
-          { title: 'Preparing to sell', text: 'Catch up, reconcile and close at least the last two years before you talk to buyers.' },
-          { title: 'Raising a round', text: 'Answer investor questions about burn, margin and vendors from the ledger.' },
-          { title: 'Buying a business', text: 'Set up separate books for the company you bought and bring its QuickBooks categories across.' },
-          { title: 'After the close', text: 'Keep the books running through the handover, with the buyer’s team invited in.' },
+          { screen: 'periods', title: 'Preparing to sell', text: 'Catch up, reconcile and close at least the last two years before you talk to buyers.' },
+          { screen: 'cash', title: 'Raising a round', text: 'Answer investor questions about burn, margin and vendors from the ledger.' },
+          { screen: 'quickbooksUpload', title: 'Buying a business', text: 'Set up separate books for the company you bought and bring its QuickBooks categories across.' },
+          { screen: 'viewer', title: 'After the close', text: 'Keep the books running through the handover, with the buyer’s team invited in.' },
         ],
       },
     ],

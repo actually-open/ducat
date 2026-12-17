@@ -124,6 +124,29 @@
   text-decoration-thickness: 2px;
 }
 
+/* Keep the text on the pale sky and leave the skyline in color. */
+.site-hero[data-daylight] {
+  padding-block: clamp(34px, 3vw, 48px);
+  color: var(--ink);
+  background: var(--paper);
+}
+.site-hero[data-daylight]::after {
+  background: radial-gradient(ellipse 49% 82% at 50% 24%, #fbf9f2ed 4%, #fbf9f2b5 54%, transparent);
+}
+.site-hero[data-daylight] .site-intro {
+  padding-bottom: 48px;
+}
+.site-hero[data-daylight] .lp-start {
+  color: var(--paper);
+  background: var(--ink);
+}
+.site-hero[data-daylight] .lp-start:hover {
+  background: var(--cypress);
+}
+.site-hero[data-daylight] :focus-visible {
+  outline-color: var(--ink);
+}
+
 .site-text-link {
   display: inline-flex;
   align-items: center;
@@ -753,6 +776,9 @@
   .site-hero[data-kind='landing'] {
     min-height: 344px;
     padding-block: 44px;
+  }
+  .site-hero[data-daylight]::after {
+    background: linear-gradient(#fbf9f2ba, #fbf9f2ea 40%, #fbf9f2ab 73%, transparent);
   }
   .site-hero::after {
     background: radial-gradient(ellipse 96% 85% at center, #140f0bbf, #140f0b78);
