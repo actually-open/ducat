@@ -899,19 +899,18 @@ function guideFor(provider: ProviderInfo, bank: string | null): Guide {
       steps: [
         <>Paste the public addresses the business holds money in, one a line. Addresses that start with 0x are read on Ethereum, Base and Hyperliquid; the rest on Solana.</>,
         <>
-          Each address becomes an account in the books on every chain it has been used on, with its history from Etherscan or Solscan and what it holds today. Ducat
+          Each address becomes an account in the books on every chain it has been used on, with its history and what it holds today. Ducat
           never asks for a seed phrase or a private key, and cannot move anything.
         </>,
       ],
     };
   }
   if (provider.id === 'wallet') {
-    const explorer = provider.name === 'Solana' ? 'Solscan' : 'Etherscan';
     return {
       steps: [
         <>Copy the wallet’s public address from your wallet app or exchange.</>,
         <>
-          Ducat reads its history from {explorer} and values each transaction in dollars on the day. It never asks for a seed phrase or a private key, and cannot
+          Ducat reads its history from the chain and values each transaction in dollars on the day. It never asks for a seed phrase or a private key, and cannot
           move anything.
         </>,
       ],
@@ -1160,7 +1159,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                   provider={{
                     ...p,
                     name: n.name,
-                    description: `A wallet on ${n.name}, read from ${n.id === 'solana' ? 'Solscan' : 'Etherscan'}.`,
+                    description: `A wallet on ${n.name}, read from its public address.`,
                     available: n.available,
                     note: n.note,
                     fields: p.fields.filter((f) => f.key !== 'network'),

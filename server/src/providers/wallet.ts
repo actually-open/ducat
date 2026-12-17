@@ -3,7 +3,9 @@ import type { Holding, IncomingTransaction, Provider, SyncResult } from '@florin
 import { ProviderError, readCursor, requestJson } from './http';
 
 /**
- * Wallets on chains: Ethereum, Base and HyperEVM through Etherscan's multichain API, Solana through
+ * Wallets on chains. History comes from Etherscan's multichain API for Ethereum, Base and HyperEVM and from
+ * Helius for Solana; what a wallet holds today comes from DeBank (EVM) and Helius (Solana). Without a DeBank
+ * key the EVM balance is read from Etherscan token by token, and without a Helius key Solana is read from
  * Solscan. A wallet is one account in the books, kept in dollars.
  *
  * Each on-chain transaction becomes one row: the net dollar change in the wallet. A payment of 1,000 USDC
@@ -21,11 +23,21 @@ import { ProviderError, readCursor, requestJson } from './http';
  *   GET https://pro-api.solscan.io/v2.0/account/transfer ?address &page &page_size (≤100) &sort_by=block_time
  *       &sort_order=desc, header `token` -> { success, data: [{ trans_id, block_time, from_address, to_address,
  *       token_address, token_decimals, amount, flow: 'in'|'out', value? }], metadata: { tokens } }
+ *   GET https://api.helius.xyz/v0/addresses/{address}/transactions ?api-key &limit (≤100) &before={signature}
+ *       &token-accounts=balanceChanged, newest first -> [{ signature, timestamp (seconds), fee (lamports), feePayer,
+ *       transactionError, nativeTransfers, tokenTransfers, accountData: [{ account, nativeBalanceChange,
+ *       tokenBalanceChanges: [{ userAccount, mint, rawTokenAmount: { tokenAmount, decimals } }] }] }].
+ *       Without token-accounts, a token sent to an account the wallet already had is missed.
  *   GET https://pro-api.coingecko.com/api/v3/coins/{id}/market_chart/range and
  *       /coins/{platform}/contract/{address}/market_chart/range ?vs_currency=usd &from &to (seconds)
  *       -> { prices: [[ms, usd], ...] }. A demo key uses api.coingecko.com and x-cg-demo-api-key instead.
  *
  * What a wallet holds today is its balance in the books ("Bank says"), in dollars at today's prices:
+ *   GET https://pro-openapi.debank.com/v1/user/token_list ?id={address} &chain_id=eth|base|hyper &is_all=false, header
+ *       `AccessKey` -> [{ id (contract, or the chain id for its coin), symbol, optimized_symbol, price, amount, is_suspicious }]
+ *   POST https://mainnet.helius-rpc.com/ ?api-key { method: 'searchAssets', params: { ownerAddress, tokenType: 'fungible', page, limit,
+ *       displayOptions: { showNativeBalance } } } -> { result: { nativeBalance: { lamports, price_per_sol },
+ *       items: [{ id, token_info: { symbol, balance, decimals, price_info: { price_per_token } } }] } }
  *   GET https://api.etherscan.io/v2/api ?chainid &module=account &action=balance|tokenbalance &address
  *       [&contractaddress] &tag=latest &apikey -> { status: '1', result: '<base units>' }
  *   GET https://pro-api.solscan.io/v2.0/account/portfolio ?address, header `token`
@@ -37,18 +49,18 @@ import { ProviderError, readCursor, requestJson } from './http';
  * A portfolio is one connection of many addresses: an EVM address is read on every EVM chain, a Solana one
  * on Solana, and each becomes an account on the chains it has been used on.
  *
- * NOT verified against a live account (the keys here are placeholders): whether Solscan's `value` is
- * always present, the field names of Solscan's portfolio answer (read defensively above), and HyperEVM's
- * chain id and stablecoin contracts on Etherscan.
+ * Checked against the live services with public addresses (2026-12): Etherscan on all three chains, DeBank, Helius
+ * and CoinGecko. NOT verified live: Solscan (no working key here), so its portfolio answer is read defensively.
  */
 
 export interface WalletChain {
   id: 'ethereum' | 'base' | 'hyperevm' | 'solana';
   name: string;
-  /** Which explorer API reads it. */
-  via: 'etherscan' | 'solscan';
+  family: 'evm' | 'solana';
   /** Etherscan's chain id. */
   chainId?: number;
+  /** DeBank's id for the chain, which is also how it names the chain's own coin. */
+  debank?: string;
   /** The coin fees are paid in, and how CoinGecko knows it. */
   native: { symbol: string; decimals: number; coingecko: string };
   /** CoinGecko's name for the chain, to price its tokens by contract. */
@@ -61,8 +73,9 @@ export const WALLET_CHAINS: WalletChain[] = [
   {
     id: 'ethereum',
     name: 'Ethereum',
-    via: 'etherscan',
+    family: 'evm',
     chainId: 1,
+    debank: 'eth',
     native: { symbol: 'ETH', decimals: 18, coingecko: 'ethereum' },
     platform: 'ethereum',
     stable: {
@@ -76,8 +89,9 @@ export const WALLET_CHAINS: WalletChain[] = [
   {
     id: 'base',
     name: 'Base',
-    via: 'etherscan',
+    family: 'evm',
     chainId: 8453,
+    debank: 'base',
     native: { symbol: 'ETH', decimals: 18, coingecko: 'ethereum' },
     platform: 'base',
     stable: {
@@ -90,8 +104,9 @@ export const WALLET_CHAINS: WalletChain[] = [
   {
     id: 'hyperevm',
     name: 'Hyperliquid',
-    via: 'etherscan',
+    family: 'evm',
     chainId: 999,
+    debank: 'hyper',
     native: { symbol: 'HYPE', decimals: 18, coingecko: 'hyperliquid' },
     platform: 'hyperevm',
     stable: {
@@ -102,7 +117,7 @@ export const WALLET_CHAINS: WalletChain[] = [
   {
     id: 'solana',
     name: 'Solana',
-    via: 'solscan',
+    family: 'solana',
     native: { symbol: 'SOL', decimals: 9, coingecko: 'solana' },
     platform: 'solana',
     stable: {
@@ -120,12 +135,14 @@ const SOLANA_ADDRESS = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
 /** The key a chain needs, read when it is needed so a key added to the environment works after a restart. */
 const etherscanKey = (): string => process.env.ETHERSCAN_API_KEY?.trim() ?? '';
 const solscanKey = (): string => process.env.SOLSCAN_API_KEY?.trim() ?? '';
+const debankKey = (): string => process.env.DEBANK_ACCESS_KEY?.trim() ?? '';
+const heliusKey = (): string => process.env.HELIUS_API_KEY?.trim() ?? '';
 const coingeckoKey = (): string => process.env.COINGECKO_API_KEY?.trim() ?? '';
 
 /** Whether this server can read a chain, and what is missing when it cannot. */
 export function chainReadiness(chain: WalletChain): { available: boolean; note?: string } {
-  if (chain.via === 'etherscan' && !etherscanKey()) return { available: false, note: 'Needs ETHERSCAN_API_KEY on the server.' };
-  if (chain.via === 'solscan' && !solscanKey()) return { available: false, note: 'Needs SOLSCAN_API_KEY on the server.' };
+  if (chain.family === 'evm' && !etherscanKey()) return { available: false, note: 'Needs ETHERSCAN_API_KEY on the server.' };
+  if (chain.family === 'solana' && !heliusKey() && !solscanKey()) return { available: false, note: 'Needs HELIUS_API_KEY on the server.' };
   return { available: true };
 }
 
@@ -138,7 +155,7 @@ export function walletChain(id: string | undefined): WalletChain {
 /** The address as it will be kept: EVM addresses lowercased, Solana ones exactly as typed. */
 export function walletAddress(chain: WalletChain, address: string | undefined): string {
   const value = address?.trim() ?? '';
-  if (chain.via === 'etherscan') {
+  if (chain.family === 'evm') {
     if (!EVM_ADDRESS.test(value)) throw new ProviderError(`That is not a ${chain.name} address. It starts with 0x and has 40 more letters and digits.`);
     return value.toLowerCase();
   }
@@ -312,7 +329,117 @@ async function readEvm(chain: WalletChain, address: string, fromBlock: number): 
   return { legs, fees, lastBlock };
 }
 
-// ---------------------------------------------------------------- Solscan
+// ---------------------------------------------------------------- Helius
+
+interface HeliusTransaction {
+  signature: string;
+  timestamp: number;
+  fee?: number;
+  feePayer?: string;
+  transactionError?: unknown;
+  nativeTransfers?: { fromUserAccount?: string; toUserAccount?: string; amount: number }[] | null;
+  tokenTransfers?: { fromUserAccount?: string; toUserAccount?: string; mint: string }[] | null;
+  accountData?:
+    | {
+        account: string;
+        nativeBalanceChange?: number;
+        tokenBalanceChanges?: { userAccount: string; mint: string; rawTokenAmount: { tokenAmount: string; decimals: number } }[] | null;
+      }[]
+    | null;
+}
+
+const HELIUS_PAGE = 100;
+const HELIUS_MAX_PAGES = 50;
+
+async function heliusRpc<T>(method: string, params: unknown): Promise<T> {
+  const key = heliusKey();
+  const reply = await requestJson<{ result?: T; error?: { message?: string } }>('Helius', 'https://mainnet.helius-rpc.com/', {
+    query: { 'api-key': key },
+    json: { jsonrpc: '2.0', id: 'ducat', method, params },
+    secrets: [key],
+  });
+  if (reply.result == null) throw new ProviderError(`Helius returned an error: ${(reply.error?.message ?? 'unknown').split(key).join('[hidden]').slice(0, 160)}`);
+  return reply.result;
+}
+
+/** What some mints are called. A name is not worth failing a sync for, so what cannot be read is left out. */
+async function mintSymbols(mints: string[]): Promise<Map<string, string>> {
+  const out = new Map<string, string>();
+  for (let i = 0; i < mints.length; i += 1000) {
+    try {
+      const assets = await heliusRpc<(HeliusAsset | null)[]>('getAssetBatch', { ids: mints.slice(i, i + 1000) });
+      for (const a of assets) {
+        const symbol = assetSymbol(a);
+        if (a?.id && symbol) out.set(a.id, symbol);
+      }
+    } catch {
+      // the mint's short address stands in for its name
+    }
+  }
+  return out;
+}
+
+/**
+ * What moved in a Solana wallet, from what each transaction did to its balances: one leg a token, the net of every
+ * transfer in it, so a swap routed through many pools is still one thing out and one thing in. SOL leaves out the
+ * network fee, and wrapped SOL counts as SOL.
+ */
+async function readSolana(chain: WalletChain, address: string, sinceTime: number): Promise<{ legs: Leg[]; lastTime: number }> {
+  const key = heliusKey();
+  const legs: Leg[] = [];
+  let lastTime = sinceTime;
+  let before: string | undefined;
+  // newest first, until we reach what the last sync already read
+  for (let page = 0; page < HELIUS_MAX_PAGES; page++) {
+    const rows = await requestJson<HeliusTransaction[]>('Helius', `https://api.helius.xyz/v0/addresses/${address}/transactions`, {
+      query: { 'api-key': key, limit: HELIUS_PAGE, 'token-accounts': 'balanceChanged', before },
+      secrets: [key],
+    });
+    if (!Array.isArray(rows) || rows.length === 0) break;
+    for (const row of rows) {
+      if (row.timestamp < sinceTime) continue;
+      lastTime = Math.max(lastTime, row.timestamp);
+      if (row.transactionError) continue;
+      const moved = new Map<string, { base: number; decimals: number }>();
+      const add = (token: string, base: number, decimals: number) => moved.set(token, { base: (moved.get(token)?.base ?? 0) + base, decimals });
+      for (const a of row.accountData ?? []) {
+        if (a.account === address) add('native', (a.nativeBalanceChange ?? 0) + (row.feePayer === address ? (row.fee ?? 0) : 0), chain.native.decimals);
+        for (const c of a.tokenBalanceChanges ?? []) {
+          if (c.userAccount === address) add(SOL_NATIVE.has(c.mint) ? 'native' : c.mint, Number(c.rawTokenAmount.tokenAmount), c.rawTokenAmount.decimals);
+        }
+      }
+      for (const [token, { base, decimals }] of moved) {
+        const amount = base / 10 ** decimals;
+        if (!Number.isFinite(amount) || amount === 0) continue;
+        const transfers =
+          token === 'native'
+            ? [...(row.nativeTransfers ?? []), ...(row.tokenTransfers ?? []).filter((x) => SOL_NATIVE.has(x.mint))]
+            : (row.tokenTransfers ?? []).filter((x) => x.mint === token);
+        const other =
+          amount > 0
+            ? transfers.find((x) => x.toUserAccount === address && x.fromUserAccount !== address)?.fromUserAccount
+            : transfers.find((x) => x.fromUserAccount === address && x.toUserAccount !== address)?.toUserAccount;
+        legs.push({
+          hash: row.signature,
+          time: row.timestamp,
+          token,
+          symbol: token === 'native' ? chain.native.symbol : (chain.stable[token] ?? ''),
+          amount,
+          counterparty: other || null,
+        });
+      }
+    }
+    if (rows[rows.length - 1]!.timestamp < sinceTime || rows.length < HELIUS_PAGE) break;
+    before = rows[rows.length - 1]!.signature;
+    await sleep(250);
+  }
+  const unnamed = [...new Set(legs.filter((l) => !l.symbol).map((l) => l.token))];
+  const names = unnamed.length ? await mintSymbols(unnamed) : new Map<string, string>();
+  for (const leg of legs) leg.symbol ||= names.get(leg.token) ?? short(leg.token);
+  return { legs, lastTime };
+}
+
+// ---------------------------------------------------------------- Solscan, when there is no Helius key
 
 interface SolscanTransfer {
   trans_id: string;
@@ -338,7 +465,7 @@ const SOLSCAN_MAX_PAGES = 50;
 /** Calls are limited by plan: one more try, then the sync waits for a later pass. */
 const SOLSCAN_ATTEMPTS = 2;
 
-async function readSolana(chain: WalletChain, address: string, sinceTime: number): Promise<{ legs: Leg[]; lastTime: number }> {
+async function readSolscan(chain: WalletChain, address: string, sinceTime: number): Promise<{ legs: Leg[]; lastTime: number }> {
   const key = solscanKey();
   const legs: Leg[] = [];
   const seen = new Set<string>();
@@ -583,6 +710,92 @@ const listed = (held: { token: string; symbol: string; amount: number; usd: numb
     .sort((a, b) => b.value - a.value)
     .slice(0, MAX_HOLDINGS);
 
+interface DebankToken {
+  id: string;
+  symbol?: string;
+  optimized_symbol?: string;
+  price?: number;
+  amount?: number;
+  is_suspicious?: boolean;
+}
+
+/** What an EVM wallet holds today, from DeBank: every token it lists with a price, leaving out those it suspects. */
+async function debankBalance(chain: WalletChain, address: string): Promise<Held> {
+  const key = debankKey();
+  const reply = await requestJson<DebankToken[]>('DeBank', 'https://pro-openapi.debank.com/v1/user/token_list', {
+    // is_all=false leaves out what DeBank has not verified, which is where the airdropped spam is
+    query: { id: address, chain_id: chain.debank, is_all: 'false' },
+    headers: { AccessKey: key },
+    secrets: [key],
+  });
+  if (!Array.isArray(reply)) throw new ProviderError('DeBank did not give a token list.');
+  const held = reply
+    .filter((t) => !t.is_suspicious)
+    .map((t) => {
+      const token = t.id === chain.debank ? 'native' : t.id.toLowerCase();
+      const amount = Number(t.amount ?? 0);
+      const symbol = token === 'native' ? chain.native.symbol : (chain.stable[token] ?? ((t.optimized_symbol || t.symbol)?.trim().slice(0, 16) || short(token)));
+      return { token, symbol, amount, usd: amount * (chain.stable[token] ? 1 : Number(t.price ?? 0)) };
+    })
+    .filter((h) => Number.isFinite(h.usd) && h.usd > 0);
+  return heldOf(held);
+}
+
+interface HeliusAsset {
+  id: string;
+  content?: { metadata?: { symbol?: string } };
+  token_info?: { symbol?: string; balance?: number; decimals?: number; price_info?: { price_per_token?: number } };
+}
+
+const assetSymbol = (a: HeliusAsset | null): string => (a?.token_info?.symbol || a?.content?.metadata?.symbol || '').trim().slice(0, 16);
+
+const HELIUS_ASSETS = 1000;
+const HELIUS_ASSET_PAGES = 10;
+
+/** What a Solana wallet holds today, from Helius: its SOL and each token with a price. Null when it holds SOL and there is no price for it. */
+async function heliusBalance(chain: WalletChain, address: string): Promise<Held | null> {
+  const held = new Map<string, { token: string; symbol: string; amount: number; usd: number }>();
+  const add = (token: string, symbol: string, amount: number, usd: number) => {
+    if (!(usd > 0)) return;
+    const had = held.get(token);
+    held.set(token, { token, symbol, amount: (had?.amount ?? 0) + amount, usd: (had?.usd ?? 0) + usd });
+  };
+  for (let page = 1; page <= HELIUS_ASSET_PAGES; page++) {
+    const reply = await heliusRpc<{ items?: HeliusAsset[]; nativeBalance?: { lamports?: number; price_per_sol?: number } }>('searchAssets', {
+      ownerAddress: address,
+      // coins and tokens only: a busy wallet holds thousands of collectibles with no price
+      tokenType: 'fungible',
+      page,
+      limit: HELIUS_ASSETS,
+      displayOptions: { showNativeBalance: true },
+    });
+    if (page === 1) {
+      const sol = Number(reply.nativeBalance?.lamports ?? 0) / 10 ** chain.native.decimals;
+      if (sol > 0) {
+        const price = reply.nativeBalance?.price_per_sol ?? (await currentPrices(chain, [])).get('native');
+        if (price == null) return null;
+        add('native', chain.native.symbol, sol, sol * price);
+      }
+    }
+    const items = reply.items ?? [];
+    for (const item of items) {
+      const info = item.token_info;
+      if (!info?.balance) continue;
+      const amount = info.balance / 10 ** (info.decimals ?? 0);
+      const wrapped = SOL_NATIVE.has(item.id);
+      const price = chain.stable[item.id] ? 1 : (info.price_info?.price_per_token ?? 0);
+      add(wrapped ? 'native' : item.id, wrapped ? chain.native.symbol : (chain.stable[item.id] ?? (assetSymbol(item) || short(item.id))), amount, amount * price);
+    }
+    if (items.length < HELIUS_ASSETS) break;
+  }
+  return heldOf([...held.values()]);
+}
+
+const heldOf = (held: { token: string; symbol: string; amount: number; usd: number }[]): Held => ({
+  balance: Math.round(held.reduce((sum, h) => sum + h.usd, 0) * 100),
+  holdings: listed(held),
+});
+
 /** Every token contract the wallet has ever sent or received, with its decimals and symbol. For a wallet synced before these were kept. */
 async function tokensSeen(chain: WalletChain, address: string): Promise<{ tokens: Record<string, number>; symbols: Record<string, string> }> {
   const { rows } = await etherscanList<EtherscanTx>(chain, 'tokentx', address, 0);
@@ -598,11 +811,11 @@ async function tokensSeen(chain: WalletChain, address: string): Promise<{ tokens
 }
 
 /**
- * What an EVM wallet holds today: its coin from Etherscan's balance, and each token it has held
+ * What an EVM wallet holds today when DeBank cannot say: its coin from Etherscan's balance, and each token it has held
  * that CoinGecko prices (or that is a stablecoin) from tokenbalance. A token with no price is left out, as in
  * the history. Null when the wallet holds its coin and there is no price for it: a figure without it would be wrong.
  */
-async function evmBalance(chain: WalletChain, address: string, tokens: Record<string, number>, symbols: Record<string, string>): Promise<Held | null> {
+async function etherscanBalance(chain: WalletChain, address: string, tokens: Record<string, number>, symbols: Record<string, string>): Promise<Held | null> {
   const prices = await currentPrices(chain, Object.keys(tokens));
   const held: { token: string; symbol: string; amount: number; usd: number }[] = [];
   const coin = units(await etherscanValue(chain, { action: 'balance', address }), chain.native.decimals);
@@ -618,7 +831,7 @@ async function evmBalance(chain: WalletChain, address: string, tokens: Record<st
     const amount = units(await etherscanValue(chain, { action: 'tokenbalance', contractaddress: contract, address }), decimals);
     held.push({ token: contract, symbol: chain.stable[contract] ?? symbols[contract] ?? short(contract), amount, usd: amount * p });
   }
-  return { balance: Math.round(held.reduce((sum, h) => sum + h.usd, 0) * 100), holdings: listed(held) };
+  return heldOf(held);
 }
 
 interface SolscanHolding {
@@ -640,7 +853,7 @@ interface SolscanPortfolio {
  * What a Solana wallet holds today, from Solscan's portfolio: its SOL and tokens at Solscan's
  * prices, stablecoins at a dollar. Null when the answer has nothing that can be put in dollars.
  */
-async function solanaBalance(chain: WalletChain, address: string): Promise<Held | null> {
+async function solscanBalance(chain: WalletChain, address: string): Promise<Held | null> {
   const key = solscanKey();
   const reply = await requestJson<SolscanPortfolio>('Solscan', 'https://pro-api.solscan.io/v2.0/account/portfolio', {
     query: { address },
@@ -720,13 +933,26 @@ const accountOf = (t: Target, held: Held | null) => ({
   holdings: held?.holdings ?? null,
 });
 
+/** What a wallet holds now, from the best source this server has a key for. */
+async function holdingsOf(chain: WalletChain, address: string, at: WalletCursor): Promise<Held | null> {
+  if (chain.family === 'solana') return heliusKey() ? heliusBalance(chain, address) : solscanBalance(chain, address);
+  if (debankKey()) {
+    try {
+      return await debankBalance(chain, address);
+    } catch {
+      // Etherscan can still say, token by token
+    }
+  }
+  return etherscanBalance(chain, address, at.tokens ?? {}, at.symbols ?? {});
+}
+
 /** A wallet's new rows, where to start next time, and what it holds now (null when that could not be read). */
 async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ rows: IncomingTransaction[]; next: WalletCursor; held: Held | null }> {
   const { chain, address } = t;
   let legs: Leg[];
   let fees: Fee[] = [];
   let next: WalletCursor;
-  if (chain.via === 'etherscan') {
+  if (chain.family === 'evm') {
     const read = await readEvm(chain, address, prev?.block ?? 0);
     legs = read.legs;
     fees = read.fees;
@@ -743,7 +969,7 @@ async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ 
     }
     next = { block: read.lastBlock, tokens, ...(symbols && { symbols }) };
   } else {
-    const read = await readSolana(chain, address, prev?.time ?? 0);
+    const read = await (heliusKey() ? readSolana : readSolscan)(chain, address, prev?.time ?? 0);
     legs = read.legs;
     next = { time: read.lastTime };
   }
@@ -752,7 +978,7 @@ async function readWallet(t: Target, prev: WalletCursor | undefined): Promise<{ 
   // the balance is worth having but not worth failing the sync for: the history still comes in without it
   let held: Held | null = null;
   try {
-    held = chain.via === 'etherscan' ? await evmBalance(chain, address, next.tokens ?? {}, next.symbols ?? {}) : await solanaBalance(chain, address);
+    held = await holdingsOf(chain, address, next);
   } catch {
     held = null;
   }
@@ -777,7 +1003,7 @@ export function portfolioTargets(text: string | undefined): Target[] {
       const address = word.toLowerCase();
       if (seen.has(address)) continue;
       seen.add(address);
-      for (const chain of WALLET_CHAINS.filter((c) => c.via === 'etherscan')) out.push({ chain, address });
+      for (const chain of WALLET_CHAINS.filter((c) => c.family === 'evm')) out.push({ chain, address });
     } else if (SOLANA_ADDRESS.test(word)) {
       if (seen.has(word)) continue;
       seen.add(word);
@@ -822,7 +1048,7 @@ async function syncPortfolio(credentials: Record<string, string>, from: Cursor |
     result.accounts.push(accountOf(t, got.held));
     for (const transaction of got.rows) result.transactions.push({ accountExternalId: key, transaction });
   }
-  if (read === 0) throw new ProviderError('None of these wallets can be read on this server. It needs ETHERSCAN_API_KEY or SOLSCAN_API_KEY.');
+  if (read === 0) throw new ProviderError('None of these wallets can be read on this server. It needs ETHERSCAN_API_KEY or HELIUS_API_KEY.');
   result.cursor = JSON.stringify({ v: 1, wallets } satisfies Cursor);
   return result;
 }

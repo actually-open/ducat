@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { formatMoney } from '@florin/shared';
+import { formatMoney, type MonthProfit } from '@florin/shared';
 import { fullDay, monthLabel } from '../lib/format';
 import { useWidth } from '../lib/hooks';
 
@@ -162,6 +162,101 @@ export function CashTrendChart({
       {!model && points.length < 2 && <p className="chart-empty">Not enough history to draw a trend yet.</p>}
     </div>
   );
+}
+
+/**
+ * Revenue and expenses side by side for each month. The month under the pointer is reported to `onHover`, whose
+ * owner shows its figures; keyboard readers get each month from its label.
+ */
+export function ProfitColumns({
+  months,
+  currency = 'USD',
+  height = 250,
+  onHover,
+}: {
+  months: MonthProfit[];
+  currency?: string;
+  height?: number;
+  onHover: (month: MonthProfit | null) => void;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const pad = { top: 24, right: 10, bottom: 26, left: 48 };
+  const innerW = Math.max(0, width - pad.left - pad.right);
+  const innerH = height - pad.top - pad.bottom;
+  const values = months.flatMap((m) => [m.revenue, m.expenses]);
+  const { lo, hi, step } = niceScale(Math.min(0, ...values), Math.max(0, ...values));
+  const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
+  const grid: number[] = [];
+  for (let v = lo; v <= hi + step / 2; v += step) grid.push(v);
+  const slot = months.length ? innerW / months.length : 0;
+  const bar = Math.max(3, Math.min(24, (slot - 2) * 0.32));
+
+  function point(index: number | null) {
+    if (index === hover) return;
+    setHover(index);
+    onHover(index == null ? null : (months[index] ?? null));
+  }
+
+  if (months.length === 0) {
+    return (
+      <div className="chart" style={{ height }}>
+        <p className="chart-empty">Nothing is posted to your books yet.</p>
+      </div>
+    );
+  }
+  return (
+    <div
+      ref={ref}
+      className="chart"
+      style={{ height }}
+      onMouseLeave={() => point(null)}
+      onMouseMove={(e) => {
+        const x = e.clientX - e.currentTarget.getBoundingClientRect().left - pad.left;
+        point(x < 0 || x > innerW ? null : Math.min(months.length - 1, Math.floor(x / (slot || 1))));
+      }}
+    >
+      {width > 0 && (
+        <svg width={width} height={height} role="group" aria-label="Revenue and expenses by month">
+          {grid.map((v) => (
+            <g key={v}>
+              <line x1={pad.left} x2={width - pad.right} y1={y(v)} y2={y(v)} className="chart-grid" />
+              <text x={pad.left - 10} y={y(v)} textAnchor="end" dominantBaseline="central" className="chart-label">
+                {formatMoney(v, currency, { compact: true })}
+              </text>
+            </g>
+          ))}
+          {months.map((m, i) => {
+            const mid = pad.left + slot * (i + 0.5);
+            return (
+              <g
+                key={m.month}
+                role="img"
+                aria-label={`${monthLabel(m.month)}: revenue ${formatMoney(m.revenue, currency)}, expenses ${formatMoney(m.expenses, currency)}, profit ${formatMoney(m.profit, currency)}`}
+                opacity={hover == null || hover === i ? 1 : 0.4}
+              >
+                <path d={columnPath(mid - 1 - bar, bar, y(0), y(m.revenue))} className="col-revenue" />
+                <path d={columnPath(mid + 1, bar, y(0), y(m.expenses))} className="col-expenses" />
+                <text x={mid} y={height - 7} textAnchor="middle" className={hover === i ? 'chart-label chart-label-strong' : 'chart-label'}>
+                  {monthLabel(m.month, true).split(' ')[0]}
+                </text>
+              </g>
+            );
+          })}
+          {lo < 0 && <line x1={pad.left} x2={width - pad.right} y1={y(0)} y2={y(0)} className="chart-rule" />}
+        </svg>
+      )}
+    </div>
+  );
+}
+
+/** A column from the zero line to its value, rounded at the value's end only. */
+function columnPath(x: number, w: number, zero: number, end: number): string {
+  const h = Math.abs(end - zero);
+  if (h < 0.5) return '';
+  const r = Math.min(4, w / 2, h);
+  const d = end < zero ? 1 : -1;
+  return `M${x} ${zero}V${end + d * r}Q${x} ${end} ${x + r} ${end}H${x + w - r}Q${x + w} ${end} ${x + w} ${end + d * r}V${zero}Z`;
 }
 
 /** Two bars on one scale: money in against money out. */

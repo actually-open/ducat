@@ -1,6 +1,7 @@
 import { Stack } from 'expo-router';
 
 import { Banner } from '@/components/Banner';
+import { Preloader } from '@/components/Preloader';
 import { LiveProvider } from '@/lib/live';
 import { NotifyProvider } from '@/lib/notify';
 import { ReviewProvider } from '@/lib/review';
@@ -22,6 +23,7 @@ export default function AppLayout() {
       {/* keyed by company: switching starts a fresh event stream, inbox and counts */}
       <LiveProvider key={company.id}>
         <ReviewProvider>
+          <Preloader />
           <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: t.bg } }}>
             <Stack.Screen name="(tabs)" />
             <Stack.Screen name="transaction/[id]" options={{ presentation: 'modal' }} />

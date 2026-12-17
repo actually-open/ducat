@@ -144,8 +144,8 @@ services:
       #   Background jobs:      INNGEST_EVENT_KEY, INNGEST_SIGNING_KEY (Inngest, Production environment;
       #                         then sync the app at https://<this service>/api/inngest). Without them
       #                         syncs run inside this process and stop with it.
-      #   Crypto wallets:       ETHERSCAN_API_KEY (Ethereum, Base, Hyperliquid), SOLSCAN_API_KEY
-      #                         (Solana), COINGECKO_API_KEY (prices)
+      #   Crypto wallets:       ETHERSCAN_API_KEY and DEBANK_ACCESS_KEY (Ethereum, Base, Hyperliquid),
+      #                         HELIUS_API_KEY (Solana), COINGECKO_API_KEY (prices)
 
   - type: web
     name: ducat-web

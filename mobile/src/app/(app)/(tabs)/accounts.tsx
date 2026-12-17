@@ -1,16 +1,22 @@
-import { formatMoney, type BalanceCheck, type CashSummary, type Connection, type ProviderInfo } from '@florin/shared';
+import { balances, formatMoney, type Connection } from '@florin/shared';
 import { useRouter } from 'expo-router';
 import { Fragment, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 
 import { ConnectionDetail, KIND, accountTitle } from '@/components/ConnectionDetail';
+import { ConnectionMenu } from '@/components/ConnectionMenu';
+import { PlusIcon } from '@/components/icons';
 import { Logo } from '@/components/Logo';
+import { Bone, CardBones, LabelBone, Placeholder, RowBones } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
-import { Button, Card, Empty, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader } from '@/components/ui';
+import { TabHeader } from '@/components/TabHeader';
+import { Button, Card, Empty, Hairline, Money, Note, Row, Screen } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { connectionLogo } from '@/lib/providerLogos';
+import { queries } from '@/lib/queries';
 import { useApi } from '@/lib/session';
 import { font, hairlineWidth, readable, space, tabular, themed, type, useTheme } from '@/lib/theme';
+import { useContentWidth } from '@/lib/useContentWidth';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
@@ -22,9 +28,13 @@ const useStyles = themed((t) => ({
   },
   // a wide screen: the list and the breakdown scroll on their own
   split: { flex: 1, flexDirection: 'row' },
-  list: { flex: 2 },
-  listContent: { paddingLeft: space.lg, paddingRight: space.sm, paddingTop: space.lg, gap: space.xl },
-  detail: { flex: 3 },
+  side: { flexGrow: 2, flexShrink: 1, flexBasis: 0 },
+  list: { flex: 1 },
+  listContent: { paddingLeft: space.lg, paddingRight: space.sm, paddingTop: space.lg, paddingBottom: space.lg, gap: space.xl },
+  // under the list, not in it: it stays in reach however long the list is
+  foot: { paddingLeft: space.lg, paddingRight: space.sm, paddingTop: space.md, borderTopWidth: hairlineWidth, borderTopColor: t.hairline },
+  // spelled out: a scroll view has a flexGrow of its own, which wins over `flex`
+  detail: { flexGrow: 3, flexShrink: 1, flexBasis: 0 },
   detailContent: { paddingLeft: space.sm, paddingRight: space.lg, paddingTop: space.lg },
   bankRow: { flexDirection: 'row', alignItems: 'center', gap: space.md, padding: space.lg },
   bankRowOn: { backgroundColor: t.surfacePressed },
@@ -32,6 +42,7 @@ const useStyles = themed((t) => ({
   bankRowName: { ...type.bodyStrong, color: t.text },
   totals: { flexDirection: 'row' },
   total: { flex: 1, padding: space.lg },
+  held: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: space.lg, paddingVertical: space.md },
   divider: { width: hairlineWidth, backgroundColor: t.hairline },
   totalLabel: { ...type.caption, color: t.textSecondary },
   totalFigure: {
@@ -54,8 +65,7 @@ const useStyles = themed((t) => ({
   statusText: { ...type.caption, color: t.textSecondary },
   // the bank or provider an account is at: its logo and its name, above its accounts
   bank: { flexDirection: 'row', alignItems: 'center', gap: space.sm, marginBottom: space.sm, marginLeft: space.xs },
-  bankName: { ...type.bodyStrong, color: t.text, flexShrink: 1 },
-  add: { ...type.bodyStrong, color: t.text, paddingVertical: space.sm, paddingLeft: space.md },
+  bankName: { ...type.bodyStrong, color: t.text, flex: 1 },
 }));
 
 /** From this width (the foldable, opened) the banks are a list, with what is in the open one beside it. */
@@ -69,10 +79,49 @@ function syncStatus(c: Connection): string {
     : 'Connected';
 }
 
-interface ConnectionsData {
-  providerInfo: ProviderInfo[];
-  connections: Connection[];
-  balances: BalanceCheck[];
+/** The page's shape while it loads: the totals, then each bank, with one open beside them on a wide screen. */
+function AccountsPlaceholder({ wide }: { wide: boolean }) {
+  const s = useStyles();
+  const totals = (
+    <CardBones style={s.totals}>
+      {[0, 1].map((i) => (
+        <View key={i} style={[s.total, { gap: space.md }]}>
+          <Bone width={64} height={10} />
+          <Bone width={110} height={20} />
+        </View>
+      ))}
+    </CardBones>
+  );
+  if (wide) {
+    return (
+      <Placeholder label="Loading your accounts" style={s.split}>
+        <View style={[s.side, s.listContent]}>
+          {totals}
+          <CardBones>
+            <RowBones count={4} />
+          </CardBones>
+        </View>
+        <View style={[s.detail, s.detailContent]}>
+          <CardBones>
+            <RowBones count={4} logo={40} height={88} />
+          </CardBones>
+        </View>
+      </Placeholder>
+    );
+  }
+  return (
+    <Placeholder label="Loading your accounts" style={s.content}>
+      {totals}
+      {[2, 1].map((count, i) => (
+        <View key={i}>
+          <LabelBone width={120} />
+          <CardBones>
+            <RowBones count={count + 1} logo={0} />
+          </CardBones>
+        </View>
+      ))}
+    </Placeholder>
+  );
 }
 
 /** Every connected account and what it holds, grouped by the bank or card it comes from. */
@@ -84,17 +133,18 @@ export default function Accounts() {
   const bottom = useTabBarSpace();
   const scrollbar = useScrollbar();
   const router = useRouter();
-  const cash = useLoad<CashSummary>(() => api.reports.cash(), live.ledgerVersion);
-  const conns = useLoad<ConnectionsData>(() => api.connections(), live.ledgerVersion);
+  const cash = useLoad(queries.cash(api), live.ledgerVersion);
+  const conns = useLoad(queries.connections(api), live.booksVersion);
   const currency = live.currency;
 
   const refresh = async () => {
     await Promise.all([cash.refresh(), conns.refresh()]);
   };
 
-  const [width, setWidth] = useState(0);
+  const [width, onLayout] = useContentWidth();
   const wide = width >= WIDE;
   const [picked, setPicked] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState<string[]>([]);
 
   const summary = cash.data;
   const connections = conns.data?.connections ?? [];
@@ -110,8 +160,22 @@ export default function Accounts() {
   const linked = connections.filter((c) => c.status !== 'disconnected');
   const open = linked.find((c) => c.id === picked) ?? linked[0];
 
+  const statusOf = (c: Connection) => (syncing.includes(c.id) ? 'Syncing…' : syncStatus(c));
+  const menuFor = (c: Connection) => (
+    <ConnectionMenu
+      key={c.id}
+      connection={c}
+      name={nameOf(c)}
+      provider={conns.data?.providerInfo.find((p) => p.id === c.provider)}
+      syncing={syncing.includes(c.id)}
+      onSyncing={(on) => setSyncing((cur) => (on ? [...cur, c.id] : cur.filter((id) => id !== c.id)))}
+    />
+  );
+  const add = <Button label="Add new account" variant="secondary" icon={<PlusIcon size={18} color={t.text} />} onPress={() => router.push('/add-account')} />;
+
   const refreshControl = <RefreshControl refreshing={cash.refreshing || conns.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />;
   const problem = cash.error || conns.error ? <Note tone="error">{cash.error ?? conns.error}</Note> : null;
+  const have = summary ? balances(summary) : null;
   const totals = summary ? (
     <Card>
       <View style={s.totals}>
@@ -125,29 +189,32 @@ export default function Accounts() {
         <View style={s.total}>
           <Text style={s.totalLabel}>Cards owed</Text>
           <Text style={s.totalFigure} numberOfLines={1} adjustsFontSizeToFit>
-            {formatMoney(Math.max(0, summary.creditCardsOwed), currency)}
+            {formatMoney(have!.cards, currency)}
           </Text>
         </View>
       </View>
+      {have!.investments !== null ? (
+        <>
+          <Hairline />
+          <View style={s.held}>
+            <Text style={s.totalLabel}>Investments</Text>
+            <Text style={[s.figure, tabular, { color: t.text }]}>{formatMoney(have!.investments, currency)}</Text>
+          </View>
+        </>
+      ) : null}
     </Card>
   ) : null;
 
   return (
     <Screen>
-      <ScreenHeader
-        title="Accounts"
-        right={
-          <Pressable accessibilityRole="button" accessibilityLabel="Add an account" hitSlop={8} onPress={() => router.push('/add-account')}>
-            <Text style={s.add}>Add</Text>
-          </Pressable>
-        }
-      />
-      <View style={{ flex: 1 }} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+      <TabHeader title="Accounts" />
+      <View style={{ flex: 1 }} onLayout={onLayout}>
         {(cash.loading && !cash.data) || (conns.loading && !conns.data) ? (
-          <Loading />
+          <AccountsPlaceholder wide={wide} />
         ) : wide && open ? (
           <View style={s.split}>
-            <ScrollView style={s.list} contentContainerStyle={[s.listContent, { paddingBottom: bottom }]} showsVerticalScrollIndicator={scrollbar} refreshControl={refreshControl}>
+            <View style={s.side}>
+            <ScrollView style={s.list} contentContainerStyle={s.listContent} showsVerticalScrollIndicator={scrollbar} refreshControl={refreshControl}>
               {problem}
               {totals}
               <Card>
@@ -160,7 +227,7 @@ export default function Accounts() {
                         onPress={() => setPicked(c.id)}
                         accessibilityRole="button"
                         accessibilityState={{ selected: on }}
-                        accessibilityLabel={`${nameOf(c)}. ${syncStatus(c)}`}
+                        accessibilityLabel={`${nameOf(c)}. ${statusOf(c)}`}
                         style={({ pressed }) => [s.bankRow, (on || pressed) && s.bankRowOn]}
                       >
                         <Logo name={nameOf(c)} logo={c.logo} local={connectionLogo(c)} size={36} />
@@ -171,7 +238,7 @@ export default function Accounts() {
                           <View style={s.status}>
                             <View style={[s.dot, { backgroundColor: c.status === 'active' ? t.positive : t.negative }]} />
                             <Text style={[s.statusText, { flexShrink: 1 }]} numberOfLines={1}>
-                              {syncStatus(c)}
+                              {statusOf(c)}
                             </Text>
                           </View>
                         </View>
@@ -182,8 +249,10 @@ export default function Accounts() {
                 })}
               </Card>
             </ScrollView>
+            <View style={[s.foot, { paddingBottom: bottom }]}>{add}</View>
+            </View>
             <ScrollView key={open.id} style={s.detail} contentContainerStyle={[s.detailContent, { paddingBottom: bottom }]} showsVerticalScrollIndicator={scrollbar}>
-              <ConnectionDetail connection={open} name={nameOf(open)} balances={conns.data?.balances ?? []} currency={currency} />
+              <ConnectionDetail connection={open} name={nameOf(open)} balances={conns.data?.balances ?? []} currency={currency} menu={menuFor(open)} />
             </ScrollView>
           </View>
         ) : (
@@ -196,7 +265,7 @@ export default function Accounts() {
 
             {totals}
 
-            {connections.length === 0 && !conns.error ? (
+            {linked.length === 0 && !conns.error ? (
               <Empty
                 title="No accounts yet"
                 body="Connect a bank, card, payment processor or wallet, and its accounts show here."
@@ -204,7 +273,7 @@ export default function Accounts() {
               />
             ) : null}
 
-            {connections.map((c) => {
+            {linked.map((c) => {
               const broken = c.status !== 'active';
               const bankName = nameOf(c);
               return (
@@ -214,6 +283,7 @@ export default function Accounts() {
                     <Text style={s.bankName} numberOfLines={1}>
                       {bankName}
                     </Text>
+                    {menuFor(c)}
                   </View>
                   <Card>
                     {c.accounts.map((a, i) => {
@@ -249,7 +319,7 @@ export default function Accounts() {
                       <View style={s.status}>
                         <View style={[s.dot, { backgroundColor: broken ? t.negative : t.positive }]} />
                         <Text style={s.statusText} numberOfLines={2}>
-                          {syncStatus(c)}
+                          {statusOf(c)}
                         </Text>
                       </View>
                     </View>
@@ -258,7 +328,7 @@ export default function Accounts() {
               );
             })}
 
-            {connections.length > 0 ? <Button label="Add another account" variant="secondary" onPress={() => router.push('/add-account')} /> : null}
+            {linked.length > 0 ? <View style={{ alignItems: 'center' }}>{add}</View> : null}
           </ScrollView>
         )}
       </View>

@@ -49,6 +49,9 @@ export interface Theme {
   /** Money out when it is worth flagging, errors and destructive actions. */
   negative: string;
   negativeSoft: string;
+  /** Revenue beside expenses in a chart: steps that stay apart for colour-blind readers, which the two above do not. */
+  chartRevenue: string;
+  chartExpenses: string;
   /** Laid over whatever is underneath while it is pressed. */
   pressed: string;
   /** The same, flattened onto `surface`, for rows that paint their own background. */
@@ -78,6 +81,8 @@ const light: Theme = {
   positiveSoft: '#E2F6E4',
   negative: '#E2410B',
   negativeSoft: '#FFE8DE',
+  chartRevenue: '#067328',
+  chartExpenses: '#F07A45',
   pressed: 'rgba(30, 30, 27, 0.06)',
   surfacePressed: '#F1F0EE',
   positiveOnPrimary: '#1FD236',
@@ -105,6 +110,8 @@ const dark: Theme = {
   positiveSoft: '#163414',
   negative: '#FF6A33',
   negativeSoft: '#3F2313',
+  chartRevenue: '#1FB838',
+  chartExpenses: '#C4522A',
   pressed: 'rgba(240, 238, 229, 0.07)',
   surfacePressed: '#252521',
   positiveOnPrimary: '#0A9C35',

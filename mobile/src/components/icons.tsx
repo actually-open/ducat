@@ -44,6 +44,20 @@ export const CloseIcon = (p: IconProps) => (
   </Icon>
 );
 
+export const PlusIcon = (p: IconProps) => (
+  <Icon {...p}>
+    <Path d="M12 5.5v13M5.5 12h13" />
+  </Icon>
+);
+
+export const MoreIcon = ({ size = 24, color }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill={color}>
+    <Circle cx="5.5" cy="12" r="1.8" />
+    <Circle cx="12" cy="12" r="1.8" />
+    <Circle cx="18.5" cy="12" r="1.8" />
+  </Svg>
+);
+
 export const CheckIcon = (p: IconProps) => (
   <Icon {...p}>
     <Path d="m5 12.5 4.5 4.5L19 7.5" />

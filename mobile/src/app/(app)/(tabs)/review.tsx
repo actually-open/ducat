@@ -1,14 +1,17 @@
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useMemo, useState } from 'react';
-import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native';
+import { useCallback, useMemo } from 'react';
+import { FlatList, RefreshControl, View } from 'react-native';
 
 import { ProposalsList } from '@/components/ProposalsList';
+import { MorePlaceholder, TransactionsPlaceholder } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
+import { TabHeader } from '@/components/TabHeader';
 import { DayLabel, TransactionRow, byDay, type TransactionListItem } from '@/components/TransactionRow';
-import { Button, Empty, Loading, Note, Screen, ScreenHeader, Segmented } from '@/components/ui';
+import { Button, Empty, Note, Screen, Segmented } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useReview } from '@/lib/review';
 import { space, themed, useTheme } from '@/lib/theme';
+import { useContentWidth } from '@/lib/useContentWidth';
 
 const useStyles = themed(() => ({
   switch: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.lg },
@@ -38,7 +41,7 @@ export default function Review() {
 
   return (
     <Screen>
-      <ScreenHeader title="Review" />
+      <TabHeader title="Review" />
       <View style={s.switch}>
         <Segmented<Showing>
           value={showing}
@@ -65,7 +68,7 @@ function Inbox() {
   const scrollbar = useScrollbar();
   const count = review.items.length;
   // with room for it, a row is one line in columns
-  const [width, setWidth] = useState(0);
+  const [width, onLayout] = useContentWidth();
   const wide = width >= 640;
 
   const rows = useMemo(() => byDay(review.items), [review.items]);
@@ -79,9 +82,15 @@ function Inbox() {
     [router, wide],
   );
 
-  if (review.loading) return <Loading />;
+  if (review.loading) {
+    return (
+      <View style={[s.fill, s.list]} onLayout={onLayout}>
+        <TransactionsPlaceholder wide={wide} />
+      </View>
+    );
+  }
   return (
-    <View style={s.fill} onLayout={(e) => setWidth(e.nativeEvent.layout.width)}>
+    <View style={s.fill} onLayout={onLayout}>
       <FlatList
         data={rows}
         keyExtractor={(item) => item.key}
@@ -113,9 +122,7 @@ function Inbox() {
         }
         ListFooterComponent={
           review.loadingMore ? (
-            <View style={s.footer}>
-              <ActivityIndicator color={t.textTertiary} />
-            </View>
+            <MorePlaceholder wide={wide} />
           ) : review.hasMore && count > 0 ? (
             <View style={s.footer}>
               <Button label={`Show more (${review.total - count} left)`} variant="quiet" onPress={review.loadMore} />

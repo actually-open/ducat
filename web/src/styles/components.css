@@ -1887,6 +1887,12 @@ div + .picker-create {
   height: 100%;
   color: var(--text-3);
 }
+.col-revenue {
+  fill: var(--chart-revenue);
+}
+.col-expenses {
+  fill: var(--chart-expenses);
+}
 .col-pos {
   fill: var(--accent);
 }

@@ -2,7 +2,9 @@ import { ApiError, formatMoney, type Company, type FlorinEvent } from '@florin/s
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AppState } from 'react-native';
 
+import { fetchQuery, peek, resetCache } from './cache';
 import { useNotify } from './notify';
+import { queries } from './queries';
 import { useApi } from './session';
 
 const POLL_MS = 5000;
@@ -21,6 +23,8 @@ interface LiveValue {
   transactionsVersion: number;
   proposalsVersion: number;
   ledgerVersion: number;
+  /** Bumped by either: for what shows both the bank feed and where it stands in the ledger. */
+  booksVersion: number;
   /** False after a poll fails, until one succeeds. */
   online: boolean;
   refreshCounts: () => Promise<void>;
@@ -39,7 +43,7 @@ export function useLive(): LiveValue {
 export function LiveProvider({ children }: { children: ReactNode }) {
   const api = useApi();
   const { notify } = useNotify();
-  const [company, setCompany] = useState<Company | null>(null);
+  const [company, setCompany] = useState<Company | null>(() => peek<Company>(queries.company(api).key));
   const [delta, setDelta] = useState({ review: 0, proposals: 0 });
   const [versions, setVersions] = useState({ transactions: 0, proposals: 0, ledger: 0 });
   const [online, setOnline] = useState(true);
@@ -60,13 +64,12 @@ export function LiveProvider({ children }: { children: ReactNode }) {
     setDelta((cur) => ({ review: cur.review + (d.review ?? 0), proposals: cur.proposals + (d.proposals ?? 0) }));
   }, []);
 
-  // a different company is a different event stream
+  // this provider is keyed by company: the first counts may already be here from the launch screen, and what was
+  // kept for a company goes when it does, since its events stop being followed
   useEffect(() => {
-    cursor.current = null;
-    setCompany(null);
-    setDelta({ review: 0, proposals: 0 });
-    void refreshCounts();
-  }, [api.id, refreshCounts]);
+    fetchQuery(queries.company(api), 0).then(setCompany, () => undefined);
+    return resetCache;
+  }, [api]);
 
   useEffect(() => {
     const sub = AppState.addEventListener('change', (state) => setForeground(state === 'active'));
@@ -149,7 +152,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       try {
         if (cursor.current === null) {
           // first call: learn where the stream is, without replaying history
-          cursor.current = (await api.events()).latest;
+          cursor.current = (await fetchQuery(queries.events(api), 0)).latest;
         } else {
           let more = true;
           while (more && !stopped) {
@@ -185,6 +188,7 @@ export function LiveProvider({ children }: { children: ReactNode }) {
       transactionsVersion: versions.transactions,
       proposalsVersion: versions.proposals,
       ledgerVersion: versions.ledger,
+      booksVersion: versions.transactions + versions.ledger,
       online,
       refreshCounts,
       adjustCounts,

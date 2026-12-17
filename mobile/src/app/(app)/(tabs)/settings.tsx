@@ -6,13 +6,17 @@ import type { AccountDeletionCompany, AccountSecurity, Session } from '@florin/s
 
 import { CompanyList } from '@/components/CompanyList';
 import { Field } from '@/components/Field';
+import { Placeholder, RowBones } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
+import { TabHeader } from '@/components/TabHeader';
 import { TextPreferences, useMessageLinks } from '@/components/TextDucat';
-import { Button, Card, Hairline, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
+import { Button, Card, Hairline, Note, Row, Screen, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useLock } from '@/lib/lock';
+import { queries } from '@/lib/queries';
 import { describeError, useSession, WEB_URL } from '@/lib/session';
 import { font, readable, space, themed, type, useTheme } from '@/lib/theme';
+import { useContentWidth } from '@/lib/useContentWidth';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
@@ -111,14 +115,14 @@ export default function Settings() {
   const messaging = useMessageLinks();
   const bottom = useTabBarSpace();
   const scrollbar = useScrollbar();
-  const me = useLoad<Session>(() => session.client.me(), session.user?.name);
-  const security = useLoad<AccountSecurity>(() => session.client.accountSecurity(), 0);
+  const me = useLoad<Session>(queries.me(session.client));
+  const security = useLoad<AccountSecurity>(queries.security(session.client));
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState<'name' | 'confirm' | 'password' | 'lock' | 'signOut' | 'delete' | null>(null);
   const lock = useLock();
-  const [width, setWidth] = useState(0);
+  const [width, onLayout] = useContentWidth();
   const wide = width >= WIDE;
 
   const user = session.user;
@@ -157,7 +161,7 @@ export default function Settings() {
       const next = (name ?? '').trim();
       if (next && next !== user?.name) {
         await session.client.renameMe(next);
-        await session.refresh();
+        await Promise.all([session.refresh(), me.refresh()]);
       }
       setName(null);
     });
@@ -302,8 +306,12 @@ export default function Settings() {
                 <Row title={row.title} subtitle={row.subtitle} />
               </Fragment>
             ))
+          ) : security.error ? (
+            <Row title="Could not load your sign-in methods" subtitle={security.error} />
           ) : (
-            <Row title={security.error ? 'Could not load your sign-in methods' : 'Loading…'} subtitle={security.error} />
+            <Placeholder label="Loading your sign-in methods">
+              <RowBones count={4} logo={0} figure={false} />
+            </Placeholder>
           )}
           {lock.supported ? (
             <>
@@ -371,9 +379,9 @@ export default function Settings() {
 
   return (
     <Screen>
-      <ScreenHeader title="Settings" />
+      <TabHeader title="Settings" />
       <ScrollView
-        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+        onLayout={onLayout}
         contentContainerStyle={[s.content, !wide && readable, { paddingBottom: bottom }]}
         showsVerticalScrollIndicator={scrollbar}
         keyboardShouldPersistTaps="handled"

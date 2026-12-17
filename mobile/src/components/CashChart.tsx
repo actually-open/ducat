@@ -11,7 +11,7 @@ export interface CashPoint {
 }
 
 /** Round axis bounds outward to a pleasant step so gridlines land on whole figures (as the web's chart does). */
-function niceScale(min: number, max: number, ticks = 3): { lo: number; hi: number; step: number } {
+export function niceScale(min: number, max: number, ticks = 3): { lo: number; hi: number; step: number } {
   if (min === max) {
     const pad = Math.abs(min) * 0.1 || 100;
     min -= pad;
@@ -31,7 +31,7 @@ function niceScale(min: number, max: number, ticks = 3): { lo: number; hi: numbe
  * '$650K', '$1.2M': short enough for the gutter. Written out here because the phone's JavaScript engine
  * ignores Intl's compact notation and would print the whole figure.
  */
-function shortMoney(minor: number, currency: string): string {
+export function shortMoney(minor: number, currency: string): string {
   const major = minor / 100;
   const abs = Math.abs(major);
   const [div, suffix] = abs >= 1e9 ? [1e9, 'B'] : abs >= 1e6 ? [1e6, 'M'] : abs >= 1e3 ? [1e3, 'K'] : [1, ''];
@@ -41,7 +41,7 @@ function shortMoney(minor: number, currency: string): string {
   return `${major < 0 ? '-' : ''}${symbol}${n.toFixed(digits)}${suffix}`;
 }
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+export const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 /** 'Dec 11, 2026', for the day under a finger. */
 export function fullDay(iso: string): string {

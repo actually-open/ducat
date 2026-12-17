@@ -1,14 +1,17 @@
 import { formatDate, formatMoney, type Account, type SourceTransaction } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { CategorySheet } from '@/components/CategorySheet';
 import { ChevronRight, CloseIcon } from '@/components/icons';
 import { Logo } from '@/components/Logo';
-import { Button, Card, Hairline, Loading, Note, Screen, SectionLabel } from '@/components/ui';
+import { Bone, CardBones, Placeholder, RowBones } from '@/components/Skeleton';
+import { Button, Card, Hairline, Note, Screen, SectionLabel } from '@/components/ui';
+import { peek } from '@/lib/cache';
 import { useLive } from '@/lib/live';
+import { openedKey } from '@/lib/queries';
 import { useReview, type Resolution } from '@/lib/review';
 import { describeError, useApi } from '@/lib/session';
 import { font, hairlineWidth, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
@@ -18,11 +21,9 @@ const useStyles = themed((t) => ({
     minHeight: 56,
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingLeft: space.xl,
+    justifyContent: 'flex-end',
     paddingRight: space.sm,
   },
-  barTitle: { ...type.bodyStrong, color: t.text },
   close: {
     width: touch,
     height: touch,
@@ -35,7 +36,7 @@ const useStyles = themed((t) => ({
     gap: space.xl,
   },
   // the transaction itself: who, how much, and where it stands, centred like a receipt's head
-  hero: { alignItems: 'center', paddingTop: space.md, gap: 6 },
+  hero: { alignItems: 'center', gap: 6 },
   avatar: {
     width: 60,
     height: 60,
@@ -162,7 +163,10 @@ export default function TransactionScreen() {
 
   const listed = review.items.find((item) => item.id === id);
   // a snapshot, so the screen keeps its content while it closes after the row is removed
-  const [txn, setTxn] = useState<SourceTransaction | null>(listed ?? null);
+  const [txn, setTxn] = useState<SourceTransaction | null>(() => listed ?? peek<SourceTransaction>(openedKey(api, id)));
+  // the row that was tapped is shown at once, and read again behind it
+  const fromRow = useRef(!listed && txn !== null);
+  const changed = useRef(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [selected, setSelected] = useState<Account | null>(null);
   const [confirmingExclude, setConfirmingExclude] = useState(false);
@@ -175,14 +179,15 @@ export default function TransactionScreen() {
       setTxn(listed);
       return;
     }
-    if (txn?.id === id) return;
+    if (txn?.id === id && !fromRow.current) return;
     // opened from a banner or a link: not in the loaded page of the inbox
     let cancelled = false;
     setLoadError(null);
     api
       .transaction(id)
       .then((found) => {
-        if (!cancelled) setTxn(found);
+        fromRow.current = false;
+        if (!cancelled && !changed.current) setTxn(found);
       })
       .catch((err) => {
         if (!cancelled) setLoadError(describeError(err));
@@ -223,6 +228,7 @@ export default function TransactionScreen() {
         classId: current?.classId ?? null,
         departmentId: current?.departmentId ?? null,
       });
+      changed.current = true;
       setTxn(updated);
     } catch (err) {
       setSaveError(describeError(err));
@@ -241,9 +247,6 @@ export default function TransactionScreen() {
     <Screen>
       <View style={{ flex: 1 }}>
         <View style={[s.bar, { marginTop: Platform.OS === 'ios' ? 0 : insets.top }]}>
-          <Text style={s.barTitle} accessibilityRole="header">
-            Transaction
-          </Text>
           <Pressable onPress={close} accessibilityRole="button" accessibilityLabel="Close" hitSlop={8} style={s.close}>
             <CloseIcon size={22} color={t.textSecondary} />
           </Pressable>
@@ -257,7 +260,17 @@ export default function TransactionScreen() {
               </Note>
             </View>
           ) : (
-            <Loading />
+            <Placeholder label="Loading the transaction" style={s.content}>
+              <View style={s.hero}>
+                <Bone width={60} height={60} round={30} style={{ marginBottom: 6 }} />
+                <Bone width={150} height={18} />
+                <Bone width={190} height={36} round={8} style={{ marginVertical: 6 }} />
+                <Bone width={84} height={24} round={12} />
+              </View>
+              <CardBones>
+                <RowBones count={4} logo={0} note={false} height={44} />
+              </CardBones>
+            </Placeholder>
           )
         ) : (
           <>
@@ -272,7 +285,7 @@ export default function TransactionScreen() {
                     <Text style={s.avatarText}>{initials(txn.merchantName ?? txn.description)}</Text>
                   </View>
                 )}
-                <Text style={s.merchant} numberOfLines={2}>
+                <Text style={s.merchant} numberOfLines={2} accessibilityRole="header">
                   {txn.merchantName ?? txn.description}
                 </Text>
                 <Text style={[s.amount, { color: txn.amount > 0 ? t.positive : t.text }]} numberOfLines={1} adjustsFontSizeToFit>

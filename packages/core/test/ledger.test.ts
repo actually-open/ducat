@@ -519,6 +519,10 @@ describe('feeds, categorization and reports', () => {
     // the ETH that came in for $1,000 is worth $1,500 now: that is a gain, not an opening balance
     const [check] = await balanceCheck(owner);
     expect(check).toMatchObject({ kind: 'wallet', reported: 150_000 });
+    // it is an investment at what it is worth today, and not cash
+    const summary = await cashSummary(owner);
+    expect(summary.totalCash).toBe(0);
+    expect(summary.investments).toMatchObject({ total: 150_000, crypto: 150_000, accounts: [{ balance: 150_000, crypto: true }] });
     expect(await db.query(`select 1 from journal_entries where company_id = $1 and source_type = 'opening'`, [owner.companyId])).toHaveLength(0);
     // a wallet links to its address on the chain's explorer, but only when the address fits the chain
     const walletAccount = async () => (await listConnections(owner)).find((c) => c.id === single.id)!.accounts[0]!;
