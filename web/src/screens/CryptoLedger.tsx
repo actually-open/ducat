@@ -3,7 +3,8 @@ import { Link } from 'react-router-dom';
 import type { Connection, CryptoLedgerAccount, CryptoTransactionView, SourceTransaction } from '@florin/shared';
 import { useAction, useDocumentTitle, useQuery } from '../lib/hooks';
 import { useCompany } from '../state/company';
-import { Badge, Button, Card, ErrorState, FormError, Money, Notice, PageHeader, Select, SkeletonRows } from '../ui/primitives';
+import { CategoryPicker } from '../shell/AddAccount';
+import { Badge, Button, Card, ErrorState, Field, FormError, Money, Notice, PageHeader, Select, SkeletonRows } from '../ui/primitives';
 import { plural } from '../lib/format';
 import { Modal, useToast } from '../ui/overlay';
 import '../styles/quickbooks.css';
@@ -95,6 +96,41 @@ export function TokenFlow({ txn }: { txn: SourceTransaction }) {
   );
 }
 
+/** What was sent or received was for something: the account that side is booked to, chosen here. */
+function PaymentCategory({ id, payment }: { id: string; payment: NonNullable<CryptoTransactionView['payment']> }) {
+  const { api, accounts, invalidate, canPost } = useCompany();
+  const toast = useToast();
+  const action = useAction();
+  const sent = payment.direction === 'sent';
+  const choose = (accountId: string, name: string) =>
+    void action.run(async () => {
+      await api.categorizeCrypto(id, accountId);
+      invalidate('transactions', 'entries');
+      toast({ tone: 'success', key: 'txn', title: `Booked to ${name}` });
+    });
+  return (
+    <Field
+      label={sent ? 'What was this for?' : 'What was this from?'}
+      hint={
+        payment.chosen
+          ? 'The gain or loss and the network fee are booked on their own.'
+          : `Until you choose, it stays in ${payment.account?.name ?? 'Crypto Clearing'}. Leave it there if it moved to or from your own bank or exchange.`
+      }
+      error={action.error}
+    >
+      <CategoryPicker
+        accounts={accounts}
+        value={payment.chosen ? (payment.account?.id ?? null) : null}
+        placeholder="Choose a category"
+        label={sent ? 'What was this for?' : 'What was this from?'}
+        disabled={!canPost || action.busy}
+        lead={sent ? ['expense', 'cogs', 'other_expense'] : ['income', 'other_income']}
+        onChange={(accountId, a) => accountId !== payment.account?.id && choose(accountId, a.name)}
+      />
+    </Field>
+  );
+}
+
 /** The transfers and ledger impact of one wallet transaction, in its drawer. */
 export function CryptoBreakdown({ id }: { id: string }) {
   const { api, versions, path, currency } = useCompany();
@@ -107,6 +143,7 @@ export function CryptoBreakdown({ id }: { id: string }) {
   const debits = t.lines.reduce((n, l) => n + l.debit, 0);
   return (
     <div className="crypto-breakdown">
+      {t.payment && t.status !== 'excluded' && <PaymentCategory id={id} payment={t.payment} />}
       <div className="crypto-breakdown-head">
         <span className="section-label">Transfers</span>
         <Badge tone={status.tone}>{status.label}</Badge>
@@ -160,8 +197,7 @@ export function CryptoBreakdown({ id }: { id: string }) {
       <table className="table crypto-lines">
         <thead>
           <tr>
-            <th>Crypto account</th>
-            <th>Booked to</th>
+            <th>Account</th>
             <th className="num">Debit</th>
             <th className="num">Credit</th>
           </tr>
@@ -170,10 +206,9 @@ export function CryptoBreakdown({ id }: { id: string }) {
           {t.lines.map((l, i) => (
             <tr key={i}>
               <td>
-                {l.awakenAccount.name}
-                {l.amount && l.assetSymbol && <div className="muted small">{tokens(l.amount, l.assetSymbol)}</div>}
+                {l.account ? `${l.account.code} ${l.account.name}` : <Badge tone="warn">Not mapped</Badge>}
+                <div className="muted small">{[l.awakenAccount.name, l.amount && l.assetSymbol ? tokens(l.amount, l.assetSymbol) : null].filter(Boolean).join(' · ')}</div>
               </td>
-              <td>{l.account ? `${l.account.code} ${l.account.name}` : <Badge tone="warn">Not mapped</Badge>}</td>
               <td className="num">{l.debit ? <Money value={l.debit} currency={currency} /> : ''}</td>
               <td className="num">{l.credit ? <Money value={l.credit} currency={currency} /> : ''}</td>
             </tr>
@@ -181,7 +216,7 @@ export function CryptoBreakdown({ id }: { id: string }) {
         </tbody>
         <tfoot>
           <tr>
-            <td colSpan={2} className="muted">
+            <td className="muted">
               When its cost basis is recalculated, this is reversed and booked again.
             </td>
             <td className="num">

@@ -3,6 +3,7 @@ import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { firstOpenDay, monthName } from './periods';
 import type { RestorePoint } from './restore';
+import { relinkCryptoIn } from './crypto-ledger';
 import { applyPlan, type BooksChange, describe, digest, entriesOfDeletedWallets, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget, WALLET_DELETED } from './rewind';
 
 /**
@@ -634,6 +635,7 @@ export async function undoChange(ctx: Ctx, key: string, revision: string, only?:
     if (!p.changes) fail('conflict', `There is nothing left to undo here. ${p.skipped.map((s) => s.reason).join('. ')}.`);
     const result = await preview(ctx, tx, key, p);
     posted = await applyPlan(ctx, tx, p.plan, `Undo · ${p.title}`);
+    await relinkCryptoIn(ctx, tx, [...p.plan.undo, ...p.plan.redo].map((e) => e.id));
     const detail = { key, title: p.title, changes: p.changes, reversals: result.reversals, reposts: result.reposts, netIncomeChange: result.netIncomeChange };
     await audit(ctx, 'change.undone', 'company', ctx.companyId, detail, tx);
     await emit(tx, ctx.companyId, 'books.restored', { ...detail, actor: ctx.actor.label, channel: ctx.actor.channel });

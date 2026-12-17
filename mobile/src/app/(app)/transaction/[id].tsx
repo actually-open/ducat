@@ -1,5 +1,6 @@
 import { formatDate, formatMoney, type Account, type SourceTransaction } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
+import * as WebBrowser from 'expo-web-browser';
 import { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -238,12 +239,12 @@ export default function TransactionScreen() {
     }
   };
 
-  // a wallet's row is booked from Awaken's ledger, never categorized on its own
+  // a wallet's row is booked from Awaken's ledger: only what was sent or received for something takes a category
   const crypto = txn?.cryptoTransactionId ?? null;
   const actionable = txn?.status === 'needs_review' && live.canPost && !crypto;
   const suggestion = txn?.suggestion ?? null;
   // splits are changed on the web, where each line has room for its amount
-  const changeable = txn?.status === 'posted' && live.canPost && txn.category.length === 1 && !crypto;
+  const changeable = txn?.status === 'posted' && live.canPost && txn.category.length === 1 && (!crypto || txn.cryptoPayment);
   const pickerOpen = picking && (actionable || changeable);
 
   return (
@@ -333,9 +334,20 @@ export default function TransactionScreen() {
                     </View>
                   </View>
                 ))}
+                {txn.onchain?.explorerUrl ? (
+                  <>
+                    <Hairline />
+                    <Pressable
+                      onPress={() => void WebBrowser.openBrowserAsync(txn.onchain!.explorerUrl!).catch(() => undefined)}
+                      accessibilityRole="link"
+                      style={s.detail}
+                    >
+                      <Text style={s.detailLabel}>Transaction</Text>
+                      <Text style={s.detailValue}>View in {txn.onchain.explorerName ?? 'explorer'}</Text>
+                    </Pressable>
+                  </>
+                ) : null}
               </Card>
-
-              {crypto ? <CryptoDetails id={crypto} currency={txn.currency || 'USD'} /> : null}
 
               {txn.status === 'posted' || crypto ? null : txn.status !== 'needs_review' ? (
                 <Note>{statusText[txn.status]}</Note>
@@ -373,7 +385,7 @@ export default function TransactionScreen() {
 
               {actionable || changeable ? (
                 <View>
-                  <SectionLabel>{actionable ? (suggestion ? 'Or choose a category' : 'Choose a category') : 'Category'}</SectionLabel>
+                  <SectionLabel>{actionable ? (suggestion ? 'Or choose a category' : 'Choose a category') : crypto ? (txn.amount < 0 ? 'What was this for?' : 'What was this from?') : 'Category'}</SectionLabel>
                   <Card>
                     <Pressable
                       onPress={() => {
@@ -432,6 +444,8 @@ export default function TransactionScreen() {
                   ) : null}
                 </View>
               ) : null}
+
+              {crypto ? <CryptoDetails key={txn.entryId} id={crypto} currency={txn.currency || 'USD'} /> : null}
             </ScrollView>
 
             {actionable ? (

@@ -918,7 +918,8 @@ function CategoryCell({
   if (txn.status === 'posted') {
     const cats = txn.category;
     // one category is changed where it stands; a split is opened, since each part has its own account
-    if (canPost && cats.length <= 1) {
+    // a swap or a network fee in a wallet has no category of its own to change
+    if (canPost && cats.length <= 1 && (!txn.cryptoTransactionId || txn.cryptoPayment)) {
       return (
         <span className="category-cell category-posted-pick">
           <CategoryPicker

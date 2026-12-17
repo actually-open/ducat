@@ -47,6 +47,7 @@ import { WalletHoldings1801000000000 } from './1801000000000-WalletHoldings';
 import { AddCoinbaseSlashRho1801100000000 } from './1801100000000-AddCoinbaseSlashRho';
 import { MigrationRequests1801200000000 } from './1801200000000-MigrationRequests';
 import { CryptoLedger1801300000000 } from './1801300000000-CryptoLedger';
+import { CryptoCategory1801400000000 } from './1801400000000-CryptoCategory';
 
 /**
  * Every migration, oldest first. The list is explicit so nothing depends on
@@ -101,4 +102,5 @@ export const migrations: (new () => MigrationInterface)[] = [
   AddCoinbaseSlashRho1801100000000,
   MigrationRequests1801200000000,
   CryptoLedger1801300000000,
+  CryptoCategory1801400000000,
 ];

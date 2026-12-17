@@ -233,6 +233,7 @@ async function previewFor(
         if (kind === 'recategorize' && txn.status !== 'posted') {
           fail('conflict', `Transaction is ${txn.status}; only a posted transaction can be recategorized.`);
         }
+        if (txn.cryptoTransactionId) fail('validation', 'A crypto transaction is categorized with categorize_crypto_transaction, not a proposal.');
       }
       return namedLines(ctx, db, linesForCategorization(txn, p, null));
     }

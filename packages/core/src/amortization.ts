@@ -169,6 +169,7 @@ export async function checkAmortization(ctx: Ctx, db: Db, transactionId: string,
   if (txn.amount >= 0) fail('validation', 'Only money going out can be spread over months.');
   if (txn.status === 'pending') fail('conflict', 'This card authorization has not settled yet.');
   if (txn.status === 'excluded') fail('conflict', 'This transaction is excluded from the books.');
+  if (txn.cryptoTransactionId) fail('validation', 'A crypto transaction cannot be spread over months. Choose its category instead.');
   if (await amortizationForTransaction(ctx, transactionId, db)) fail('conflict', 'This payment is already spread over months. Undo that first.');
 
   const prepaidAccountId = input.prepaidAccountId || (await defaultPrepaidAccount(ctx, db));

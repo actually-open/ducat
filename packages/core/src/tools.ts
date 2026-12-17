@@ -5,7 +5,7 @@ import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, 
 import type { ModelSuggester } from './categorizer';
 import { balanceCheck, importCsv, listConnections, syncConnection } from './connections';
 import { proposeDigitalAssetRevaluation } from './crypto';
-import { getCryptoTransaction, listCryptoAccounts, listCryptoTransactions, mapCryptoAccount } from './crypto-ledger';
+import { categorizeCrypto, getCryptoTransaction, listCryptoAccounts, listCryptoTransactions, mapCryptoAccount } from './crypto-ledger';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
 import { createView } from './views';
@@ -895,9 +895,25 @@ export const TOOLS: ToolDef<any>[] = [
       const t = await getCryptoTransaction(ctx, i.crypto_transaction_id);
       return {
         ...t,
+        payment: t.payment && { ...t.payment, amount: money(t.payment.amount) },
         transfers: t.transfers.map((x) => ({ ...x, value: x.value == null ? null : money(x.value), basis: x.basis == null ? null : money(x.basis), gain: x.gain == null ? null : money(x.gain) })),
         lines: t.lines.map((l) => ({ crypto_account: l.awakenAccount.name, ducat_account: l.account ? `${l.account.code} ${l.account.name}` : null, debit: money(l.debit), credit: money(l.credit), asset: l.assetSymbol, amount: l.amount })),
       };
+    },
+  }),
+  tool({
+    name: 'categorize_crypto_transaction',
+    title: 'Say what a crypto payment was for',
+    description:
+      'Books what was sent to or received from outside the wallets in one crypto transaction to an account, such as a marketing expense. Its gain or loss and network fee stay where they are, and the choice holds when the cost basis is recalculated. Leave account_id null to put it back in Crypto Clearing. A swap has nothing to categorize.',
+    scope: 'post',
+    input: {
+      crypto_transaction_id: uuid('From a wallet transaction, or list_crypto_transactions.'),
+      account_id: uuid('The Ducat account it was for.').nullable(),
+    },
+    run: async (ctx, i) => {
+      const t = await categorizeCrypto(ctx, i.crypto_transaction_id, i.account_id);
+      return { id: t.id, status: t.status, entry_id: t.entryId, payment: t.payment && { ...t.payment, amount: money(t.payment.amount) } };
     },
   }),
   tool({

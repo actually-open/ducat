@@ -999,6 +999,11 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/crypto/transactions/:id', async (req, res) => {
     res.json(await core.getCryptoTransaction(ctxOf(req), id(req)));
   });
+  /** What crypto sent or received was for: only that side of it is booked again. */
+  r.patch('/crypto/transactions/:id', async (req, res) => {
+    const { accountId } = body(req, z.object({ accountId: z.string().uuid().nullable() }));
+    res.json(await core.categorizeCrypto(ctxOf(req), id(req), accountId));
+  });
   /** Crypto at fair value: what the wallets gained or lost since their lines came in, proposed as one entry to approve. */
   r.post('/crypto/revaluation', async (req, res) => {
     const input = body(req, z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional() }).default({}));
