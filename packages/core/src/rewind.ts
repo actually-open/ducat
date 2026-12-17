@@ -77,6 +77,30 @@ export interface Plan {
   revision: string;
 }
 
+/** How the reversals of a deleted wallet's entries say why (see delete-wallet.ts). */
+export const WALLET_DELETED = 'Deleted wallet · ';
+
+/**
+ * Which of these entries belonged to a crypto wallet that has been deleted: reversed with it, or on its ledger
+ * account. Its transactions are gone, so posting one again would book a wallet that is no longer there, and twice
+ * over if it has been added again.
+ */
+export async function entriesOfDeletedWallets(ctx: Ctx, db: Db, entryIds: string[]): Promise<Set<string>> {
+  if (!entryIds.length) return new Set();
+  const rows = await db.query<{ id: string }>(
+    `with retired as (
+       select a.value::uuid as id from audit_events d cross join lateral jsonb_array_elements_text(d.detail->'ledgerAccounts') as a(value)
+        where d.company_id = $1 and d.object_type = 'wallet' and d.action = 'wallet.deleted'
+     )
+     select l.entry_id as id from entry_lines l where l.company_id = $1 and l.entry_id = any($2::uuid[]) and l.account_id in (select id from retired)
+     union
+     select r.reverses_entry_id from journal_entries r
+      where r.company_id = $1 and r.reverses_entry_id = any($2::uuid[]) and r.explanation like '${WALLET_DELETED}%'`,
+    [ctx.companyId, entryIds],
+  );
+  return new Set(rows.map((r) => r.id));
+}
+
 export const digest = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 /** What carrying a plan out would do to the books, for a person to read first. */

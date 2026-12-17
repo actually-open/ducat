@@ -3,7 +3,7 @@ import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { firstOpenDay, monthName } from './periods';
 import type { RestorePoint } from './restore';
-import { applyPlan, type BooksChange, describe, digest, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget } from './rewind';
+import { applyPlan, type BooksChange, describe, digest, entriesOfDeletedWallets, MICROS, type Plan, type PlannedEntry, POINT, requireRewind, type TransactionTarget, WALLET_DELETED } from './rewind';
 
 /**
  * What changed the books, and taking any one change back.
@@ -62,6 +62,7 @@ const STEPS = `with posting as (
                    when bool_or(explanation like 'Undo · %') then 'undo'
                    when bool_or(explanation like 'QuickBooks · %') then 'import' else 'change' end as kind,
               min(regexp_replace(substr(explanation, 8), ' · Restores entry #\\d+$', '')) filter (where explanation like 'Undo · %') as undone,
+              min(explanation) filter (where explanation like '${WALLET_DELETED}%') as deleted,
               min(entry_number) as first_number,
               (array_agg(e.memo order by entry_number) filter (where reverses_entry_id is null))[1] as memo
          from journal_entries e
@@ -75,6 +76,7 @@ const STEPS = `with posting as (
      ), marked as (
        select *, case when bulk or lag(bulk) over w or lag(change_set) over w is distinct from change_set or lag(actor_label) over w is distinct from actor_label or lag(channel) over w is distinct from channel
                         or lag(kind) over w is distinct from kind or kind in ('restore', 'undo')
+                        or deleted is not null or lag(deleted) over w is not null
                         or created_at - lag(created_at) over w > interval '${STEP_GAP}' then 1 else 0 end as starts
          from sized window w as (order by created_at, first_number)
      ), step as (
@@ -88,7 +90,7 @@ export async function bookHistory(ctx: Ctx, opts: { before?: string; limit?: num
   const limit = Math.min(Math.max(opts.limit ?? 30, 1), 100);
   const rows = await ctx.db.query<Record<string, any>>(
     `${STEPS}, item as (
-       select 'step-' || min(first_number) as key, min(kind) as kind, coalesce(min(undone), min(change_set)) as name, min(actor_kind) as actor_kind,
+       select 'step-' || min(first_number) as key, min(kind) as kind, coalesce(min(undone), min(deleted), min(change_set)) as name, min(actor_kind) as actor_kind,
               min(actor_label) as actor_label, min(channel) as channel, min(created_at) as started, max(created_at) as ended,
               sum(posted)::int as posted, sum(reversed)::int as reversed,
               (array_agg(memo order by created_at, first_number))[1] as memo
@@ -138,6 +140,7 @@ function titleOf(r: Record<string, any>): string {
   if (r.kind === 'restore') return 'Restored an earlier version';
   if (r.kind === 'undo') return undoneTitle(r.name);
   if (r.kind === 'import') return 'QuickBooks import';
+  if (r.name?.startsWith(WALLET_DELETED)) return `Deleted ${r.name.slice(WALLET_DELETED.length)}`;
   if (r.name) return `Change set: ${r.name}`;
   const n = (count: number) => `${count.toLocaleString('en-US')} ${count === 1 ? 'entry' : 'entries'}`;
   // a correction is a reversal and the entry that replaces it, so as many of each is that many changes
@@ -267,6 +270,7 @@ async function loadSteps(ctx: Ctx, db: Db, keys: string[]): Promise<Map<string, 
   };
 
   const all = [...entries.values()];
+  const walletGone = await entriesOfDeletedWallets(ctx, db, all.map((e) => e.id));
   const bookings = await db.query<{ id: string; entry_id: string }>(
     `select id, entry_id from source_transactions where company_id = $1 and entry_id = any($2::uuid[])
      union select object_id, (state->>'entry_id')::uuid from book_versions
@@ -350,6 +354,10 @@ async function loadSteps(ctx: Ctx, db: Db, keys: string[]): Promise<Map<string, 
       unit.blocked = 'Opening balances come from the bank';
       return;
     }
+    if (entriesIn.some((e) => walletGone.has(e.id))) {
+      unit.blocked = 'Its wallet was deleted';
+      return;
+    }
     for (const e of unit.created) {
       const s = standing(e);
       if (s) unit.now.push(s);
@@ -419,7 +427,7 @@ async function stepOf(ctx: Ctx, db: Db, key: string, only?: string[]): Promise<{
   const [row] = /^step-\d+$/.test(key ?? '')
     ? await db.query<Record<string, any>>(
         `${STEPS}, keyed as (select *, 'step-' || min(first_number) over (partition by n) as key from step)
-         select min(kind) as kind, coalesce(min(undone), min(change_set)) as name, sum(posted)::int as posted, sum(reversed)::int as reversed,
+         select min(kind) as kind, coalesce(min(undone), min(deleted), min(change_set)) as name, sum(posted)::int as posted, sum(reversed)::int as reversed,
                 (array_agg(memo order by created_at, first_number))[1] as memo
            from keyed where key = $2 having count(*) > 0`,
         [ctx.companyId, key],

@@ -169,6 +169,19 @@ async function walletsByExternalId(db: Db, companyId: string): Promise<Map<strin
   return new Map(rows.map((r) => [r.external_id, r.id]));
 }
 
+/** Whether fewer of the stored lines and transfers name a wallet than could now. */
+async function missesWallet(tx: Db, id: string, t: CryptoTransactionIn, wallets: Map<string, string>): Promise<boolean> {
+  const known = (wallet: string | null) => (wallet && wallets.has(wallet) ? 1 : 0);
+  const lines = t.lines.filter((l) => l.debit !== 0 || l.credit !== 0).reduce((n, l) => n + known(l.wallet), 0);
+  const sides = t.transfers.reduce((n, x) => n + known(x.fromWallet) + known(x.toWallet), 0);
+  const [stored] = await tx.query<{ lines: number; sides: number }>(
+    `select (select count(wallet_source_account_id)::int from crypto_ledger_lines where crypto_transaction_id = $1) as lines,
+            (select (count(from_source_account_id) + count(to_source_account_id))::int from crypto_transfers where crypto_transaction_id = $1) as sides`,
+    [id],
+  );
+  return stored!.lines < lines || stored!.sides < sides;
+}
+
 /**
  * Keeps what a sync read from Awaken and books it. Returns the feed rows that now belong to a crypto transaction,
  * which the categorizer must leave alone.
@@ -198,7 +211,8 @@ export async function importCrypto(
       );
       const cid = row!.id;
       // what moved and what Awaken booked, replaced whole when its version changes
-      if (imp.refresh || row!.inserted || row!.ledger_version !== t.ledgerVersion) {
+      // and when a wallet it names was added (or added again) after the others: its side was kept without one
+      if (imp.refresh || row!.inserted || row!.ledger_version !== t.ledgerVersion || (await missesWallet(tx, cid, t, wallets))) {
         await tx.query(`delete from crypto_transfers where crypto_transaction_id = $1`, [cid]);
         await tx.query(`delete from crypto_ledger_lines where crypto_transaction_id = $1`, [cid]);
         for (const [i, x] of t.transfers.entries()) {
@@ -338,6 +352,8 @@ export async function bookCrypto(ctx: Ctx, txnIds: string[]): Promise<{ booked: 
   let waiting = 0;
   for (const id of [...new Set(txnIds)]) {
     await ctx.db.tx(async (tx) => {
+      // Held until its entry is recorded, so it is booked once. No idempotency key: what was booked, reversed and is
+      // wanted again (a mapping changed back, a wallet deleted and added again) has to post a new entry.
       const [t] = await tx.query<{ entry_id: string | null; booked_version: string | null; occurred_at: Date; awaken_key: string; label: string | null; title: string | null; chain: string | null; tx_hash: string | null }>(
         `select entry_id, booked_version, occurred_at, awaken_key, label, title, chain, tx_hash from crypto_transactions where id = $1 for update`,
         [id],
@@ -374,7 +390,6 @@ export async function bookCrypto(ctx: Ctx, txnIds: string[]): Promise<{ booked: 
           lines: want.lines,
           sourceType: 'crypto',
           sourceId: id,
-          idempotencyKey: `crypto:${t.awaken_key}:${want.fingerprint}`,
           explanation: closed ? `Belongs to ${day}, a closed month; booked on the first open day.` : null,
         });
         if (!t.entry_id) booked++;

@@ -1016,6 +1016,16 @@ export function companyRoutes(deps: Deps): Router {
     await core.disconnect(ctxOf(req), id(req));
     res.status(204).end();
   });
+  /** Deleting a crypto wallet: what it would reverse and remove, then doing exactly that. */
+  r.get('/connections/:id/deletion', requireSession, async (req, res) => {
+    res.json(await core.previewWalletDeletion(ctxOf(req), id(req)));
+  });
+  r.post('/connections/:id/deletion', requireSession, heavyLimit, async (req, res) => {
+    const { revision } = body(req, z.object({ revision: z.string().min(1).max(100) }));
+    const { deleted, storageKeys } = await core.deleteWallet(ctxOf(req), id(req), revision);
+    await Promise.all(storageKeys.map((key) => deps.files?.delete(key).catch(() => undefined)));
+    res.json(deleted);
+  });
   /** A short-lived token that opens Plaid Link in the browser; for a connection, Link repairs that login. */
   r.post('/plaid/link-token', requireSession, async (req, res) => {
     const ctx = ctxOf(req);
