@@ -85,6 +85,8 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
   const { notify } = useNotify();
   const screen = useWindowDimensions();
   const trigger = useRef<PressableInstance>(null);
+  const [shown, setShown] = useState(false);
+  // kept after closing: the menu is still on screen while the modal fades out, and would jump to the corner without it
   const [at, setAt] = useState<{ top?: number; bottom?: number; left: number } | null>(null);
   const [step, setStep] = useState<Step>('menu');
   const [names, setNames] = useState<Record<string, string>>({});
@@ -103,14 +105,15 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
       setAt(y > screen.height * 0.6 ? { bottom: screen.height - y + 4, left } : { top: y + height + 4, left });
       setStep('menu');
       setError(null);
+      setShown(true);
     });
   };
   const close = () => {
-    if (!busy) setAt(null);
+    if (!busy) setShown(false);
   };
   /** Put the menu away, then do something that shows a screen of its own. */
   const after = (work: () => void) => {
-    setAt(null);
+    setShown(false);
     setTimeout(work, 350);
   };
 
@@ -122,7 +125,7 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
     ]).catch(() => undefined);
 
   const sync = async () => {
-    setAt(null);
+    setShown(false);
     onSyncing(true);
     try {
       const { newTransactions, syncing: still } = await api.sync(connection.id);
@@ -137,6 +140,29 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
       });
     } catch (err) {
       notify({ tone: 'error', title: `${name} could not sync`, body: describeError(err) });
+    }
+    await reload();
+    onSyncing(false);
+  };
+
+  // a wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match
+  const syncLedger = async () => {
+    setShown(false);
+    onSyncing(true);
+    try {
+      const { ledger } = await api.syncLedger(connection.id);
+      const changed = ledger ? ledger.booked + ledger.rebooked : 0;
+      notify({
+        tone: 'success',
+        title: `${name} ledger synced`,
+        body: !ledger
+          ? 'Nothing to read yet.'
+          : `${ledger.read} read again from Awaken. ${changed ? `${changed} booked` : 'The books already matched'}${
+              ledger.waiting ? `, ${ledger.waiting} waiting on account mapping (Settings → Crypto on the web)` : ''
+            }.`,
+      });
+    } catch (err) {
+      notify({ tone: 'error', title: `${name} ledger could not sync`, body: describeError(err) });
     }
     await reload();
     onSyncing(false);
@@ -168,7 +194,7 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
     try {
       await work();
       await reload();
-      setAt(null);
+      setShown(false);
     } catch (err) {
       setError(describeError(err));
     }
@@ -198,6 +224,7 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
   };
   const items: { label: string; note?: string; danger?: boolean; onPress: () => void }[] = [
     { label: 'Sync now', onPress: () => void sync() },
+    ...(connection.provider === 'wallet' ? [{ label: 'Sync ledger', note: 'Read every transaction again from Awaken', onPress: () => void syncLedger() }] : []),
     ...(reconnects && !connection.paused
       ? [{ label: 'Reconnect', note: provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Save a new key', onPress: () => after(() => void reconnect()) }]
       : []),
@@ -217,13 +244,13 @@ export function ConnectionMenu({ connection, name, provider, syncing, onSyncing 
         hitSlop={8}
         accessibilityRole="button"
         accessibilityLabel={`More for ${name}`}
-        accessibilityState={{ expanded: at !== null, busy: syncing }}
+        accessibilityState={{ expanded: shown, busy: syncing }}
         style={({ pressed }) => [s.trigger, pressed && s.pressed, syncing && { opacity: 0.4 }]}
       >
         <MoreIcon size={20} color={t.textSecondary} />
       </Pressable>
       <Modal
-        visible={at !== null}
+        visible={shown}
         transparent
         animationType="fade"
         statusBarTranslucent

@@ -1,4 +1,5 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { CryptoMapping } from './CryptoLedger';
 import { Popover } from '../ui/AccountPicker';
 import { TrackingBlock } from './Tracking';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
@@ -61,7 +62,13 @@ import whopLogo from '../assets/providers/whop.svg';
 import wellsFargoLogo from '../assets/providers/wellsfargo.svg';
 import baseLogo from '../assets/providers/base.svg';
 import ethereumLogo from '../assets/providers/ethereum.svg';
+import arbitrumLogo from '../assets/providers/arbitrum.png';
+import polygonLogo from '../assets/providers/polygon.png';
+import bnbLogo from '../assets/providers/bnb.png';
+import optimismLogo from '../assets/providers/optimism.png';
 import hyperliquidLogo from '../assets/providers/hyperliquid.svg';
+import avalancheLogo from '../assets/providers/avalanche.png';
+import tempoLogo from '../assets/providers/tempo.png';
 import solanaLogo from '../assets/providers/solana.svg';
 
 const SECTIONS = [
@@ -70,6 +77,7 @@ const SECTIONS = [
   { key: 'people', label: 'People' },
   { key: 'channels', label: 'Channels' },
   { key: 'ai', label: 'AI Integrations' },
+  { key: 'crypto', label: 'Crypto' },
   { key: 'profile', label: 'Profile' },
   { key: 'signin', label: 'Account Security' },
 ] as const;
@@ -94,6 +102,8 @@ const ALIASES: Record<string, SectionKey> = {
   '2fa': 'signin',
   account: 'profile',
   team: 'people',
+  awaken: 'crypto',
+  wallets: 'crypto',
   members: 'people',
   users: 'people',
   invite: 'people',
@@ -124,6 +134,7 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
   people: () => <PeopleSection />,
   channels: () => <MessagingSection />,
   ai: () => <AiIntegrationsSection />,
+  crypto: () => <CryptoMapping />,
   profile: () => <ProfileSection />,
   signin: () => <SecuritySection />,
 };
@@ -610,7 +621,13 @@ const PROVIDER_LOGO: Record<string, string> = {
   // wallets: one tile a chain
   'chain-ethereum': ethereumLogo,
   'chain-base': baseLogo,
+  'chain-arbitrum': arbitrumLogo,
+  'chain-polygon': polygonLogo,
+  'chain-bsc': bnbLogo,
+  'chain-optimism': optimismLogo,
   'chain-hyperevm': hyperliquidLogo,
+  'chain-avalanche': avalancheLogo,
+  'chain-tempo': tempoLogo,
   'chain-solana': solanaLogo,
 };
 /** The banks people look for by name. Each one opens the same Plaid window as "Other banks", where they pick it. */
@@ -940,7 +957,7 @@ function guideFor(provider: ProviderInfo, bank: string | null): Guide {
 const markFor = (provider: string, displayName: string) => {
   // a wallet is named for its chain: "Base wallet 0x12…34"
   if (provider === 'wallet') {
-    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['hyperevm', 'Hyperliquid'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
+    const chain = [['ethereum', 'Ethereum'], ['base', 'Base'], ['arbitrum', 'Arbitrum'], ['polygon', 'Polygon'], ['bsc', 'BNB Chain'], ['optimism', 'Optimism'], ['hyperevm', 'Hyperliquid'], ['avalanche', 'Avalanche'], ['tempo', 'Tempo'], ['solana', 'Solana']].find(([, name]) => displayName.startsWith(`${name} `));
     return chain ? `chain-${chain[0]}` : provider;
   }
   return (provider === 'plaid' && BANKS.find((b) => displayName.toLowerCase().includes(b.name.toLowerCase()))?.mark) || provider;
@@ -1086,6 +1103,35 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
         title: `${c.displayName} could not sync`,
         body: errorMessage(err),
       });
+    } finally {
+      setBusy(({ [c.id]: _, ...rest }) => rest);
+    }
+  };
+
+  // a wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match
+  const syncLedger = async (c: Connection) => {
+    setBusy((b) => ({ ...b, [c.id]: 'sync' }));
+    try {
+      const { ledger } = await api.syncLedger(c.id);
+      invalidate('transactions', 'entries', 'accounts', 'connections');
+      const changed = ledger ? ledger.booked + ledger.rebooked : 0;
+      toast({
+        tone: 'success',
+        title: `${c.displayName} ledger synced`,
+        body: ledger
+          ? [
+              `${plural(ledger.read, 'transaction')} read again from Awaken`,
+              changed ? `${changed} booked` : 'the books already matched',
+              ledger.removed ? `${ledger.removed} removed at Awaken, reversed` : null,
+              ledger.waiting ? `${ledger.waiting} waiting on account mapping` : null,
+            ]
+              .filter(Boolean)
+              .join(', ') + '.'
+          : 'Nothing to read yet.',
+        action: ledger?.waiting ? { label: 'Map accounts', to: path('settings/crypto') } : undefined,
+      });
+    } catch (err) {
+      toast({ tone: 'error', title: `${c.displayName} ledger could not sync`, body: errorMessage(err) });
     } finally {
       setBusy(({ [c.id]: _, ...rest }) => rest);
     }
@@ -1285,6 +1331,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                         busy={busy[shown!.id]}
                         canEdit={canPost}
                         onSync={() => void sync(shown!)}
+                        onSyncLedger={() => void syncLedger(shown!)}
                         onDisconnect={() => void disconnect(shown!)}
                       />
                     </div>
@@ -1350,6 +1397,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                           busy={busy[c.id]}
                           canEdit={canPost}
                           onSync={() => void sync(c)}
+                          onSyncLedger={() => void syncLedger(c)}
                           onDisconnect={() => void disconnect(c)}
                         />
                       ))}
@@ -1609,6 +1657,7 @@ function ConnectionCard({
   busy,
   canEdit,
   onSync,
+  onSyncLedger,
   onDisconnect,
 }: {
   connection: Connection;
@@ -1622,6 +1671,8 @@ function ConnectionCard({
   busy: 'sync' | 'disconnect' | undefined;
   canEdit: boolean;
   onSync: () => void;
+  /** A crypto wallet's: read its whole ledger again from Awaken. */
+  onSyncLedger?: () => void;
   onDisconnect: () => void;
 }) {
   const { api, currency, money, path, invalidate } = useCompany();
@@ -1707,6 +1758,23 @@ function ConnectionCard({
                       <span className="menu-item-text">
                         <span>Reconnect</span>
                         <span className="menu-item-detail">{provider?.flow === 'plaid_link' ? 'Sign in to the bank again' : 'Save a new key'}</span>
+                      </span>
+                    </button>
+                  )}
+                  {connection.provider === 'wallet' && onSyncLedger && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      className="menu-item"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        onSyncLedger();
+                      }}
+                    >
+                      <Icon name="refresh" size={15} />
+                      <span className="menu-item-text">
+                        <span>Sync ledger</span>
+                        <span className="menu-item-detail">Read every transaction again from Awaken</span>
                       </span>
                     </button>
                   )}

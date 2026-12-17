@@ -5,7 +5,7 @@ import { assertDate } from './money';
 import { assertOpenDates } from './periods';
 import { assertTracking } from './tracking';
 
-export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization';
+export type SourceType = 'manual' | 'bank' | 'import' | 'proposal' | 'reversal' | 'opening' | 'system' | 'amortization' | 'crypto';
 
 export interface LineInput {
   accountId: string;
