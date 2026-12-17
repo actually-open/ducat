@@ -100,7 +100,7 @@ const HOLDINGS = {
 };
 
 /** Awaken with a user that already has this Base wallet, and the history above. */
-function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versions?: unknown[] } = {}): Call[] {
+function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versions?: unknown[]; holdings?: unknown } = {}): Call[] {
   const history = opts.history ?? HISTORY;
   return stubAwaken((c) => {
     if (c.path === `/api/users/${REF}/user`) return { body: { id: 'client' } };
@@ -118,7 +118,7 @@ function awakenWithBase(opts: { history?: unknown[]; accounts?: unknown[]; versi
       const page = history.slice(start, start + 500);
       return { body: { currency: 'USD', transactions: page, nextCursor: (page.at(-1) as any)?.cursor ?? after, hasMore: false } };
     }
-    if (c.path === `/api/users/${REF}/holdings`) return { body: HOLDINGS };
+    if (c.path === `/api/users/${REF}/holdings`) return { body: opts.holdings ?? HOLDINGS };
     if (c.path === `/api/users/${REF}/ledger_accounts`) return { body: { accounts: CHART } };
     if (c.path === `/api/users/${REF}/ledger_sync` && c.method === 'POST') {
       // Awaken compares the versions Ducat sends: what changed comes back whole, what it no longer has by key
@@ -268,6 +268,21 @@ describe('balances between syncs', () => {
     expect(balances).toEqual([expect.objectContaining({ externalId: `base:${ME}`, balance: 280_000 })]);
     expect(calls.map((c) => c.path)).toEqual([`/api/users/${REF}/holdings`]);
     expect(await walletProvider.balances!({ network: 'base', address: ME }, null, CONTEXT)).toEqual([]);
+  });
+
+  it('keeps a balance Awaken could not read as unknown, never zero', async () => {
+    awakenWithBase();
+    const synced = await walletProvider.sync({ network: 'base', address: ME }, null, CONTEXT);
+    const unreadable = {
+      currency: 'USD',
+      accounts: [{ accountId: 'a-base', balanceStatus: 'unavailable', unavailableReason: 'provider_error', totalFiatAmountCents: null, holdings: null }],
+    };
+    awakenWithBase({ holdings: unreadable });
+    // the hourly read leaves it out, so the balance it had stays
+    expect(await walletProvider.balances!({ network: 'base', address: ME }, synced.cursor!, CONTEXT)).toEqual([]);
+    // and a sync says it does not know
+    const again = await walletProvider.sync({ network: 'base', address: ME }, synced.cursor!, CONTEXT);
+    expect(again.accounts[0]).toMatchObject({ externalId: `base:${ME}`, balance: null, holdings: null });
   });
 });
 
