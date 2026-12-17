@@ -3,17 +3,17 @@ import { useCallback, useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, RefreshControl, View } from 'react-native';
 
 import { ProposalsList } from '@/components/ProposalsList';
-import { useTabBarSpace } from '@/components/TabBar';
+import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
 import { DayLabel, TransactionRow, byDay, type TransactionListItem } from '@/components/TransactionRow';
 import { Button, Empty, Loading, Note, Screen, ScreenHeader, Segmented } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useReview } from '@/lib/review';
-import { readable, space, themed, useTheme } from '@/lib/theme';
+import { space, themed, useTheme } from '@/lib/theme';
 
 const useStyles = themed(() => ({
-  switch: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.lg, ...readable },
+  switch: { paddingHorizontal: space.lg, paddingTop: space.lg, paddingBottom: space.lg },
   fill: { flex: 1 },
-  list: { paddingHorizontal: space.lg, ...readable },
+  list: { paddingHorizontal: space.lg },
   footer: { paddingVertical: space.lg, alignItems: 'center' },
 }));
 
@@ -62,6 +62,7 @@ function Inbox() {
   const review = useReview();
   const live = useLive();
   const bottom = useTabBarSpace();
+  const scrollbar = useScrollbar();
   const count = review.items.length;
   // with room for it, a row is one line in columns
   const [width, setWidth] = useState(0);
@@ -86,6 +87,7 @@ function Inbox() {
         keyExtractor={(item) => item.key}
         renderItem={renderItem}
         contentContainerStyle={[s.list, { paddingBottom: bottom }]}
+        showsVerticalScrollIndicator={scrollbar}
         refreshControl={<RefreshControl refreshing={review.refreshing} onRefresh={review.refresh} tintColor={t.textTertiary} />}
         onEndReached={review.loadMore}
         onEndReachedThreshold={0.6}

@@ -6,7 +6,8 @@ import Svg, { Path } from 'react-native-svg';
 
 import { CashChart, type CashPoint } from '@/components/CashChart';
 import { TextDucat } from '@/components/TextDucat';
-import { useTabBarSpace } from '@/components/TabBar';
+import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
+import { TransactionRow } from '@/components/TransactionRow';
 import { Card, CountPill, Hairline, Loading, Money, Note, Row, Screen, ScreenHeader, SectionLabel, SelectedMark } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useApi } from '@/lib/session';
@@ -15,10 +16,12 @@ import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
   content: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.xl },
-  // on a wide screen (the foldable, opened) the page is two columns: the money on the left, what to do on the right
+  // on a wide screen (the foldable, opened) the page is two columns: the money and what to do on the left, the latest transactions on the right
   columns: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xl },
   main: { flex: 3, gap: space.xl },
   aside: { flex: 2, gap: space.xl },
+  asideHead: { flexDirection: 'row', justifyContent: 'space-between' },
+  seeAll: { ...type.smallStrong, color: t.text, marginRight: space.xs },
   hero: { padding: space.xl, paddingBottom: space.lg },
   heroLabel: { ...type.overline, color: t.textSecondary },
   heroFigure: {
@@ -56,6 +59,8 @@ const useStyles = themed((t) => ({
 
 /** From this width the page has room for two columns. */
 const WIDE = 640;
+/** How many of the latest transactions the second column lists: about as tall as the first. */
+const RECENT = 10;
 
 function monthName(iso: string): string {
   const [y, m] = iso.split('-').map(Number);
@@ -72,12 +77,17 @@ export default function Home() {
   const live = useLive();
   const cash = useLoad<CashSummary>(() => api.reports.cash(), live.ledgerVersion);
 
+  // the latest transactions load themselves, where there is room for them: a pull asks for them again
+  const [pulls, setPulls] = useState(0);
+
   const refresh = async () => {
+    setPulls((n) => n + 1);
     await Promise.all([cash.refresh(), live.refreshCounts()]);
   };
   const currency = live.currency;
   const data = cash.data;
   const bottom = useTabBarSpace();
+  const scrollbar = useScrollbar();
   const [width, setWidth] = useState(0);
   const wide = width >= WIDE;
 
@@ -90,6 +100,7 @@ export default function Home() {
         <ScrollView
           onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
           contentContainerStyle={[s.content, { paddingBottom: bottom }]}
+          showsVerticalScrollIndicator={scrollbar}
           refreshControl={<RefreshControl refreshing={cash.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
         >
           {cash.error ? (
@@ -104,11 +115,11 @@ export default function Home() {
             <View style={s.columns}>
               <View style={s.main}>
                 <CashHero data={data} currency={currency} wide />
+                <NeedsAttention />
                 <Month data={data} currency={currency} />
               </View>
               <View style={s.aside}>
-                {/* no heading here: the card's top lines up with the cash card beside it, and its rows say what they are */}
-                <NeedsAttention heading={false} />
+                <RecentTransactions pulls={pulls} />
               </View>
             </View>
           ) : (
@@ -181,8 +192,58 @@ function Month({ data, currency }: { data: CashSummary; currency: string }) {
   );
 }
 
+/** The newest bank and card transactions, whatever their state. Tapping one opens its details over this screen. */
+function RecentTransactions({ pulls }: { pulls: number }) {
+  const s = useStyles();
+  const router = useRouter();
+  const api = useApi();
+  const live = useLive();
+  const recent = useLoad(
+    () => api.transactions({ limit: RECENT, offset: 0 }),
+    `${live.transactionsVersion}|${live.ledgerVersion}|${pulls}`,
+  );
+  const txns = recent.data?.transactions ?? [];
+  return (
+    <View>
+      <View style={s.asideHead}>
+        <SectionLabel>Recent transactions</SectionLabel>
+        <Pressable
+          onPress={() => router.navigate('/transactions')}
+          hitSlop={12}
+          accessibilityRole="button"
+          accessibilityLabel="See all transactions"
+        >
+          <Text style={s.seeAll}>See all</Text>
+        </Pressable>
+      </View>
+      {txns.length > 0 ? (
+        txns.map((txn, i) => (
+          <TransactionRow
+            key={txn.id}
+            txn={txn}
+            dated
+            first={i === 0}
+            last={i === txns.length - 1}
+            onPress={() => router.push(`/transaction/${txn.id}`)}
+          />
+        ))
+      ) : recent.loading ? (
+        <Loading />
+      ) : recent.error ? (
+        <Note tone="error" title="Couldn't load transactions">
+          {recent.error}
+        </Note>
+      ) : (
+        <Card>
+          <Row title="No transactions yet" />
+        </Card>
+      )}
+    </View>
+  );
+}
+
 /** What is waiting on the owner, with a way to get there. */
-function NeedsAttention({ heading = true }: { heading?: boolean }) {
+function NeedsAttention() {
   const router = useRouter();
   const live = useLive();
   // counts come with the company; until they load, "all caught up" would be a guess
@@ -190,7 +251,7 @@ function NeedsAttention({ heading = true }: { heading?: boolean }) {
   const { reviewCount, proposalCount } = live;
   return (
     <View>
-      {heading ? <SectionLabel>Needs attention</SectionLabel> : null}
+      <SectionLabel>Needs attention</SectionLabel>
       <Card>
         {reviewCount === 0 && proposalCount === 0 ? <Row title="You're all caught up" left={<SelectedMark />} /> : null}
         {reviewCount > 0 ? (

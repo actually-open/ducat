@@ -12,7 +12,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
-import { hairlineWidth, radius, readable, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
+import { hairlineWidth, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 
 import { CheckIcon, ChevronRight } from './icons';
 
@@ -23,8 +23,8 @@ const useStyles = themed((t) => ({
   screen: { flex: 1, backgroundColor: t.bg },
   // drawn over the list that follows, so rows scrolling up pass under the title and its fade
   header: { zIndex: 1, paddingBottom: space.sm, backgroundColor: t.bg },
-  // as wide as the lists below it, so what sits on its right lines up with their edge
-  headerInner: { paddingHorizontal: space.xl, ...readable },
+  // the width of the screen, as the pages below it are, so what sits on its right is at the right edge
+  headerInner: { paddingHorizontal: space.xl },
   headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.md },
   headerFade: { position: 'absolute', left: 0, right: 0, bottom: -HEADER_FADE, height: HEADER_FADE },
   headerTitle: { ...type.largeTitle, color: t.text, flexShrink: 1 },

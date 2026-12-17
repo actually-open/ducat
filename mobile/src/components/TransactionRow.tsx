@@ -75,18 +75,21 @@ function daysAgo(n: number): string {
   return `${then.getFullYear()}-${String(then.getMonth() + 1).padStart(2, '0')}-${String(then.getDate()).padStart(2, '0')}`;
 }
 
+/** "Today", "Yesterday", or the date. */
+function dayLabel(date: string): string {
+  const day = date.slice(0, 10);
+  return day === isoToday() ? 'Today' : day === daysAgo(1) ? 'Yesterday' : formatDate(day);
+}
+
 /** Transactions, newest first, cut into days. `first` and `last` say which rows round a card's corners. */
 export function byDay(txns: SourceTransaction[]): TransactionListItem[] {
-  const today = isoToday();
-  const yesterday = daysAgo(1);
   const items: TransactionListItem[] = [];
   txns.forEach((txn, i) => {
     const day = txn.date.slice(0, 10);
     const before = txns[i - 1]?.date.slice(0, 10);
     const after = txns[i + 1]?.date.slice(0, 10);
     if (day !== before) {
-      const label = day === today ? 'Today' : day === yesterday ? 'Yesterday' : formatDate(day);
-      items.push({ kind: 'day', key: `day:${day}:${i}`, label, first: i === 0 });
+      items.push({ kind: 'day', key: `day:${day}:${i}`, label: dayLabel(day), first: i === 0 });
     }
     items.push({ kind: 'txn', key: txn.id, txn, first: day !== before, last: day !== after });
   });
@@ -111,19 +114,22 @@ interface TransactionRowProps {
   wide?: boolean;
   /** In a list of every transaction, say where each one stands; the review inbox only shows suggestions. */
   everyStatus?: boolean;
+  /** In a short list with no day labels, show the day where the account would be. Two-line rows only. */
+  dated?: boolean;
 }
 
 /**
  * One bank or card transaction in a list. The day is the label above (see `byDay`), so a row does not repeat it.
  * Rows stack into a single card: the first and last round its corners.
  */
-export function TransactionRow({ txn, first, last, onPress, wide = false, everyStatus = false }: TransactionRowProps) {
+export function TransactionRow({ txn, first, last, onPress, wide = false, everyStatus = false, dated = false }: TransactionRowProps) {
   const s = useStyles();
   const t = useTheme();
   const name = txn.merchantName ?? txn.description;
   const amount = formatMoney(txn.amount, txn.currency, { sign: true });
   const note = standing(txn, everyStatus);
   const account = txn.pending ? `${txn.sourceAccountName} · Pending` : txn.sourceAccountName;
+  const day = txn.pending ? `${dayLabel(txn.date)} · Pending` : dayLabel(txn.date);
   const amountColor = { color: txn.amount > 0 ? t.positive : t.text };
 
   const noteLine = note ? (
@@ -174,7 +180,7 @@ export function TransactionRow({ txn, first, last, onPress, wide = false, everyS
             <View style={s.line}>
               {noteLine}
               <Text style={[s.account, note ? s.accountEnd : null]} numberOfLines={1}>
-                {account}
+                {dated ? day : account}
               </Text>
             </View>
           </View>

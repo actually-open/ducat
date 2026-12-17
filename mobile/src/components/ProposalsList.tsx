@@ -3,16 +3,16 @@ import { useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, RefreshControl, ScrollView, Text, TextInput, View } from 'react-native';
 
 import { ChevronRight } from '@/components/icons';
-import { useTabBarSpace } from '@/components/TabBar';
+import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
 import { Button, Card, Empty, Hairline, Loading, Note } from '@/components/ui';
 import { useLive } from '@/lib/live';
 import { useNotify } from '@/lib/notify';
 import { describeError, useApi } from '@/lib/session';
-import { font, hairlineWidth, noFocusRing, radius, readable, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
+import { font, hairlineWidth, noFocusRing, radius, space, tabular, themed, touch, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, gap: space.lg, ...readable },
+  content: { paddingHorizontal: space.lg, gap: space.lg },
   head: { padding: space.lg, gap: space.sm },
   byline: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   avatar: {
@@ -120,6 +120,7 @@ export function ProposalsList() {
   const api = useApi();
   const live = useLive();
   const bottom = useTabBarSpace();
+  const scrollbar = useScrollbar();
   const proposals = useLoad<Proposal[]>(() => api.proposals({ status: 'open' }), live.proposalsVersion);
   const list = proposals.data ?? [];
 
@@ -137,6 +138,7 @@ export function ProposalsList() {
     <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
       <ScrollView
         contentContainerStyle={[s.content, { paddingBottom: bottom }]}
+        showsVerticalScrollIndicator={scrollbar}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={proposals.refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
       >

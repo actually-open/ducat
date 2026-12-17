@@ -6,7 +6,7 @@ import type { AccountDeletionCompany, AccountSecurity, Session } from '@florin/s
 
 import { CompanyList } from '@/components/CompanyList';
 import { Field } from '@/components/Field';
-import { useTabBarSpace } from '@/components/TabBar';
+import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
 import { TextPreferences, useMessageLinks } from '@/components/TextDucat';
 import { Button, Card, Hairline, Note, Row, Screen, ScreenHeader, SectionLabel } from '@/components/ui';
 import { useLive } from '@/lib/live';
@@ -16,7 +16,9 @@ import { font, readable, space, themed, type, useTheme } from '@/lib/theme';
 import { useLoad } from '@/lib/useLoad';
 
 const useStyles = themed((t) => ({
-  content: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.xl, ...readable },
+  content: { paddingHorizontal: space.lg, paddingTop: space.lg, gap: space.xl },
+  columns: { flexDirection: 'row', alignItems: 'flex-start', gap: space.xl },
+  column: { flex: 1, gap: space.xl },
   version: { ...type.captionRegular, color: t.textTertiary, textAlign: 'center' },
   hint: { ...type.captionRegular, color: t.textTertiary, marginTop: space.sm, marginHorizontal: 2 },
   // who is signed in: picture or initials, name and address, as a card of its own
@@ -29,6 +31,9 @@ const useStyles = themed((t) => ({
   form: { padding: space.lg, gap: space.md },
   value: { ...type.body, color: t.textSecondary },
 }));
+
+/** From this width (the foldable, opened) the sections sit in two columns. */
+const WIDE = 640;
 
 const initialsOf = (name: string) =>
   name
@@ -105,6 +110,7 @@ export default function Settings() {
   const live = useLive();
   const messaging = useMessageLinks();
   const bottom = useTabBarSpace();
+  const scrollbar = useScrollbar();
   const me = useLoad<Session>(() => session.client.me(), session.user?.name);
   const security = useLoad<AccountSecurity>(() => session.client.accountSecurity(), 0);
   const [refreshing, setRefreshing] = useState(false);
@@ -112,6 +118,8 @@ export default function Settings() {
   const [name, setName] = useState<string | null>(null);
   const [busy, setBusy] = useState<'name' | 'confirm' | 'password' | 'lock' | 'signOut' | 'delete' | null>(null);
   const lock = useLock();
+  const [width, setWidth] = useState(0);
+  const wide = width >= WIDE;
 
   const user = session.user;
   // a fresh sign-in's user has no picture on it; /me does
@@ -189,177 +197,200 @@ export default function Settings() {
   const version = Constants.expoConfig?.version ?? '';
   const build = Constants.expoConfig?.ios?.buildNumber;
 
+  /** Who is signed in, and the companies and phones that are theirs: the first column on a wide screen. */
+  const who = (
+    <>
+      <Card>
+        <View style={s.me}>
+          <View style={s.avatar}>
+            {avatarUrl ? (
+              <Image source={session.imageSource(avatarUrl)} style={{ width: 56, height: 56 }} accessibilityIgnoresInvertColors />
+            ) : (
+              <Text style={s.initials}>{initialsOf(user?.name ?? '')}</Text>
+            )}
+          </View>
+          <View style={{ flex: 1 }}>
+            <Text style={s.name} numberOfLines={1}>
+              {user?.name}
+            </Text>
+            <Text style={s.email} numberOfLines={1}>
+              {user?.email}
+            </Text>
+            {me.data ? (
+              <Text style={[s.badge, { color: unconfirmed ? t.negative : t.positive }]}>{unconfirmed ? 'Email not confirmed' : 'Email confirmed'}</Text>
+            ) : null}
+          </View>
+        </View>
+        {unconfirmed ? (
+          <>
+            <Hairline />
+            <Row title="Send the confirmation link again" onPress={busy ? undefined : () => void sendConfirmation()} />
+          </>
+        ) : null}
+      </Card>
+
+      <View>
+        <SectionLabel>Profile</SectionLabel>
+        <Card>
+          {editing ? (
+            <View style={s.form}>
+              <Field
+                label="Name"
+                value={name ?? ''}
+                onChangeText={setName}
+                autoFocus
+                autoComplete="name"
+                textContentType="name"
+                maxLength={120}
+                returnKeyType="done"
+                onSubmitEditing={() => void saveName()}
+              />
+              <View style={{ flexDirection: 'row', gap: space.md }}>
+                <Button label="Cancel" variant="secondary" style={{ flex: 1 }} onPress={() => setName(null)} />
+                <Button label="Save" style={{ flex: 1 }} loading={busy === 'name'} disabled={!(name ?? '').trim()} onPress={() => void saveName()} />
+              </View>
+            </View>
+          ) : (
+            <Row title="Name" right={<Text style={s.value}>{user?.name}</Text>} onPress={() => setName(user?.name ?? '')} accessibilityLabel="Change your name" />
+          )}
+          <Hairline inset={16} />
+          <Row title="Email" right={<Text style={s.value}>{user?.email}</Text>} />
+          <Hairline inset={16} />
+          <Row title="Profile picture" subtitle="Change it in Ducat on the web." onPress={() => openWeb(`/c/${session.company?.id}/settings/profile`)} />
+        </Card>
+      </View>
+
+      <View>
+        <SectionLabel>Company</SectionLabel>
+        <CompanyList
+          companies={session.companies}
+          selectedId={session.company?.id ?? null}
+          onSelect={(company) => {
+            if (company.id !== session.company?.id) void session.selectCompany(company.id);
+          }}
+        />
+      </View>
+
+      {messaging.phones.map((link) => (
+        <TextPreferences
+          key={link.id}
+          link={link}
+          onSaved={(updated) =>
+            messaging.setData(
+              (data) =>
+                data && {
+                  ...data,
+                  links: data.links.map((item) => (item.id === updated.id ? updated : item)),
+                },
+            )
+          }
+        />
+      ))}
+    </>
+  );
+
+  /** How they sign in, about Ducat, and the ways out: the second. */
+  const app = (
+    <>
+      <View>
+        <SectionLabel>Account Security</SectionLabel>
+        <Card>
+          {security.data ? (
+            signInSummary(security.data).map((row, i) => (
+              <Fragment key={row.title}>
+                {i > 0 ? <Hairline inset={16} /> : null}
+                <Row title={row.title} subtitle={row.subtitle} />
+              </Fragment>
+            ))
+          ) : (
+            <Row title={security.error ? 'Could not load your sign-in methods' : 'Loading…'} subtitle={security.error} />
+          )}
+          {lock.supported ? (
+            <>
+              <Hairline />
+              <Row
+                title={`Require ${lock.method}`}
+                subtitle={`Ask for ${lock.method} each time Ducat opens on this phone.`}
+                right={
+                  <Switch
+                    value={lock.enabled}
+                    disabled={busy === 'lock'}
+                    onValueChange={(on) => void run('lock', async () => void (await lock.setEnabled(on)))}
+                    accessibilityLabel={`Require ${lock.method}`}
+                  />
+                }
+              />
+            </>
+          ) : null}
+          <Hairline />
+          <Row
+            title={security.data && !security.data.hasPassword ? 'Set a password' : 'Reset password'}
+            subtitle="We email you a link to choose a new one."
+            onPress={busy ? undefined : () => void resetPassword()}
+          />
+          <Hairline inset={16} />
+          <Row
+            title="Passkeys, authenticator apps and security keys"
+            subtitle="Add or remove them in Ducat on the web."
+            onPress={() => openWeb(`/c/${session.company?.id}/settings/signin`)}
+          />
+        </Card>
+      </View>
+
+      <View>
+        <SectionLabel>About</SectionLabel>
+        <Card>
+          <Row title="Open Ducat on the web" onPress={() => openWeb('/')} />
+          <Hairline inset={16} />
+          <Row title="Privacy policy" onPress={() => openWeb('/privacy')} />
+          <Hairline inset={16} />
+          <Row title="Terms of service" onPress={() => openWeb('/terms')} />
+        </Card>
+      </View>
+
+      <Button label="Sign out" variant="secondary" loading={busy === 'signOut'} disabled={busy === 'delete'} onPress={() => void signOut()} />
+
+      <View>
+        <SectionLabel>Delete account</SectionLabel>
+        <Button
+          label="Delete account"
+          variant="danger"
+          loading={busy === 'delete'}
+          disabled={busy === 'signOut'}
+          onPress={() => void deleteAccount()}
+          accessibilityHint="Asks you to confirm, then permanently deletes your Ducat account."
+        />
+        <Text style={s.hint}>Permanently deletes your account and the books only you own. It cannot be recovered. You will be asked to confirm.</Text>
+      </View>
+      <Text style={s.version}>
+        Ducat {version}
+        {build ? ` (${build})` : ''}
+      </Text>
+    </>
+  );
+
   return (
     <Screen>
       <ScreenHeader title="Settings" />
       <ScrollView
-        contentContainerStyle={[s.content, { paddingBottom: bottom }]}
+        onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
+        contentContainerStyle={[s.content, !wide && readable, { paddingBottom: bottom }]}
+        showsVerticalScrollIndicator={scrollbar}
         keyboardShouldPersistTaps="handled"
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={t.textTertiary} />}
       >
         {error ? <Note tone="error">{error}</Note> : null}
-
-        <Card>
-          <View style={s.me}>
-            <View style={s.avatar}>
-              {avatarUrl ? (
-                <Image source={session.imageSource(avatarUrl)} style={{ width: 56, height: 56 }} accessibilityIgnoresInvertColors />
-              ) : (
-                <Text style={s.initials}>{initialsOf(user?.name ?? '')}</Text>
-              )}
-            </View>
-            <View style={{ flex: 1 }}>
-              <Text style={s.name} numberOfLines={1}>
-                {user?.name}
-              </Text>
-              <Text style={s.email} numberOfLines={1}>
-                {user?.email}
-              </Text>
-              {me.data ? (
-                <Text style={[s.badge, { color: unconfirmed ? t.negative : t.positive }]}>{unconfirmed ? 'Email not confirmed' : 'Email confirmed'}</Text>
-              ) : null}
-            </View>
+        {wide ? (
+          <View style={s.columns}>
+            <View style={s.column}>{who}</View>
+            <View style={s.column}>{app}</View>
           </View>
-          {unconfirmed ? (
-            <>
-              <Hairline />
-              <Row title="Send the confirmation link again" onPress={busy ? undefined : () => void sendConfirmation()} />
-            </>
-          ) : null}
-        </Card>
-
-        <View>
-          <SectionLabel>Profile</SectionLabel>
-          <Card>
-            {editing ? (
-              <View style={s.form}>
-                <Field
-                  label="Name"
-                  value={name ?? ''}
-                  onChangeText={setName}
-                  autoFocus
-                  autoComplete="name"
-                  textContentType="name"
-                  maxLength={120}
-                  returnKeyType="done"
-                  onSubmitEditing={() => void saveName()}
-                />
-                <View style={{ flexDirection: 'row', gap: space.md }}>
-                  <Button label="Cancel" variant="secondary" style={{ flex: 1 }} onPress={() => setName(null)} />
-                  <Button label="Save" style={{ flex: 1 }} loading={busy === 'name'} disabled={!(name ?? '').trim()} onPress={() => void saveName()} />
-                </View>
-              </View>
-            ) : (
-              <Row title="Name" right={<Text style={s.value}>{user?.name}</Text>} onPress={() => setName(user?.name ?? '')} accessibilityLabel="Change your name" />
-            )}
-            <Hairline inset={16} />
-            <Row title="Email" right={<Text style={s.value}>{user?.email}</Text>} />
-            <Hairline inset={16} />
-            <Row title="Profile picture" subtitle="Change it in Ducat on the web." onPress={() => openWeb(`/c/${session.company?.id}/settings/profile`)} />
-          </Card>
-        </View>
-
-        <View>
-          <SectionLabel>Company</SectionLabel>
-          <CompanyList
-            companies={session.companies}
-            selectedId={session.company?.id ?? null}
-            onSelect={(company) => {
-              if (company.id !== session.company?.id) void session.selectCompany(company.id);
-            }}
-          />
-        </View>
-
-        {messaging.phones.map((link) => (
-          <TextPreferences
-            key={link.id}
-            link={link}
-            onSaved={(updated) =>
-              messaging.setData(
-                (data) =>
-                  data && {
-                    ...data,
-                    links: data.links.map((item) => (item.id === updated.id ? updated : item)),
-                  },
-              )
-            }
-          />
-        ))}
-
-        <View>
-          <SectionLabel>Account Security</SectionLabel>
-          <Card>
-            {security.data ? (
-              signInSummary(security.data).map((row, i) => (
-                <Fragment key={row.title}>
-                  {i > 0 ? <Hairline inset={16} /> : null}
-                  <Row title={row.title} subtitle={row.subtitle} />
-                </Fragment>
-              ))
-            ) : (
-              <Row title={security.error ? 'Could not load your sign-in methods' : 'Loading…'} subtitle={security.error} />
-            )}
-            {lock.supported ? (
-              <>
-                <Hairline />
-                <Row
-                  title={`Require ${lock.method}`}
-                  subtitle={`Ask for ${lock.method} each time Ducat opens on this phone.`}
-                  right={
-                    <Switch
-                      value={lock.enabled}
-                      disabled={busy === 'lock'}
-                      onValueChange={(on) => void run('lock', async () => void (await lock.setEnabled(on)))}
-                      accessibilityLabel={`Require ${lock.method}`}
-                    />
-                  }
-                />
-              </>
-            ) : null}
-            <Hairline />
-            <Row
-              title={security.data && !security.data.hasPassword ? 'Set a password' : 'Reset password'}
-              subtitle="We email you a link to choose a new one."
-              onPress={busy ? undefined : () => void resetPassword()}
-            />
-            <Hairline inset={16} />
-            <Row
-              title="Passkeys, authenticator apps and security keys"
-              subtitle="Add or remove them in Ducat on the web."
-              onPress={() => openWeb(`/c/${session.company?.id}/settings/signin`)}
-            />
-          </Card>
-        </View>
-
-        <View>
-          <SectionLabel>About</SectionLabel>
-          <Card>
-            <Row title="Open Ducat on the web" onPress={() => openWeb('/')} />
-            <Hairline inset={16} />
-            <Row title="Privacy policy" onPress={() => openWeb('/privacy')} />
-            <Hairline inset={16} />
-            <Row title="Terms of service" onPress={() => openWeb('/terms')} />
-          </Card>
-        </View>
-
-        <Button label="Sign out" variant="secondary" loading={busy === 'signOut'} disabled={busy === 'delete'} onPress={() => void signOut()} />
-
-        <View>
-          <SectionLabel>Delete account</SectionLabel>
-          <Button
-            label="Delete account"
-            variant="danger"
-            loading={busy === 'delete'}
-            disabled={busy === 'signOut'}
-            onPress={() => void deleteAccount()}
-            accessibilityHint="Asks you to confirm, then permanently deletes your Ducat account."
-          />
-          <Text style={s.hint}>Permanently deletes your account and the books only you own. It cannot be recovered. You will be asked to confirm.</Text>
-        </View>
-        <Text style={s.version}>
-          Ducat {version}
-          {build ? ` (${build})` : ''}
-        </Text>
+        ) : (
+          <>
+            {who}
+            {app}
+          </>
+        )}
       </ScrollView>
     </Screen>
   );
