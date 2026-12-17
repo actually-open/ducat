@@ -14,8 +14,9 @@ Decisions made when building it:
   `(client_id, created_at)` index; `added_at` has no index). A re-import or a new account's history can add
   transactions with earlier dates, behind Ducat's cursor, so the daily check is two-way: Ducat reads Awaken's whole
   list of keys and versions (`GET /ledger_versions`, 5,000 a page) and compares it with what it holds. Keys it lacks on
-  its own chains are new and are read with their rows, a different version is rebooked, and a key Awaken no longer
-  lists is reversed. Spam is kept, excluded and without rows, so it is not read again every day.
+  its own chains are new and are read with their rows, and a different version is rebooked. A key missing from
+  the list may only have moved while the pages were read, so Ducat asks `POST /ledger_sync` about it and reverses it
+  only when Awaken confirms it is gone. Spam is kept, excluded and without rows, so it is not read again every day.
 - **Sync ledger** (a wallet's menu on the web and the phone, `POST /connections/:id/ledger-sync`, MCP
   `sync_crypto_ledger`) sends every key with no version, so every transaction comes back, 200 to a call. What moved
   and Awaken's lines are stored again even at the same version, Awaken is asked to read the wallets again, and only
