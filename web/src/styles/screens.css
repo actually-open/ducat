@@ -5218,3 +5218,15 @@ tr:hover .connection-rename {
     flex-wrap: wrap;
   }
 }
+
+/* crypto booked from Awaken's ledger: a wallet transaction's transfers and lines, and the account mapping */
+.crypto-breakdown { display: flex; flex-direction: column; gap: 10px; }
+.crypto-breakdown-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 4px; }
+.crypto-breakdown .table { font-size: 13px; }
+.crypto-breakdown .table td, .crypto-breakdown .table th { padding: 6px 8px; }
+.crypto-token { display: inline-flex; align-items: center; gap: 6px; }
+.crypto-token img { border-radius: 50%; }
+.crypto-token-blank { display: inline-block; width: 18px; height: 18px; border-radius: 50%; background: var(--surface-2, rgba(127, 127, 127, 0.15)); }
+.crypto-breakdown tfoot td { border-top: 1px solid var(--border, rgba(127, 127, 127, 0.2)); }
+.crypto-mapping { display: flex; flex-direction: column; gap: 12px; }
+.crypto-map-cell { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

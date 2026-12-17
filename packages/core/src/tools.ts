@@ -5,6 +5,7 @@ import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, 
 import type { ModelSuggester } from './categorizer';
 import { balanceCheck, importCsv, listConnections } from './connections';
 import { proposeDigitalAssetRevaluation } from './crypto';
+import { getCryptoTransaction, listCryptoAccounts, listCryptoTransactions, mapCryptoAccount } from './crypto-ledger';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
 import { createPageLink, LINK_PAGES, TRANSACTION_TABS } from './links';
 import { createView } from './views';
@@ -881,6 +882,60 @@ export const TOOLS: ToolDef<any>[] = [
         next: 'A person approves these in the app. Use list_proposals to see comments or decisions.',
         url: link(env, ctx, '/proposals'),
       };
+    },
+  }),
+  tool({
+    name: 'get_crypto_transaction',
+    title: 'One crypto transaction, as Awaken booked it',
+    description:
+      "What moved in an on-chain transaction (tokens, amounts, value, cost basis, gain) and Awaken's balanced ledger lines for it, each with the Ducat account it is booked to (null while unmapped). A wallet's feed transaction names it as crypto_transaction_id.",
+    scope: 'read',
+    input: { crypto_transaction_id: uuid('From a wallet transaction, or list_crypto_transactions.') },
+    run: async (ctx, i) => {
+      const t = await getCryptoTransaction(ctx, i.crypto_transaction_id);
+      return {
+        ...t,
+        transfers: t.transfers.map((x) => ({ ...x, value: x.value == null ? null : money(x.value), basis: x.basis == null ? null : money(x.basis), gain: x.gain == null ? null : money(x.gain) })),
+        lines: t.lines.map((l) => ({ awaken_account: l.awakenAccount.name, ducat_account: l.account ? `${l.account.code} ${l.account.name}` : null, debit: money(l.debit), credit: money(l.credit), asset: l.assetSymbol, amount: l.amount })),
+      };
+    },
+  }),
+  tool({
+    name: 'list_crypto_transactions',
+    title: 'Crypto transactions by status',
+    description:
+      'On-chain transactions booked from Awaken\'s ledger. needs_mapping: one of its Awaken accounts has no Ducat account yet (see list_crypto_accounts); closed: it falls in a closed month; unbalanced: Awaken\'s lines do not add up; excluded: spam, hidden or removed.',
+    scope: 'read',
+    input: {
+      status: z.enum(['booked', 'needs_mapping', 'closed', 'excluded', 'unbalanced']).optional(),
+      limit: z.number().int().min(1).max(500).optional(),
+    },
+    run: async (ctx, i) => (await listCryptoTransactions(ctx, i)).map((t) => ({ ...t, value: money(t.value) })),
+  }),
+  tool({
+    name: 'list_crypto_accounts',
+    title: "Awaken's chart and where each account goes",
+    description:
+      "Awaken's ledger accounts for this company's wallets, each with the Ducat account it is booked to: target wallet (the wallet's own account under Digital Assets), account (a chosen account), or null (not mapped; its transactions wait). Unmapped first.",
+    scope: 'read',
+    input: {},
+    run: async (ctx) => listCryptoAccounts(ctx),
+  }),
+  tool({
+    name: 'map_crypto_account',
+    title: "Map one of Awaken's accounts",
+    description:
+      "Says where one of Awaken's ledger accounts goes in Ducat's chart. Every crypto transaction that uses it is booked, or reversed and booked again, to match. target wallet sends asset lines to each wallet's own account.",
+    scope: 'post',
+    input: {
+      crypto_account_id: uuid('From list_crypto_accounts.'),
+      target: z.enum(['wallet', 'account']).nullable(),
+      account_id: uuid('The Ducat account, when target is account.').optional(),
+    },
+    run: async (ctx, i) => {
+      if (i.target === 'account' && !i.account_id) throw new FlorinError('validation', 'Give account_id with target account.');
+      const to = i.target === 'account' ? { target: 'account' as const, accountId: i.account_id! } : i.target === 'wallet' ? { target: 'wallet' as const } : { target: null };
+      return mapCryptoAccount(ctx, i.crypto_account_id, to);
     },
   }),
   tool({

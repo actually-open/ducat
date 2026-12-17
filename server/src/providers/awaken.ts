@@ -14,7 +14,10 @@ import { ProviderError, requestJson } from './http';
  *   POST /api/users/{ref}/accounts { wallets: [{ address, chain, name }] } -> 201 data: { accounts: [{ id, provider, walletAddress }] }
  *   POST /api/users/{ref}/account_syncs { account_ids } (1 to 50)          -> 202
  *   GET  /api/users/{ref}/transactions ?cursor &limit -> data: { currency, transactions, nextCursor, hasMore }
- *   GET  /api/users/{ref}/holdings                  -> data: { currency, accounts: [{ accountId, totalFiatAmountCents, holdings }] }
+ *   GET  /api/users/{ref}/transactions ?ids=a,b     -> the same, for up to 100 transactions read again
+ *   GET  /api/users/{ref}/holdings                  -> data: { currency, accounts: [{ accountId, totalFiatAmountCents, totalCostBasisCents, holdings }] }
+ *   GET  /api/users/{ref}/ledger_versions ?cursor   -> data: { versions: [{ id, key, version }], nextCursor, hasMore }
+ *   GET  /api/users/{ref}/ledger_accounts           -> data: { accounts: [{ id, name, classification, type, subType }] }
  * Every answer is { type: 'success', message, data }; an error is { message }.
  */
 
@@ -59,6 +62,28 @@ export interface AwakenTransfer {
   incomeCents: number | null;
 }
 
+export interface AwakenEntry {
+  id: string;
+  direction: 'debit' | 'credit';
+  accountId: string | null;
+  ledgerAccountId: string | null;
+  ledgerAccount: { id: string; name: string; classification: string; type: string | null; subType: string | null } | null;
+  assetId: string | null;
+  amount: string;
+  fiatAmountCents: number;
+  transferId: string | null;
+  feeId: string | null;
+  lots: { acquiredInTransactionId: string | null; acquiredAt: string | null; fiatAmountUsedCents: number; cryptoAmountUsed: string | null }[];
+}
+
+export interface AwakenLedgerAccount {
+  id: string;
+  name: string;
+  classification: string;
+  type: string | null;
+  subType: string | null;
+}
+
 export interface AwakenTransaction {
   id: string;
   /** provider:idempotency: the same after Awaken re-imports the account, unlike the id. */
@@ -74,6 +99,10 @@ export interface AwakenTransaction {
   isHidden: boolean;
   /** False until Awaken has calculated the values. */
   valued: boolean;
+  /** Changes whenever what Awaken books for it changes, such as a cost basis after a recalculation. */
+  ledgerVersion?: string | null;
+  /** Awaken's balanced ledger lines for it. */
+  entries?: AwakenEntry[];
   transfers: AwakenTransfer[];
   fees: { accountId: string | null; asset: AwakenAsset | null; amount: string | null; fiatAmountCents: number | null }[];
 }
@@ -94,11 +123,12 @@ export interface AwakenHolding {
   amount: string;
   priceCents: number | null;
   fiatAmountCents: number | null;
+  costBasisCents?: number | null;
 }
 
 export interface AwakenHoldings {
   currency: string;
-  accounts: { accountId: string; totalFiatAmountCents: number; holdings: AwakenHolding[] }[];
+  accounts: { accountId: string; totalFiatAmountCents: number; totalCostBasisCents?: number; holdings: AwakenHolding[] }[];
 }
 
 interface Envelope<T> {
@@ -155,3 +185,13 @@ export const transactionsPage = (ref: string, cursor: string | null, limit = 500
   call<AwakenTransactionsPage>(`${user(ref)}/transactions`, { query: { cursor, limit } });
 
 export const holdings = (ref: string): Promise<AwakenHoldings> => call<AwakenHoldings>(`${user(ref)}/holdings`);
+
+/** Up to 100 transactions read again, such as the ones a recalculation changed. */
+export const transactionsByIds = (ref: string, ids: string[]): Promise<AwakenTransactionsPage> =>
+  call<AwakenTransactionsPage>(`${user(ref)}/transactions`, { query: { ids: ids.join(',') } });
+
+export const ledgerVersions = (ref: string, cursor: string | null): Promise<{ versions: { id: string; key: string; version: string }[]; nextCursor: string | null; hasMore: boolean }> =>
+  call(`${user(ref)}/ledger_versions`, { query: { cursor, limit: 5000 } });
+
+export const ledgerAccounts = async (ref: string): Promise<AwakenLedgerAccount[]> =>
+  (await call<{ accounts: AwakenLedgerAccount[] }>(`${user(ref)}/ledger_accounts`)).accounts;

@@ -1,6 +1,13 @@
 # Crypto ledger: Awaken transfers, cost basis and ledger mapping in Ducat
 
-Status: proposal. Builds on stealth-projects/awaken#5496 and stealth-projects/florin#15.
+Status: built in stealth-projects/awaken#5496 and stealth-projects/florin#15.
+
+Decisions made when building it:
+- A fully mapped transaction posts on its own; one with an unmapped account waits as "needs mapping".
+- Realized gains have their own account (7300); 7310 is only the fair-value revaluation.
+- Recalculation is found by comparing **ledger versions**, not timestamps: Awaken deletes and rewrites a
+  transaction's entries when it recalculates, so `ledger_versions` gives a hash of what each one books (its lines'
+  accounts, wallets, assets, amounts and values, not their ids) and Ducat reads again only those that differ, once a day.
 
 ## What Awaken sends today, and what is missing
 
