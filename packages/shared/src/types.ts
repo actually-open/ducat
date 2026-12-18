@@ -178,6 +178,11 @@ export interface SourceTransaction {
   onchain: OnchainRef | null;
   /** The company's vendor logo, then one from the bank or the business's website. */
   logo: MerchantLogo | null;
+  /**
+   * A move between the company's own accounts whose other side has not arrived yet: a payout on its way to the
+   * bank. It is matched as a transfer when the deposit lands, so it waits for the bank and not for a person.
+   */
+  inTransit: boolean;
   /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
   cryptoTransactionId: string | null;
   /**

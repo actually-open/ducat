@@ -50,6 +50,7 @@ function suggested(txn: SourceTransaction): string | null {
 
 /** What is suggested while it waits, or where it stands once it does not. */
 function standing(txn: SourceTransaction, everyStatus: boolean): { text: string; waiting: boolean } | null {
+  if (txn.inTransit) return { text: 'Transfer in transit', waiting: false };
   if (txn.status === 'needs_review') {
     const suggestion = suggested(txn);
     if (suggestion) return { text: suggestion, waiting: true };

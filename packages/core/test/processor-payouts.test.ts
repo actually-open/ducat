@@ -28,6 +28,7 @@ import {
   closeThrough,
   knownMerchant,
   listRules,
+  reviewCounts,
   reviewGroups,
   ruleOfferFor,
   ruleText,
@@ -201,6 +202,36 @@ describe('processor payouts', () => {
     expect(payout.status).toBe('posted');
     expect(deposit.entryId).toBe(payout.entryId);
     expect(await credited(owner, acct('4000'))).toBe(30_000);
+  });
+
+  it('shows a payout whose deposit has not landed as a transfer in transit, out of the review inbox, for a week', async () => {
+    const { owner } = await newCompany('auto_all');
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    stripe(
+      [
+        ['po-new', day(1), -30_000, 'Stripe payout po_new', true],
+        ['po-old', day(20), -45_000, 'Stripe payout po_old', true],
+      ],
+      0,
+    );
+    const processor = await createConnection(owner, { provider: 'stripe' });
+    await syncConnection(owner, processor.id);
+    // on its way to the bank: nothing for a person to decide
+    expect(await byExternal(owner, 'po-new')).toMatchObject({ status: 'needs_review', inTransit: true });
+    // three weeks on, the deposit is not coming by itself: it is a person's to sort out
+    expect(await byExternal(owner, 'po-old')).toMatchObject({ status: 'needs_review', inTransit: false });
+    expect((await reviewCounts(owner)).needs_review).toBe(1);
+    const inbox = await listTransactions(owner, { status: 'needs_review', excludeInTransit: true });
+    expect(inbox.transactions.map((t) => t.externalId)).toEqual(['po-old']);
+    expect(inbox.total).toBe(1);
+
+    // the deposit lands: one transfer, and nothing left in transit
+    bank([['d-new', day(0), 30_000, 'STRIPE TRANSFER ACME']], 30_000);
+    const mercury = await createConnection(owner, { provider: 'mercury' });
+    await syncConnection(owner, mercury.id);
+    const payout = await byExternal(owner, 'po-new');
+    expect(payout).toMatchObject({ status: 'posted', inTransit: false });
+    expect((await byExternal(owner, 'd-new')).entryId).toBe(payout.entryId);
   });
 
   it('offers the rebooking under review_all, and accepting it reverses the revenue entry first', async () => {

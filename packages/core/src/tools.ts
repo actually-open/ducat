@@ -168,6 +168,8 @@ const txnView = (t: SourceTransaction) => ({
   account_kind: t.sourceAccountKind,
   status: t.status,
   pending: t.pending,
+  // a payout on its way to the bank: matched as a transfer when the deposit lands, nothing to decide
+  in_transit: t.inTransit,
   category: t.category.map((c) => `${c.accountCode} ${c.accountName}`),
   entry_id: t.entryId,
   onchain: t.onchain
@@ -359,6 +361,7 @@ export const TOOLS: ToolDef<any>[] = [
     run: async (ctx, i) => {
       const { transactions, total } = await listTransactions(ctx, {
         status: i.status,
+        excludeInTransit: i.status === 'needs_review',
         text: i.text,
         textAny: i.text_any,
         direction: i.direction,

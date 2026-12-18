@@ -56,6 +56,11 @@ export interface SourceTransaction {
   onchain: OnchainRef | null;
   /** The company's vendor logo, then one from the bank or the business's website. */
   logo: MerchantLogo | null;
+  /**
+   * A move between the company's own accounts whose other side has not arrived yet: a payout on its way to the
+   * bank. It is matched as a transfer when the deposit lands, so it waits for the bank and not for a person.
+   */
+  inTransit: boolean;
   /** For a wallet's row: the crypto transaction it belongs to, booked from Awaken's ledger (see crypto-ledger.ts). */
   cryptoTransactionId: string | null;
   /**
@@ -110,6 +115,17 @@ export interface IncomingTransaction {
 
 /** Where `ownTransfer` is kept: inside the provider's raw payload, like the on-chain reference. */
 export const OWN_TRANSFER_KEY = '_ownTransfer';
+
+/** How long a move between own accounts is taken to be on its way before it is a person's to sort out. */
+export const IN_TRANSIT_DAYS = 7;
+
+/**
+ * A row of source_transactions `t` that is a transfer in transit: marked by its provider as a move between own
+ * accounts, recent, and with nothing offered for it yet. Past IN_TRANSIT_DAYS the other side is not coming on
+ * its own (the bank is not connected, say), and the line is one to review like any other.
+ */
+export const IN_TRANSIT = `(t.status = 'needs_review' and coalesce(t.raw->>'${OWN_TRANSFER_KEY}', '') = 'true'
+    and t.suggestion is null and t.posted_date >= current_date - ${IN_TRANSIT_DAYS})`;
 
 /** The payload to store for an incoming line: the provider's own, with the on-chain reference and the transfer mark. */
 function storedRaw(t: IncomingTransaction, onchain: StoredOnchain | null | undefined): unknown {
@@ -188,6 +204,7 @@ const QUICKBOOKS_PAYEE = `(select c.name from quickbooks_links q
 const TXN_SELECT = `
   select t.*, sa.name as source_account_name, sa.kind as source_account_kind,
          sa.ledger_account_id,
+         ${IN_TRANSIT} as in_transit,
          ${QUICKBOOKS_PAYEE} as quickbooks_payee,
          (select coalesce(json_agg(json_build_object('accountId', a.id, 'accountName', a.name, 'accountCode', a.code, 'classId', l.class_id, 'departmentId', l.department_id)), '[]'::json)
             from entry_lines l join accounts a on a.id = l.account_id
@@ -294,6 +311,7 @@ const toTxn = (r: Record<string, any>): SourceTransaction => ({
     uploadedVendorLogo(r.company_id, r.logo_file_id) ??
     merchantLogo({ merchantName: r.merchant_name, description: r.description, raw: r.raw }) ??
     (r.vendor_domain ? { url: null, domain: r.vendor_domain } : null),
+  inTransit: !!r.in_transit,
   cryptoTransactionId: r.crypto_transaction_id ?? null,
   cryptoPayment: r.crypto_payment_account != null,
   tokens: tokensOf(r),
@@ -328,6 +346,8 @@ export interface TxnSearch {
    * where every row is listed: one wallet's own list, or a search by amount, still finds each side.
    */
   wholeCrypto?: boolean;
+  /** Leave out transfers in transit: what is left of 'needs_review' is what waits for a person. */
+  excludeInTransit?: boolean;
   limit?: number;
   offset?: number;
 }
@@ -360,7 +380,8 @@ export async function listTransactions(
      and ($12::boolean is not true or t.external_id like '%:fee' or not exists (
            select 1 from source_transactions s
             where s.crypto_transaction_id = t.crypto_transaction_id and s.source_account_id <> t.source_account_id
-              and s.status = t.status and s.external_id not like '%:fee' and (s.amount, s.id) > (t.amount, t.id)))`;
+              and s.status = t.status and s.external_id not like '%:fee' and (s.amount, s.id) > (t.amount, t.id)))
+     ${f.excludeInTransit ? `and not ${IN_TRANSIT}` : ''}`;
   const params = [
     ctx.companyId,
     statuses,
@@ -973,11 +994,11 @@ export async function matchTransfer(ctx: Ctx, idA: string, idB: string, opts: { 
   return { entryId };
 }
 
-/** Counts for the review inbox badge. */
+/** Counts for the review inbox badge. A transfer in transit waits for the bank, so it is not among 'needs_review'. */
 export async function reviewCounts(ctx: Ctx): Promise<Record<TxnStatus, number>> {
   requireRead(ctx);
   const rows = await ctx.db.query<{ status: TxnStatus; n: number }>(
-    `select status, count(*) as n from source_transactions where company_id = $1 group by status`,
+    `select t.status, count(*) as n from source_transactions t where t.company_id = $1 and not ${IN_TRANSIT} group by t.status`,
     [ctx.companyId],
   );
   const counts: Record<TxnStatus, number> = { pending: 0, needs_review: 0, proposed: 0, posted: 0, excluded: 0 };

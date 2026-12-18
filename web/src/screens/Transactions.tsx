@@ -56,6 +56,9 @@ const TAB_STATUS: Record<Tab, string | undefined> = {
 };
 const PAGE = 50;
 /** A transaction one category can be given to at once: waiting, proposed, or posted (recategorized). */
+/** Why a payout that has left its account and not yet reached the bank asks nothing of anyone. */
+const IN_TRANSIT_NOTE =
+  'This is money moving between your own accounts, and the other side has not arrived yet. It is recorded as a transfer when it does. Nothing to do.';
 const categorizable = (t: SourceTransaction) => t.status === 'needs_review' || t.status === 'proposed' || t.status === 'posted';
 /** How many suggested transfers show before "Show all". */
 const TRANSFERS_SHOWN = 3;
@@ -1020,8 +1023,16 @@ function CategoryCell({
   if (txn.status === 'pending') return <Badge>Pending at the bank</Badge>;
 
   const suggested = s && (s.accountId || s.method === 'transfer');
+  // a payout on its way to the bank: it is matched when the deposit lands, so there is nothing to accept
+  const inTransit = txn.inTransit && !suggested;
   return (
     <span className="category-cell">
+      {inTransit && (
+        <span className="suggestion" title={IN_TRANSIT_NOTE}>
+          <Icon name="swap" size={13} />
+          <span className="suggestion-name">Transfer in transit</span>
+        </span>
+      )}
       {suggested && (
         <span className="suggestion" title={`${methodLabel(s.method)}: ${s.reason}`}>
           <Icon name={s.method === 'transfer' ? 'swap' : s.method === 'rule' ? 'rules' : 'sparkle'} size={13} />
@@ -1039,8 +1050,8 @@ function CategoryCell({
           accounts={accounts}
           value={null}
           variant="inline"
-          compact={!!suggested}
-          placeholder={suggested ? 'Choose a different category' : 'Choose category'}
+          compact={!!suggested || inTransit}
+          placeholder={suggested ? 'Choose a different category' : inTransit ? 'Choose a category instead' : 'Choose category'}
           label={`Choose a category for ${title(txn)}`}
           disabled={busy}
           filter={(a) => a.id !== txn.ledgerAccountId}
@@ -1703,8 +1714,8 @@ function TransactionDrawer({
         <div className="drawer-sections">
           <div className="txn-hero">
             <BigMoney value={betweenWallets(txn) ? Math.abs(txn.amount) : txn.amount} currency={txn.currency || currency} size="md" />
-            <Badge tone={txn.status === 'posted' ? 'pos' : txn.status === 'needs_review' ? 'warn' : txn.status === 'proposed' ? 'accent' : 'neutral'}>
-              {txnStatusLabel(txn.status)}
+            <Badge tone={txn.status === 'posted' ? 'pos' : txn.inTransit ? 'neutral' : txn.status === 'needs_review' ? 'warn' : txn.status === 'proposed' ? 'accent' : 'neutral'}>
+              {txn.inTransit ? 'Transfer in transit' : txnStatusLabel(txn.status)}
             </Badge>
           </div>
 
@@ -1791,6 +1802,8 @@ function TransactionDrawer({
               <FormError message={action.error} />
             </Notice>
           )}
+
+          {txn.inTransit && !s && <p className="muted">{IN_TRANSIT_NOTE}</p>}
 
           {txn.status === 'needs_review' && s && (
             <section className="suggestion-box">

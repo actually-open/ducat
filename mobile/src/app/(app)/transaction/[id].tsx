@@ -316,16 +316,18 @@ function Transaction() {
                   const tone =
                     txn.status === 'posted'
                       ? t.positive
-                      : txn.status === 'needs_review'
+                      : txn.inTransit
+                        ? t.textSecondary
+                        : txn.status === 'needs_review'
                         ? t.gold
                         : txn.status === 'excluded'
                           ? t.textTertiary
                           : t.textSecondary;
-                  const soft = txn.status === 'posted' ? t.positiveSoft : txn.status === 'needs_review' ? t.goldSoft : t.sunken;
+                  const soft = txn.status === 'posted' ? t.positiveSoft : txn.inTransit ? t.sunken : txn.status === 'needs_review' ? t.goldSoft : t.sunken;
                   return (
                     <View style={[s.chip, { backgroundColor: soft }]}>
                       <View style={[s.chipDot, { backgroundColor: tone }]} />
-                      <Text style={[s.chipText, { color: t.text }]}>{statusLabel[txn.status]}</Text>
+                      <Text style={[s.chipText, { color: t.text }]}>{txn.inTransit ? 'Transfer in transit' : statusLabel[txn.status]}</Text>
                     </View>
                   );
                 })()}
@@ -367,7 +369,9 @@ function Transaction() {
                 ))}
               </Card>
 
-              {txn.status === 'posted' || crypto ? null : txn.status !== 'needs_review' ? (
+              {txn.inTransit ? (
+                <Note>This is money moving between your own accounts, and the other side has not arrived yet. It is recorded as a transfer when it does.</Note>
+              ) : txn.status === 'posted' || crypto ? null : txn.status !== 'needs_review' ? (
                 <Note>{statusText[txn.status]}</Note>
               ) : !live.canPost ? (
                 <Note>You have view-only access to this company, so you can look but not categorize.</Note>
