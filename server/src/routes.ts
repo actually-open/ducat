@@ -345,6 +345,8 @@ export function companyRoutes(deps: Deps): Router {
     res.json(
       await core.listTransactions(ctxOf(req), {
         status: status?.length ? status : undefined,
+        // the review inbox is what waits for a person: a payout on its way to the bank does not
+        excludeInTransit: status?.length === 1 && status[0] === 'needs_review',
         text: str(req.query.text),
         from: str(req.query.from),
         to: str(req.query.to),
