@@ -133,22 +133,26 @@ export async function createSchedule(ctx: Ctx, input: CreateScheduleInput, now =
   const enabled = input.enabled ?? true;
   const { cron, nextRunAt } = checkedCron(input.cron, timeZone, now);
 
-  const [countRow] = await ctx.db.query<{ count: string }>(
-    `select count(*)::text as count from schedules where company_id = $1`,
-    [ctx.companyId],
-  );
-  if (Number(countRow?.count ?? 0) >= MAX_SCHEDULES_PER_COMPANY) {
-    fail('validation', `A company can have at most ${MAX_SCHEDULES_PER_COMPANY} schedules.`);
-  }
+  const row = await ctx.db.tx(async (tx) => {
+    await tx.query(`select id from companies where id = $1 for update`, [ctx.companyId]);
+    const [countRow] = await tx.query<{ count: string }>(
+      `select count(*)::text as count from schedules where company_id = $1`,
+      [ctx.companyId],
+    );
+    if (Number(countRow?.count ?? 0) >= MAX_SCHEDULES_PER_COMPANY) {
+      fail('validation', `A company can have at most ${MAX_SCHEDULES_PER_COMPANY} schedules.`);
+    }
 
-  const [row] = await ctx.db.query<Record<string, any>>(
-    `insert into schedules (company_id, user_id, name, prompt, cron, time_zone, channel, enabled, next_run_at)
-     values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-     returning *`,
-    [ctx.companyId, ctx.userId ?? null, name, prompt, cron, timeZone, channel, enabled, enabled ? nextRunAt.toISOString() : null],
-  );
-  await audit(ctx, 'schedule.created', 'schedule', row!.id, { name, cron, timeZone, channel });
-  return toSchedule(row!);
+    const [inserted] = await tx.query<Record<string, any>>(
+      `insert into schedules (company_id, user_id, name, prompt, cron, time_zone, channel, enabled, next_run_at)
+       values ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+       returning *`,
+      [ctx.companyId, ctx.userId ?? null, name, prompt, cron, timeZone, channel, enabled, enabled ? nextRunAt.toISOString() : null],
+    );
+    await audit(ctx, 'schedule.created', 'schedule', inserted!.id, { name, cron, timeZone, channel }, tx);
+    return inserted!;
+  });
+  return toSchedule(row);
 }
 
 export interface UpdateScheduleInput {
