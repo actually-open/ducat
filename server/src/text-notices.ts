@@ -2,8 +2,8 @@ import * as core from '@florin/core';
 
 type Watch = NonNullable<core.LinkSettings['watches']>[number];
 
-function localDay(settings: core.LinkSettings, now: Date) {
-  return new Intl.DateTimeFormat('sv-SE', { timeZone: settings.timeZone || 'UTC' }).format(now);
+function localDay(timeZone: string | null | undefined, now: Date) {
+  return new Intl.DateTimeFormat('sv-SE', { timeZone: timeZone || 'UTC' }).format(now);
 }
 
 /** Explicit subscription requests work even without a model. A quoted alert can name the
@@ -27,10 +27,12 @@ export async function preferences(ctx: core.Ctx, link: core.MessagingLink, text:
     /^(?:(?:send|text|give) (?:me )?(?:a )?|turn on |enable |subscribe to )?(daily|weekly|friday) (?:recaps?|summar(?:y|ies)|digest|updates?)$/i.exec(
       input,
     ) ?? /^(?:send|text|give) me (?:a )?(?:recap|summary|digest) (?:every |on )?(friday|weekly|daily)s?$/i.exec(input);
+  const company = await core.getCompany(ctx);
+  const effectiveTz = company.timeZone || link.settings.timeZone || 'UTC';
   if (summary) {
     const recap = /^daily$/i.test(summary[1]!) ? 'daily' : 'weekly';
     await save({ recap });
-    return `I’ll send a recap ${recap === 'daily' ? 'each day' : 'on Fridays'} after 9 am (${link.settings.timeZone || 'UTC'}).${link.settings.paused ? ' Alerts are paused until you text START.' : ''}`;
+    return `I’ll send a recap ${recap === 'daily' ? 'each day' : 'on Fridays'} after 9 am (${effectiveTz}).${link.settings.paused ? ' Alerts are paused until you text START.' : ''}`;
   }
   if (
     /^(?:turn off|stop(?: sending(?: me)?)?|pause|disable|cancel|no more) (?:my |the )?(?:weekly |daily |friday )?(?:recaps?|summar(?:y|ies)|digests?|updates?)$/i.test(
@@ -46,9 +48,9 @@ export async function preferences(ctx: core.Ctx, link: core.MessagingLink, text:
     await save({ insights: on });
     return on ? 'I’ll flag possible duplicate charges and unusual jumps in merchant spending.' : 'Spending insights are off.';
   }
-  const month = localDay(link.settings, now).slice(0, 7);
+  const month = localDay(effectiveTz, now).slice(0, 7);
   const watches = (link.settings.watches ?? []).filter((w) => !w.month || w.month >= month);
-  const currency = async () => (await core.getCompany(ctx)).baseCurrency;
+  const currency = async () => company.baseCurrency;
   if (/^(?:show |list )?(?:my )?(?:alerts|watches|text settings)\??$/i.test(input)) {
     const c = await currency();
     return [
@@ -220,8 +222,10 @@ export async function sendNotices(db: core.Db, deliver: Delivery, now = new Date
       const link = await core.findLink(db, id);
       if (!link || core.isQuiet(link.settings, now)) continue;
       const { settings, companyId } = link;
-      const currency = (await core.getCompany(core.systemCtx(db, companyId, 'Message recaps'))).baseCurrency;
-      const today = localDay(settings, now);
+      const company = await core.getCompany(core.systemCtx(db, companyId, 'Message recaps'));
+      const currency = company.baseCurrency;
+      const effectiveTz = company.timeZone || settings.timeZone || 'UTC';
+      const today = localDay(effectiveTz, now);
       const month = today.slice(0, 7);
       const known = new Set(
         (await db.query<{ notice_key: string }>('select notice_key from message_notices where link_id=$1', [id])).map((r) => r.notice_key),
@@ -255,7 +259,7 @@ export async function sendNotices(db: core.Db, deliver: Delivery, now = new Date
         const hit = await threshold(db, link, currency, today, watch);
         if (hit) await send({ ...hit, key });
       }
-      if (core.hourIn(settings.timeZone || 'UTC', now) < 9) continue;
+      if (core.hourIn(effectiveTz, now) < 9) continue;
       const daily = settings.recap === 'daily';
       const key = `recap:${today}`;
       if ((daily || (settings.recap === 'weekly' && new Date(today).getUTCDay() === 5)) && !known.has(key)) {

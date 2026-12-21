@@ -4,43 +4,99 @@ An accounting product with a real double-entry ledger at the centre, built so th
 
 The product spec is the PRD: https://claude.ai/artifact/DWF6jK38LGJqsFaMXnjVqy
 
-## Run it
+## Run the whole thing
 
-Needs Node 22+ and pnpm. Nothing else: with no `DATABASE_URL`, Ducat runs on an embedded Postgres (PGlite) stored in `./.data`.
+Needs **Node 22+** and **pnpm**. With no `DATABASE_URL`, the API runs on an embedded Postgres (PGlite) stored in `./.data` and automatically runs migrations and seeds a demo company on first start.
+
+### 1. Install and configure
 
 ```bash
 pnpm install
+cp .env.example .env
 ```
+
+All services work locally with an empty `.env`, and turn on extra features as you add keys:
+
+| Variable | What it turns on |
+| --- | --- |
+| `OPENROUTER_API_KEY` | AI categorization, Ask Ducat, messaging agent, and scheduled cron prompts (`FLORIN_MODEL` overrides the default model). |
+| `FLORIN_SECRET_KEY` | Required before connecting a real bank/provider (encrypts credentials at rest). |
+| `INNGEST_DEV=1` | Durable background jobs & cron dispatch via the local Inngest dev server (without it, syncs and cron schedules run inline inside the API process). |
+| `SPECTRUM_PROJECT_ID` + `SPECTRUM_PROJECT_SECRET` | iMessage agent via Photon (works on `localhost`, no webhook needed). |
+| `TELEGRAM_BOT_TOKEN` | Telegram bot agent (long-polling, works on `localhost`, no webhook needed). |
+| `DATABASE_URL` | External Postgres instead of embedded PGlite in `./.data`. |
+
+### 2. Start every piece
+
+Open a terminal for each service you want running:
+
+1. **API server** (`http://localhost:4000`, includes REST API, MCP at `/mcp`, OAuth, messaging, and inline cron/sync runner):
+   ```bash
+   pnpm dev
+   ```
+2. **Web app** (`http://localhost:5173`, proxies `/api` to `http://localhost:4000`):
+   ```bash
+   pnpm dev:web
+   ```
+3. **Mobile app** (Expo):
+   ```bash
+   pnpm dev:mobile
+   ```
+   Press `i` for the iOS simulator (Expo Go) or `a` for Android. To build and install as a standalone dev app instead of Expo Go, run `npx expo run:ios` inside `mobile/`. The app talks to `http://localhost:4000` by default; on a physical phone, set your machine's LAN IP:
+   ```bash
+   EXPO_PUBLIC_API_URL=http://192.168.1.20:4000 pnpm dev:mobile
+   ```
+4. **Inngest dev server** (optional — gives you a job & cron dashboard at `http://localhost:8288` with retries and step logs; requires `INNGEST_DEV=1` in `.env`):
+   ```bash
+   npx inngest-cli@latest dev -u http://localhost:4000/api/inngest
+   ```
+
+### 3. Sign in
+
+Open **http://localhost:5173** (or the mobile app). A fresh database is seeded with a demo company (three months of bank and card activity):
+
+- **Email:** `demo@florin.test`
+- **Password:** see [server/src/demo.ts](server/src/demo.ts)
+
+### Or run API + Web + Postgres with Docker
+
+To start Postgres, the API, and the web app together without installing Node or pnpm:
 
 ```bash
-pnpm dev
+pnpm dev:docker
+# or: docker compose up --build
 ```
 
-```bash
-pnpm dev:web
-```
+Open http://localhost:5173 with the same demo sign-in. The API is on http://localhost:4000 (the mobile app and local Inngest dev server can point there too). Postgres is private to the API's database network; run `docker compose exec db psql -U ducat` for a local SQL shell. Source edits reload inside the containers, and the API reads keys from `.env`. Data lives in a Docker volume — run `docker compose down -v` to wipe it and re-seed on next start. Stop `pnpm dev` and `pnpm dev:web` first since both use ports 4000 and 5173. See [compose.yaml](compose.yaml).
 
-Open http://localhost:5173. A fresh database is seeded with a demo company (three months of bank and card activity); the sign-in is `demo@florin.test` and the password is in [server/src/demo.ts](server/src/demo.ts).
+### Quick reference: common commands
 
-For the phone app:
+| Command | What it does |
+| --- | --- |
+| `pnpm dev` | Run the API server (`:4000`). |
+| `pnpm dev:web` | Run the web app (`:5173`). |
+| `pnpm dev:mobile` | Run the Expo mobile app. |
+| `pnpm dev:docker` | Run Postgres + API + web in Docker. |
+| `pnpm migrate` | Apply pending database migrations. |
+| `pnpm sync-types` | Regenerate `packages/shared/src/types.ts` from `packages/core`. |
+| `pnpm typecheck` | Typecheck every package (`core`, `shared`, `server`, `web`, `mobile`). |
+| `pnpm test` | Run the test suite. |
 
-```bash
-pnpm dev:mobile
-```
+## Team time zone and exact transaction times
 
-Press `i` for the iOS simulator; that opens the app in Expo Go. To build and install it as its own app instead (no Expo Go needed, takes a few minutes the first time), run `npx expo run:ios` inside `mobile/`. The app talks to `http://localhost:4000` unless `EXPO_PUBLIC_API_URL` is set when it is built or started; on a real phone, set it to your computer's LAN address (for example `EXPO_PUBLIC_API_URL=http://192.168.1.20:4000 pnpm dev:mobile`).
+Set your team's IANA time zone under **Settings → Company → Time zone** (for example `America/Los_Angeles` or `America/New_York`). Once set:
 
-### Or with Docker
+- All timestamps across the web app, mobile app, scheduled jobs, and agent/messaging replies render in that time zone.
+- Opening any transaction in the web drawer or mobile transaction screen displays its exact transaction timestamp (`occurred_at`) in the team's time zone when the bank/card/wallet provides one.
 
-To start the API, the web app and a Postgres database together, without installing Node or pnpm:
+## Scheduled jobs (Cron)
 
-```bash
-docker compose up --build
-```
+Ducat can create and run recurring cron schedules against your books (for example weekly cash & runway summaries, daily unreviewed transaction checks, or monthly close reminders).
 
-Open http://localhost:5173 with the same demo sign-in. The API is on http://localhost:4000. Postgres is private to the API's database network. Run `docker compose exec db psql -U ducat` for a local SQL shell. Edits to the source reload inside the containers, and the API reads keys from `.env`. The data lives in a Docker volume. Running `docker compose down -v` discards it, and the next start seeds a fresh demo company. Stop `pnpm dev` and `pnpm dev:web` first, since both ways use the same ports. See [compose.yaml](compose.yaml).
-
-Copy [.env.example](.env.example) to `.env` to configure anything below. Set `FLORIN_SECRET_KEY` before connecting a real bank: it encrypts provider credentials at rest. Claude (categorization, Ask Ducat and the iMessage agent) runs through [OpenRouter](https://openrouter.ai): set `OPENROUTER_API_KEY`, and `FLORIN_MODEL` to use a model other than `anthropic/claude-opus-5.5`.
+- **Create via agent:** Ask Ducat in web chat, mobile chat, MCP, iMessage, or Telegram (e.g. *"Every Monday at 9am check unreviewed transactions and text me a summary"*). The agent uses `create_schedule`, `list_schedules`, `update_schedule`, `delete_schedule`, and `list_schedule_runs`.
+- **Manage in UI / API:** View, create, pause/resume, or delete schedules in **Settings → Schedules**, or via `/api/companies/:companyId/schedules`.
+- **Cron syntax:** Standard 5-field cron (`minute hour day-of-month month day-of-week`) plus `@hourly`, `@daily`, `@weekly`, and `@monthly`, evaluated in the schedule's time zone (defaults to the company's time zone, or `UTC`).
+- **Execution & delivery:** With Inngest configured (`INNGEST_EVENT_KEY` + `INNGEST_SIGNING_KEY`, or `INNGEST_DEV=1` locally), `scheduled-prompts` ticks every minute and dispatches due runs to `run-schedule`. Without Inngest, the server's inline runner polls due schedules every minute. Each run is claimed atomically so it executes at most once per scheduled tick, runs the prompt with the company's configured AI model, saves the result in `schedule_runs`, and delivers the reply to the chosen channel (`auto`, `imessage`, `telegram`, or `none`).
 
 ## Signing in
 

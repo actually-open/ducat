@@ -1,7 +1,14 @@
-import { formatDate, formatMoney } from '@florin/shared';
+import { formatDate, formatDateTime, formatExactWhen, formatMoney } from '@florin/shared';
 import type { AccountType, RuleConditions, Scope } from '@florin/shared';
 
 export { formatDate, formatMoney };
+
+let defaultTimeZone: string | null = null;
+
+/** Set the active company's time zone so every rendered time on the web uses it by default. */
+export function setDefaultTimeZone(timeZone: string | null | undefined): void {
+  defaultTimeZone = timeZone || null;
+}
 
 /** A calendar day: 'Dec 8' or 'Dec 8, 2025'. */
 export const day = (iso: string | null | undefined): string => (iso ? formatDate(iso) : '—');
@@ -21,25 +28,13 @@ export function fullDay(iso: string): string {
  * A transaction's date in full, with the time where the bank gave one: 'Sunday, December 13, 2026 at 2:25:07 PM PST'.
  * A moment at exactly midnight UTC is a bank that only knows the day, so no time is shown for it.
  */
-export function exactWhen(date: string, occurredAt?: string | null): string {
-  const at = occurredAt ? new Date(occurredAt) : null;
-  if (at && !Number.isNaN(at.getTime()) && at.getTime() % 86_400_000 !== 0) {
-    const on = at.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' });
-    return `${on} at ${at.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit', timeZoneName: 'short' })}`;
-  }
-  const [y, m, d] = date.slice(0, 10).split('-').map(Number);
-  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
+export function exactWhen(date: string, occurredAt?: string | null, timeZone?: string | null): string {
+  return formatExactWhen(date, occurredAt, timeZone === undefined ? defaultTimeZone : timeZone);
 }
 
-/** A moment in the viewer's time zone: 'Dec 8 at 2:25 PM'. */
-export function dateTime(iso: string | null | undefined): string {
-  if (!iso) return '—';
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '—';
-  const sameYear = d.getFullYear() === new Date().getFullYear();
-  const date = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
-  const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
-  return `${date} at ${time}`;
+/** A moment in the team's (or viewer's) time zone: 'Dec 8 at 2:25 PM'. */
+export function dateTime(iso: string | null | undefined, timeZone?: string | null): string {
+  return formatDateTime(iso, timeZone === undefined ? defaultTimeZone : timeZone);
 }
 
 export function timeAgo(iso: string | null | undefined): string {

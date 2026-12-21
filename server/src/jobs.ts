@@ -2,7 +2,7 @@ import * as core from '@florin/core';
 import type { RequestHandler } from 'express';
 import { Inngest, type InngestFunction, NonRetriableError } from 'inngest';
 import { serve } from 'inngest/express';
-import { describeError, runNow, type Step, worthRetrying } from './model';
+import { type Ask, canAsk, describeError, runNow, type Step, worthRetrying } from './model';
 import type { VendorSiteFinder } from './exa';
 import type { Researcher } from './research';
 
@@ -64,6 +64,10 @@ export interface JobDeps {
   syncEveryMs?: number;
   /** Set once Photon exists. */
   replier?: Replier;
+  /** Runs a scheduled prompt against the books. */
+  ask?: Ask | null;
+  /** Delivers a scheduled prompt's output to a linked messaging channel. */
+  deliverSchedule?: (schedule: core.Schedule, output: string) => Promise<string | null>;
   /** Finds a vendor's website by its name (Exa). Without it no vendor is searched for. */
   findVendorSite?: VendorSiteFinder;
   log?: (message: string) => void;
@@ -145,6 +149,47 @@ export async function findVendorSites(
 async function saveResearch(deps: JobDeps, input: { companyId: string; name: string; website: string }): Promise<void> {
   const about = await deps.research?.({ companyId: input.companyId, name: input.name, website: input.website });
   if (about) await core.setCompanyAboutFromWebsite(deps.db, input.companyId, input.website, about);
+}
+
+/** Execute one claimed schedule run using `ask` (with durable `step` when under Inngest) and deliver the result. */
+export async function executeScheduleRun(
+  deps: Pick<JobDeps, 'db' | 'ask' | 'deliverSchedule' | 'log'>,
+  schedule: core.Schedule,
+  runId: string,
+  step: Step = runNow,
+): Promise<{ status: 'ok' | 'error'; deliveredVia?: string | null }> {
+  if (!deps.ask || !(await step('check model access', () => canAsk(deps.ask!, schedule.companyId)))) {
+    const error = 'No AI model is configured for this company.';
+    await step('record error', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'error', error }));
+    return { status: 'error' };
+  }
+  const base = core.systemCtx(deps.db, schedule.companyId, `Schedule: ${schedule.name}`);
+  const ctx: core.Ctx = {
+    ...base,
+    userId: schedule.userId ?? undefined,
+    role: 'accountant',
+    scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']),
+    actor: { kind: 'agent', id: `schedule:${schedule.id}`, label: `Schedule: ${schedule.name}`, channel: 'system' },
+  };
+  try {
+    const style = schedule.channel === 'none' ? 'markdown' : 'text';
+    const output = await deps.ask(ctx, schedule.prompt, {
+      style,
+      step,
+      context: `This is an automated scheduled run ("${schedule.name}", cron "${schedule.cron}", time zone ${schedule.timeZone}).`,
+    });
+    const deliveredVia =
+      schedule.channel !== 'none' && deps.deliverSchedule
+        ? await step('deliver output', () => deps.deliverSchedule!(schedule, output))
+        : null;
+    await step('record run', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'ok', output, deliveredVia }));
+    return { status: 'ok', deliveredVia };
+  } catch (err) {
+    const error = describeError(err);
+    await step('record error', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'error', error }));
+    deps.log?.(`schedule ${schedule.id} failed: ${error}`);
+    return { status: 'error' };
+  }
 }
 
 /** Jobs in this process: each connection syncs one at a time, and a request for one already syncing runs once after it. */
@@ -302,6 +347,24 @@ export function inlineJobs(deps: JobDeps): Jobs {
       poll.unref?.();
       const balances = setInterval(() => void refreshWallets(), BALANCES_EVERY_MS);
       balances.unref?.();
+      let checkingSchedules = false;
+      const runDueSchedules = async (): Promise<void> => {
+        if (checkingSchedules) return;
+        checkingSchedules = true;
+        try {
+          const now = new Date();
+          for (const s of await core.dueSchedules(deps.db, now)) {
+            const claimed = await core.claimScheduleRun(deps.db, s.id, now);
+            if (claimed) await executeScheduleRun(deps, claimed.schedule, claimed.run.id);
+          }
+        } catch (err) {
+          log(`scheduled prompts failed: ${(err as Error).message}`);
+        } finally {
+          checkingSchedules = false;
+        }
+      };
+      const schedulesTimer = setInterval(() => void runDueSchedules(), 60_000);
+      schedulesTimer.unref?.();
       let daily: NodeJS.Timeout | undefined;
       const scheduleDaily = (): void => {
         daily = setTimeout(() => {
@@ -316,6 +379,7 @@ export function inlineJobs(deps: JobDeps): Jobs {
       return () => {
         clearInterval(poll);
         clearInterval(balances);
+        clearInterval(schedulesTimer);
         if (daily) clearTimeout(daily);
       };
     },
@@ -619,6 +683,65 @@ export function inngestJobs(
     },
   );
 
+  const scheduledPrompts = inngest.createFunction(
+    {
+      id: 'scheduled-prompts',
+      name: 'Dispatch due cron schedules',
+      triggers: [{ cron: '* * * * *' }],
+      singleton: { mode: 'skip' },
+      retries: 0,
+    },
+    async ({ step }) => {
+      const claimed = await step.run('claim due schedules', async () => {
+        const now = new Date();
+        const due = await core.dueSchedules(deps.db, now);
+        const out: { scheduleId: string; runId: string }[] = [];
+        for (const s of due) {
+          const c = await core.claimScheduleRun(deps.db, s.id, now);
+          if (c) out.push({ scheduleId: c.schedule.id, runId: c.run.id });
+        }
+        return out;
+      });
+      if (claimed.length) {
+        await step.sendEvent(
+          'run each schedule',
+          claimed.map((c) => ({
+            name: 'ducat/schedule.run',
+            id: `schedule-run-${c.runId}`,
+            data: c,
+          })),
+        );
+      }
+      return { dispatched: claimed.length };
+    },
+  );
+
+  const runScheduleFn = inngest.createFunction(
+    {
+      id: 'run-schedule',
+      name: 'Run a scheduled prompt',
+      triggers: [{ event: 'ducat/schedule.run' }],
+      concurrency: { key: 'event.data.scheduleId', limit: 1 },
+      retries: 2,
+      timeouts: { finish: '15m' },
+    },
+    async ({ event, step }) => {
+      const { scheduleId, runId } = event.data as { scheduleId: string; runId: string };
+      const schedule = await step.run('load schedule', () => core.getScheduleById(deps.db, scheduleId));
+      if (!schedule) throw new NonRetriableError('Schedule not found.');
+      return executeScheduleRun(deps, schedule, runId, (id, run) =>
+        step.run(id, async () => {
+          try {
+            return await run();
+          } catch (err) {
+            if (!worthRetrying(err)) throw new NonRetriableError(describeError(err), { cause: err });
+            throw err;
+          }
+        }) as Promise<Awaited<ReturnType<typeof run>>>,
+      );
+    },
+  );
+
   const send = async (name: string, data: Record<string, string>, id?: string): Promise<void> => {
     await inngest.send({ name, data, ...(id ? { id } : {}) });
   };
@@ -632,7 +755,7 @@ export function inngestJobs(
     recalculated: ({ companyId }) => send('ducat/crypto.recalculated', { companyId }),
     vendorSites: ({ companyId }) => send('ducat/vendor-sites.find', { companyId }),
     start: () => () => undefined,
-    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, walletBalances, walletBalance, recalculated, research, reply, vendorSites, dailyVendorSites] }),
+    handler: serve({ client: inngest, functions: [syncFn, scheduled, backlog, sweep, daily, walletBalances, walletBalance, recalculated, research, reply, vendorSites, dailyVendorSites, scheduledPrompts, runScheduleFn] }),
     functions: {
       'sync-connection': syncFn,
       'scheduled-sync': scheduled,
@@ -644,6 +767,8 @@ export function inngestJobs(
       'imessage-reply': reply,
       'vendor-sites': vendorSites,
       'daily-vendor-sites': dailyVendorSites,
+      'scheduled-prompts': scheduledPrompts,
+      'run-schedule': runScheduleFn,
     },
   };
 }

@@ -1831,3 +1831,39 @@ export interface AmortizationSchedule {
   actorLabel: string;
   entries: AmortizationEntryRef[];
 }
+
+// ---- from core/schedules.ts
+
+export type ScheduleChannel = 'auto' | 'imessage' | 'telegram' | 'none';
+
+export interface Schedule {
+  id: string;
+  companyId: string;
+  userId: string | null;
+  name: string;
+  prompt: string;
+  cron: string;
+  timeZone: string;
+  channel: ScheduleChannel;
+  enabled: boolean;
+  nextRunAt: string | null;
+  lastRunAt: string | null;
+  lastStatus: 'ok' | 'error' | null;
+  lastResult: string | null;
+  lastError: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ScheduleRun {
+  id: string;
+  scheduleId: string;
+  companyId: string;
+  scheduledFor: string;
+  startedAt: string;
+  finishedAt: string | null;
+  status: 'running' | 'ok' | 'error';
+  output: string | null;
+  deliveredVia: string | null;
+  error: string | null;
+}

@@ -60,11 +60,18 @@ interface Generated {
 function generate(origin: string, through: string): Generated[] {
   const out: Generated[] = [];
   const add = (account: Generated['account'], date: string, n: number, amount: number, merchant: string, description?: string) => {
+    // Deterministic non-midnight UTC time so demo transactions display realistic timestamps.
+    const t = rng(`${date}:${account}:${n}:${merchant}`);
+    const hour = 14 + Math.floor(t() * 9);
+    const min = Math.floor(t() * 60);
+    const sec = 1 + Math.floor(t() * 59);
+    const occurredAt = `${date}T${String(hour).padStart(2, '0')}:${String(min).padStart(2, '0')}:${String(sec).padStart(2, '0')}Z`;
     out.push({
       account,
       txn: {
         externalId: `demo-${account}-${date}-${n}`,
         postedDate: date,
+        occurredAt,
         amount,
         description: description ?? merchant.toUpperCase(),
         merchantName: merchant,

@@ -3,7 +3,7 @@ import type { Account, Company, CompanyClient, EventType, FlorinEvent } from '@f
 import { ApiError, formatMoney } from '@florin/shared';
 import { useQueryClient } from '@tanstack/react-query';
 import { client } from '../lib/api';
-import { plural } from '../lib/format';
+import { plural, setDefaultTimeZone } from '../lib/format';
 import { useQuery } from '../lib/hooks';
 import { invalidateTopics, QueryScope, type Version } from '../lib/query';
 import { useToast } from '../ui/overlay';
@@ -242,6 +242,10 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
       quietInbox,
     };
   }, [api, company, accounts, versions, invalidate, reloadCompany, setCompanyData, path, live, quietInbox]);
+
+  useEffect(() => {
+    setDefaultTimeZone(company?.timeZone ?? null);
+  }, [company?.timeZone]);
 
   if (!value) {
     const error = companyQuery.error ?? accountsQuery.error;
