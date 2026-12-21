@@ -718,6 +718,7 @@ export function createTransactionFileParser(client: Anthropic, config: ModelConf
     if (request.fileBase64 && request.mediaType === 'application/pdf') {
       content.push({
         type: 'document',
+        title: request.fileName ?? 'statement.pdf',
         source: {
           type: 'base64',
           media_type: 'application/pdf',
