@@ -44,10 +44,18 @@ export function toChatCompletion(body: any): any {
     }
     const text = textOf(m.content);
     const images = m.content.filter((b) => b.type === 'image' && b.source?.type === 'base64');
-    if (images.length) {
+    const docs = m.content.filter((b) => b.type === 'document' && b.source?.type === 'base64');
+    if (images.length || docs.length) {
       messages.push({ role: 'user', content: [
         { type: 'text', text },
         ...images.map((b) => ({ type: 'image_url', image_url: { url: `data:${b.source.media_type};base64,${b.source.data}` } })),
+        ...docs.map((b) => ({
+          type: 'file',
+          file: {
+            filename: typeof b.title === 'string' && b.title.trim() ? b.title.trim() : 'statement.pdf',
+            file_data: `data:${b.source.media_type};base64,${b.source.data}`,
+          },
+        })),
       ] });
     } else if (text) messages.push({ role: 'user', content: text });
   }

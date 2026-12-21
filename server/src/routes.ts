@@ -1101,13 +1101,18 @@ export function companyRoutes(deps: Deps): Router {
   r.post('/import/csv', heavyLimit, async (req, res) => {
     const input = body(
       req,
-      z.object({
-        accountName: z.string().min(1),
-        kind: z.enum(['checking', 'savings', 'credit_card']).optional(),
-        csv: z.string().min(1),
-      }),
+      z
+        .object({
+          accountName: z.string().min(1),
+          kind: z.enum(['checking', 'savings', 'credit_card']).optional(),
+          csv: z.string().min(1).max(6_000_000).optional(),
+          fileData: z.string().min(1).max(8_000_000).optional(),
+          mediaType: z.enum(['application/pdf', 'text/csv', 'text/plain']).optional(),
+          fileName: z.string().max(260).optional(),
+        })
+        .refine((v) => !!(v.csv || v.fileData), { message: 'Either csv text or fileData is required.' }),
     );
-    res.status(201).json(await core.importCsv(ctxOf(req), input, { model: deps.model }));
+    res.status(201).json(await core.importCsv(ctxOf(req), input, { model: deps.model, parser: deps.parseTransactions }));
   });
   /** Re-run the categorizer over whatever is still waiting. */
   r.post('/categorize', heavyLimit, async (req, res) => {

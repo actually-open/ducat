@@ -104,6 +104,7 @@ const deps: Deps = {
   model,
   placeAccount: models.place,
   matchCategories: models.matchCategories,
+  parseTransactions: models.parseTransactions,
   ask,
   checkModelKey: (provider, key, model) => checkModelKey(provider, key, model),
   defaultModels: DEFAULT_MODELS,

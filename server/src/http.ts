@@ -19,6 +19,7 @@ import {
   type CategoryMatcher,
   type ModelSuggester,
   type ModelProvider,
+  type TransactionFileParser,
   resolveToken,
   type ResolvedToken,
   type User,
@@ -56,6 +57,8 @@ export interface Deps {
   placeAccount?: AccountPlacer;
   /** Pairs QuickBooks categories with the chart, as a first pass. Unset, the person pairs them all. */
   matchCategories?: CategoryMatcher;
+  /** Auto-parses arbitrary uploaded transaction files (CSV/TSV/XLSX/OFX/PDF) with AI. */
+  parseTransactions?: TransactionFileParser;
   /** Syncs and website reading after a request is answered. Default: run inside this process. */
   jobs?: Jobs;
   /** Answers a question with the agent loop; null when no model is configured. */
