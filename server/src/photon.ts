@@ -1013,6 +1013,22 @@ export function createPhoton(deps: PhotonDeps) {
     }
   }
 
+  /** Deliver the output of a cron schedule to a linked messaging channel when configured. */
+  async function deliverSchedule(schedule: core.Schedule, text: string): Promise<'imessage' | 'telegram' | null> {
+    if (schedule.channel === 'none' || (!line && !telegram)) return null;
+    const links = await core.linkedPhones(db, schedule.companyId);
+    const matching = links.filter((l) => {
+      if (schedule.channel === 'imessage') return l.provider === 'photon' && line !== null;
+      if (schedule.channel === 'telegram') return l.provider === 'telegram' && telegram !== null;
+      return lineFor(l) !== null;
+    });
+    // When a specific user created the schedule, deliver only to that user's link — never to another company member.
+    const preferred = schedule.userId ? matching.find((l) => l.userId === schedule.userId) : matching[0];
+    if (!preferred) return null;
+    const sent = await send(preferred, text, { kind: 'alert' });
+    return sent ? (preferred.provider === 'telegram' ? 'telegram' : 'imessage') : null;
+  }
+
   let timer: ReturnType<typeof setInterval> | null = null;
   let sweep: ReturnType<typeof setTimeout> | null = null;
   let listening = false;
@@ -1024,6 +1040,7 @@ export function createPhoton(deps: PhotonDeps) {
     assign,
     dispatch,
     notices,
+    deliverSchedule,
     receive,
     /** For the jobs: answers texts handed to them. */
     replier: { answer: (request: ReplyRequest, step: Step) => answer(request, step), failed: (request: ReplyRequest) => failed(request) },

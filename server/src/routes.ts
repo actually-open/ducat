@@ -168,6 +168,8 @@ export function companyRoutes(deps: Deps): Router {
         about: z.string().max(core.ABOUT_MAX).nullable().optional(),
         postingPolicy: z.enum(['review_all', 'auto_confident', 'auto_all']).optional(),
         fiscalYearStartMonth: z.number().int().min(1).max(12).optional(),
+        /** IANA time zone for the team (e.g. America/Los_Angeles); null or empty clears it. */
+        timeZone: z.string().max(100).nullable().optional(),
         /** Whether Ducat's customer service may look at these books. */
         supportAccess: z.boolean().optional(),
         settings: z
@@ -1316,6 +1318,47 @@ export function companyRoutes(deps: Deps): Router {
   r.delete('/messaging/:id', requireSession, async (req, res) => {
     await core.revokeLink(ctxOf(req), id(req));
     res.status(204).end();
+  });
+
+  // ------------------------------------------------------------ schedules
+  r.get('/schedules', async (req, res) => {
+    res.json({ schedules: await core.listSchedules(ctxOf(req)) });
+  });
+  r.post('/schedules', async (req, res) => {
+    const input = body(
+      req,
+      z.object({
+        name: z.string().min(1).max(120),
+        prompt: z.string().min(1).max(4000),
+        cron: z.string().min(1).max(100),
+        timeZone: z.string().max(100).nullable().optional(),
+        channel: z.enum(['auto', 'imessage', 'telegram', 'none']).optional(),
+        enabled: z.boolean().optional(),
+      }),
+    );
+    res.status(201).json(await core.createSchedule(ctxOf(req), input));
+  });
+  r.patch('/schedules/:id', async (req, res) => {
+    const input = body(
+      req,
+      z.object({
+        name: z.string().min(1).max(120).optional(),
+        prompt: z.string().min(1).max(4000).optional(),
+        cron: z.string().min(1).max(100).optional(),
+        timeZone: z.string().max(100).optional(),
+        channel: z.enum(['auto', 'imessage', 'telegram', 'none']).optional(),
+        enabled: z.boolean().optional(),
+      }),
+    );
+    res.json(await core.updateSchedule(ctxOf(req), id(req), input));
+  });
+  r.delete('/schedules/:id', async (req, res) => {
+    await core.deleteSchedule(ctxOf(req), id(req));
+    res.status(204).end();
+  });
+  r.get('/schedules/:id/runs', async (req, res) => {
+    const limit = req.query.limit ? Number(req.query.limit) : 20;
+    res.json({ runs: await core.listScheduleRuns(ctxOf(req), id(req), Number.isFinite(limit) ? limit : 20) });
   });
 
   // ------------------------------------------------------------ ask

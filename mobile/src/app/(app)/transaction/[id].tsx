@@ -1,4 +1,4 @@
-import { betweenWallets, cryptoMoves, formatDate, formatMoney, type Account, type SourceTransaction, transactionAccount, transactionTitle } from '@florin/shared';
+import { betweenWallets, cryptoMoves, formatExactWhen, formatMoney, type Account, type SourceTransaction, transactionAccount, transactionTitle } from '@florin/shared';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as WebBrowser from 'expo-web-browser';
 import { Fragment, useEffect, useRef, useState } from 'react';
@@ -335,7 +335,7 @@ function Transaction() {
 
               <Card style={s.details}>
                 {[
-                  ['Date', formatDate(txn.date)],
+                  ['Date', formatExactWhen(txn.date, txn.occurredAt, live.company?.timeZone)],
                   ['Account', transactionAccount(txn)],
                   ...(networks.length ? [[networks.length > 1 ? 'Networks' : 'Network', networks.join(', ')]] : []),
                   ...(betweenWallets(txn) ? [] : [['Direction', txn.amount > 0 ? 'Money in' : 'Money out']]),
