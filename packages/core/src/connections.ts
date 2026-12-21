@@ -1513,6 +1513,7 @@ export async function importCsv(
   const mayPostNow = ctx.role !== 'viewer' && ctx.scopes.has('ledger:post') && ctx.actor.kind !== 'agent';
   const kind: SourceKind = input.kind ?? 'checking';
   const name = input.accountName.trim() || 'Imported account';
+  const safeFileName = input.fileName?.replace(/\0/g, '').trim() || null;
 
   let txns: IncomingTransaction[] = [];
   let parsedByAi = false;
@@ -1526,7 +1527,7 @@ export async function importCsv(
       companyId: ctx.companyId,
       accountName: name,
       kind,
-      fileName: input.fileName ?? null,
+      fileName: safeFileName,
       mediaType: input.mediaType ?? 'application/pdf',
       fileBase64: input.fileData,
     });
@@ -1548,7 +1549,7 @@ export async function importCsv(
         companyId: ctx.companyId,
         accountName: name,
         kind,
-        fileName: input.fileName ?? null,
+        fileName: safeFileName,
         mediaType: input.mediaType ?? 'text/csv',
         textSample: sample,
       });
@@ -1563,7 +1564,7 @@ export async function importCsv(
           companyId: ctx.companyId,
           accountName: name,
           kind,
-          fileName: input.fileName ?? null,
+          fileName: safeFileName,
           mediaType: input.mediaType ?? 'text/csv',
           textSample: input.csv,
         });
@@ -1603,7 +1604,7 @@ export async function importCsv(
     rows: txns.length,
     imported: created.length,
     parsedByAi,
-    fileName: input.fileName ?? null,
+    fileName: safeFileName,
   });
   const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow || parsedByAi });
   return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, parsedByAi, ...categorized };
