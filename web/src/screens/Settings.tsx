@@ -49,6 +49,7 @@ import chaseLogo from '../assets/providers/chase.svg';
 import { PeopleSection } from './People';
 import { ConnectionLimitNotice, PlanSection } from './Plan';
 import { AiIntegrationsSection } from './AiIntegrations';
+import { SchedulesSection } from './SchedulesSettings';
 import citiLogo from '../assets/providers/citi.svg';
 import meowLogo from '../assets/providers/meow.svg';
 import mercuryLogo from '../assets/providers/mercury.svg';
@@ -67,6 +68,7 @@ const SECTIONS = [
   { key: 'plan', label: 'Plan' },
   { key: 'people', label: 'People' },
   { key: 'channels', label: 'Channels' },
+  { key: 'schedules', label: 'Schedules' },
   { key: 'ai', label: 'AI Integrations' },
   { key: 'profile', label: 'Profile' },
   { key: 'signin', label: 'Account Security' },
@@ -105,6 +107,9 @@ const ALIASES: Record<string, SectionKey> = {
   model: 'ai',
   models: 'ai',
   integrations: 'ai',
+  cron: 'schedules',
+  crons: 'schedules',
+  schedule: 'schedules',
 };
 /** The keys and the agent setup steps have a page of their own now; old links still land on it. */
 const MOVED_TO_API_KEYS = new Set(['agents', 'claude', 'mcp', 'tokens', 'api-keys']);
@@ -123,6 +128,7 @@ const SECTION_BODIES: Record<SectionKey, () => ReactElement> = {
   plan: () => <PlanSection />,
   people: () => <PeopleSection />,
   channels: () => <MessagingSection />,
+  schedules: () => <SchedulesSection />,
   ai: () => <AiIntegrationsSection />,
   profile: () => <ProfileSection />,
   signin: () => <SecuritySection />,
@@ -354,6 +360,37 @@ export const POLICIES: {
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
+const COMMON_TIME_ZONES: { value: string; label: string }[] = [
+  { value: 'America/Los_Angeles', label: 'Pacific Time — America/Los_Angeles' },
+  { value: 'America/Denver', label: 'Mountain Time — America/Denver' },
+  { value: 'America/Chicago', label: 'Central Time — America/Chicago' },
+  { value: 'America/New_York', label: 'Eastern Time — America/New_York' },
+  { value: 'America/Anchorage', label: 'Alaska Time — America/Anchorage' },
+  { value: 'Pacific/Honolulu', label: 'Hawaii Time — Pacific/Honolulu' },
+  { value: 'UTC', label: 'UTC' },
+  { value: 'Europe/London', label: 'London — Europe/London' },
+  { value: 'Europe/Berlin', label: 'Central European — Europe/Berlin' },
+  { value: 'Europe/Paris', label: 'Paris — Europe/Paris' },
+  { value: 'Asia/Dubai', label: 'Dubai — Asia/Dubai' },
+  { value: 'Asia/Kolkata', label: 'India — Asia/Kolkata' },
+  { value: 'Asia/Singapore', label: 'Singapore — Asia/Singapore' },
+  { value: 'Asia/Tokyo', label: 'Tokyo — Asia/Tokyo' },
+  { value: 'Australia/Sydney', label: 'Sydney — Australia/Sydney' },
+];
+
+function teamTimeZones(saved: string | null): { value: string; label: string }[] {
+  const list = [...COMMON_TIME_ZONES];
+  const seen = new Set(list.map((z) => z.value));
+  const browser = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  for (const extra of [saved, browser]) {
+    if (extra && !seen.has(extra)) {
+      list.unshift({ value: extra, label: extra });
+      seen.add(extra);
+    }
+  }
+  return list;
+}
+
 const moneyField = (minor: number | undefined): string => (minor == null ? '' : decimal(minor));
 
 function CompanySection() {
@@ -394,6 +431,7 @@ function CompanySection() {
   const research = useAction();
   const [policy, setPolicy] = useState(company.postingPolicy);
   const [fiscal, setFiscal] = useState(company.fiscalYearStartMonth);
+  const [timeZone, setTimeZone] = useState(company.timeZone ?? '');
   const [low, setLow] = useState(moneyField(company.settings.lowBalance));
   const [limit, setLimit] = useState(moneyField(company.settings.messageApprovalLimit));
   const [support, setSupport] = useState(company.supportAccess);
@@ -419,7 +457,7 @@ function CompanySection() {
     ...(limitC != null && limitC !== company.settings.messageApprovalLimit ? { messageApprovalLimit: limitC } : {}),
   };
   const changed =
-    name.trim() !== company.name || website.trim() !== savedWebsite || about.trim() !== savedAbout || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || support !== company.supportAccess || Object.keys(settingsPatch).length > 0;
+    name.trim() !== company.name || website.trim() !== savedWebsite || about.trim() !== savedAbout || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || (timeZone || null) !== company.timeZone || support !== company.supportAccess || Object.keys(settingsPatch).length > 0;
 
   const save = () =>
     action.run(async () => {
@@ -429,10 +467,12 @@ function CompanySection() {
         ...(about.trim() !== savedAbout ? { about: about.trim() || null } : {}),
         ...(policy !== company.postingPolicy ? { postingPolicy: policy } : {}),
         ...(fiscal !== company.fiscalYearStartMonth ? { fiscalYearStartMonth: fiscal } : {}),
+        ...((timeZone || null) !== company.timeZone ? { timeZone: timeZone || null } : {}),
         ...(support !== company.supportAccess ? { supportAccess: support } : {}),
         ...(Object.keys(settingsPatch).length ? { settings: settingsPatch } : {}),
       });
       setCompany(next);
+      setTimeZone(next.timeZone ?? '');
       setSupport(next.supportAccess);
       setWebsite((next.website ?? '').replace(/^https:\/\//, ''));
       // a different website is being read for what the business does, unless the owner has said so themselves
@@ -504,6 +544,16 @@ function CompanySection() {
               {MONTHS.map((m, i) => (
                 <option key={m} value={i + 1}>
                   {m}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Time zone" hint="Times across the web app, phone app, messages, and scheduled jobs are rendered in this time zone.">
+            <Select value={timeZone} onChange={(e) => setTimeZone(e.target.value)}>
+              <option value="">Browser / device default</option>
+              {teamTimeZones(company.timeZone).map((z) => (
+                <option key={z.value} value={z.value}>
+                  {z.label}
                 </option>
               ))}
             </Select>

@@ -52,6 +52,7 @@ const WANTED = {
     'TaxPackageView', 'TaxStage', 'TaxYearView',
   ],
   'amortization.ts': ['AmortizationMonth', 'AmortizationEntryRef', 'AmortizationSchedule'],
+  'schedules.ts': ['ScheduleChannel', 'Schedule', 'ScheduleRun'],
 };
 
 function extract(source, name, file) {

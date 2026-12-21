@@ -858,7 +858,7 @@ export function Transactions() {
                           <Icon name="close" size={11} />
                         </span>
                       )}
-                      <Tip text={exactWhen(t.date, t.occurredAt)}>{day(t.date)}</Tip>
+                      <Tip text={exactWhen(t.date, t.occurredAt, company.timeZone)}>{day(t.date)}</Tip>
                     </td>
                   </tr>
                 ))}
@@ -1723,7 +1723,7 @@ function TransactionDrawer({
 
           <Facts
             items={[
-              { label: 'Date', value: day(txn.date) },
+              { label: 'Date', value: exactWhen(txn.date, txn.occurredAt, company.timeZone) },
               { label: 'Account', value: betweenWallets(txn) ? transactionAccount(txn) : `${txn.sourceAccountName} · ${sourceKindLabel(txn.sourceAccountKind)}` },
               ...(txn.crypto ? [] : [{ label: 'Bank description', value: txn.description }]),
               ...(txn.merchantName ? [{ label: 'Merchant', value: txn.merchantName }] : []),

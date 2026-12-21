@@ -221,8 +221,8 @@ describe('background jobs', () => {
       const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/inngest`);
       expect(res.status).toBe(200);
       const body = (await res.json()) as { function_count?: number };
-      // the failure handler for answering texts is a function of its own
-      expect(body.function_count).toBe(13);
+      // the failure handler for answering texts is a function of its own; scheduled-prompts + run-schedule add two
+      expect(body.function_count).toBe(15);
     } finally {
       server.close();
     }

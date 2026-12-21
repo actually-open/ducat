@@ -1,4 +1,4 @@
-import { balances, formatMoney, type Connection } from '@florin/shared';
+import { balances, formatDateTime, formatMoney, type Connection } from '@florin/shared';
 import { useRouter } from 'expo-router';
 import { Fragment, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
@@ -72,11 +72,9 @@ const useStyles = themed((t) => ({
 const WIDE = 640;
 
 /** Whether a connection is still bringing transactions in, in a line. */
-function syncStatus(c: Connection): string {
+function syncStatus(c: Connection, timeZone?: string | null): string {
   if (c.status !== 'active') return `Stopped syncing${c.lastError ? `: ${c.lastError}` : ''}. Reconnect it on the web.`;
-  return c.lastSyncedAt
-    ? `Synced ${new Date(c.lastSyncedAt).toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })}`
-    : 'Connected';
+  return c.lastSyncedAt ? `Synced ${formatDateTime(c.lastSyncedAt, timeZone)}` : 'Connected';
 }
 
 /** The page's shape while it loads: the totals, then each bank, with one open beside them on a wide screen. */
@@ -160,7 +158,7 @@ export default function Accounts() {
   const linked = connections.filter((c) => c.status !== 'disconnected');
   const open = linked.find((c) => c.id === picked) ?? linked[0];
 
-  const statusOf = (c: Connection) => (syncing.includes(c.id) ? 'Syncing…' : syncStatus(c));
+  const statusOf = (c: Connection) => (syncing.includes(c.id) ? 'Syncing…' : syncStatus(c, live.company?.timeZone));
   const menuFor = (c: Connection) => (
     <ConnectionMenu
       key={c.id}
