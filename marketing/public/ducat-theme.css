@@ -1,0 +1,272 @@
+/* Ducat design language for tips.ducat.tax: warm paper, charcoal ink, burnished gold, Libre Baskerville + Inter. */
+
+@font-face {
+  font-family: 'Inter Variable';
+  src: url('/fonts/inter.woff2') format('woff2');
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Libre Baskerville Variable';
+  src: url('/fonts/libre-baskerville.woff2') format('woff2');
+  font-weight: 400 700;
+  font-display: swap;
+}
+
+:root {
+  --bg: #fbf9f2;
+  --face: #ffffff;
+  --surface-2: #f4f1e6;
+  --ink: #1e1e1b;
+  --muted: #5d5c56;
+  --rule: #dcd3bf;
+  --hair: #eae3d2;
+  --acc: #b39762;
+  --accText: #8c703c;
+  --gold: #d5bf90;
+  --r: 14px;
+  --f: 'Inter Variable', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  --c: 'Libre Baskerville Variable', 'Libre Baskerville', Georgia, 'Times New Roman', serif;
+}
+
+::selection {
+  background: var(--gold);
+  color: var(--ink);
+}
+
+body {
+  background: var(--bg);
+  color: var(--ink);
+  font-family: var(--f);
+  letter-spacing: -0.015em;
+}
+
+/* Header bar matching ducat.tax */
+body > .w:first-of-type {
+  max-width: none;
+  padding: 0;
+  background: rgba(251, 249, 242, 0.92);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--rule);
+  position: sticky;
+  top: 0;
+  z-index: 40;
+}
+
+body > .w:first-of-type > .bar {
+  max-width: 1180px;
+  margin: 0 auto;
+  padding: 16px max(4vw, 16px);
+}
+
+.logo {
+  font-family: var(--f);
+  font-weight: 600;
+  font-size: 16px;
+  letter-spacing: -0.02em;
+  gap: 10px;
+}
+
+.logo .ducat-tag {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  border: 1px solid var(--rule);
+  letter-spacing: 0;
+}
+
+.links {
+  gap: 24px;
+  font-size: 14px;
+  font-weight: 500;
+  align-items: center;
+}
+
+.links a.ducat-cta {
+  background: var(--ink);
+  color: #f7f7f5;
+  padding: 7px 15px;
+  border-radius: 999px;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-decoration: none;
+  transition: background 150ms ease;
+}
+
+.links a.ducat-cta:hover {
+  background: #34342f;
+  text-decoration: none;
+}
+
+/* Editorial serif headlines & figures */
+h1 {
+  font-family: var(--c);
+  font-weight: 400;
+  font-size: clamp(38px, 5.8vw, 72px);
+  line-height: 1.06;
+  letter-spacing: -0.035em;
+  max-width: 16ch;
+}
+
+h2 {
+  font-family: var(--c);
+  font-weight: 400;
+  letter-spacing: -0.025em;
+}
+
+.lede {
+  color: var(--muted);
+  font-size: clamp(16px, 1.45vw, 19px);
+  line-height: 1.55;
+}
+
+.hero {
+  padding-top: 40px;
+}
+
+/* Warm cards & plates */
+.plate {
+  background: var(--face);
+  border: 1px solid var(--rule);
+  border-radius: var(--r);
+  box-shadow: 0 1px 2px rgba(30, 30, 27, 0.04);
+}
+
+.scale {
+  padding: 20px 22px 12px;
+  margin-top: 34px;
+}
+
+/* Timeline rail */
+.rail {
+  border-top: 1.5px solid var(--ink);
+  margin-top: 22px;
+}
+
+.rail button:before {
+  background: var(--bg);
+  border-color: var(--ink);
+}
+
+.rail button.today:before {
+  background: var(--ink);
+}
+
+.rail button[aria-pressed='true']:before {
+  background: var(--acc);
+  border-color: var(--acc);
+}
+
+.rail b {
+  font-family: var(--c);
+  font-weight: 400;
+  font-size: clamp(24px, 2.5vw, 34px);
+}
+
+/* Pill buttons & filter chips (Ducat brand.css) */
+.btn,
+button.btn,
+a.btn {
+  border-radius: 999px !important;
+  background: var(--ink);
+  color: #f7f7f5;
+  border-color: var(--ink);
+  font-weight: 500;
+}
+
+.btn:hover,
+button.btn:hover,
+a.btn:hover {
+  background: #34342f;
+}
+
+.key,
+.sv,
+.chip,
+.pill {
+  border-radius: 999px !important;
+}
+
+.key {
+  background: var(--face);
+  border-color: var(--rule);
+}
+
+.key:hover {
+  border-color: var(--ink);
+}
+
+.key[aria-pressed='true'] {
+  background: var(--ink);
+  color: #f7f7f5;
+  border-color: var(--ink);
+}
+
+.key[aria-pressed='true'] i {
+  background: var(--gold);
+  border-color: var(--gold);
+}
+
+.sv {
+  background: var(--surface-2);
+  border-color: var(--rule);
+}
+
+.sv[aria-pressed='true'] {
+  background: #efe8d8;
+  border-color: var(--acc);
+  color: var(--ink);
+}
+
+input[type='search'],
+input[type='email'],
+input[type='text'],
+select {
+  border-radius: 10px;
+  background: var(--face);
+  border-color: var(--rule);
+}
+
+input:focus,
+select:focus {
+  border-color: var(--ink);
+  outline: none;
+}
+
+/* Break rows */
+.row,
+.it {
+  border-color: var(--hair);
+}
+
+.it:hover {
+  background: rgba(213, 191, 144, 0.14);
+}
+
+.upto b,
+.big,
+.num {
+  font-family: var(--c);
+  font-weight: 400;
+}
+
+/* Footer */
+footer {
+  background: #f4f1e6;
+  border-top: 1px solid var(--rule);
+  margin-top: 64px;
+}
+
+footer h2 {
+  font-family: var(--f);
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  font-weight: 600;
+}
