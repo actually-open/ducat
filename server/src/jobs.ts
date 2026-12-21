@@ -163,11 +163,23 @@ export async function executeScheduleRun(
     await step('record error', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'error', error }));
     return { status: 'error' };
   }
+  let role: core.Role = 'accountant';
+  if (schedule.userId) {
+    const memberRole = await step('check creator access', () => core.membership(deps.db, schedule.userId!, schedule.companyId));
+    if (!memberRole || memberRole === 'viewer') {
+      const error = !memberRole
+        ? 'Schedule creator is no longer a member of this company.'
+        : 'Schedule creator no longer has permission to run schedules.';
+      await step('record error', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'error', error }));
+      return { status: 'error' };
+    }
+    role = memberRole;
+  }
   const base = core.systemCtx(deps.db, schedule.companyId, `Schedule: ${schedule.name}`);
   const ctx: core.Ctx = {
     ...base,
     userId: schedule.userId ?? undefined,
-    role: 'accountant',
+    role,
     scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']),
     actor: { kind: 'agent', id: `schedule:${schedule.id}`, label: `Schedule: ${schedule.name}`, channel: 'system' },
   };
