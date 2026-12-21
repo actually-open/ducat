@@ -58,6 +58,7 @@ export function xlsxToCsv(bytes: Uint8Array): string {
 
     const dateColumns = new Set<number>();
     const output: string[] = [];
+    let outputChars = 0;
     for (const row of rows) {
       const fields: string[] = [];
       for (const cell of row.querySelectorAll('c')) {
@@ -78,7 +79,14 @@ export function xlsxToCsv(bytes: Uint8Array): string {
         if (value.length > 4000) value = value.slice(0, 4000);
         fields[i] = `"${value.replaceAll('"', '""')}"`;
       }
-      if (fields.some((f) => f && f !== '""')) output.push(fields.join(','));
+      if (fields.some((f) => f && f !== '""')) {
+        const line = fields.join(',');
+        outputChars += line.length + 1;
+        if (outputChars > 5_500_000) {
+          throw new Error('Workbook expands to more than 5.5 MB of text. Split it into smaller exports.');
+        }
+        output.push(line);
+      }
     }
     if (output.length > 0) return output.join('\n');
   }
