@@ -1102,29 +1102,30 @@ export async function balanceCheck(ctx: Ctx): Promise<BalanceCheck[]> {
   });
 }
 
-// ---------------------------------------------------------------- CSV import
+// ---------------------------------------------------------------- CSV & file import
 
-/** Minimal RFC 4180 parser: quoted fields, escaped quotes, CRLF. */
-export function parseCsv(text: string): string[][] {
+/** Minimal RFC 4180 parser: quoted fields, escaped quotes, CRLF, configurable delimiter. */
+export function parseDelimited(text: string, delimiter: ',' | ';' | '\t' | '|' = ','): string[][] {
+  const clean = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
   const rows: string[][] = [];
   let field = '';
   let row: string[] = [];
   let quoted = false;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!;
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i]!;
     if (quoted) {
       if (ch === '"') {
-        if (text[i + 1] === '"') {
+        if (clean[i + 1] === '"') {
           field += '"';
           i++;
         } else quoted = false;
       } else field += ch;
     } else if (ch === '"') quoted = true;
-    else if (ch === ',') {
+    else if (ch === delimiter) {
       row.push(field);
       field = '';
     } else if (ch === '\n' || ch === '\r') {
-      if (ch === '\r' && text[i + 1] === '\n') i++;
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
       row.push(field);
       field = '';
       if (row.some((f) => f.trim() !== '')) rows.push(row);
@@ -1136,24 +1137,103 @@ export function parseCsv(text: string): string[][] {
   return rows;
 }
 
-function parseDate(value: string): string | null {
+/** Minimal RFC 4180 parser: quoted fields, escaped quotes, CRLF. */
+export function parseCsv(text: string): string[][] {
+  return parseDelimited(text, ',');
+}
+
+const MONTH_ABBR: Record<string, string> = {
+  jan: '01', january: '01',
+  feb: '02', february: '02',
+  mar: '03', march: '03',
+  apr: '04', april: '04',
+  may: '05',
+  jun: '06', june: '06',
+  jul: '07', july: '07',
+  aug: '08', august: '08',
+  sep: '09', sept: '09', september: '09',
+  oct: '10', october: '10',
+  nov: '11', november: '11',
+  dec: '12', december: '12',
+};
+
+function validYmd(y: number, m: number, d: number): string | null {
+  if (y < 1900 || y > 2200 || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
+
+function parseFlexibleDate(
+  value: string,
+  dateOrder: 'mdy' | 'dmy' | 'ymd' | null = null,
+): { postedDate: string; occurredAt?: string } | null {
   const v = value.trim();
-  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(v);
-  if (m) return `${m[1]}-${m[2]!.padStart(2, '0')}-${m[3]!.padStart(2, '0')}`;
-  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2,4})/.exec(v);
+  if (!v) return null;
+
+  // ISO date or timestamp: 2026-12-20 or 2026-12-20T14:35:00Z / 2026-12-20 14:35:00
+  let m = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})(?:[T\s](\d{1,2}:\d{2}(?::\d{2})?(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?))?/.exec(v);
   if (m) {
-    const year = m[3]!.length === 2 ? `20${m[3]}` : m[3]!;
-    return `${year}-${m[1]!.padStart(2, '0')}-${m[2]!.padStart(2, '0')}`;
+    const postedDate = validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    if (!postedDate) return null;
+    if (m[4]) {
+      const iso = `${postedDate}T${m[4]}${/[Zz]|[+-]\d{2}:?\d{2}$/.test(m[4]) ? '' : 'Z'}`;
+      const d = new Date(iso);
+      if (!Number.isNaN(d.getTime())) return { postedDate, occurredAt: d.toISOString() };
+    }
+    return { postedDate };
   }
+
+  // Compact YYYYMMDD
+  m = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
+  if (m) {
+    const postedDate = validYmd(Number(m[1]), Number(m[2]), Number(m[3]));
+    return postedDate ? { postedDate } : null;
+  }
+
+  // Slash or dash numeric: MM/DD/YYYY or DD/MM/YYYY
+  m = /^(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})/.exec(v);
+  if (m) {
+    const a = Number(m[1]);
+    const b = Number(m[2]);
+    const year = m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+    const useDmy = dateOrder === 'dmy' || (dateOrder !== 'mdy' && a > 12 && b <= 12);
+    const postedDate = useDmy ? validYmd(year, b, a) : validYmd(year, a, b);
+    return postedDate ? { postedDate } : null;
+  }
+
+  // Named month: "Dec 20, 2026" or "December 20 2026"
+  m = /^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})/.exec(v);
+  if (m) {
+    const mo = MONTH_ABBR[m[1]!.toLowerCase()];
+    if (mo) {
+      const postedDate = validYmd(Number(m[3]), Number(mo), Number(m[2]));
+      return postedDate ? { postedDate } : null;
+    }
+  }
+
+  // Day first named month: "20 Dec 2026" or "20-Dec-2026"
+  m = /^(\d{1,2})[\s-]+([A-Za-z]{3,9})\.?[\s,-]+(\d{2,4})/.exec(v);
+  if (m) {
+    const mo = MONTH_ABBR[m[2]!.toLowerCase()];
+    if (mo) {
+      const year = m[3]!.length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
+      const postedDate = validYmd(year, Number(mo), Number(m[1]));
+      return postedDate ? { postedDate } : null;
+    }
+  }
+
   return null;
 }
 
 function parseAmount(value: string | undefined): number | null {
   if (value == null) return null;
-  const v = value.trim().replace(/[$,\s]/g, '');
+  let v = value.trim();
   if (v === '') return null;
-  const negative = /^\(.*\)$/.test(v) || v.startsWith('-');
-  const n = Number(v.replace(/[()\-+]/g, ''));
+  const trailingMinus = v.endsWith('-');
+  const negative = /^\(.*\)$/.test(v) || v.startsWith('-') || trailingMinus;
+  // Strip currency symbols/codes, spaces, parens, signs
+  v = v.replace(/^[A-Z]{3}\s*/i, '').replace(/\s*[A-Z]{3}$/i, '').replace(/[$€£¥,\s()\-+]/g, '');
+  if (v === '') return null;
+  const n = Number(v);
   if (!Number.isFinite(n)) return null;
   const minor = Math.round(n * 100);
   return negative ? -minor : minor;
@@ -1161,6 +1241,143 @@ function parseAmount(value: string | undefined): number | null {
 
 const find = (header: string[], names: string[]): number =>
   header.findIndex((h) => names.includes(h.trim().toLowerCase()));
+
+export interface TabularMapping {
+  delimiter: ',' | ';' | '\t' | '|';
+  /** 0-based row index of the header in non-empty rows, or -1 if the file has no header row. */
+  headerRowIndex: number;
+  dateColumn: number;
+  descriptionColumns: number[];
+  amountColumn: number | null;
+  debitColumn: number | null;
+  creditColumn: number | null;
+  typeColumn?: number | null;
+  debitKeywords?: string[];
+  creditKeywords?: string[];
+  /** True when positive numbers in amountColumn represent money out (common on credit card exports). */
+  invertSign?: boolean;
+  idColumn?: number | null;
+  merchantColumn?: number | null;
+  networkColumn?: number | null;
+  txHashColumn?: number | null;
+  dateOrder?: 'mdy' | 'dmy' | 'ymd' | null;
+}
+
+export interface ParsedTransactionRow {
+  postedDate: string;
+  occurredAt?: string | null;
+  description: string;
+  merchantName?: string | null;
+  /** Signed decimal amount in major units (negative = money out, positive = money in). */
+  amount: number;
+  externalId?: string | null;
+  network?: string | null;
+  txHash?: string | null;
+}
+
+export interface TransactionFileParseRequest {
+  companyId: string;
+  accountName: string;
+  kind: SourceKind;
+  fileName?: string | null;
+  mediaType?: string | null;
+  textSample?: string | null;
+  fileBase64?: string | null;
+}
+
+export type TransactionFileParseResult =
+  | { mode: 'mapping'; mapping: TabularMapping }
+  | { mode: 'transactions'; transactions: ParsedTransactionRow[] };
+
+/** Optional AI parser that infers a column mapping for arbitrary tabular files or extracts rows from PDFs/non-CSV statements. */
+export type TransactionFileParser = (request: TransactionFileParseRequest) => Promise<TransactionFileParseResult | null>;
+
+function makeExternalId(base: string, seen: Map<string, number>): string {
+  const n = (seen.get(base) ?? 0) + 1;
+  seen.set(base, n);
+  return createHash('sha1').update(`${base}|${n}`).digest('hex').slice(0, 24);
+}
+
+/** Apply an AI-inferred column mapping deterministically across all rows of a delimited file. */
+export function applyTabularMapping(text: string, mapping: TabularMapping): IncomingTransaction[] {
+  const rows = parseDelimited(text, mapping.delimiter);
+  const start = mapping.headerRowIndex >= 0 ? mapping.headerRowIndex + 1 : 0;
+  const out: IncomingTransaction[] = [];
+  const seen = new Map<string, number>();
+  const debitKw = (mapping.debitKeywords ?? ['debit', 'dr', 'withdrawal', 'out', 'charge', 'purchase', 'sale', 'fee']).map((s) => s.toLowerCase());
+  const creditKw = (mapping.creditKeywords ?? ['credit', 'cr', 'deposit', 'in', 'payment', 'refund', 'return']).map((s) => s.toLowerCase());
+
+  for (let i = start; i < rows.length; i++) {
+    const r = rows[i]!;
+    const parsedDate = parseFlexibleDate(r[mapping.dateColumn] ?? '', mapping.dateOrder ?? null);
+    if (!parsedDate) continue;
+
+    let value: number | null = mapping.amountColumn != null && mapping.amountColumn >= 0 ? parseAmount(r[mapping.amountColumn]) : null;
+    if (value != null) {
+      if (mapping.typeColumn != null && mapping.typeColumn >= 0) {
+        const flag = (r[mapping.typeColumn] ?? '').trim().toLowerCase();
+        if (flag && debitKw.some((k) => flag === k || flag.includes(k))) value = -Math.abs(value);
+        else if (flag && creditKw.some((k) => flag === k || flag.includes(k))) value = Math.abs(value);
+      } else if (mapping.invertSign) {
+        value = -value;
+      }
+    } else {
+      const d = mapping.debitColumn != null && mapping.debitColumn >= 0 ? parseAmount(r[mapping.debitColumn]) : null;
+      const c = mapping.creditColumn != null && mapping.creditColumn >= 0 ? parseAmount(r[mapping.creditColumn]) : null;
+      value = (c ? Math.abs(c) : 0) - (d ? Math.abs(d) : 0);
+    }
+    if (!value) continue;
+
+    const descParts = mapping.descriptionColumns
+      .filter((idx) => idx >= 0)
+      .map((idx) => (r[idx] ?? '').trim())
+      .filter(Boolean);
+    const description = descParts.join(' — ') || 'Imported transaction';
+    const merchantName = mapping.merchantColumn != null && mapping.merchantColumn >= 0 ? (r[mapping.merchantColumn] ?? '').trim() || null : null;
+    const rawId = mapping.idColumn != null && mapping.idColumn >= 0 ? (r[mapping.idColumn] ?? '').trim() : '';
+    const base = rawId || `${parsedDate.postedDate}|${value}|${description}`;
+    out.push({
+      externalId: makeExternalId(base, seen),
+      postedDate: parsedDate.postedDate,
+      occurredAt: parsedDate.occurredAt ?? null,
+      amount: value,
+      description,
+      merchantName,
+      raw: r,
+      network: mapping.networkColumn != null && mapping.networkColumn >= 0 ? (r[mapping.networkColumn] ?? '').trim() || null : null,
+      txHash: mapping.txHashColumn != null && mapping.txHashColumn >= 0 ? (r[mapping.txHashColumn] ?? '').trim() || null : null,
+    });
+  }
+  return out;
+}
+
+/** Convert AI-extracted transaction rows (e.g. from PDF or OFX statements) into deduplicated IncomingTransactions. */
+export function parsedRowsToIncoming(rows: ParsedTransactionRow[]): IncomingTransaction[] {
+  const out: IncomingTransaction[] = [];
+  const seen = new Map<string, number>();
+  for (const r of rows) {
+    const parsedDate = parseFlexibleDate(r.postedDate);
+    if (!parsedDate) continue;
+    if (!Number.isFinite(r.amount)) continue;
+    const value = Math.round(r.amount * 100);
+    if (!value) continue;
+    const description = r.description.trim() || 'Imported transaction';
+    const occurredAt = r.occurredAt && !Number.isNaN(Date.parse(r.occurredAt)) ? new Date(r.occurredAt).toISOString() : parsedDate.occurredAt ?? null;
+    const base = r.externalId?.trim() || `${parsedDate.postedDate}|${value}|${description}`;
+    out.push({
+      externalId: makeExternalId(base, seen),
+      postedDate: parsedDate.postedDate,
+      occurredAt,
+      amount: value,
+      description,
+      merchantName: r.merchantName?.trim() || null,
+      raw: r,
+      network: r.network?.trim() || null,
+      txHash: r.txHash?.trim() || null,
+    });
+  }
+  return out;
+}
 
 /**
  * Turn a bank's CSV export into transactions. Recognizes the usual column
@@ -1193,8 +1410,8 @@ export function csvToTransactions(text: string): IncomingTransaction[] {
   const out: IncomingTransaction[] = [];
   const seen = new Map<string, number>();
   for (const r of rows) {
-    const postedDate = parseDate(r[date] ?? '');
-    if (!postedDate) continue;
+    const parsedDate = parseFlexibleDate(r[date] ?? '');
+    if (!parsedDate) continue;
     let value = amount >= 0 ? parseAmount(r[amount]) : null;
     if (value == null) {
       const d = debit >= 0 ? parseAmount(r[debit]) : null;
@@ -1204,13 +1421,11 @@ export function csvToTransactions(text: string): IncomingTransaction[] {
     if (!value) continue;
     const description = (r[desc] ?? '').trim() || 'Imported transaction';
     // a stable id so importing the same file twice changes nothing
-    const base = id >= 0 && r[id]?.trim() ? r[id]!.trim() : `${postedDate}|${value}|${description}`;
-    const n = (seen.get(base) ?? 0) + 1;
-    seen.set(base, n);
-    const externalId = createHash('sha1').update(`${base}|${n}`).digest('hex').slice(0, 24);
+    const base = id >= 0 && r[id]?.trim() ? r[id]!.trim() : `${parsedDate.postedDate}|${value}|${description}`;
     out.push({
-      externalId,
-      postedDate,
+      externalId: makeExternalId(base, seen),
+      postedDate: parsedDate.postedDate,
+      occurredAt: parsedDate.occurredAt ?? null,
       amount: value,
       description,
       merchantName: null,
@@ -1222,19 +1437,84 @@ export function csvToTransactions(text: string): IncomingTransaction[] {
   return out;
 }
 
-/** Import a CSV into a named account, creating the connection and account on first use. */
+function sampleTextForAi(text: string): string {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim() !== '');
+  // If the whole file is small (e.g. OFX/JSON or a short statement), send it all up to 24 KB;
+  // for large tabular exports, send the first 35 non-empty lines so AI infers the column mapping fast.
+  if (text.length <= 16_000 && lines.length <= 60) return text;
+  return lines.slice(0, 35).join('\n').slice(0, 16_000);
+}
+
+/** Import a CSV, XLSX-converted CSV, PDF statement, or arbitrary text export into a named account. */
 export async function importCsv(
   ctx: Ctx,
-  input: { accountName: string; kind?: SourceKind; csv: string },
-  opts: { model?: ModelSuggester | null } = {},
-): Promise<{ sourceAccountId: string; imported: number; duplicates: number } & CategorizeResult> {
+  input: {
+    accountName: string;
+    kind?: SourceKind;
+    csv?: string;
+    fileData?: string;
+    mediaType?: string;
+    fileName?: string;
+  },
+  opts: { model?: ModelSuggester | null; parser?: TransactionFileParser | null } = {},
+): Promise<{ sourceAccountId: string; imported: number; duplicates: number; parsedByAi: boolean } & CategorizeResult> {
   // An agent that may only propose may import, but what it imports only fills the review queue: the lines
   // come from a file, not a bank, so nothing posts on their word until someone who may post approves it.
   requirePropose(ctx);
   const mayPostNow = ctx.role !== 'viewer' && ctx.scopes.has('ledger:post') && ctx.actor.kind !== 'agent';
-  const txns = csvToTransactions(input.csv);
-  if (txns.length === 0) fail('validation', 'No transactions found in the file.');
+  const kind: SourceKind = input.kind ?? 'checking';
   const name = input.accountName.trim() || 'Imported account';
+
+  let txns: IncomingTransaction[] = [];
+  let parsedByAi = false;
+  let deterministicError: unknown = null;
+
+  if (input.fileData) {
+    if (!opts.parser) {
+      fail('validation', 'AI file parsing requires an AI model to be configured in Settings.');
+    }
+    const parsed = await opts.parser({
+      companyId: ctx.companyId,
+      accountName: name,
+      kind,
+      fileName: input.fileName ?? null,
+      mediaType: input.mediaType ?? 'application/pdf',
+      fileBase64: input.fileData,
+    });
+    if (!parsed) {
+      fail('validation', 'AI file parsing requires an AI model to be configured in Settings.');
+    }
+    txns = parsed.mode === 'transactions' ? parsedRowsToIncoming(parsed.transactions) : [];
+    parsedByAi = true;
+  } else if (input.csv?.trim()) {
+    try {
+      txns = csvToTransactions(input.csv);
+    } catch (err) {
+      deterministicError = err;
+    }
+    if (txns.length === 0 && opts.parser) {
+      const parsed = await opts.parser({
+        companyId: ctx.companyId,
+        accountName: name,
+        kind,
+        fileName: input.fileName ?? null,
+        mediaType: input.mediaType ?? 'text/csv',
+        textSample: sampleTextForAi(input.csv),
+      });
+      if (parsed) {
+        txns =
+          parsed.mode === 'mapping'
+            ? applyTabularMapping(input.csv, parsed.mapping)
+            : parsedRowsToIncoming(parsed.transactions);
+        if (txns.length > 0) parsedByAi = true;
+      }
+    }
+    if (txns.length === 0 && deterministicError) throw deterministicError;
+  } else {
+    fail('validation', 'The file is empty.');
+  }
+
+  if (txns.length === 0) fail('validation', 'No transactions found in the file.');
   let [conn] = await ctx.db.query<{ id: string }>(
     `select id from connections where company_id = $1 and provider = 'csv' and status = 'active' limit 1`,
     [ctx.companyId],
@@ -1248,13 +1528,18 @@ export async function importCsv(
   const sourceAccountId = await ensureSourceAccount(ctx.db, ctx.companyId, conn!.id, {
     externalId: `csv:${name.toLowerCase()}`,
     name,
-    kind: input.kind ?? 'checking',
+    kind,
   });
   const { created } = await ingestTransactions(ctx, sourceAccountId, txns);
   await ctx.db.query(`update connections set last_synced_at = now() where id = $1`, [conn!.id]);
-  await audit(ctx, 'import.csv', 'source_account', sourceAccountId, { rows: txns.length, imported: created.length });
+  await audit(ctx, 'import.csv', 'source_account', sourceAccountId, {
+    rows: txns.length,
+    imported: created.length,
+    parsedByAi,
+    fileName: input.fileName ?? null,
+  });
   const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow });
-  return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, ...categorized };
+  return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, parsedByAi, ...categorized };
 }
 
 /**

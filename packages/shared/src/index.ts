@@ -314,6 +314,7 @@ export interface CsvImportOutcome extends CategorizeResult {
   sourceAccountId: string;
   imported: number;
   duplicates: number;
+  parsedByAi?: boolean;
 }
 
 export interface ProviderInfo {
@@ -815,8 +816,14 @@ export function createClient(options: ClientOptions = {}) {
         applyQuickBooks: (id: string, batch: string, mapping: QbMapping, decisions: QbDecision[]) =>
           post<QbRun>(`${c}/quickbooks/runs/${id}/apply`, { batch, mapping, decisions }),
         undoQuickBooks: (id: string) => post<QbRun>(`${c}/quickbooks/runs/${id}/undo`, { confirm: true }),
-        importCsv: (body: { accountName: string; kind?: 'checking' | 'savings' | 'credit_card'; csv: string }) =>
-          post<CsvImportOutcome>(`${c}/import/csv`, body),
+        importCsv: (body: {
+          accountName: string;
+          kind?: 'checking' | 'savings' | 'credit_card';
+          csv?: string;
+          fileData?: string;
+          mediaType?: 'application/pdf' | 'text/csv' | 'text/plain';
+          fileName?: string;
+        }) => post<CsvImportOutcome>(`${c}/import/csv`, body),
 
         /** Poll for what happened since an event id. Call with no argument first to get `latest`. */
         events: (after?: number) => get<{ latest: number; events: FlorinEvent[] }>(`${c}/events`, { after }),

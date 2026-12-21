@@ -3,7 +3,7 @@ import { getAccount, listAccounts } from './accounts';
 import { getCompany } from './auth';
 import { CHART_KINDS, CHART_SOURCES, chartFromSource, chartSeries, createChart, summarizeChart } from './charts';
 import type { ModelSuggester } from './categorizer';
-import { balanceCheck, importCsv, listConnections, syncConnection } from './connections';
+import { balanceCheck, importCsv, listConnections, syncConnection, type TransactionFileParser } from './connections';
 import { proposeDigitalAssetRevaluation } from './crypto';
 import { categorizeCrypto, getCryptoTransaction, listCryptoAccounts, listCryptoTransactions, mapCryptoAccount } from './crypto-ledger';
 import { type Ctx, FlorinError, requirePost, requirePropose, requireRead, type Scope } from './ctx';
@@ -67,6 +67,8 @@ export interface ToolEnv {
   /** Base URL of the web app, for links back to the same object. */
   webUrl: string;
   model?: ModelSuggester | null;
+  /** Optional AI parser for arbitrary transaction CSV/TSV/OFX/PDF files. */
+  parseTransactions?: TransactionFileParser | null;
   /** Stores a file and attaches it to a transaction; only where the server has file storage to hand. */
   attachFile?: (ctx: Ctx, transactionId: string, file: { name: string; bytes: Uint8Array }) => Promise<StoredFile>;
   /** QuickBooks Online and category matching; only where the server can reach them. */
@@ -1448,10 +1450,15 @@ export const TOOLS: ToolDef<any>[] = [
       csv: z.string().min(1).describe('The CSV content.'),
     },
     run: async (ctx, i, env) => {
-      const r = await importCsv(ctx, { accountName: i.account_name, kind: i.kind, csv: i.csv }, { model: env.model });
+      const r = await importCsv(
+        ctx,
+        { accountName: i.account_name, kind: i.kind, csv: i.csv },
+        { model: env.model, parser: env.parseTransactions },
+      );
       return {
         imported: r.imported,
         duplicates_skipped: r.duplicates,
+        parsed_by_ai: r.parsedByAi,
         posted_automatically: r.posted.length,
         waiting_for_review: r.queued.length,
         url: link(env, ctx, '/transactions'),

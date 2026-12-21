@@ -6,6 +6,7 @@ import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } 
 import { parseMoney } from '@florin/shared';
 import type { BalanceCheck, Company, Connection, MessagingLink, ProviderInfo, SourceAccount, SyncOutcome } from '@florin/shared';
 import { client, errorMessage } from '../lib/api';
+import { fileToBase64, xlsxToCsv } from '../lib/spreadsheet';
 import { dateTime, day, decimal, plural, sourceKindLabel, timeAgo } from '../lib/format';
 import { useAction, useDocumentTitle, usePolling, useQuery } from '../lib/hooks';
 import { q as queries } from '../lib/queries';
@@ -2385,13 +2386,14 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
   const [accountName, setAccountName] = useState('');
   const [kind, setKind] = useState<'checking' | 'savings' | 'credit_card'>('checking');
   const [csv, setCsv] = useState('');
+  const [binaryFile, setBinaryFile] = useState<{ data: string; mediaType: 'application/pdf'; name: string } | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const file = useRef<HTMLInputElement>(null);
   const action = useAction();
 
   const rows = useMemo(() => csv.split(/\r?\n/).filter((l) => l.trim()).length, [csv]);
-  const ready = !!accountName.trim() && rows >= 2;
+  const ready = !!accountName.trim() && (!!binaryFile || rows >= 2);
 
   const read = async (f: File | undefined) => {
     setFileError(null);
@@ -2401,11 +2403,23 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
       return;
     }
     try {
-      setCsv(await f.text());
+      const lower = f.name.toLowerCase();
+      if (lower.endsWith('.pdf') || f.type === 'application/pdf') {
+        const data = await fileToBase64(f);
+        setBinaryFile({ data, mediaType: 'application/pdf', name: f.name });
+        setCsv('');
+      } else if (lower.endsWith('.xlsx')) {
+        const extracted = xlsxToCsv(new Uint8Array(await f.arrayBuffer()));
+        setBinaryFile(null);
+        setCsv(extracted);
+      } else {
+        setBinaryFile(null);
+        setCsv(await f.text());
+      }
       setFileName(f.name);
       if (!accountName.trim()) setAccountName(f.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '));
-    } catch {
-      setFileError('That file could not be read.');
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'That file could not be read.');
     }
   };
 
@@ -2413,8 +2427,11 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
     action.run(async () => {
       const name = accountName.trim();
       quietInbox();
-      const outcome = await api.importCsv({ accountName: name, kind, csv });
+      const outcome = binaryFile
+        ? await api.importCsv({ accountName: name, kind, fileData: binaryFile.data, mediaType: binaryFile.mediaType, fileName: binaryFile.name })
+        : await api.importCsv({ accountName: name, kind, csv, fileName: fileName ?? undefined });
       setCsv('');
+      setBinaryFile(null);
       setFileName(null);
       if (file.current) file.current.value = '';
       onImported(outcome, name);
@@ -2442,26 +2459,40 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
           </Field>
         </div>
         <Field
-          label="Statement"
-          hint={rows >= 2 ? `${plural(rows - 1, 'row')} after the header${fileName ? `, from ${fileName}` : ''}.` : undefined}
+          label="Statement file"
+          hint={
+            binaryFile
+              ? `${binaryFile.name} — will be auto-parsed with AI.`
+              : rows >= 2
+                ? `${plural(rows - 1, 'row')} after the header${fileName ? `, from ${fileName}` : ''}. Non-standard layouts are auto-parsed with AI.`
+                : 'Any bank CSV, TSV, Excel (.xlsx), PDF statement, or OFX/QBO export — Ducat auto-parses arbitrary layouts with AI.'
+          }
           error={fileError}
         >
           <span className="file-row">
-            <input ref={file} type="file" accept=".csv,text/csv,text/plain" className="file-input" onChange={(e) => void read(e.target.files?.[0])} />
+            <input
+              ref={file}
+              type="file"
+              accept=".csv,.tsv,.txt,.xlsx,.pdf,.ofx,.qbo,.json,text/csv,text/plain,application/pdf,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              className="file-input"
+              onChange={(e) => void read(e.target.files?.[0])}
+            />
           </span>
         </Field>
-        <Textarea
-          rows={6}
-          className="mono"
-          value={csv}
-          onChange={(e) => {
-            setCsv(e.target.value);
-            setFileName(null);
-          }}
-          placeholder={'Date,Description,Amount\n2026-12-01,OFFICE SUPPLY CO,-84.20\n2026-12-03,CLIENT PAYMENT,2500.00'}
-          aria-label="CSV contents"
-          spellCheck={false}
-        />
+        {!binaryFile && (
+          <Textarea
+            rows={6}
+            className="mono"
+            value={csv}
+            onChange={(e) => {
+              setCsv(e.target.value);
+              setFileName(null);
+            }}
+            placeholder={'Date,Description,Amount\n2026-12-01,OFFICE SUPPLY CO,-84.20\n2026-12-03,CLIENT PAYMENT,2500.00'}
+            aria-label="Statement contents"
+            spellCheck={false}
+          />
+        )}
         <FormError message={action.error} />
         <Button variant="primary" type="submit" icon="download" className="btn-block" busy={action.busy} disabled={!ready}>
           Import
