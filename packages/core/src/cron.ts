@@ -48,12 +48,11 @@ const DOW_NAMES: Record<string, number> = {
   sat: 6,
 };
 
-function parseAtom(token: string, min: number, max: number, names?: Record<string, number>, wrapSeven = false): number {
+function parseAtom(token: string, min: number, max: number, names?: Record<string, number>): number {
   const lower = token.toLowerCase();
   if (names && lower in names) return names[lower]!;
   if (!/^\d+$/.test(token)) throw new Error(`Invalid cron value "${token}".`);
-  let value = Number(token);
-  if (wrapSeven && value === 7) value = 0;
+  const value = Number(token);
   if (!Number.isInteger(value) || value < min || value > max) {
     throw new Error(`Cron value "${token}" is out of range (${min}-${max}).`);
   }
@@ -62,6 +61,8 @@ function parseAtom(token: string, min: number, max: number, names?: Record<strin
 
 function parseField(field: string, min: number, max: number, names?: Record<string, number>, wrapSeven = false): Set<number> {
   const out = new Set<number>();
+  const parseMax = wrapSeven ? 7 : max;
+  const add = (v: number) => out.add(wrapSeven ? v % 7 : v);
   for (const part of field.split(',')) {
     if (!part) throw new Error(`Empty cron list item in "${field}".`);
     const [rangePart, stepPart, ...extra] = part.split('/');
@@ -77,20 +78,20 @@ function parseField(field: string, min: number, max: number, names?: Record<stri
     } else if (rangePart!.includes('-')) {
       const [a, b, ...rest] = rangePart!.split('-');
       if (rest.length > 0 || !a || !b) throw new Error(`Invalid cron range "${rangePart}".`);
-      start = parseAtom(a, min, max, names, wrapSeven);
-      end = parseAtom(b, min, max, names, wrapSeven);
-      // Support wrap-around ranges like FRI-MON (5-1) on day-of-week
+      start = parseAtom(a, min, parseMax, names);
+      end = parseAtom(b, min, parseMax, names);
+      // Support wrap-around ranges like FRI-MON (5-1) or FRI-MON/2 on day-of-week while preserving step
       if (wrapSeven && start > end) {
-        for (let v = start; v <= max; v += step) out.add(v);
-        for (let v = min; v <= end; v += step) out.add(v);
+        for (let v = start; v <= end + 7; v += step) add(v);
         continue;
       }
       if (start > end) throw new Error(`Cron range start exceeds end in "${rangePart}".`);
     } else {
-      start = parseAtom(rangePart!, min, max, names, wrapSeven);
+      start = parseAtom(rangePart!, min, parseMax, names);
+      if (wrapSeven && start === 7) start = 0;
       end = stepPart === undefined ? start : max;
     }
-    for (let v = start; v <= end; v += step) out.add(v);
+    for (let v = start; v <= end; v += step) add(v);
   }
   if (out.size === 0) throw new Error(`Cron field "${field}" matched no values.`);
   return out;
@@ -190,19 +191,14 @@ export function nextCronRun(expression: string, timeZone: string, after: Date = 
 
   while (ms <= limit) {
     const p = partsInZone(new Date(ms), fmt);
-    if (!cron.months.has(p.month)) {
-      // Advance by ~1 day when month doesn't match (safe across DST and month boundaries).
-      ms += 24 * 60 * 60_000 - (p.hour * 60 + p.minute) * 60_000;
-      continue;
-    }
-    if (!dayMatches(cron, p.day, p.dow)) {
-      // Advance to the next day around midnight, never skipping more than 23h so DST fall-back/spring-forward is safe.
-      const remainingMinutes = Math.max(1, (23 - p.hour) * 60 + (60 - p.minute));
-      ms += Math.min(remainingMinutes, 23 * 60) * 60_000;
+    if (!cron.months.has(p.month) || !dayMatches(cron, p.day, p.dow)) {
+      // Leave at least a 2-hour margin before local midnight so DST spring-forward never skips 00:00 of the next day.
+      const stepMinutes = p.hour < 22 ? (22 - p.hour) * 60 - p.minute : Math.min(30, Math.max(1, 60 - p.minute));
+      ms += Math.max(1, stepMinutes) * 60_000;
       continue;
     }
     if (!cron.hours.has(p.hour)) {
-      const stepMinutes = Math.max(1, 60 - p.minute);
+      const stepMinutes = Math.min(30, Math.max(1, 60 - p.minute));
       ms += stepMinutes * 60_000;
       continue;
     }

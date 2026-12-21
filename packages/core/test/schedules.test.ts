@@ -68,6 +68,20 @@ describe('cron parser & nextCronRun', () => {
     const next = nextCronRun('0 9 * * *', 'America/Los_Angeles', from);
     expect(next?.toISOString()).toBe('2026-03-08T16:00:00.000Z');
   });
+
+  it('does not skip midnight across a DST spring-forward day', () => {
+    // Europe/London springs forward on 2024-03-31; midnight 2024-04-01 BST is 2024-03-31T23:00:00Z.
+    const from = new Date('2024-03-31T00:00:00.000Z');
+    const next = nextCronRun('0 0 1 4 *', 'Europe/London', from);
+    expect(next?.toISOString()).toBe('2024-03-31T23:00:00.000Z');
+  });
+
+  it('handles weekday 7 and stepped wrap-around ranges properly', () => {
+    expect([...parseCron('0 0 * * 0-7').daysOfWeek].sort()).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect([...parseCron('0 0 * * 5-7').daysOfWeek].sort()).toEqual([0, 5, 6]);
+    // FRI(5)-MON(1)/2 => FRI(5), SUN(0) (not SAT/MON)
+    expect([...parseCron('0 0 * * FRI-MON/2').daysOfWeek].sort()).toEqual([0, 5]);
+  });
 });
 
 describe('company timezone & schedules', () => {
