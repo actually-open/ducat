@@ -1291,8 +1291,8 @@ export interface ParsedTransactionRow {
   occurredAt?: string | null;
   description: string;
   merchantName?: string | null;
-  /** Signed decimal amount in major units (negative = money out, positive = money in). */
-  amount: number;
+  /** Signed decimal amount in major units (negative = money out, positive = money in), as an exact decimal string or finite number. */
+  amount: string | number;
   externalId?: string | null;
   network?: string | null;
   txHash?: string | null;
@@ -1404,11 +1404,16 @@ export function parsedRowsToIncoming(rows: ParsedTransactionRow[]): IncomingTran
   for (const r of rows) {
     const parsedDate = parseFlexibleDate(r.postedDate);
     if (!parsedDate) continue;
-    if (!Number.isFinite(r.amount)) continue;
-    const absStr = Math.abs(r.amount).toString();
-    const minor = decimalStringToMinorUnits(absStr) ?? Math.round(Math.abs(r.amount) * 100);
-    const value = r.amount < 0 ? -minor : minor;
-    if (!value) continue;
+    let value: number | null;
+    if (typeof r.amount === 'string') {
+      value = parseAmount(r.amount);
+    } else {
+      if (!Number.isFinite(r.amount)) continue;
+      const minor = decimalStringToMinorUnits(Math.abs(r.amount).toString());
+      if (minor === null) continue;
+      value = r.amount < 0 ? -minor : minor;
+    }
+    if (!value || !Number.isSafeInteger(value)) continue;
     const description = r.description.trim() || 'Imported transaction';
     const occurredAt = r.occurredAt && !Number.isNaN(Date.parse(r.occurredAt)) ? new Date(r.occurredAt).toISOString() : parsedDate.occurredAt ?? null;
     const base = r.externalId?.trim() || `${parsedDate.postedDate}|${value}|${description}`;
