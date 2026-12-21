@@ -71,7 +71,7 @@ function Inbox() {
   const [width, onLayout] = useContentWidth();
   const wide = width >= 640;
 
-  const rows = useMemo(() => byDay(review.items), [review.items]);
+  const rows = useMemo(() => byDay(review.items, live.company?.timeZone), [review.items, live.company?.timeZone]);
   const renderItem = useCallback(
     ({ item }: { item: TransactionListItem }) =>
       item.kind === 'day' ? (

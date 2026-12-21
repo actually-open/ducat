@@ -117,6 +117,8 @@ deps.jobs = createJobs(
     model,
     research: deps.research,
     replier: photon.replier,
+    ask,
+    deliverSchedule: photon.deliverSchedule,
     syncEveryMs: Number(process.env.FLORIN_SYNC_INTERVAL_MS || SYNC_EVERY_MS),
     findVendorSite: process.env.EXA_API_KEY ? createExaSiteFinder(process.env.EXA_API_KEY) : undefined,
   },

@@ -45,6 +45,7 @@ import { previewRestore, restoreBooks, type RestorePreview } from './restore';
 import { quickBooksHistory, requireQbUser, type QbRun, type QbStatus } from './quickbooks';
 import type { CategoryMatcher } from './quickbooks-suggest';
 import { createRule, listRules, previewRule } from './rules';
+import { createSchedule, deleteSchedule, listScheduleRuns, listSchedules, SCHEDULE_CHANNELS, updateSchedule } from './schedules';
 import {
   categorizeMatchingTransactions,
   categorizeTransaction,
@@ -160,6 +161,7 @@ const fileView = (f: StoredFile) => ({
 const txnView = (t: SourceTransaction) => ({
   id: t.id,
   date: t.date,
+  occurred_at: t.occurredAt,
   amount: money(t.amount),
   direction: t.amount > 0 ? 'money in' : 'money out',
   description: t.description,
@@ -290,13 +292,17 @@ export const TOOLS: ToolDef<any>[] = [
         reviewCounts(ctx),
         listPeriods(ctx),
       ]);
+      const today = company.timeZone
+        ? new Intl.DateTimeFormat('sv-SE', { timeZone: company.timeZone }).format(new Date())
+        : isoDate();
       return {
         name: company.name,
         base_currency: company.baseCurrency,
         fiscal_year_starts_month: company.fiscalYearStartMonth,
+        time_zone: company.timeZone,
         basis: company.reportingBasis,
         posting_policy: company.postingPolicy,
-        today: isoDate(),
+        today,
         your_access: [...ctx.scopes],
         review_queue: { needs_review: counts.needs_review, proposed: counts.proposed, pending_authorizations: counts.pending },
         connections: connections.map((c) => ({
@@ -1920,6 +1926,135 @@ export const TOOLS: ToolDef<any>[] = [
     scope: 'post',
     input: { restore_to: z.string(), approval: z.string().min(1).describe('The approval from the latest preview_restore.') },
     run: async (ctx, i, env) => ({ restored: true, ...restoreView(await restoreBooks(ctx, i.restore_to, i.approval), env, ctx), approval: undefined }),
+  }),
+  tool({
+    name: 'list_schedules',
+    title: 'List cron schedules',
+    description: 'List recurring cron schedules set up for this company, including their cron expression, time zone, next run, and last run status.',
+    scope: 'read',
+    input: {},
+    run: async (ctx) => {
+      const schedules = await listSchedules(ctx);
+      return {
+        schedules: schedules.map((s) => ({
+          id: s.id,
+          name: s.name,
+          prompt: s.prompt,
+          cron: s.cron,
+          time_zone: s.timeZone,
+          channel: s.channel,
+          enabled: s.enabled,
+          next_run_at: s.nextRunAt,
+          last_run_at: s.lastRunAt,
+          last_status: s.lastStatus,
+          last_error: s.lastError,
+        })),
+      };
+    },
+  }),
+  tool({
+    name: 'create_schedule',
+    title: 'Create a cron schedule',
+    description:
+      'Create a recurring cron schedule that runs a prompt against the books on a 5-field cron expression (minute hour day-of-month month day-of-week, e.g. "0 9 * * 1" for Mondays at 9am) and delivers the result to the user’s linked messaging channel if configured. Defaults to the company time zone.',
+    scope: 'propose',
+    input: {
+      name: z.string().min(1).max(120).describe('Short label for the schedule, e.g. "Monday cash & runway check".'),
+      prompt: z.string().min(1).max(4000).describe('What Ducat should check, compute, or summarize each time the schedule fires.'),
+      cron: z.string().min(1).max(100).describe('5-field cron expression (minute hour dom month dow) or @hourly/@daily/@weekly/@monthly.'),
+      time_zone: z.string().max(100).optional().describe('IANA time zone (e.g. America/Los_Angeles). Defaults to the company time zone, or UTC.'),
+      channel: z.enum(SCHEDULE_CHANNELS as [string, ...string[]]).optional().describe('Delivery channel: auto (default), imessage, telegram, or none.'),
+      enabled: z.boolean().optional().describe('Whether the schedule is active immediately (default true).'),
+    },
+    run: async (ctx, i) => {
+      const s = await createSchedule(ctx, {
+        name: i.name,
+        prompt: i.prompt,
+        cron: i.cron,
+        timeZone: i.time_zone,
+        channel: i.channel as (typeof SCHEDULE_CHANNELS)[number] | undefined,
+        enabled: i.enabled,
+      });
+      return {
+        id: s.id,
+        name: s.name,
+        cron: s.cron,
+        time_zone: s.timeZone,
+        channel: s.channel,
+        enabled: s.enabled,
+        next_run_at: s.nextRunAt,
+      };
+    },
+  }),
+  tool({
+    name: 'update_schedule',
+    title: 'Update a cron schedule',
+    description: 'Update a recurring cron schedule: change its name, prompt, cron expression, time zone, delivery channel, or pause/resume it with enabled.',
+    scope: 'propose',
+    input: {
+      id: z.string().uuid(),
+      name: z.string().min(1).max(120).optional(),
+      prompt: z.string().min(1).max(4000).optional(),
+      cron: z.string().min(1).max(100).optional(),
+      time_zone: z.string().max(100).optional(),
+      channel: z.enum(SCHEDULE_CHANNELS as [string, ...string[]]).optional(),
+      enabled: z.boolean().optional(),
+    },
+    run: async (ctx, i) => {
+      const s = await updateSchedule(ctx, i.id, {
+        name: i.name,
+        prompt: i.prompt,
+        cron: i.cron,
+        timeZone: i.time_zone,
+        channel: i.channel as (typeof SCHEDULE_CHANNELS)[number] | undefined,
+        enabled: i.enabled,
+      });
+      return {
+        id: s.id,
+        name: s.name,
+        cron: s.cron,
+        time_zone: s.timeZone,
+        channel: s.channel,
+        enabled: s.enabled,
+        next_run_at: s.nextRunAt,
+      };
+    },
+  }),
+  tool({
+    name: 'delete_schedule',
+    title: 'Delete a cron schedule',
+    description: 'Permanently delete a recurring cron schedule.',
+    scope: 'propose',
+    input: { id: z.string().uuid() },
+    run: async (ctx, i) => {
+      await deleteSchedule(ctx, i.id);
+      return { deleted: true, id: i.id };
+    },
+  }),
+  tool({
+    name: 'list_schedule_runs',
+    title: 'List schedule run history',
+    description: 'List recent executions of a cron schedule, including timestamps, status, output, delivery channel, and any error.',
+    scope: 'read',
+    input: {
+      id: z.string().uuid().describe('The schedule ID.'),
+      limit: z.number().int().min(1).max(50).optional(),
+    },
+    run: async (ctx, i) => {
+      const runs = await listScheduleRuns(ctx, i.id, i.limit ?? 10);
+      return {
+        runs: runs.map((r) => ({
+          id: r.id,
+          scheduled_for: r.scheduledFor,
+          started_at: r.startedAt,
+          finished_at: r.finishedAt,
+          status: r.status,
+          output: r.output,
+          delivered_via: r.deliveredVia,
+          error: r.error,
+        })),
+      };
+    },
   }),
 ];
 

@@ -243,7 +243,7 @@ export default function Transactions() {
       });
   }, [api, query, total]);
 
-  const rows = useMemo(() => byDay(items), [items]);
+  const rows = useMemo(() => byDay(items, live.company?.timeZone), [items, live.company?.timeZone]);
   const renderItem = useCallback(
     ({ item }: { item: TransactionListItem }) =>
       item.kind === 'day' ? (

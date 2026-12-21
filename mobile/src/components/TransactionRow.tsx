@@ -71,27 +71,28 @@ export type TransactionListItem =
   | { kind: 'day'; key: string; label: string; first: boolean }
   | { kind: 'txn'; key: string; txn: SourceTransaction; first: boolean; last: boolean };
 
-function daysAgo(n: number): string {
-  const now = new Date();
-  const then = new Date(now.getFullYear(), now.getMonth(), now.getDate() - n);
-  return `${then.getFullYear()}-${String(then.getMonth() + 1).padStart(2, '0')}-${String(then.getDate()).padStart(2, '0')}`;
+function shiftIsoDay(iso: string, deltaDays: number): string {
+  const [y, m, d] = iso.split('-').map(Number);
+  const dt = new Date(Date.UTC(y!, (m ?? 1) - 1, (d ?? 1) + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
-/** "Today", "Yesterday", or the date. */
-function dayLabel(date: string): string {
+/** "Today", "Yesterday", or the date, evaluated in the company's time zone when set. */
+function dayLabel(date: string, timeZone?: string | null): string {
   const day = date.slice(0, 10);
-  return day === isoToday() ? 'Today' : day === daysAgo(1) ? 'Yesterday' : formatDate(day);
+  const today = isoToday(timeZone);
+  return day === today ? 'Today' : day === shiftIsoDay(today, -1) ? 'Yesterday' : formatDate(day);
 }
 
 /** Transactions, newest first, cut into days. `first` and `last` say which rows round a card's corners. */
-export function byDay(txns: SourceTransaction[]): TransactionListItem[] {
+export function byDay(txns: SourceTransaction[], timeZone?: string | null): TransactionListItem[] {
   const items: TransactionListItem[] = [];
   txns.forEach((txn, i) => {
     const day = txn.date.slice(0, 10);
     const before = txns[i - 1]?.date.slice(0, 10);
     const after = txns[i + 1]?.date.slice(0, 10);
     if (day !== before) {
-      items.push({ kind: 'day', key: `day:${day}:${i}`, label: dayLabel(day), first: i === 0 });
+      items.push({ kind: 'day', key: `day:${day}:${i}`, label: dayLabel(day, timeZone), first: i === 0 });
     }
     items.push({ kind: 'txn', key: txn.id, txn, first: day !== before, last: day !== after });
   });

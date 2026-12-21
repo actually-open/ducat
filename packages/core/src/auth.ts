@@ -627,6 +627,15 @@ export interface CompanySettings {
   messageApprovalLimit?: number;
 }
 
+function isValidTimeZone(zone: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: zone });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function getCompany(ctx: Ctx): Promise<{
   id: string;
   name: string;
@@ -639,6 +648,8 @@ export async function getCompany(ctx: Ctx): Promise<{
   icon: string | null;
   /** What the company does, for the categorizer and the assistant; null until it is known. */
   about: CompanyAbout | null;
+  /** IANA time zone for rendering times across web, mobile, messages, and scheduled jobs; null when unset. */
+  timeZone: string | null;
   settings: CompanySettings;
   /** The books are final through this date (the end of the last closed month); null when nothing is closed. */
   closedThrough: string | null;
@@ -653,10 +664,11 @@ export async function getCompany(ctx: Ctx): Promise<{
   if (!r) fail('not_found', 'Company not found.');
   // the website, its icon and what was learned from it are kept with the settings, and handed out beside them
   // invitations live there too, and are never handed out with the settings
-  const { website = null, icon = null, about = null, invites: _invites, ...settings } = (r!.settings ?? {}) as CompanySettings & {
+  const { website = null, icon = null, about = null, timeZone = null, invites: _invites, ...settings } = (r!.settings ?? {}) as CompanySettings & {
     website?: string;
     icon?: string;
     about?: CompanyAbout;
+    timeZone?: string | null;
     invites?: unknown;
   };
   return {
@@ -669,6 +681,7 @@ export async function getCompany(ctx: Ctx): Promise<{
     website,
     icon,
     about: about && typeof about.text === 'string' && about.text.trim() ? about : null,
+    timeZone: typeof timeZone === 'string' && isValidTimeZone(timeZone) ? timeZone : null,
     settings,
     closedThrough: r!.closed_through ?? null,
     supportAccess: r!.support_access === true,
@@ -677,20 +690,26 @@ export async function getCompany(ctx: Ctx): Promise<{
 
 export async function updateCompany(
   ctx: Ctx,
-  patch: { name?: string; postingPolicy?: string; fiscalYearStartMonth?: number; settings?: CompanySettings; supportAccess?: boolean },
+  patch: { name?: string; postingPolicy?: string; fiscalYearStartMonth?: number; timeZone?: string | null; settings?: CompanySettings; supportAccess?: boolean },
 ): Promise<void> {
   if (ctx.actor.kind !== 'user' || ctx.role !== 'owner') fail('forbidden', 'Only an owner can change company settings.');
   if (patch.postingPolicy && !['review_all', 'auto_confident', 'auto_all'].includes(patch.postingPolicy)) {
     fail('validation', 'Unknown posting policy.');
   }
+  const tz = patch.timeZone === undefined ? undefined : patch.timeZone?.trim() || null;
+  if (tz !== undefined && tz !== null && !isValidTimeZone(tz)) {
+    fail('validation', 'Unknown time zone.');
+  }
   await ctx.db.tx(async (db) => {
     const [before] = await db.query<{ support_access: boolean }>(`select support_access from companies where id = $1 for update`, [ctx.companyId]);
+    const mergedSettings: Record<string, unknown> = { ...(patch.settings ?? {}) };
+    if (typeof tz === 'string') mergedSettings.timeZone = tz;
     await db.query(
       `update companies
           set name = coalesce($2, name),
               posting_policy = coalesce($3, posting_policy),
               fiscal_year_start_month = coalesce($4, fiscal_year_start_month),
-              settings = settings || coalesce($5::jsonb, '{}'::jsonb),
+              settings = (case when $7::boolean then settings - 'timeZone' else settings end) || coalesce($5::jsonb, '{}'::jsonb),
               support_access = coalesce($6, support_access)
         where id = $1`,
       [
@@ -698,8 +717,9 @@ export async function updateCompany(
         patch.name?.trim() || null,
         patch.postingPolicy ?? null,
         patch.fiscalYearStartMonth ?? null,
-        patch.settings ? JSON.stringify(patch.settings) : null,
+        Object.keys(mergedSettings).length ? JSON.stringify(mergedSettings) : null,
         patch.supportAccess ?? null,
+        tz === null,
       ],
     );
     if (patch.supportAccess !== undefined && before && before.support_access !== patch.supportAccess) {

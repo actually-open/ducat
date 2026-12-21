@@ -21,6 +21,9 @@ import type {
   ChangeSetImpact,
   RestorePreview,
   SavePoint,
+  Schedule,
+  ScheduleChannel,
+  ScheduleRun,
   BalanceCheck,
   BalanceSheet,
   CashSummary,
@@ -222,6 +225,8 @@ export interface Company {
   icon: string | null;
   /** What the company does, read off its website or written by its owner; it steers the categorizer. */
   about: CompanyAbout | null;
+  /** IANA time zone for rendering times across web, mobile, messages, and scheduled jobs; null when unset. */
+  timeZone: string | null;
   settings: CompanySettings;
   /** The books are final through this date; null when nothing is closed. */
   closedThrough: string | null;
@@ -510,6 +515,7 @@ export function createClient(options: ClientOptions = {}) {
           about?: string | null;
           postingPolicy?: Company['postingPolicy'];
           fiscalYearStartMonth?: number;
+          timeZone?: string | null;
           supportAccess?: boolean;
           settings?: CompanySettings;
         }) => patch<Company>(`${c}/company`, body),
@@ -840,6 +846,13 @@ export function createClient(options: ClientOptions = {}) {
           post<MessagingLink & { textTo: string | null; openUrl: string | null }>(`${c}/messaging/link`, { channel: 'telegram' }),
         updateLink: (id: string, settings: LinkSettings) => patch<MessagingLink>(`${c}/messaging/${id}`, settings),
         revokeLink: (id: string) => del(`${c}/messaging/${id}`),
+        schedules: () => get<{ schedules: Schedule[] }>(`${c}/schedules`),
+        createSchedule: (body: { name: string; prompt: string; cron: string; timeZone?: string | null; channel?: ScheduleChannel; enabled?: boolean }) =>
+          post<Schedule>(`${c}/schedules`, body),
+        updateSchedule: (id: string, body: { name?: string; prompt?: string; cron?: string; timeZone?: string; channel?: ScheduleChannel; enabled?: boolean }) =>
+          patch<Schedule>(`${c}/schedules/${id}`, body),
+        deleteSchedule: (id: string) => del(`${c}/schedules/${id}`),
+        scheduleRuns: (id: string, limit = 20) => get<{ runs: ScheduleRun[] }>(`${c}/schedules/${id}/runs?limit=${limit}`),
 
         /** Receipts, invoices and the like on a transaction. */
         transactionFiles: (transactionId: string) => get<StoredFile[]>(`${c}/transactions/${transactionId}/files`),
@@ -936,7 +949,86 @@ export function formatDate(iso: string, now = new Date()): string {
   });
 }
 
-export const isoToday = (): string => {
+/**
+ * A transaction's date in full, with the exact time when the bank provided one:
+ * 'Sunday, December 13, 2026 at 2:25:07 PM PST'.
+ * A moment at exactly midnight UTC indicates a date-only provider, so no time is shown for it.
+ */
+export function formatExactWhen(date: string, occurredAt?: string | null, timeZone?: string | null): string {
+  const tz = timeZone || undefined;
+  const at = occurredAt ? new Date(occurredAt) : null;
+  if (at && !Number.isNaN(at.getTime()) && at.getTime() % 86_400_000 !== 0) {
+    try {
+      const on = at.toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+        ...(tz ? { timeZone: tz } : {}),
+      });
+      const time = at.toLocaleTimeString('en-US', {
+        hour: 'numeric',
+        minute: '2-digit',
+        second: '2-digit',
+        timeZoneName: 'short',
+        ...(tz ? { timeZone: tz } : {}),
+      });
+      return `${on} at ${time}`;
+    } catch {
+      // fall back to local timezone if an invalid timeZone was passed
+    }
+  }
+  const [y, m, d] = date.slice(0, 10).split('-').map(Number);
+  return new Date(Date.UTC(y ?? 1970, (m ?? 1) - 1, d ?? 1)).toLocaleDateString('en-US', {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+/** A moment in the team's (or viewer's) time zone: 'Dec 8 at 2:25 PM'. */
+export function formatDateTime(iso: string | null | undefined, timeZone?: string | null): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const tz = timeZone || undefined;
+  try {
+    const nowYear = tz
+      ? Number(new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: tz }).format(new Date()))
+      : new Date().getFullYear();
+    const dYear = tz
+      ? Number(new Intl.DateTimeFormat('en-US', { year: 'numeric', timeZone: tz }).format(d))
+      : d.getFullYear();
+    const date = d.toLocaleDateString('en-US', {
+      month: 'short',
+      day: 'numeric',
+      year: dYear === nowYear ? undefined : 'numeric',
+      ...(tz ? { timeZone: tz } : {}),
+    });
+    const time = d.toLocaleTimeString('en-US', {
+      hour: 'numeric',
+      minute: '2-digit',
+      ...(tz ? { timeZone: tz, timeZoneName: 'short' } : {}),
+    });
+    return `${date} at ${time}`;
+  } catch {
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    const date = d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: sameYear ? undefined : 'numeric' });
+    const time = d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+    return `${date} at ${time}`;
+  }
+}
+
+export const isoToday = (timeZone?: string | null): string => {
   const now = new Date();
+  if (timeZone) {
+    try {
+      return new Intl.DateTimeFormat('sv-SE', { timeZone }).format(now);
+    } catch {
+      // fall through
+    }
+  }
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 };
