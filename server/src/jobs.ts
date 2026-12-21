@@ -705,27 +705,21 @@ export function inngestJobs(
       retries: 0,
     },
     async ({ step }) => {
-      const claimed = await step.run('claim due schedules', async () => {
-        const now = new Date();
-        const due = await core.dueSchedules(deps.db, now);
-        const out: { scheduleId: string; runId: string }[] = [];
-        for (const s of due) {
-          const c = await core.claimScheduleRun(deps.db, s.id, now);
-          if (c) out.push({ scheduleId: c.schedule.id, runId: c.run.id });
-        }
-        return out;
+      const due = await step.run('find due schedules', async () => {
+        const list = await core.dueSchedules(deps.db, new Date());
+        return list.map((s) => ({ scheduleId: s.id, scheduledFor: s.nextRunAt ?? '' }));
       });
-      if (claimed.length) {
+      if (due.length) {
         await step.sendEvent(
           'run each schedule',
-          claimed.map((c) => ({
+          due.map((d) => ({
             name: 'ducat/schedule.run',
-            id: `schedule-run-${c.runId}`,
-            data: c,
+            id: `schedule-due-${d.scheduleId}-${d.scheduledFor}`,
+            data: { scheduleId: d.scheduleId },
           })),
         );
       }
-      return { dispatched: claimed.length };
+      return { dispatched: due.length };
     },
   );
 
@@ -739,10 +733,10 @@ export function inngestJobs(
       timeouts: { finish: '15m' },
     },
     async ({ event, step }) => {
-      const { scheduleId, runId } = event.data as { scheduleId: string; runId: string };
-      const schedule = await step.run('load schedule', () => core.getScheduleById(deps.db, scheduleId));
-      if (!schedule) throw new NonRetriableError('Schedule not found.');
-      return executeScheduleRun(deps, schedule, runId, (id, run) =>
+      const { scheduleId } = event.data as { scheduleId: string };
+      const claimed = await step.run('claim schedule run', () => core.claimScheduleRun(deps.db, scheduleId, new Date()));
+      if (!claimed) return { status: 'skipped' as const };
+      return executeScheduleRun(deps, claimed.schedule, claimed.run.id, (id, run) =>
         step.run(id, async () => {
           try {
             return await run();
