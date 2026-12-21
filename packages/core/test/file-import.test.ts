@@ -225,4 +225,12 @@ describe('AI auto-parsing for arbitrary transaction files', () => {
     ]);
     expect(extracted.map((r) => r.amount)).toEqual([101, -101]);
   });
+
+  it('infers consistent day-first date order across standard-header CSV rows', async () => {
+    const ctx = await makeCtx();
+    const dmyCsv = ['Date,Description,Amount', '05.12.2026,CAFE,-5.00', '15.12.2026,RENT,-1200.00'].join('\n');
+    const res = await importCsv(ctx, { accountName: 'EU Checking', csv: dmyCsv });
+    const { transactions } = await listTransactions(ctx, { sourceAccountId: res.sourceAccountId });
+    expect(transactions.map((t) => t.date).sort()).toEqual(['2026-12-05', '2026-12-15']);
+  });
 });
