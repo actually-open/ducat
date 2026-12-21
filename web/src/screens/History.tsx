@@ -279,12 +279,52 @@ function SavePointDialog({ onClose, onSaved }: { onClose: () => void; onSaved: (
   );
 }
 
-/** A local date and time as the picker writes it. */
-const localValue = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+/** Format a Date as `YYYY-MM-DDTHH:mm` in the company's time zone (or browser local when unset). */
+function pickerValue(d: Date, timeZone?: string | null): string {
+  if (!timeZone) {
+    return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
+  }
+  const parts: Record<string, string> = {};
+  for (const p of new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(d)) {
+    parts[p.type] = p.value;
+  }
+  const hh = parts.hour === '24' ? '00' : (parts.hour ?? '00');
+  return `${parts.year}-${parts.month}-${parts.day}T${hh}:${parts.minute}`;
+}
+
+/** Parse a `datetime-local` value (`YYYY-MM-DDTHH:mm`) in the company's time zone (or browser local when unset). */
+function parsePickerValue(value: string, timeZone?: string | null): Date {
+  if (!timeZone) return new Date(value);
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(value);
+  if (!m) return new Date(Number.NaN);
+  const targetMs = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]));
+  // Refine UTC guess against the wall clock in `timeZone` (converges in 1–2 steps, including across DST).
+  let guess = targetMs;
+  for (let i = 0; i < 3; i++) {
+    const wall = pickerValue(new Date(guess), timeZone);
+    const wm = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(wall);
+    if (!wm) break;
+    const wallMs = Date.UTC(Number(wm[1]), Number(wm[2]) - 1, Number(wm[3]), Number(wm[4]), Number(wm[5]));
+    const diff = targetMs - wallMs;
+    if (diff === 0) break;
+    guess += diff;
+  }
+  return new Date(guess);
+}
 
 function TimeDialog({ since, onClose, onPick }: { since?: string; onClose: () => void; onPick: (t: Target) => void }) {
-  const [value, setValue] = useState(() => localValue(new Date()));
-  const at = new Date(value);
+  const { company } = useCompany();
+  const tz = company.timeZone;
+  const [value, setValue] = useState(() => pickerValue(new Date(), tz));
+  const at = parsePickerValue(value, tz);
   const valid = !Number.isNaN(at.getTime());
   return (
     <Modal
@@ -295,12 +335,12 @@ function TimeDialog({ since, onClose, onPick }: { since?: string; onClose: () =>
       footer={
         <>
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" disabled={!valid} onClick={() => onPick({ point: at.toISOString(), label: dateTime(at.toISOString()) })}>Preview</Button>
+          <Button variant="primary" disabled={!valid} onClick={() => onPick({ point: at.toISOString(), label: dateTime(at.toISOString(), tz) })}>Preview</Button>
         </>
       }
     >
-      <Field label="Date and time">
-        <Input type="datetime-local" value={value} min={since ? localValue(new Date(since)) : undefined} max={localValue(new Date())} onChange={(e) => setValue(e.target.value)} />
+      <Field label={tz ? `Date and time (${tz})` : 'Date and time'}>
+        <Input type="datetime-local" value={value} min={since ? pickerValue(new Date(since), tz) : undefined} max={pickerValue(new Date(), tz)} onChange={(e) => setValue(e.target.value)} />
       </Field>
     </Modal>
   );
