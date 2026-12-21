@@ -1224,6 +1224,22 @@ function parseFlexibleDate(
   return null;
 }
 
+/**
+ * Exact decimal string to integer minor units (cents) with half-away-from-zero rounding.
+ * Avoids IEEE-754 binary float errors like `Math.round(1.005 * 100) === 100`.
+ */
+function decimalStringToMinorUnits(raw: string): number | null {
+  const m = /^(\d+)(?:\.(\d+))?$/.exec(raw);
+  if (!m) return null;
+  const whole = Number(m[1]);
+  if (!Number.isSafeInteger(whole)) return null;
+  const frac = m[2] ?? '';
+  const two = Number(frac.slice(0, 2).padEnd(2, '0'));
+  const roundUp = frac.length > 2 && Number(frac[2]) >= 5 ? 1 : 0;
+  const minor = whole * 100 + two + roundUp;
+  return Number.isSafeInteger(minor) ? minor : null;
+}
+
 function parseAmount(value: string | undefined): number | null {
   if (value == null) return null;
   let v = value.trim();
@@ -1231,11 +1247,18 @@ function parseAmount(value: string | undefined): number | null {
   const trailingMinus = v.endsWith('-');
   const negative = /^\(.*\)$/.test(v) || v.startsWith('-') || trailingMinus;
   // Strip currency symbols/codes, spaces, parens, signs
-  v = v.replace(/^[A-Z]{3}\s*/i, '').replace(/\s*[A-Z]{3}$/i, '').replace(/[$€£¥,\s()\-+]/g, '');
+  v = v.replace(/^[A-Z]{3}\s*/i, '').replace(/\s*[A-Z]{3}$/i, '').replace(/[$€£¥\s()\-+]/g, '');
   if (v === '') return null;
-  const n = Number(v);
-  if (!Number.isFinite(n)) return null;
-  const minor = Math.round(n * 100);
+  // Normalize European decimal commas (e.g. "12,34" or "1.234,56") vs US thousands commas ("1,234.56")
+  const lastComma = v.lastIndexOf(',');
+  const lastDot = v.lastIndexOf('.');
+  if (lastComma > lastDot && v.length - lastComma - 1 <= 2 && v.length - lastComma - 1 >= 1) {
+    v = v.replaceAll('.', '').replace(',', '.');
+  } else {
+    v = v.replaceAll(',', '');
+  }
+  const minor = decimalStringToMinorUnits(v);
+  if (minor === null) return null;
   return negative ? -minor : minor;
 }
 
@@ -1359,7 +1382,9 @@ export function parsedRowsToIncoming(rows: ParsedTransactionRow[]): IncomingTran
     const parsedDate = parseFlexibleDate(r.postedDate);
     if (!parsedDate) continue;
     if (!Number.isFinite(r.amount)) continue;
-    const value = Math.round(r.amount * 100);
+    const absStr = Math.abs(r.amount).toString();
+    const minor = decimalStringToMinorUnits(absStr) ?? Math.round(Math.abs(r.amount) * 100);
+    const value = r.amount < 0 ? -minor : minor;
     if (!value) continue;
     const description = r.description.trim() || 'Imported transaction';
     const occurredAt = r.occurredAt && !Number.isNaN(Date.parse(r.occurredAt)) ? new Date(r.occurredAt).toISOString() : parsedDate.occurredAt ?? null;

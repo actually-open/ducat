@@ -10,6 +10,7 @@ import {
   importCsv,
   listTransactions,
   migrate,
+  parsedRowsToIncoming,
   signUp,
   type TransactionFileParser,
 } from '../src';
@@ -196,5 +197,32 @@ describe('AI auto-parsing for arbitrary transaction files', () => {
       description: 'Stripe — Payout',
       amount: 45000,
     });
+  });
+
+  it('handles European decimal commas and exact half-up rounding without float drift', () => {
+    const euroCsv = [
+      'Datum;Text;Betrag',
+      '05.12.2026;Cafe;-12,34',
+      '06.12.2026;Client;1.234,56',
+      '07.12.2026;FX fee;-1.005',
+    ].join('\n');
+
+    const mapped = applyTabularMapping(euroCsv, {
+      delimiter: ';',
+      headerRowIndex: 0,
+      dateColumn: 0,
+      descriptionColumns: [1],
+      amountColumn: 2,
+      debitColumn: null,
+      creditColumn: null,
+      dateOrder: 'dmy',
+    });
+    expect(mapped.map((r) => r.amount)).toEqual([-1234, 123456, -101]);
+
+    const extracted = parsedRowsToIncoming([
+      { postedDate: '2026-12-07', description: 'FX fee', amount: 1.005 },
+      { postedDate: '2026-12-08', description: 'Neg FX fee', amount: -1.005 },
+    ]);
+    expect(extracted.map((r) => r.amount)).toEqual([101, -101]);
   });
 });
