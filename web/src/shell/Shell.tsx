@@ -146,13 +146,13 @@ export function Shell() {
     },
     { id: 'accounts', to: path('accounts'), label: 'Accounts', icon: 'accounts' },
     { id: 'reports', to: path('reports'), label: 'Reports', icon: 'reports' },
-    { id: 'views', to: path('views'), label: 'Views', icon: 'sparkle' },
     { id: 'taxes', to: path('taxes'), label: 'Taxes', icon: 'taxes' },
     { id: 'api-keys', to: path('api-keys'), label: 'API keys', icon: 'code' },
     { id: 'settings', to: path('settings'), label: 'Settings', icon: 'settings' },
   ];
   // what the bookkeeping is made of, for the days someone needs it: folded away under "More" to begin with
   const more: NavEntry[] = [
+    { id: 'views', to: path('views'), label: 'Views', icon: 'sparkle' },
     { id: 'chart', to: path('chart'), label: 'Chart of accounts', icon: 'chart' },
     { id: 'ledger', to: path('ledger'), label: 'Ledger', icon: 'ledger' },
     { id: 'history', to: path('history'), label: 'History', icon: 'history' },
