@@ -1022,7 +1022,8 @@ export function createPhoton(deps: PhotonDeps) {
       if (schedule.channel === 'telegram') return l.provider === 'telegram' && telegram !== null;
       return lineFor(l) !== null;
     });
-    const preferred = (schedule.userId ? matching.find((l) => l.userId === schedule.userId) : undefined) ?? matching[0];
+    // When a specific user created the schedule, deliver only to that user's link — never to another company member.
+    const preferred = schedule.userId ? matching.find((l) => l.userId === schedule.userId) : matching[0];
     if (!preferred) return null;
     const sent = await send(preferred, text, { kind: 'alert' });
     return sent ? (preferred.provider === 'telegram' ? 'telegram' : 'imessage') : null;
