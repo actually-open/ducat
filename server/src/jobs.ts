@@ -183,22 +183,23 @@ export async function executeScheduleRun(
     scopes: new Set<core.Scope>(['ledger:read', 'ledger:propose']),
     actor: { kind: 'agent', id: `schedule:${schedule.id}`, label: `Schedule: ${schedule.name}`, channel: 'system' },
   };
+  let output: string | null = null;
   try {
     const style = schedule.channel === 'none' ? 'markdown' : 'text';
-    const output = await deps.ask(ctx, schedule.prompt, {
+    output = await deps.ask(ctx, schedule.prompt, {
       style,
       step,
       context: `This is an automated scheduled run ("${schedule.name}", cron "${schedule.cron}", time zone ${schedule.timeZone}).`,
     });
     const deliveredVia =
       schedule.channel !== 'none' && deps.deliverSchedule
-        ? await step('deliver output', () => deps.deliverSchedule!(schedule, output))
+        ? await step('deliver output', () => deps.deliverSchedule!(schedule, output!))
         : null;
-    await step('record run', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'ok', output, deliveredVia }));
+    await step('record run', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'ok', output: output!, deliveredVia }));
     return { status: 'ok', deliveredVia };
   } catch (err) {
     const error = describeError(err);
-    await step('record error', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'error', error }));
+    await step('record error', () => core.finishScheduleRun(deps.db, runId, schedule.id, { status: 'error', error, output }));
     deps.log?.(`schedule ${schedule.id} failed: ${error}`);
     return { status: 'error' };
   }

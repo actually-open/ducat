@@ -277,7 +277,9 @@ export async function finishScheduleRun(
   db: Db,
   runId: string,
   scheduleId: string,
-  result: { status: 'ok'; output: string; deliveredVia?: string | null } | { status: 'error'; error: string },
+  result:
+    | { status: 'ok'; output: string; deliveredVia?: string | null }
+    | { status: 'error'; error: string; output?: string | null },
 ): Promise<void> {
   await db.tx(async (tx) => {
     if (result.status === 'ok') {
@@ -294,17 +296,22 @@ export async function finishScheduleRun(
         [scheduleId, result.output.slice(0, 4000)],
       );
     } else {
+      const savedOutput = result.output ?? null;
       await tx.query(
         `update schedule_runs
-            set status = 'error', error = $2, finished_at = now()
+            set status = 'error', error = $2, output = coalesce($3, output), finished_at = now()
           where id = $1`,
-        [runId, result.error.slice(0, 2000)],
+        [runId, result.error.slice(0, 2000), savedOutput],
       );
       await tx.query(
         `update schedules
-            set last_run_at = now(), last_status = 'error', last_error = $2, updated_at = now()
+            set last_run_at = now(),
+                last_status = 'error',
+                last_result = coalesce($3, last_result),
+                last_error = $2,
+                updated_at = now()
           where id = $1`,
-        [scheduleId, result.error.slice(0, 2000)],
+        [scheduleId, result.error.slice(0, 2000), savedOutput ? savedOutput.slice(0, 4000) : null],
       );
     }
   });
