@@ -1605,7 +1605,7 @@ export async function importCsv(
     parsedByAi,
     fileName: input.fileName ?? null,
   });
-  const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow });
+  const categorized = await categorizeTransactions(ctx, created, { ...opts, holdForReview: !mayPostNow || parsedByAi });
   return { sourceAccountId, imported: created.length, duplicates: txns.length - created.length, parsedByAi, ...categorized };
 }
 
