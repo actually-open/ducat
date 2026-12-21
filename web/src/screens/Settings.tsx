@@ -394,6 +394,32 @@ function teamTimeZones(saved: string | null): { value: string; label: string }[]
 
 const moneyField = (minor: number | undefined): string => (minor == null ? '' : decimal(minor));
 
+/**
+ * Saving without a button. `soon()` is called as a change is made, and the save goes once that change is in
+ * state: one at a time, so a change made while one runs goes in the next.
+ */
+function useAutoSave(busy: boolean, ready: boolean, save: () => unknown): () => void {
+  const [asked, setAsked] = useState(0);
+  useEffect(() => {
+    if (!asked || busy) return;
+    setAsked(0);
+    if (ready) void save();
+    // the save is the one from the render that asked: it holds what was just changed
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [asked, busy]);
+  return useCallback(() => setAsked((n) => n + 1), []);
+}
+
+/** Where a save button would be: what went wrong, or a quiet word that the change is kept. */
+function SaveStatus({ action, saved }: { action: { busy: boolean; error: string | null }; saved: boolean }) {
+  return (
+    <span aria-live="polite">
+      <FormError message={action.error} />
+      {!action.error && (action.busy || saved) && <span className="muted small">{action.busy ? 'Saving…' : 'Saved'}</span>}
+    </span>
+  );
+}
+
 function CompanySection() {
   const { api, company, setCompany, isOwner, currency } = useCompany();
   const { refresh } = useSession();
@@ -446,41 +472,46 @@ function CompanySection() {
   };
   const lowC = parse(low);
   const limitC = parse(limit);
-  const bad = (v: number | null | undefined) => v === null || (v != null && v < 0);
-  const invalid = bad(lowC) || bad(limitC);
   // a setting that was saved cannot be emptied again, only changed
   const cleared =
     (company.settings.lowBalance != null && lowC === undefined) ||
     (company.settings.messageApprovalLimit != null && limitC === undefined);
 
   const settingsPatch = {
-    ...(lowC != null && lowC !== company.settings.lowBalance ? { lowBalance: lowC } : {}),
-    ...(limitC != null && limitC !== company.settings.messageApprovalLimit ? { messageApprovalLimit: limitC } : {}),
+    ...(lowC != null && lowC >= 0 && lowC !== company.settings.lowBalance ? { lowBalance: lowC } : {}),
+    ...(limitC != null && limitC >= 0 && limitC !== company.settings.messageApprovalLimit ? { messageApprovalLimit: limitC } : {}),
   };
-  const changed =
-    name.trim() !== company.name || website.trim() !== savedWebsite || about.trim() !== savedAbout || policy !== company.postingPolicy || fiscal !== company.fiscalYearStartMonth || (timeZone || null) !== company.timeZone || support !== company.supportAccess || Object.keys(settingsPatch).length > 0;
+  // only what has changed and can be saved as it stands: a field that is half-typed or wrong waits, the rest goes
+  const patch = {
+    ...(name.trim() && name.trim() !== company.name ? { name: name.trim() } : {}),
+    ...(website.trim() !== savedWebsite ? { website: website.trim() || null } : {}),
+    ...(about.trim() !== savedAbout ? { about: about.trim() || null } : {}),
+    ...(policy !== company.postingPolicy ? { postingPolicy: policy } : {}),
+    ...(fiscal !== company.fiscalYearStartMonth ? { fiscalYearStartMonth: fiscal } : {}),
+    ...((timeZone || null) !== company.timeZone ? { timeZone: timeZone || null } : {}),
+    ...(support !== company.supportAccess ? { supportAccess: support } : {}),
+    ...(Object.keys(settingsPatch).length ? { settings: settingsPatch } : {}),
+  };
+  const changed = Object.keys(patch).length > 0;
+  const [saved, setSaved] = useState(false);
 
   const save = () =>
     action.run(async () => {
-      const next = await api.update({
-        ...(name.trim() !== company.name ? { name: name.trim() } : {}),
-        ...(website.trim() !== savedWebsite ? { website: website.trim() || null } : {}),
-        ...(about.trim() !== savedAbout ? { about: about.trim() || null } : {}),
-        ...(policy !== company.postingPolicy ? { postingPolicy: policy } : {}),
-        ...(fiscal !== company.fiscalYearStartMonth ? { fiscalYearStartMonth: fiscal } : {}),
-        ...((timeZone || null) !== company.timeZone ? { timeZone: timeZone || null } : {}),
-        ...(support !== company.supportAccess ? { supportAccess: support } : {}),
-        ...(Object.keys(settingsPatch).length ? { settings: settingsPatch } : {}),
-      });
+      const sent = { website, timeZone, support };
+      const next = await api.update(patch);
       setCompany(next);
-      setTimeZone(next.timeZone ?? '');
-      setSupport(next.supportAccess);
-      setWebsite((next.website ?? '').replace(/^https:\/\//, ''));
+      // the server's word for what was sent, unless it has been changed again while this was saving
+      setTimeZone((now) => (now === sent.timeZone ? (next.timeZone ?? '') : now));
+      setSupport((now) => (now === sent.support ? next.supportAccess : now));
+      setWebsite((now) => (now === sent.website ? (next.website ?? '').replace(/^https:\/\//, '') : now));
       // a different website is being read for what the business does, unless the owner has said so themselves
       if (next.website && next.website !== company.website && next.about?.source !== 'owner') setReading(true);
       if (next.name !== company.name || next.icon !== company.icon) void refresh();
-      toast({ tone: 'success', title: 'Settings saved' });
+      setSaved(true);
     });
+
+  // nothing to press: a choice saves as it is made, and typing saves on leaving the field
+  const saveSoon = useAutoSave(action.busy, changed && isOwner, save);
 
   const amountError = (v: number | null | undefined) => (v === null ? 'Enter an amount, like 5,000.00.' : v != null && v < 0 ? 'This cannot be negative.' : null);
 
@@ -489,13 +520,17 @@ function CompanySection() {
       className="settings"
       onSubmit={(e) => {
         e.preventDefault();
-        if (changed && !invalid && !cleared && name.trim()) void save();
+        saveSoon();
+      }}
+      onBlur={saveSoon}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && e.target instanceof HTMLInputElement) saveSoon();
       }}
     >
       {!isOwner && <Notice icon="close">Only an owner of {company.name} can change these settings. You can see them but not edit them.</Notice>}
-      <fieldset disabled={!isOwner || action.busy} className="settings-fieldset">
+      <fieldset disabled={!isOwner} className="settings-fieldset">
         <SettingsBlock title="Company" description={`Books are kept in ${currency}, on the accrual basis.`}>
-          <Field label="Company name">
+          <Field label="Company name" error={name.trim() ? null : 'A company needs a name.'}>
             <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} required />
           </Field>
           <Field label="Website" hint="Optional. Ducat uses its icon as the company’s logo, and reads the site to learn what the business does.">
@@ -522,7 +557,7 @@ function CompanySection() {
                     icon="refresh"
                     busy={research.busy}
                     disabled={website.trim() !== savedWebsite}
-                    title={website.trim() !== savedWebsite ? 'Save the new website first' : undefined}
+                    title={website.trim() !== savedWebsite ? 'The new website is still being saved' : undefined}
                     onClick={() =>
                       void research.run(async () => {
                         const next = await api.researchCompany();
@@ -541,7 +576,10 @@ function CompanySection() {
             </div>
           </Field>
           <Field label="Fiscal year starts in" hint="Used for year-to-date reports and for closing net income into equity.">
-            <Select value={fiscal} onChange={(e) => setFiscal(Number(e.target.value))}>
+            <Select value={fiscal} onChange={(e) => {
+                setFiscal(Number(e.target.value));
+                saveSoon();
+              }}>
               {MONTHS.map((m, i) => (
                 <option key={m} value={i + 1}>
                   {m}
@@ -550,7 +588,13 @@ function CompanySection() {
             </Select>
           </Field>
           <Field label="Time zone" hint="Times across the web app, phone app, messages, and scheduled jobs are rendered in this time zone.">
-            <Select value={timeZone} onChange={(e) => setTimeZone(e.target.value)}>
+            <Select
+              value={timeZone}
+              onChange={(e) => {
+                setTimeZone(e.target.value);
+                saveSoon();
+              }}
+            >
               <option value="">Browser / device default</option>
               {teamTimeZones(company.timeZone).map((z) => (
                 <option key={z.value} value={z.value}>
@@ -565,7 +609,12 @@ function CompanySection() {
           <div className="choice-list" role="radiogroup" aria-label="Posting policy">
             {POLICIES.map((p) => (
               <label key={p.key} className={cx('choice', policy === p.key && 'is-selected')}>
-                <input type="radio" name="policy" value={p.key} checked={policy === p.key} onChange={() => setPolicy(p.key)} />
+                <input type="radio" name="policy" value={p.key} checked={policy === p.key}
+                  onChange={() => {
+                    setPolicy(p.key);
+                    saveSoon();
+                  }}
+                />
                 <span>
                   <span className="choice-title">
                     {p.title}
@@ -597,7 +646,14 @@ function CompanySection() {
         <SettingsBlock title="Customer service" description="Who at Ducat can see these books when you ask for help.">
           <div className="support-setting">
             <label className="toggle-label">
-              <Switch checked={support} onChange={setSupport} disabled={!isOwner || action.busy} label="Let customer service see these books" />
+              <Switch
+                checked={support}
+                onChange={(on) => {
+                  setSupport(on);
+                  saveSoon();
+                }}
+                disabled={!isOwner}
+                label="Let customer service see these books" />
               <span>Let customer service see these books</span>
             </label>
             <span className="muted small">
@@ -611,10 +667,7 @@ function CompanySection() {
 
       {isOwner && (
         <div className="settings-save">
-          <FormError message={action.error} />
-          <Button variant="primary" type="submit" busy={action.busy} disabled={!changed || invalid || cleared || !name.trim()}>
-            Save changes
-          </Button>
+          <SaveStatus action={action} saved={saved && !changed} />
         </div>
       )}
     </form>
@@ -2508,7 +2561,6 @@ function CsvImport({ canEdit, onImported }: { canEdit: boolean; onImported: (out
 
 function ProfileSection() {
   const { session, refresh } = useSession();
-  const toast = useToast();
   const current = session?.user.name ?? '';
   const [name, setName] = useState(current);
   const action = useAction();
@@ -2517,8 +2569,11 @@ function ProfileSection() {
     action.run(async () => {
       await client.renameMe(name.trim());
       await refresh();
-      toast({ tone: 'success', title: 'Name saved' });
+      setSaved(true);
     });
+  const [saved, setSaved] = useState(false);
+  const differs = !!name.trim() && name.trim() !== current;
+  const saveSoon = useAutoSave(action.busy, differs, save);
 
   return (
     <div className="settings">
@@ -2528,21 +2583,25 @@ function ProfileSection() {
           className="form"
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim() && name.trim() !== current) void save();
+            saveSoon();
           }}
         >
-          <Field label="Name">
-            <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={120} autoComplete="name" />
+          <Field label="Name" error={name.trim() ? null : 'Enter your name.'}>
+            <Input
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              onBlur={saveSoon}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') saveSoon();
+              }}
+              maxLength={120}
+              autoComplete="name"
+            />
           </Field>
           <Field label="Email" hint="You sign in with this address. It cannot be changed here.">
             <Input value={session?.user.email ?? ''} readOnly disabled />
           </Field>
-          <FormError message={action.error} />
-          <div>
-            <Button variant="primary" type="submit" busy={action.busy} disabled={!name.trim() || name.trim() === current}>
-              Save
-            </Button>
-          </div>
+          <SaveStatus action={action} saved={saved && !differs} />
         </form>
       </SettingsBlock>
     </div>
@@ -2898,15 +2957,17 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
     ...(quietChanged ? { quietStart: quiet ? quietStart : 0, quietEnd: quiet ? quietEnd : 0 } : {}),
   };
   const changed = Object.keys(patch).length > 0;
+  const [saved, setSaved] = useState(false);
 
   const save = () =>
     action.run(async () => {
       // A text may have changed a subscription since the page opened.
       await api.updateLink(link.id, { ...patch, timeZone: zone });
       setRemoved([]);
-      toast({ tone: 'success', title: 'Phone settings saved' });
+      setSaved(true);
       onChanged();
     });
+  const saveSoon = useAutoSave(action.busy, changed, save);
 
   const togglePause = async (paused: boolean) => {
     setPausing(true);
@@ -2989,10 +3050,9 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
       {!pending && (
         <form
           className="link-settings"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (changed) void save();
-          }}
+          onSubmit={(e) => e.preventDefault()}
+          // every choice here is a select or a switch: each saves as it is made
+          onChange={saveSoon}
         >
           {!onTelegram && (
             <>
@@ -3017,7 +3077,14 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
               </div>
               <div className="link-setting">
                 <label className="toggle-label">
-                  <Switch checked={insights} onChange={setInsights} label="Spending insights" />
+                  <Switch
+                    checked={insights}
+                    onChange={(on) => {
+                      setInsights(on);
+                      saveSoon();
+                    }}
+                    label="Spending insights"
+                  />
                   <span>Spending insights</span>
                 </label>
                 <span className="muted small">Flag possible duplicate charges and unusual increases in spending.</span>
@@ -3028,9 +3095,11 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
                 {s.watches?.map((w) => (
                   <div key={w.merchant} className="link-setting">
                     <span>{w.merchant} · <Money value={w.amount} currency={company.baseCurrency} /> {w.month ?? 'monthly'}</span>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setRemoved((old) =>
-                      old.includes(w.merchant) ? old.filter((name) => name !== w.merchant) : [...old, w.merchant])}>
-                      {removed.includes(w.merchant) ? 'Keep alert' : 'Remove'}
+                    <Button type="button" size="sm" variant="ghost" disabled={removed.includes(w.merchant)} onClick={() => {
+                      setRemoved((old) => (old.includes(w.merchant) ? old : [...old, w.merchant]));
+                      saveSoon();
+                    }}>
+                      {removed.includes(w.merchant) ? 'Removing…' : 'Remove'}
                     </Button>
                   </div>
                 ))}
@@ -3039,7 +3108,14 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
           )}
           <div className="link-setting">
             <label className="toggle-label">
-              <Switch checked={quiet} onChange={setQuiet} label="Quiet hours" />
+              <Switch
+                checked={quiet}
+                onChange={(on) => {
+                  setQuiet(on);
+                  saveSoon();
+                }}
+                label="Quiet hours"
+              />
               <span>Quiet hours</span>
             </label>
             {quiet ? (
@@ -3067,10 +3143,7 @@ function LinkCard({ link, onChanged, onRemoved }: { link: MessagingLink; onChang
             {quiet && quietStart === quietEnd && <span className="field-error">Start and end are the same, which means no quiet hours.</span>}
           </div>
           <div className="link-settings-foot">
-            <FormError message={action.error} />
-            <Button type="submit" size="sm" busy={action.busy} disabled={!changed}>
-              Save
-            </Button>
+            <SaveStatus action={action} saved={saved && !changed} />
           </div>
         </form>
       )}
