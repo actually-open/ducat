@@ -221,8 +221,9 @@ describe('AI auto-parsing for arbitrary transaction files', () => {
     expect(mapped.map((r) => r.amount)).toEqual([-1234, 123456, -101, -50]);
 
     const extracted = parsedRowsToIncoming([
-      { postedDate: '2026-12-07', description: 'FX fee', amount: 1.005 },
+      { postedDate: '2026-12-07', description: 'FX fee', amount: '1.005' },
       { postedDate: '2026-12-08', description: 'Neg FX fee', amount: -1.005 },
+      { postedDate: '2026-12-09', description: 'Unsafe huge', amount: 1e20 },
     ]);
     expect(extracted.map((r) => r.amount)).toEqual([101, -101]);
   });

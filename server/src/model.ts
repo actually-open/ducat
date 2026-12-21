@@ -690,7 +690,7 @@ const FileParseOutput = z.object({
         occurredAt: z.string().nullable().describe('ISO-8601 timestamp if present, else null'),
         description: z.string(),
         merchantName: z.string().nullable(),
-        amount: z.number().describe('Signed decimal dollars: negative for money out / charges / expenses, positive for money in / deposits / refunds.'),
+        amount: z.string().describe('Exact signed decimal amount string (e.g. "-84.20" or "2500.00"): negative for money out / charges / expenses, positive for money in / deposits / refunds.'),
         externalId: z.string().nullable(),
         network: z.string().nullable(),
         txHash: z.string().nullable(),
