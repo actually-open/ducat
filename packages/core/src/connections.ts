@@ -1321,10 +1321,33 @@ function makeExternalId(base: string, seen: Map<string, number>): string {
   return createHash('sha1').update(`${base}|${n}`).digest('hex').slice(0, 24);
 }
 
+/** Infer consistent day-first vs month-first order across a column of numeric dates. */
+function inferDateOrder(values: string[]): 'dmy' | 'mdy' | null {
+  let sawDmy = false;
+  let sawMdy = false;
+  let sawDot = false;
+  for (const raw of values) {
+    const m = /^(\d{1,2})([-/.])(\d{1,2})\2(\d{2,4})/.exec(raw.trim());
+    if (!m) continue;
+    const a = Number(m[1]);
+    const b = Number(m[3]);
+    if (m[2] === '.') sawDot = true;
+    if (a > 12 && b <= 12) sawDmy = true;
+    else if (b > 12 && a <= 12) sawMdy = true;
+  }
+  if (sawDmy && !sawMdy) return 'dmy';
+  if (sawMdy && !sawDmy) return 'mdy';
+  if (sawDot && !sawMdy) return 'dmy';
+  return null;
+}
+
 /** Apply an AI-inferred column mapping deterministically across all rows of a delimited file. */
 export function applyTabularMapping(text: string, mapping: TabularMapping): IncomingTransaction[] {
   const rows = parseDelimited(text, mapping.delimiter);
   const start = mapping.headerRowIndex >= 0 ? mapping.headerRowIndex + 1 : 0;
+  const dateOrder =
+    mapping.dateOrder ??
+    inferDateOrder(rows.slice(start).map((r) => r[mapping.dateColumn] ?? ''));
   const out: IncomingTransaction[] = [];
   const seen = new Map<string, number>();
   const debitKw = (mapping.debitKeywords ?? ['debit', 'dr', 'withdrawal', 'out', 'charge', 'purchase', 'sale', 'fee']).map((s) => s.toLowerCase());
@@ -1332,7 +1355,7 @@ export function applyTabularMapping(text: string, mapping: TabularMapping): Inco
 
   for (let i = start; i < rows.length; i++) {
     const r = rows[i]!;
-    const parsedDate = parseFlexibleDate(r[mapping.dateColumn] ?? '', mapping.dateOrder ?? null);
+    const parsedDate = parseFlexibleDate(r[mapping.dateColumn] ?? '', dateOrder);
     if (!parsedDate) continue;
 
     let value: number | null = mapping.amountColumn != null && mapping.amountColumn >= 0 ? parseAmount(r[mapping.amountColumn]) : null;
@@ -1432,10 +1455,11 @@ export function csvToTransactions(text: string): IncomingTransaction[] {
       'Could not find the columns. The file needs a header row with a date, a description, and an amount (or debit and credit).',
     );
   }
+  const dateOrder = inferDateOrder(rows.map((r) => r[date] ?? ''));
   const out: IncomingTransaction[] = [];
   const seen = new Map<string, number>();
   for (const r of rows) {
-    const parsedDate = parseFlexibleDate(r[date] ?? '');
+    const parsedDate = parseFlexibleDate(r[date] ?? '', dateOrder);
     if (!parsedDate) continue;
     let value = amount >= 0 ? parseAmount(r[amount]) : null;
     if (value == null) {
