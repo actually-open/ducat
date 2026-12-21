@@ -1542,14 +1542,32 @@ export async function importCsv(
       deterministicError = err;
     }
     if (txns.length === 0 && opts.parser) {
-      const parsed = await opts.parser({
+      const sample = sampleTextForAi(input.csv);
+      const wasTruncated = sample.length < input.csv.trim().length;
+      let parsed = await opts.parser({
         companyId: ctx.companyId,
         accountName: name,
         kind,
         fileName: input.fileName ?? null,
         mediaType: input.mediaType ?? 'text/csv',
-        textSample: sampleTextForAi(input.csv),
+        textSample: sample,
       });
+      if (parsed && parsed.mode === 'transactions' && wasTruncated) {
+        if (input.csv.length > 48_000) {
+          fail(
+            'validation',
+            'This non-tabular statement is too large to extract in one pass. Export it as CSV/XLSX or split it into smaller files.',
+          );
+        }
+        parsed = await opts.parser({
+          companyId: ctx.companyId,
+          accountName: name,
+          kind,
+          fileName: input.fileName ?? null,
+          mediaType: input.mediaType ?? 'text/csv',
+          textSample: input.csv,
+        });
+      }
       if (parsed) {
         txns =
           parsed.mode === 'mapping'

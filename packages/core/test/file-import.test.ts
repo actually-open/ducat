@@ -233,4 +233,17 @@ describe('AI auto-parsing for arbitrary transaction files', () => {
     const { transactions } = await listTransactions(ctx, { sourceAccountId: res.sourceAccountId });
     expect(transactions.map((t) => t.date).sort()).toEqual(['2026-12-05', '2026-12-15']);
   });
+
+  it('never silently imports only a prefix of long non-tabular statements', async () => {
+    const ctx = await makeCtx();
+    const hugeOfx = '<OFX>' + '<STMTTRN><DTPOSTED>20261201<TRNAMT>-1.00<NAME>ITEM</STMTTRN>'.repeat(1000) + '</OFX>';
+    const parser = vi.fn<TransactionFileParser>(async () => ({
+      mode: 'transactions',
+      transactions: [{ postedDate: '2026-12-01', description: 'ITEM', amount: -1 }],
+    }));
+
+    await expect(
+      importCsv(ctx, { accountName: 'Huge OFX', csv: hugeOfx, fileName: 'huge.ofx' }, { parser }),
+    ).rejects.toThrow(/too large/i);
+  });
 });
