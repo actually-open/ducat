@@ -100,6 +100,7 @@ export function mcpRouter(deps: Deps): Router {
     const server = buildServer(ctx, {
       webUrl: deps.webUrl,
       model: deps.model,
+      parseTransactions: deps.parseTransactions,
       quickBooks: quickBooksTools(deps),
       attachFile: async (c, transactionId, file) => {
         const store = deps.files ?? noStore();
