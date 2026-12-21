@@ -205,6 +205,7 @@ describe('AI auto-parsing for arbitrary transaction files', () => {
       '05.12.2026;Cafe;-12,34',
       '06.12.2026;Client;1.234,56',
       '07.12.2026;FX fee;-1.005',
+      '08.12.2026;Micro fee;-.50',
     ].join('\n');
 
     const mapped = applyTabularMapping(euroCsv, {
@@ -217,7 +218,7 @@ describe('AI auto-parsing for arbitrary transaction files', () => {
       creditColumn: null,
       dateOrder: 'dmy',
     });
-    expect(mapped.map((r) => r.amount)).toEqual([-1234, 123456, -101]);
+    expect(mapped.map((r) => r.amount)).toEqual([-1234, 123456, -101, -50]);
 
     const extracted = parsedRowsToIncoming([
       { postedDate: '2026-12-07', description: 'FX fee', amount: 1.005 },
