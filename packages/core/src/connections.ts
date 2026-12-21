@@ -1229,9 +1229,9 @@ function parseFlexibleDate(
  * Avoids IEEE-754 binary float errors like `Math.round(1.005 * 100) === 100`.
  */
 function decimalStringToMinorUnits(raw: string): number | null {
-  const m = /^(\d+)(?:\.(\d+))?$/.exec(raw);
-  if (!m) return null;
-  const whole = Number(m[1]);
+  const m = /^(\d*)(?:\.(\d+))?$/.exec(raw);
+  if (!m || (!m[1] && !m[2])) return null;
+  const whole = m[1] ? Number(m[1]) : 0;
   if (!Number.isSafeInteger(whole)) return null;
   const frac = m[2] ?? '';
   const two = Number(frac.slice(0, 2).padEnd(2, '0'));
