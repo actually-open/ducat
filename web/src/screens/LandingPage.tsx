@@ -25,7 +25,7 @@ import ramp from '../assets/providers/ramp.svg';
 import shopify from '../assets/providers/shopify.svg';
 import stripe from '../assets/providers/stripe.svg';
 import wellsFargo from '../assets/providers/wellsfargo.svg';
-import sunset from '../assets/paintings/florence.webp';
+import hills from '../assets/paintings/tuscany.webp';
 import { CHAIN_LOGO } from '../lib/chainLogos';
 import { useDocumentTitle } from '../lib/hooks';
 import { GITHUB_URL, GitHubIcon } from '../site/github';
@@ -33,6 +33,7 @@ import { QUESTIONS } from '../site/home';
 import { Plans } from '../site/Plans';
 import { SiteFooter, SiteHeader } from '../site/SiteFrame';
 import { Icon } from '../ui/Icon';
+import { AgentChat } from './LandingAgents';
 import { ChannelIcon, LandingChat } from './LandingChat';
 import '../styles/home.css';
 
@@ -40,10 +41,10 @@ const STEPS = [
   {
     icon: 'sparkle',
     title: 'Agents',
-    text: 'Ask the agent you already use about your books. It reads your ledger through Ducat.',
+    text: '',
     portal: null,
     phone: null,
-    description: 'Claude answering a question about spending from the Ducat ledger',
+    description: 'Agents answering questions about the books from the Ducat ledger',
   },
   {
     icon: 'accounts',
@@ -144,66 +145,6 @@ function Tiles() {
   );
 }
 
-const SOFTWARE = [
-  ['Amazon Web Services', '$18,412.60', '+$1,140.00'],
-  ['Anthropic', '$7,200.00', 'no change'],
-  ['Datadog', '$3,945.00', 'no change'],
-  ['Slack', '$2,625.00', 'no change'],
-  ['Six others', '$7,739.70', '+$320.00'],
-] as const;
-
-/** An agent of the person's own, asking Ducat about the books: a drawing, not a picture of anybody's product. */
-function AgentChat() {
-  return (
-    <div className="home-agent" role="img" aria-label={STEPS[0].description}>
-      <aside aria-hidden="true">
-        <span className="home-agent-brand"><img src={claude} alt="" width="20" height="20" /> Claude</span>
-        <span className="home-agent-new"><Icon name="plus" size={15} /> New chat</span>
-        <small>Recents</small>
-        <span data-current="true">Software spend last quarter</span>
-        <span>Is the Acme invoice paid?</span>
-        <span>Close the books for November</span>
-        <span>Runway if we hire two more</span>
-        <span>Categorize the new card charges</span>
-      </aside>
-      <div className="home-agent-main" aria-hidden="true">
-        <div className="home-agent-thread">
-          <p className="home-agent-you">How much did we spend on software last quarter, and what changed?</p>
-          <span className="home-agent-tool">
-            <img src="/favicon.svg" alt="" width="16" height="16" /> Ducat <code>run_report</code>
-            <Icon name="check" size={14} />
-          </span>
-          <div className="home-agent-answer">
-            <p>
-              You spent <strong>$39,922.30</strong> on software from October through December, up $1,460.00 from the
-              quarter before. Almost all of the increase is AWS.
-            </p>
-            <table>
-              <tbody>
-                {SOFTWARE.map(([vendor, total, change]) => (
-                  <tr key={vendor}>
-                    <td>{vendor}</td>
-                    <td>{total}</td>
-                    <td>{change}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-            <p>Two December charges from Vercel are still in review, so they are not counted yet. Want me to propose categories for them?</p>
-          </div>
-        </div>
-        <div className="home-agent-compose">
-          <span>Reply to Claude</span>
-          <div>
-            <span className="home-agent-chip"><Icon name="plug" size={14} /> Ducat</span>
-            <i><Icon name="arrowRight" size={15} /></i>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ProductTour() {
   const [step, setStep] = useState<(typeof STEPS)[number]>(STEPS[0]);
 
@@ -219,7 +160,7 @@ function ProductTour() {
               </button>
             ))}
           </div>
-          <p aria-live="polite">{step.text}</p>
+          {step.text && <p aria-live="polite">{step.text}</p>}
         </div>
         {step.portal ? (
           <picture>
@@ -396,7 +337,7 @@ export function LandingPage() {
         </section>
 
         <section className="home-section home-final lp-wrap" aria-labelledby="final-title">
-          <img src={sunset} alt="" loading="lazy" />
+          <img src={hills} alt="" loading="lazy" />
           <h2 id="final-title">
             Hand the busywork<br />
             to your agent.

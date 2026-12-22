@@ -20,7 +20,7 @@ export const PLANS: { key: Plan; name: string; price: string; summary: string; f
     key: 'verified',
     name: 'Verified',
     price: '$250',
-    summary: 'You pay for human review.',
+    summary: 'You pay for human review. Only needed if you want us to file your taxes for you.',
     features: ['A person reviews your books', 'We sign off on your books every month', 'Everything in Pro, including support'],
   },
 ];
