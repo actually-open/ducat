@@ -142,7 +142,8 @@ export function RevenueChart({
     );
   }
 
-  const shown = active != null ? days[active] : null;
+  const activeIndex = active != null && active >= 0 && active < days.length ? active : null;
+  const shown = activeIndex != null ? days[activeIndex]! : null;
   const shownBreakdown =
     shown != null
       ? accounts.map((acc, i) => ({ acc, i, value: shown.values[i] ?? 0 })).filter((item) => item.value !== 0)
@@ -151,10 +152,10 @@ export function RevenueChart({
   const accentMid = revenueShade(1, t.dark);
   const popoverW = 192;
   const popoverLeft =
-    model && active != null
-      ? model.cx(active) > pad.left + innerW * 0.55
-        ? Math.max(pad.left + 4, model.cx(active) - popoverW - 10)
-        : Math.min(width - popoverW - 4, model.cx(active) + 10)
+    model && activeIndex != null
+      ? model.cx(activeIndex) > pad.left + innerW * 0.55
+        ? Math.max(pad.left + 4, model.cx(activeIndex) - popoverW - 10)
+        : Math.min(width - popoverW - 4, model.cx(activeIndex) + 10)
       : 0;
 
   return (
@@ -224,27 +225,27 @@ export function RevenueChart({
                         key={d.date}
                         cx={model.cx(i)}
                         cy={model.y(d.total)}
-                        r={active === i ? 4.5 : 2.5}
+                        r={activeIndex === i ? 4.5 : 2.5}
                         fill={accentDark}
                         stroke={t.surface}
-                        strokeWidth={active === i ? 2 : 1.5}
+                        strokeWidth={activeIndex === i ? 2 : 1.5}
                       />
                     ) : null,
                   )
                 : null}
-              {active != null ? (
+              {activeIndex != null && shown ? (
                 <>
                   <Line
-                    x1={model.cx(active)}
-                    x2={model.cx(active)}
+                    x1={model.cx(activeIndex)}
+                    x2={model.cx(activeIndex)}
                     y1={pad.top}
                     y2={pad.top + innerH}
                     stroke={t.line}
                     strokeWidth={1}
                   />
                   <Circle
-                    cx={model.cx(active)}
-                    cy={model.y(days[active]!.total)}
+                    cx={model.cx(activeIndex)}
+                    cy={model.y(shown.total)}
                     r={4.5}
                     fill={accentDark}
                     stroke={t.surface}
@@ -255,9 +256,9 @@ export function RevenueChart({
             </>
           ) : (
             <>
-              {active != null ? (
+              {activeIndex != null ? (
                 <Rect
-                  x={pad.left + model.slot * active}
+                  x={pad.left + model.slot * activeIndex}
                   y={pad.top}
                   width={model.slot}
                   height={innerH}
@@ -278,7 +279,7 @@ export function RevenueChart({
                   else if (v < 0) lastNeg = si;
                 }
                 return (
-                  <G key={d.date} opacity={active === null || active === i ? 1 : 0.42}>
+                  <G key={d.date} opacity={activeIndex === null || activeIndex === i ? 1 : 0.42}>
                     {d.values.map((v, si) => {
                       if (v === 0) return null;
                       const fill = `url(#rev-bar-${si % palette.length})`;
@@ -315,10 +316,10 @@ export function RevenueChart({
                   strokeLinejoin="round"
                 />
               ) : null}
-              {active != null && model.netTotals[active]! !== 0 ? (
+              {activeIndex != null && model.netTotals[activeIndex]! !== 0 ? (
                 <Circle
-                  cx={model.cx(active)}
-                  cy={model.y(model.netTotals[active]!)}
+                  cx={model.cx(activeIndex)}
+                  cy={model.y(model.netTotals[activeIndex]!)}
                   r={4}
                   fill={accentDark}
                   stroke={t.surface}
@@ -333,7 +334,7 @@ export function RevenueChart({
               x={model.cx(m.i)}
               y={height - 5}
               textAnchor={m.i === days.length - 1 ? 'end' : m.i === 0 ? 'start' : 'middle'}
-              fill={active === m.i ? t.text : t.textTertiary}
+              fill={activeIndex === m.i ? t.text : t.textTertiary}
               {...label}
             >
               {m.label}
@@ -341,7 +342,7 @@ export function RevenueChart({
           ))}
         </Svg>
       ) : null}
-      {model && shown && active != null ? (
+      {model && shown && activeIndex != null ? (
         <View
           pointerEvents="none"
           style={{
