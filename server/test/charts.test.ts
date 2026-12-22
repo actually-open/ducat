@@ -115,9 +115,10 @@ describe('chart picture', () => {
     );
     expect(svg).toContain('>Revenue by day</text>');
     expect(svg).toContain('>$6,800</text>');
-    expect(svg).toContain('fill="#0a6628"');
-    expect(svg).toContain('fill="#0a9c35"');
-    expect(svg).toContain('fill="#26b84c"');
+    expect(svg).toContain('stop-color="#0a7b32"');
+    expect(svg).toContain('stop-color="#12a347"');
+    expect(svg).toContain('stop-color="#34c46a"');
+    expect(svg).toContain('url(#rev-wash)');
     expect(svg).toContain('Sales Revenue');
     expect(svg).toContain('Service Revenue');
     expect(svg).toContain('Interest Income');

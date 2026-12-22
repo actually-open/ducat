@@ -93,12 +93,84 @@ export function balances(cash: CashSummary): { cash: number; investments: number
  * Distinct shades of green for breaking down revenue sub-accounts, ordered from deepest forest to pale mint
  * so the largest sub-account anchors the bottom of each stacked bar.
  */
-export const REVENUE_GREENS_LIGHT = ['#0A6628', '#0A9C35', '#26B84C', '#52CC6E', '#86DF98', '#B8EFC2'] as const;
-export const REVENUE_GREENS_DARK = ['#0E7A30', '#1FD236', '#4CE063', '#7CEB8E', '#A9F3B5', '#D2F9D8'] as const;
+export const REVENUE_GREENS_LIGHT = ['#0A7B32', '#12A347', '#34C46A', '#65D98F', '#9BE9B6', '#C8F4D8'] as const;
+export const REVENUE_GREENS_DARK = ['#149642', '#22C55E', '#4ADE80', '#86EFAC', '#BBF7D0', '#DCFCE7'] as const;
 
 export function revenueShade(index: number, dark = false): string {
   const palette = dark ? REVENUE_GREENS_DARK : REVENUE_GREENS_LIGHT;
   return palette[index % palette.length]!;
+}
+
+/**
+ * Pick anchor points for the smooth trend line drawn behind daily revenue bars.
+ * When most days have revenue, trace every day (lightly smoothed for long ranges).
+ * When payouts are sparse (e.g. weekly deposits), connect the substantive active days
+ * so the curve glides across revenue events instead of dropping to zero between them.
+ */
+export function revenueTrendPoints(totals: number[]): { index: number; value: number }[] {
+  const n = totals.length;
+  if (n < 2) return [];
+  const max = Math.max(0, ...totals);
+  if (max <= 0) return [];
+  const positive = totals.map((value, index) => ({ index, value })).filter((p) => p.value > 0);
+  if (positive.length < 2) return [];
+
+  if (positive.length >= n * 0.5) {
+    if (n <= 14) return totals.map((value, index) => ({ index, value: Math.max(0, value) }));
+    const r = Math.min(3, Math.floor(n / 15));
+    return totals.map((_, i) => {
+      let sum = 0;
+      let w = 0;
+      for (let j = Math.max(0, i - r); j <= Math.min(n - 1, i + r); j++) {
+        const weight = r + 1 - Math.abs(i - j);
+        sum += Math.max(0, totals[j]!) * weight;
+        w += weight;
+      }
+      return { index: i, value: sum / w };
+    });
+  }
+
+  const substantive = positive.filter((p) => p.value >= max * 0.05);
+  return substantive.length >= 2 ? substantive : positive;
+}
+
+/** Smooth Fritsch-Carlson monotone cubic Bezier SVG path through x-sorted points (no overshoot). */
+export function monotonePath(pts: [number, number][]): string {
+  const n = pts.length;
+  if (n === 0) return '';
+  if (n === 1) return `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}`;
+  if (n === 2) return `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}L${pts[1]![0].toFixed(1)},${pts[1]![1].toFixed(1)}`;
+
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(pts[i + 1]![0] - pts[i]![0]);
+    dy.push(pts[i + 1]![1] - pts[i]![1]);
+    m.push(dx[i]! === 0 ? 0 : dy[i]! / dx[i]!);
+  }
+  const t: number[] = new Array(n).fill(0);
+  t[0] = m[0]!;
+  t[n - 1] = m[n - 2]!;
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1]! * m[i]! <= 0) {
+      t[i] = 0;
+    } else {
+      const w1 = 2 * dx[i]! + dx[i - 1]!;
+      const w2 = dx[i]! + 2 * dx[i - 1]!;
+      t[i] = (w1 + w2) / (w1 / m[i - 1]! + w2 / m[i]!);
+    }
+  }
+  let d = `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i]! / 3;
+    const x1 = pts[i]![0] + h;
+    const y1 = pts[i]![1] + h * t[i]!;
+    const x2 = pts[i + 1]![0] - h;
+    const y2 = pts[i + 1]![1] - h * t[i + 1]!;
+    d += `C${x1.toFixed(1)},${y1.toFixed(1)} ${x2.toFixed(1)},${y2.toFixed(1)} ${pts[i + 1]![0].toFixed(1)},${pts[i + 1]![1].toFixed(1)}`;
+  }
+  return d;
 }
 
 /** A full year of calendar days ending on `today`, for Home's daily revenue chart. */

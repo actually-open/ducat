@@ -22,7 +22,7 @@ export type ChartKind = (typeof CHART_KINDS)[number];
 export const chartPoint = z.object({
   /** A label: a day (YYYY-MM-DD), a month (YYYY-MM), or a name such as a vendor. */
   x: z.string().trim().min(1).max(48),
-  y: z.number().finite(),
+  y: z.number().finite().min(-1e15).max(1e15),
 });
 export const chartSeries = z.object({
   name: z.string().trim().min(1).max(60),
@@ -232,6 +232,8 @@ async function specFromSource(ctx: Ctx, input: ChartSourceInput): Promise<ChartS
       });
     }
     case 'revenue': {
+      const spanDays = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+      if (spanDays > 400) fail('validation', 'A daily revenue chart can span at most 400 days. Narrow the date range.');
       const r = await revenueByDay(ctx, { from, to });
       if (!r.accounts.length) fail('not_found', `No revenue posted between ${from} and ${to}.`);
       const maxSeries = Math.min(top, 6);
