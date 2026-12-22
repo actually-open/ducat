@@ -357,19 +357,20 @@ export function RevenueBars({
     onHover(index == null ? null : (days[index] ?? null));
   }
 
-  const active = hover != null ? days[hover] : null;
+  const hoverIndex = hover != null && hover >= 0 && hover < days.length ? hover : null;
+  const active = hoverIndex != null ? days[hoverIndex]! : null;
   const activeBreakdown =
     active != null
       ? accounts
           .map((acc, i) => ({ acc, i, value: active.values[i] ?? 0 }))
           .filter((item) => item.value !== 0)
       : [];
-  const popoverOnLeft = model && hover != null ? model.cx(hover) > pad.left + innerW * 0.55 : false;
+  const popoverOnLeft = model && hoverIndex != null ? model.cx(hoverIndex) > pad.left + innerW * 0.55 : false;
   const popoverLeft =
-    model && hover != null
+    model && hoverIndex != null
       ? popoverOnLeft
-        ? Math.max(pad.left + 8, model.cx(hover) - 224)
-        : Math.min(width - 216, model.cx(hover) + 14)
+        ? Math.max(pad.left + 8, model.cx(hoverIndex) - 224)
+        : Math.min(width - 216, model.cx(hoverIndex) + 14)
       : 0;
 
   return (
@@ -430,25 +431,25 @@ export function RevenueBars({
                           key={d.date}
                           cx={model.cx(i)}
                           cy={model.y(d.total)}
-                          r={hover === i ? 4.5 : 2.75}
+                          r={hoverIndex === i ? 4.5 : 2.75}
                           fill="var(--rev-1)"
                           stroke="var(--surface)"
-                          strokeWidth={hover === i ? 2 : 1.5}
+                          strokeWidth={hoverIndex === i ? 2 : 1.5}
                         />
                       ) : null,
                     )}
-                  {hover != null && (
+                  {hoverIndex != null && active && (
                     <>
                       <line
-                        x1={model.cx(hover)}
-                        x2={model.cx(hover)}
+                        x1={model.cx(hoverIndex)}
+                        x2={model.cx(hoverIndex)}
                         y1={pad.top}
                         y2={pad.top + innerH}
                         className="chart-crosshair"
                       />
                       <circle
-                        cx={model.cx(hover)}
-                        cy={model.y(days[hover]!.total)}
+                        cx={model.cx(hoverIndex)}
+                        cy={model.y(active.total)}
                         r={4.5}
                         fill="var(--rev-1)"
                         stroke="var(--surface)"
@@ -459,9 +460,9 @@ export function RevenueBars({
                 </>
               ) : (
                 <>
-                  {hover != null && (
+                  {hoverIndex != null && (
                     <rect
-                      x={pad.left + model.slot * hover}
+                      x={pad.left + model.slot * hoverIndex}
                       y={pad.top}
                       width={model.slot}
                       height={innerH}
@@ -486,7 +487,7 @@ export function RevenueBars({
                         key={d.date}
                         role="img"
                         aria-label={`${fullDay(d.date)}: revenue ${formatMoney(d.total, currency)}`}
-                        opacity={hover == null || hover === i ? 1 : 0.42}
+                        opacity={hoverIndex == null || hoverIndex === i ? 1 : 0.42}
                       >
                         {d.values.map((v, si) => {
                           if (v === 0) return null;
@@ -544,10 +545,10 @@ export function RevenueBars({
                       strokeLinejoin="round"
                     />
                   )}
-                  {hover != null && model.netTotals[hover]! !== 0 && (
+                  {hoverIndex != null && model.netTotals[hoverIndex]! !== 0 && (
                     <circle
-                      cx={model.cx(hover)}
-                      cy={model.y(model.netTotals[hover]!)}
+                      cx={model.cx(hoverIndex)}
+                      cy={model.y(model.netTotals[hoverIndex]!)}
                       r={4}
                       fill="var(--rev-1)"
                       stroke="var(--surface)"
@@ -562,7 +563,7 @@ export function RevenueBars({
                   x={model.cx(m.i)}
                   y={height - 7}
                   textAnchor={m.i === days.length - 1 ? 'end' : m.i === 0 ? 'start' : 'middle'}
-                  className={hover === m.i ? 'chart-label chart-label-strong' : 'chart-label'}
+                  className={hoverIndex === m.i ? 'chart-label chart-label-strong' : 'chart-label'}
                 >
                   {m.label}
                 </text>
@@ -570,7 +571,7 @@ export function RevenueBars({
               {model.lo < 0 && <line x1={pad.left} x2={width - pad.right} y1={model.zeroY} y2={model.zeroY} className="chart-rule" />}
             </svg>
           )}
-          {model && active && hover != null && (
+          {model && active && hoverIndex != null && (
             <div className="rev-popover" style={{ left: popoverLeft }} role="status">
               <div className="rev-popover-head">
                 <span className="rev-popover-date">{fullDay(active.date)}</span>
