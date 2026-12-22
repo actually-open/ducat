@@ -186,10 +186,14 @@
   .home-tiles span:nth-child(6) { --size: 64px; right: 6%; top: 68%; }
 }
 @media (max-width: 640px) {
-  .home-tiles span:nth-child(1) { --size: 46px; left: 2%; top: 4%; }
-  .home-tiles span:nth-child(2) { --size: 38px; right: 3%; top: 6%; }
-  .home-tiles span:nth-child(3) { --size: 32px; left: 24%; top: 0; }
-  .home-tiles span:nth-child(4) { --size: 36px; right: 22%; top: 0; }
+  /* room above the badge, so no tile floats up under the header */
+  .home-hero-inner {
+    padding-top: 92px;
+  }
+  .home-tiles span:nth-child(1) { --size: 46px; left: 2%; top: 7%; }
+  .home-tiles span:nth-child(2) { --size: 38px; right: 3%; top: 8%; }
+  .home-tiles span:nth-child(3) { --size: 32px; left: 24%; top: 4%; }
+  .home-tiles span:nth-child(4) { --size: 36px; right: 22%; top: 4%; }
   .home-tiles span:nth-child(5) { --size: 40px; left: 3%; top: 69%; }
   .home-tiles span:nth-child(6) { --size: 48px; right: 1%; top: 67%; }
 }
