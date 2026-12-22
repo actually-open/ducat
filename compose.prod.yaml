@@ -1,0 +1,80 @@
+# Production Docker Compose stack for self-hosting Ducat with a bundled Postgres.
+#
+# Quick start:
+#   1. cp .env.example .env
+#   2. Fill in POSTGRES_PASSWORD, FLORIN_SECRET_KEY, PUBLIC_API_URL, PUBLIC_WEB_URL,
+#      and any optional third-party keys (see DEPLOYMENT.md).
+#   3. docker compose -f compose.prod.yaml up -d --build
+#
+# Put a TLS-terminating reverse proxy (Caddy, nginx, Cloudflare Tunnel, or a cloud load
+# balancer) in front of port 4000 so PUBLIC_WEB_URL and PUBLIC_API_URL are served over HTTPS.
+# See DEPLOYMENT.md for external Postgres and split api/web topologies.
+
+name: ducat-prod
+
+services:
+  db:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ducat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-ducat}
+    networks:
+      - database
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-ducat} -d ${POSTGRES_DB:-ducat}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  migrate:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ducat:latest
+    command: pnpm migrate
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - database
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgres://${POSTGRES_USER:-ducat}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-ducat}
+
+  app:
+    image: ducat:latest
+    restart: unless-stopped
+    # Matches DRAIN_MS (100s) in server/src/photon.ts so in-flight iMessage replies finish on deploy.
+    stop_grace_period: 120s
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    networks:
+      - default
+      - database
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      DATABASE_URL: postgres://${POSTGRES_USER:-ducat}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-ducat}
+    ports:
+      - "${APP_BIND_HOST:-127.0.0.1}:${APP_PORT:-4000}:4000"
+
+volumes:
+  db_data:
+
+networks:
+  database:
+    internal: true
