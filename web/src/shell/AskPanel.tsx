@@ -56,7 +56,7 @@ export function AskPanel({
       const history = current.current
         .filter((m) => !m.kind)
         .slice(-20)
-        .map(({ role, content }) => ({ role, content }));
+        .map(({ role, content }) => ({ role, content: content.slice(0, 8000) }));
       setMessages((list) => [...list, { role: 'user', content: text }]);
       setDraft('');
       setBusy(true);

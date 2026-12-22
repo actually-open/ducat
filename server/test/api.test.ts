@@ -762,6 +762,7 @@ describe('API tokens and the MCP server', () => {
     const image = await call('GET', `${path}/image.png`);
     expect(image.status).toBe(200);
     expect(image.headers.get('content-type')).toBe('image/png');
+    expect(image.headers.get('cache-control')).toBe('private, no-store');
 
     // without a chart the picture is a card; a made-up token is nothing
     const card = await tool('link_to_page', { page: 'transactions', tab: 'review', title: 'Waiting for review' });

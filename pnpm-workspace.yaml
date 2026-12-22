@@ -11,3 +11,11 @@ allowBuilds:
   esbuild: true
   # protobufjs (under Photon's SDK) only checks its own CLI version after install
   protobufjs: false
+
+overrides:
+  "@opentelemetry/core": ">=2.8.0"
+  parse5: ">=8.1.1"
+  css-what: ">=8.1.0"
+  plist: ">=5.0.1"
+  glob: ">=14.0.0"
+  minimatch: ">=11.0.8"

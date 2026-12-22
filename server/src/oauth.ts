@@ -2,7 +2,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import * as core from '@florin/core';
 import { type Request, type Response, Router } from 'express';
 import { z } from 'zod';
-import { body, type Deps, requireSession, str } from './http';
+import { body, type Deps, rateLimit, requireSession, str } from './http';
 
 /**
  * OAuth 2.1 for MCP clients such as Claude: discovery metadata, dynamic client
@@ -108,9 +108,16 @@ export function oauthRouter(deps: Deps): Router {
   const registrations = new Map<string, { n: number; reset: number }>();
   r.post('/oauth/register', async (req, res) => {
     const key = req.ip ?? 'unknown';
+    const now = Date.now();
     const hit = registrations.get(key);
-    if (!hit || hit.reset < Date.now()) registrations.set(key, { n: 1, reset: Date.now() + 3_600_000 });
-    else if (++hit.n > 30) return oauthError(res, 429, 'slow_down', 'Too many registrations from this address.');
+    if (!hit || hit.reset < now) {
+      if (registrations.size > 10_000) {
+        for (const [k, v] of registrations) if (v.reset < now) registrations.delete(k);
+      }
+      registrations.set(key, { n: 1, reset: now + 3_600_000 });
+    } else if (++hit.n > 30) {
+      return oauthError(res, 429, 'slow_down', 'Too many registrations from this address.');
+    }
 
     const parsed = z
       .object({
@@ -200,7 +207,8 @@ export function oauthRouter(deps: Deps): Router {
     });
   };
 
-  r.post('/oauth/token', async (req, res) => {
+  const tokenLimit = rateLimit(60, 60_000);
+  r.post('/oauth/token', tokenLimit, async (req, res) => {
     const input = (req.body ?? {}) as Record<string, unknown>;
     const client = await findClient(deps.db, str(input.client_id));
     if (!client) return oauthError(res, 401, 'invalid_client', 'Unknown client.');
@@ -281,7 +289,8 @@ export function oauthRouter(deps: Deps): Router {
     oauthError(res, 400, 'unsupported_grant_type', 'Use authorization_code or refresh_token.');
   });
 
-  r.post('/oauth/revoke', async (req, res) => {
+  const revokeLimit = rateLimit(60, 60_000);
+  r.post('/oauth/revoke', revokeLimit, async (req, res) => {
     const token = str((req.body ?? {}).token);
     if (token) await core.revokeTokenValue(deps.db, token);
     res.status(200).end();

@@ -190,10 +190,11 @@ export async function signInWithIdentity(db: Db, profile: IdentityProfile): Prom
       ]);
       if (keyed) fail('conflict', 'An account with this email already exists. Sign in with your email, password and security key instead.');
       await attach(existing.id);
-      // Everything whoever set the password could have left behind goes with it: a passkey, recovery codes,
-      // API keys and agent grants would otherwise still open the account once its real owner is in it.
+      // Everything whoever set the password could have left behind goes with it: a passkey, authenticator apps,
+      // recovery codes, API keys and agent grants would otherwise still open or lock out the account once its real owner is in it.
       await tx.query(`update users set password_hash = null, email_verified_at = now() where id = $1`, [existing.id]);
       await tx.query(`delete from webauthn_credentials where user_id = $1`, [existing.id]);
+      await tx.query(`delete from totp_authenticators where user_id = $1`, [existing.id]);
       await tx.query(`delete from recovery_codes where user_id = $1`, [existing.id]);
       await tx.query(`update access_tokens set revoked_at = now() where user_id = $1 and revoked_at is null`, [existing.id]);
       await tx.query(`update messaging_links set status = 'revoked' where user_id = $1 and status <> 'revoked'`, [existing.id]);

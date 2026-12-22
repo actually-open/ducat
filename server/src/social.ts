@@ -1,8 +1,8 @@
-import { createHash, createPrivateKey, createPublicKey, type JsonWebKey, randomBytes, sign, verify } from 'node:crypto';
+import { createHash, createHmac, createPrivateKey, createPublicKey, type JsonWebKey, randomBytes, sign, timingSafeEqual, verify } from 'node:crypto';
 import { type Request, type Response, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
-import { appRedirect as appLink, body, type Deps, setSessionCookie, withParams } from './http';
+import { appRedirect as appLink, body, type Deps, rateLimit, setSessionCookie, withParams } from './http';
 import { tellTeamSignedUp } from './slack';
 
 /**
@@ -216,6 +216,18 @@ function idTokenVerifier(doFetch: typeof fetch) {
 }
 
 const COOKIE = 'florin_oauth';
+const EPHEMERAL_COOKIE_KEY = randomBytes(32);
+
+function cookieSigningKey(): Buffer {
+  const secret = process.env.FLORIN_SECRET_KEY;
+  return secret ? createHash('sha256').update('florin-oauth-cookie:').update(secret).digest() : EPHEMERAL_COOKIE_KEY;
+}
+
+function signPending(pending: Pending): string {
+  const payload = b64url(JSON.stringify(pending));
+  const sig = createHmac('sha256', cookieSigningKey()).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
 
 /** What the start step remembers in the browser until the provider sends it back. */
 interface Pending {
@@ -236,7 +248,14 @@ function readPending(req: Request): Pending | null {
     const [k, ...v] = part.trim().split('=');
     if (k !== COOKIE) continue;
     try {
-      return JSON.parse(Buffer.from(decodeURIComponent(v.join('=')), 'base64url').toString('utf8')) as Pending;
+      const raw = decodeURIComponent(v.join('='));
+      const dot = raw.lastIndexOf('.');
+      if (dot <= 0) return null;
+      const payload = raw.slice(0, dot);
+      const sig = Buffer.from(raw.slice(dot + 1), 'base64url');
+      const expected = createHmac('sha256', cookieSigningKey()).update(payload).digest();
+      if (sig.length !== expected.length || !timingSafeEqual(sig, expected)) return null;
+      return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Pending;
     } catch {
       return null;
     }
@@ -272,7 +291,8 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
 
   /** Send the person back to wherever the sign-in began, saying why it stopped. */
   const giveUp = (res: Response, pending: Pick<Pending, 'client' | 'redirect'> | null, code: SocialError['code'], provider: string): void => {
-    const target = pending?.client === 'mobile' && pending.redirect ? pending.redirect : `${deps.webUrl}/login`;
+    const mobileTarget = pending?.client === 'mobile' ? appRedirect(pending.redirect) : null;
+    const target = mobileTarget ?? `${deps.webUrl}/login`;
     res.redirect(303, withParams(target, { error: code, provider }));
   };
 
@@ -308,7 +328,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
       next: safeNext(req.query.next),
       ...(mobile ? { redirect: redirect!, challenge: challenge! } : {}),
     };
-    res.append('Set-Cookie', `${COOKIE}=${b64url(JSON.stringify(pending))}; ${cookieAttrs(provider, 600)}`);
+    res.append('Set-Cookie', `${COOKIE}=${signPending(pending)}; ${cookieAttrs(provider, 600)}`);
     res.redirect(
       303,
       provider.authorizeUrl({
@@ -366,7 +386,9 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
       }
 
       if (result.created) tellTeamSignedUp(deps.slack, { name: result.user.name, email: result.user.email, via: provider.name });
-      const toApp = pending.client === 'mobile' && pending.redirect && pending.challenge;
+      const validRedirect = pending.client === 'mobile' ? appRedirect(pending.redirect) : null;
+      const toApp = Boolean(validRedirect && pending.challenge);
+      const nextPath = safeNext(pending.next);
       // An account with a security key is asked for it here too. The web app's verify page takes over, and
       // sends the person on to where this sign-in was headed: the page they wanted, or back into the phone app.
       if (await core.needsSecondStep(deps.db, result.user.id)) {
@@ -376,7 +398,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
           data: {
             via: id,
             ...(result.linked ? { linked: id } : {}),
-            ...(toApp ? { redirect: pending.redirect!, handoff: pending.challenge! } : { next: pending.next }),
+            ...(toApp ? { redirect: validRedirect!, handoff: pending.challenge! } : { next: nextPath }),
           },
         });
         res.redirect(303, `${deps.webUrl}/login/verify#ticket=${ticket}`);
@@ -385,7 +407,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
 
       if (toApp) {
         const code = await core.createHandoff(deps.db, result.user.id, pending.challenge!);
-        res.redirect(303, withParams(pending.redirect!, { code, ...(result.linked ? { linked: id } : {}) }));
+        res.redirect(303, withParams(validRedirect!, { code, ...(result.linked ? { linked: id } : {}) }));
         return;
       }
       const session = await core.issueToken(deps.db, {
@@ -396,7 +418,7 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
         ttlSeconds: 60 * 60 * 24 * 30,
       });
       setSessionCookie(res, session.token, deps.production);
-      const landing = `${deps.webUrl}${pending.next}`;
+      const landing = `${deps.webUrl}${nextPath}`;
       res.redirect(303, result.linked ? withParams(landing, { linked: id }) : landing);
     } catch (err) {
       if (!(err instanceof SocialError)) console.error(`[social] ${id} sign-in failed`, err);
@@ -407,7 +429,8 @@ export function socialRouter(deps: Deps, config: SocialConfig): Router {
   router.post('/api/auth/:provider/callback', callback);
 
   // the phone app swaps the code from its redirect for a session token
-  router.post('/api/auth/handoff', async (req, res) => {
+  const handoffLimit = rateLimit(30, 60_000);
+  router.post('/api/auth/handoff', handoffLimit, async (req, res) => {
     const input = body(req, z.object({ code: z.string().min(20).max(200), verifier: z.string().min(20).max(200) }));
     const user = await core.redeemHandoff(deps.db, input.code, input.verifier);
     const session = await core.issueToken(deps.db, {
