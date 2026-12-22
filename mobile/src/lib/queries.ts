@@ -1,4 +1,4 @@
-import { isoToday, yearOfMonths, type Client, type CompanyClient, type SourceTransaction } from '@florin/shared';
+import { isoToday, yearOfDays, yearOfMonths, type Client, type CompanyClient, type SourceTransaction } from '@florin/shared';
 
 import { fetchQuery, type Query } from './cache';
 
@@ -19,6 +19,8 @@ export const queries = {
   cash: (api: CompanyClient) => query(`${api.id}/cash`, () => api.reports.cash()),
   /** Profit and loss for this month and the eleven before it, for Home's profit and spending charts. */
   profit: (api: CompanyClient) => query(`${api.id}/profit`, () => api.reports.profitAndLoss(yearOfMonths(isoToday()))),
+  /** Daily revenue by revenue sub-account for the past year, for Home's revenue chart. */
+  revenue: (api: CompanyClient) => query(`${api.id}/revenue`, () => api.reports.revenueByDay(yearOfDays(isoToday()))),
   connections: (api: CompanyClient) => query(`${api.id}/connections`, () => api.connections()),
   transactions: (api: CompanyClient) =>
     query(`${api.id}/transactions`, () => api.transactions({ limit: TRANSACTIONS_PAGE, offset: 0 })),
@@ -46,6 +48,7 @@ export function preload(client: Client, api: CompanyClient): void {
     queries.connections(api),
     queries.proposals(api),
     queries.profit(api),
+    queries.revenue(api),
     queries.messaging(api),
     queries.security(client),
   ];

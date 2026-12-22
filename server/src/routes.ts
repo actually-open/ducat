@@ -782,6 +782,15 @@ export function companyRoutes(deps: Deps): Router {
       }),
     );
   });
+  r.get('/reports/revenue-by-day', async (req, res) => {
+    const to = str(req.query.to) ?? today();
+    res.json(
+      await core.revenueByDay(ctxOf(req), {
+        from: str(req.query.from) ?? core.addDays(to, -364),
+        to,
+      }),
+    );
+  });
 
   // ------------------------------------------------------------ charts
   // A chart is kept once made, so the image link the assistant hands out keeps

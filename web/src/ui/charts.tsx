@@ -1,5 +1,5 @@
 import { useId, useMemo, useState } from 'react';
-import { formatMoney, type MonthProfit } from '@florin/shared';
+import { formatMoney, type MonthProfit, type RevenueSeriesAccount, type RevenueSeriesDay } from '@florin/shared';
 import { fullDay, monthLabel } from '../lib/format';
 import { useWidth } from '../lib/hooks';
 
@@ -250,6 +250,188 @@ export function ProfitColumns({
   );
 }
 
+/** Shades of green for stacked daily revenue sub-accounts, deepest at the base of each bar. */
+export const REVENUE_COLORS = ['var(--rev-1)', 'var(--rev-2)', 'var(--rev-3)', 'var(--rev-4)', 'var(--rev-5)', 'var(--rev-6)'];
+
+/**
+ * Stacked daily revenue bars broken down by revenue sub-account in shades of green. The day under the pointer
+ * is reported to `onHover`, whose owner shows its total and per-account breakdown.
+ */
+export function RevenueBars({
+  days,
+  accounts,
+  currency = 'USD',
+  height = 250,
+  onHover,
+}: {
+  days: RevenueSeriesDay[];
+  accounts: RevenueSeriesAccount[];
+  currency?: string;
+  height?: number;
+  onHover: (day: RevenueSeriesDay | null) => void;
+}) {
+  const [ref, width] = useWidth<HTMLDivElement>();
+  const [hover, setHover] = useState<number | null>(null);
+  const pad = { top: 24, right: 10, bottom: 26, left: 48 };
+  const innerW = Math.max(0, width - pad.left - pad.right);
+  const innerH = height - pad.top - pad.bottom;
+
+  const hasActivity = accounts.length > 0 && days.some((d) => d.values.some((v) => v !== 0));
+
+  const model = useMemo(() => {
+    if (!hasActivity || days.length === 0 || innerW <= 0) return null;
+    let maxPos = 0;
+    let minNeg = 0;
+    for (const d of days) {
+      let pos = 0;
+      let neg = 0;
+      for (const v of d.values) {
+        if (v >= 0) pos += v;
+        else neg += v;
+      }
+      if (pos > maxPos) maxPos = pos;
+      if (neg < minNeg) minNeg = neg;
+    }
+    const { lo, hi, step } = niceScale(minNeg, maxPos);
+    const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
+    const grid: number[] = [];
+    for (let v = lo; v <= hi + step / 2; v += step) grid.push(v);
+    const slot = innerW / days.length;
+    const barW = Math.max(1.5, Math.min(28, slot * 0.72));
+
+    const labels: { i: number; label: string }[] = [];
+    if (days.length > 45) {
+      const starts: number[] = [];
+      days.forEach((d, i) => {
+        if (i > 1 && i < days.length - 2 && d.date.slice(0, 7) !== days[i - 1]!.date.slice(0, 7)) starts.push(i);
+      });
+      const months = [1, 2, 3, 6].find((m) => Math.ceil(starts.length / m) <= 8) ?? 6;
+      for (const i of starts) {
+        const month = Number(days[i]!.date.slice(5, 7));
+        if ((month - 1) % months !== 0) continue;
+        labels.push({ i, label: monthLabel(days[i]!.date.slice(0, 7), true).split(' ')[0] ?? '' });
+      }
+    } else {
+      const every = days.length <= 10 ? 1 : 7;
+      for (let i = days.length - 1; i >= 0; i -= every) {
+        labels.push({
+          i,
+          label: new Date(`${days[i]!.date}T00:00:00`).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }),
+        });
+      }
+    }
+    return { lo, y, grid, slot, barW, labels };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [days, hasActivity, innerW, innerH]);
+
+  function point(index: number | null) {
+    if (index === hover) return;
+    setHover(index);
+    onHover(index == null ? null : (days[index] ?? null));
+  }
+
+  if (!hasActivity) {
+    return (
+      <div className="chart" style={{ height }}>
+        <p className="chart-empty">Nothing posted as revenue in this time.</p>
+      </div>
+    );
+  }
+
+  const active = hover != null ? days[hover] : null;
+  const zero = model ? model.y(0) : 0;
+
+  return (
+    <div
+      ref={ref}
+      className="chart"
+      style={{ height }}
+      onMouseLeave={() => point(null)}
+      onMouseMove={(e) => {
+        if (!model) return;
+        const x = e.clientX - e.currentTarget.getBoundingClientRect().left - pad.left;
+        point(x < 0 || x > innerW ? null : Math.min(days.length - 1, Math.floor(x / (model.slot || 1))));
+      }}
+    >
+      {model && width > 0 && (
+        <svg width={width} height={height} role="group" aria-label="Revenue by day">
+          {model.grid.map((v) => (
+            <g key={v}>
+              <line x1={pad.left} x2={width - pad.right} y1={model.y(v)} y2={model.y(v)} className="chart-grid" />
+              <text x={pad.left - 10} y={model.y(v)} textAnchor="end" dominantBaseline="central" className="chart-label">
+                {formatMoney(v, currency, { compact: true })}
+              </text>
+            </g>
+          ))}
+          {days.map((d, i) => {
+            const bx = pad.left + model.slot * i + (model.slot - model.barW) / 2;
+            let posAcc = 0;
+            let negAcc = 0;
+            let lastPos = -1;
+            let lastNeg = -1;
+            for (let si = 0; si < d.values.length; si++) {
+              const v = d.values[si]!;
+              if (v > 0) lastPos = si;
+              else if (v < 0) lastNeg = si;
+            }
+            return (
+              <g
+                key={d.date}
+                role="img"
+                aria-label={`${fullDay(d.date)}: revenue ${formatMoney(d.total, currency)}`}
+                opacity={hover == null || hover === i ? 1 : 0.35}
+              >
+                {d.values.map((v, si) => {
+                  if (v === 0) return null;
+                  const fill = REVENUE_COLORS[si % REVENUE_COLORS.length];
+                  if (v > 0) {
+                    const yBot = model.y(posAcc);
+                    const yTop = model.y(posAcc + v);
+                    posAcc += v;
+                    if (si === lastPos) {
+                      return <path key={si} d={columnPath(bx, model.barW, yBot, yTop)} fill={fill} />;
+                    }
+                    const h = Math.max(0.5, yBot - yTop);
+                    return <rect key={si} x={bx} y={yBot - h} width={model.barW} height={h} fill={fill} />;
+                  }
+                  const yTop = model.y(negAcc);
+                  const yBot = model.y(negAcc + v);
+                  negAcc += v;
+                  if (si === lastNeg) {
+                    return <path key={si} d={columnPath(bx, model.barW, yTop, yBot)} fill={fill} />;
+                  }
+                  const h = Math.max(0.5, yBot - yTop);
+                  return <rect key={si} x={bx} y={yTop} width={model.barW} height={h} fill={fill} />;
+                })}
+              </g>
+            );
+          })}
+          {model.labels.map((m) => (
+            <text
+              key={m.i}
+              x={pad.left + model.slot * (m.i + 0.5)}
+              y={height - 7}
+              textAnchor={m.i === days.length - 1 ? 'end' : m.i === 0 ? 'start' : 'middle'}
+              className={hover === m.i ? 'chart-label chart-label-strong' : 'chart-label'}
+            >
+              {m.label}
+            </text>
+          ))}
+          {model.lo < 0 && <line x1={pad.left} x2={width - pad.right} y1={zero} y2={zero} className="chart-rule" />}
+        </svg>
+      )}
+      {model && active && hover != null && (
+        <span
+          className="chart-date"
+          style={{ left: Math.max(pad.left + 46, Math.min(width - 46, pad.left + model.slot * (hover + 0.5))) }}
+        >
+          {fullDay(active.date)}
+        </span>
+      )}
+    </div>
+  );
+}
+
 /** A column from the zero line to its value, rounded at the value's end only. */
 function columnPath(x: number, w: number, zero: number, end: number): string {
   const h = Math.abs(end - zero);
@@ -337,7 +519,7 @@ export function MonthColumns({
 
 /** A chart's figures as the server sends them: money values are in whole currency units. */
 export type ChartFigures = {
-  kind: 'line' | 'area' | 'column' | 'bar';
+  kind: 'line' | 'area' | 'column' | 'bar' | 'revenue';
   title: string;
   subtitle?: string;
   unit: 'money' | 'number' | 'percent';
@@ -351,7 +533,15 @@ const SERIES_COLORS = ['var(--series-1)', 'var(--series-2)', 'var(--series-3)', 
 const IN_OUT = new Set(['income_and_expenses_by_month', 'merchant_both_by_month']);
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 const seriesColor = (spec: ChartFigures, i: number): string =>
-  IN_OUT.has(spec.source) ? (i === 0 ? 'var(--pos)' : 'var(--neg)') : spec.series.length === 1 ? 'var(--tone)' : SERIES_COLORS[i] ?? 'var(--text)';
+  spec.kind === 'revenue'
+    ? REVENUE_COLORS[i % REVENUE_COLORS.length]!
+    : IN_OUT.has(spec.source)
+      ? i === 0
+        ? 'var(--pos)'
+        : 'var(--neg)'
+      : spec.series.length === 1
+        ? 'var(--tone)'
+        : SERIES_COLORS[i] ?? 'var(--text)';
 
 /** Two columns side by side that compare one thing with another, such as this year with last: shown with the change between them. */
 const isComparison = (spec: ChartFigures): boolean => spec.kind === 'column' && spec.series.length === 2 && !IN_OUT.has(spec.source);
@@ -410,12 +600,24 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
   const pad = { top: 16, right: 12, bottom: 26, left: 56 };
   const innerW = Math.max(0, width - pad.left - pad.right);
   const innerH = height - pad.top - pad.bottom;
-  const all = spec.series.flatMap((s) => s.points.map((p) => p.y));
-  const columns = spec.kind === 'column';
+  const stacked = spec.kind === 'revenue';
+  const columns = spec.kind === 'column' || stacked;
+  const all = stacked
+    ? first.points.flatMap((_, i) => {
+        let pos = 0;
+        let neg = 0;
+        for (const s of spec.series) {
+          const v = s.points[i]!.y;
+          if (v >= 0) pos += v;
+          else neg += v;
+        }
+        return [pos, neg];
+      })
+    : spec.series.flatMap((s) => s.points.map((p) => p.y));
   const slot = innerW / Math.max(n, 1);
   // a comparison says its figures and the change between them above the columns, while there is room for them
   const compare = isComparison(spec);
-  const showValues = !single && columns && n <= 6 && slot >= 110;
+  const showValues = !single && spec.kind === 'column' && n <= 6 && slot >= 110;
   const showChange = compare && n <= 6 && slot >= 110;
   const headroom = showChange ? 1.3 : showValues ? 1.16 : 1;
   const top = Math.max(columns ? 0 : Math.max(...all), ...all);
@@ -428,7 +630,7 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
   const every = Math.max(1, Math.ceil((n * 46) / Math.max(innerW, 1)));
   const shown = first.points.flatMap((p, i) => (i % every === 0 || i === n - 1 ? [i] : [])).filter((i, k, list) => i === n - 1 || list[k + 1] == null || list[k + 1]! - i >= every / 2);
   const groupW = Math.min(slot * 0.72, spec.series.length * (showValues ? 52 : 28));
-  const barW = (groupW - 2 * (spec.series.length - 1)) / spec.series.length;
+  const barW = stacked ? Math.max(1.5, Math.min(28, slot * 0.72)) : (groupW - 2 * (spec.series.length - 1)) / spec.series.length;
   const zero = y(Math.max(lo, Math.min(hi, 0)));
   const active = hover != null ? hover : null;
 
@@ -469,38 +671,74 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
             </text>
           ))}
           {columns && active != null && <rect x={pad.left + slot * active} y={pad.top} width={slot} height={innerH} className="figures-hover-band" />}
-          {spec.series.map((s, si) => {
-            const color = seriesColor(spec, si);
-            if (columns) {
-              return (
-                <g key={s.name}>
-                  {s.points.map((p, i) => {
-                    const h = Math.max(1, Math.abs(y(p.y) - zero));
-                    const bx = pad.left + slot * i + (slot - groupW) / 2 + si * (barW + 2);
-                    const fill = single ? (p.y < 0 || OUTGOING.has(spec.source) ? 'var(--neg)' : 'var(--pos)') : color;
-                    return (
-                      <g key={p.x} opacity={active == null || active === i ? 1 : 0.45}>
-                        <rect x={bx} y={p.y >= 0 ? zero - h : zero} width={Math.max(1, barW)} height={h} rx={Math.min(4, barW / 2)} fill={fill} />
-                        {showValues && (
-                          <text x={bx + barW / 2} y={p.y >= 0 ? zero - h - 6 : zero + h + 13} textAnchor="middle" className="chart-label chart-label-strong figures-value">
-                            {valueText(spec, p.y, true)}
-                          </text>
-                        )}
-                      </g>
-                    );
-                  })}
-                </g>
-              );
-            }
-            const line = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)} ${y(p.y).toFixed(1)}`).join(' ');
-            return (
-              <g key={s.name}>
-                {spec.kind === 'area' && single && <path d={`${line} L${x(n - 1)} ${pad.top + innerH} L${x(0)} ${pad.top + innerH} Z`} fill={`url(#${gradient})`} />}
-                <path d={line} className="chart-line" style={{ stroke: color }} />
-                {active != null && <circle cx={x(active)} cy={y(s.points[active]!.y)} r={4.5} className="chart-dot" style={{ fill: color }} />}
-              </g>
-            );
-          })}
+          {stacked
+            ? first.points.map((p, i) => {
+                const bx = pad.left + slot * i + (slot - barW) / 2;
+                let posAcc = 0;
+                let negAcc = 0;
+                let lastPos = -1;
+                let lastNeg = -1;
+                for (let si = 0; si < spec.series.length; si++) {
+                  const v = spec.series[si]!.points[i]!.y;
+                  if (v > 0) lastPos = si;
+                  else if (v < 0) lastNeg = si;
+                }
+                return (
+                  <g key={p.x} opacity={active == null || active === i ? 1 : 0.4}>
+                    {spec.series.map((s, si) => {
+                      const v = s.points[i]!.y;
+                      if (v === 0) return null;
+                      const fill = seriesColor(spec, si);
+                      if (v > 0) {
+                        const yBot = y(posAcc);
+                        const yTop = y(posAcc + v);
+                        posAcc += v;
+                        if (si === lastPos) return <path key={s.name} d={columnPath(bx, barW, yBot, yTop)} fill={fill} />;
+                        const h = Math.max(0.5, yBot - yTop);
+                        return <rect key={s.name} x={bx} y={yBot - h} width={barW} height={h} fill={fill} />;
+                      }
+                      const yTop = y(negAcc);
+                      const yBot = y(negAcc + v);
+                      negAcc += v;
+                      if (si === lastNeg) return <path key={s.name} d={columnPath(bx, barW, yTop, yBot)} fill={fill} />;
+                      const h = Math.max(0.5, yBot - yTop);
+                      return <rect key={s.name} x={bx} y={yTop} width={barW} height={h} fill={fill} />;
+                    })}
+                  </g>
+                );
+              })
+            : spec.series.map((s, si) => {
+                const color = seriesColor(spec, si);
+                if (columns) {
+                  return (
+                    <g key={s.name}>
+                      {s.points.map((p, i) => {
+                        const h = Math.max(1, Math.abs(y(p.y) - zero));
+                        const bx = pad.left + slot * i + (slot - groupW) / 2 + si * (barW + 2);
+                        const fill = single ? (p.y < 0 || OUTGOING.has(spec.source) ? 'var(--neg)' : 'var(--pos)') : color;
+                        return (
+                          <g key={p.x} opacity={active == null || active === i ? 1 : 0.45}>
+                            <rect x={bx} y={p.y >= 0 ? zero - h : zero} width={Math.max(1, barW)} height={h} rx={Math.min(4, barW / 2)} fill={fill} />
+                            {showValues && (
+                              <text x={bx + barW / 2} y={p.y >= 0 ? zero - h - 6 : zero + h + 13} textAnchor="middle" className="chart-label chart-label-strong figures-value">
+                                {valueText(spec, p.y, true)}
+                              </text>
+                            )}
+                          </g>
+                        );
+                      })}
+                    </g>
+                  );
+                }
+                const line = s.points.map((p, i) => `${i === 0 ? 'M' : 'L'}${x(i).toFixed(1)} ${y(p.y).toFixed(1)}`).join(' ');
+                return (
+                  <g key={s.name}>
+                    {spec.kind === 'area' && single && <path d={`${line} L${x(n - 1)} ${pad.top + innerH} L${x(0)} ${pad.top + innerH} Z`} fill={`url(#${gradient})`} />}
+                    <path d={line} className="chart-line" style={{ stroke: color }} />
+                    {active != null && <circle cx={x(active)} cy={y(s.points[active]!.y)} r={4.5} className="chart-dot" style={{ fill: color }} />}
+                  </g>
+                );
+              })}
           {showChange &&
             first.points.map((p, i) => {
               const now = spec.series[1]!.points[i]!.y;
@@ -553,8 +791,8 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
  * comparison says how the second total stands against the first, as the chart's picture does.
  */
 export function FiguresLegend({ spec }: { spec: ChartFigures }) {
-  if (spec.series.length < 2) return null;
-  const totals = spec.kind === 'column' && spec.unit !== 'percent';
+  if (spec.series.length < 2 && spec.kind !== 'revenue') return null;
+  const totals = (spec.kind === 'column' || spec.kind === 'revenue') && spec.unit !== 'percent';
   const sums = spec.series.map((s) => total(s.points));
   const overall = isComparison(spec) && totals && sums[0]! > 0 && sums[1]! >= 0 ? changePct(sums[0]!, sums[1]!) : null;
   return (

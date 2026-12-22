@@ -1,6 +1,6 @@
 import { isBalanceSheet, isDebitNormal, type AccountType } from './accounts';
 import { type Ctx, fail, requireRead } from './ctx';
-import { addMonths, assertDate, endOfMonth, isoDate, startOfMonth } from './money';
+import { addDays, addMonths, assertDate, endOfMonth, isoDate, startOfMonth } from './money';
 
 /** Every figure in a report is a sum of entry lines; nothing is stored separately. */
 
@@ -775,4 +775,91 @@ export async function spendByVendor(
     [ctx.companyId, assertDate(opts.from, 'from'), assertDate(opts.to, 'to'), Math.min(opts.limit ?? 25, 200)],
   );
   return rows.map((r) => ({ contactId: r.id, name: r.name, total: r.total, count: r.n }));
+}
+
+// ------------------------------------------------------------------ revenue by day
+
+export interface RevenueAccount {
+  accountId: string;
+  code: string;
+  name: string;
+  /** Total across the report's range, in minor units. */
+  total: number;
+}
+
+export interface RevenueDay {
+  /** YYYY-MM-DD */
+  date: string;
+  /** Total revenue on this day, in minor units. */
+  total: number;
+  /** One amount per account in `accounts`, in the same order (minor units). */
+  byAccount: number[];
+}
+
+export interface DailyRevenue {
+  from: string;
+  to: string;
+  /** Revenue sub-accounts with activity in this range, largest total first. */
+  accounts: RevenueAccount[];
+  /** Every calendar day from `from` through `to`, oldest first. */
+  days: RevenueDay[];
+  /** Sum of revenue across the range, in minor units. */
+  total: number;
+}
+
+/** Daily revenue broken down by each revenue sub-account, placed in the company's time zone. */
+export async function revenueByDay(ctx: Ctx, opts: { from: string; to: string }): Promise<DailyRevenue> {
+  requireRead(ctx);
+  const from = assertDate(opts.from, 'from');
+  const to = assertDate(opts.to, 'to');
+  if (from > to) fail('validation', 'from must be on or before to.');
+  const spanDays = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+  if (spanDays > 732) fail('validation', 'A daily revenue report can span at most 2 years.');
+
+  const rows = await ctx.db.query<{ account_id: string; code: string; name: string; day: string; amount: number }>(
+    `select a.id as account_id, a.code, a.name,
+            to_char(${LOCAL_DAY}, 'YYYY-MM-DD') as day,
+            coalesce(sum(l.credit) - sum(l.debit), 0) as amount
+       from entry_lines l
+       join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
+       join accounts a on a.id = l.account_id
+      where l.company_id = $1
+        and a.type in ('income', 'other_income')
+        and ${since('$2')}
+        and ${until('$3')}
+      group by a.id, a.code, a.name, day`,
+    [ctx.companyId, from, to],
+  );
+
+  const byAccount = new Map<string, { accountId: string; code: string; name: string; total: number; nonZero: boolean }>();
+  const cells = new Map<string, number>();
+  for (const r of rows) {
+    const amount = Number(r.amount);
+    if (amount === 0) continue;
+    let acc = byAccount.get(r.account_id);
+    if (!acc) {
+      acc = { accountId: r.account_id, code: r.code, name: r.name, total: 0, nonZero: false };
+      byAccount.set(r.account_id, acc);
+    }
+    acc.total += amount;
+    acc.nonZero = true;
+    cells.set(`${r.account_id}|${r.day}`, (cells.get(`${r.account_id}|${r.day}`) ?? 0) + amount);
+  }
+
+  const accounts: RevenueAccount[] = [...byAccount.values()]
+    .filter((a) => a.nonZero)
+    .sort((a, b) => b.total - a.total || a.code.localeCompare(b.code))
+    .map(({ accountId, code, name, total }) => ({ accountId, code, name, total }));
+
+  const days: RevenueDay[] = [];
+  let grandTotal = 0;
+  for (let i = 0; i < spanDays; i++) {
+    const date = addDays(from, i);
+    const values = accounts.map((a) => cells.get(`${a.accountId}|${date}`) ?? 0);
+    const dayTotal = values.reduce((s, v) => s + v, 0);
+    grandTotal += dayTotal;
+    days.push({ date, total: dayTotal, byAccount: values });
+  }
+
+  return { from, to, accounts, days, total: grandTotal };
 }

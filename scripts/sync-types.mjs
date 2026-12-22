@@ -19,7 +19,7 @@ const WANTED = {
   'transactions.ts': ['TxnStatus', 'Suggestion', 'SourceTransaction', 'CryptoSummary', 'TransferCandidate'],
   'rules.ts': ['RuleConditions', 'RuleActions', 'Rule'],
   'proposals.ts': ['ProposalKind', 'ProposalStatus', 'PreviewLine', 'ProposalSubject', 'Proposal'],
-  'reports.ts': ['ReportRow', 'ReportSection', 'TrialBalance', 'TrackingFilter', 'ProfitAndLoss', 'BalanceSheet', 'LedgerLine', 'LedgerAccount', 'CashSummary'],
+  'reports.ts': ['ReportRow', 'ReportSection', 'TrialBalance', 'TrackingFilter', 'ProfitAndLoss', 'BalanceSheet', 'LedgerLine', 'LedgerAccount', 'CashSummary', 'RevenueAccount', 'RevenueDay', 'DailyRevenue'],
   'periods.ts': ['PeriodStatus', 'Period', 'CloseItem', 'CloseStep'],
   'reconciliations.ts': ['Reconciliation', 'ReconcilePreview', 'ReconcileAccount'],
   'tracking.ts': ['TrackingKind', 'TrackingCategory'],

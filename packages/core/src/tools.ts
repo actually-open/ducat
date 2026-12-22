@@ -752,6 +752,7 @@ export const TOOLS: ToolDef<any>[] = [
     description:
       'Draw a chart and keep it, so it can be sent as an image (get_chart_image) or opened again. Prefer a named source: it reads the figures from the ledger itself. ' +
       'cash_trend is total cash over the last 90 days to `to`; net_income_by_month and income_and_expenses_by_month cover from..to by month; spend_by_vendor and expenses_by_account rank the largest from..to, `top` of them; ' +
+      'revenue is daily revenue stacked by revenue sub-account in shades of green (from defaults to 30 days back); ' +
       'merchant_by_month is one merchant or payer over time, every bank and card transaction whose merchant or description contains `text`, by month (from defaults to a year back). ' +
       'Use source "custom" only for something no named source covers, with figures you got from other tools in this conversation, never estimated.',
     scope: 'read',
@@ -763,9 +764,9 @@ export const TOOLS: ToolDef<any>[] = [
       text: z.string().max(100).optional().describe('For merchant_by_month: the name to match, such as "stripe" or "aws".'),
       title: z.string().max(80).optional().describe('A title in place of the source\'s own; required for custom.'),
       subtitle: z.string().max(120).optional().describe('For custom: the period or what the figures cover.'),
-      kind: z.enum(CHART_KINDS).optional().describe('For custom: line or area over time, column for periods or a few side by side, bar for a ranked list.'),
+      kind: z.enum(CHART_KINDS).optional().describe('For custom: line or area over time, column for periods or a few side by side, bar for a ranked list, revenue for stacked daily bars in shades of green.'),
       unit: z.enum(['money', 'number', 'percent']).optional().describe('For custom. Money is in whole currency units, such as 1234.56.'),
-      series: z.array(chartSeries).max(4).optional().describe('For custom: up to four series sharing the same labels. A label is a day (YYYY-MM-DD), a month (YYYY-MM) or a name.'),
+      series: z.array(chartSeries).max(6).optional().describe('For custom: up to six series sharing the same labels. A label is a day (YYYY-MM-DD), a month (YYYY-MM) or a name.'),
     },
     run: async (ctx, i, env) => {
       const spec =

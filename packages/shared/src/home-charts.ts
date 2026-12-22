@@ -2,7 +2,7 @@
  * The figures behind Home's profit and spending charts, worked out from the month-by-month profit and loss
  * report, so the web and the phone show the same ones. Amounts are minor units.
  */
-import type { CashSummary, ProfitAndLoss, ReportSection } from './types';
+import type { CashSummary, DailyRevenue, ProfitAndLoss, ReportSection, RevenueDay } from './types';
 
 export interface MonthProfit {
   /** YYYY-MM */
@@ -87,4 +87,99 @@ export function balances(cash: CashSummary): { cash: number; investments: number
   const investments = held && held.accounts.length > 0 ? held.total : null;
   const cards = cash.creditCardsOwed === 0 ? 0 : -cash.creditCardsOwed;
   return { cash: cash.totalCash, investments, cards, net: cash.totalCash + (investments ?? 0) + cards };
+}
+
+/**
+ * Distinct shades of green for breaking down revenue sub-accounts, ordered from deepest forest to pale mint
+ * so the largest sub-account anchors the bottom of each stacked bar.
+ */
+export const REVENUE_GREENS_LIGHT = ['#0A6628', '#0A9C35', '#26B84C', '#52CC6E', '#86DF98', '#B8EFC2'] as const;
+export const REVENUE_GREENS_DARK = ['#0E7A30', '#1FD236', '#4CE063', '#7CEB8E', '#A9F3B5', '#D2F9D8'] as const;
+
+export function revenueShade(index: number, dark = false): string {
+  const palette = dark ? REVENUE_GREENS_DARK : REVENUE_GREENS_LIGHT;
+  return palette[index % palette.length]!;
+}
+
+/** A full year of calendar days ending on `today`, for Home's daily revenue chart. */
+export function yearOfDays(today: string): { from: string; to: string } {
+  const [y, m, d] = today.split('-').map(Number) as [number, number, number];
+  const first = new Date(Date.UTC(y, m - 1, d - 364)).toISOString().slice(0, 10);
+  return { from: first, to: today };
+}
+
+export const REVENUE_RANGES = [
+  { key: '1W', days: 7, label: 'Past week' },
+  { key: '1M', days: 30, label: 'Past month' },
+  { key: '3M', days: 90, label: 'Past 3 months' },
+  { key: '6M', days: 182, label: 'Past 6 months' },
+  { key: '1Y', days: 365, label: 'Past year' },
+] as const;
+export type RevenueRange = (typeof REVENUE_RANGES)[number];
+
+/** The spans worth offering for the company's revenue history, and the active one. */
+export function revenueRanges(days: RevenueDay[], picked: RevenueRange['key']): { offered: RevenueRange[]; span: RevenueRange } {
+  const first = days.findIndex((d) => d.total !== 0 || d.byAccount.some((v) => v !== 0));
+  const history = first < 0 ? 0 : days.length - first;
+  // always offer 1W and 1M; add longer spans once revenue reaches past the prior span
+  const offered = REVENUE_RANGES.filter((_, i) => i <= 1 || history > REVENUE_RANGES[i - 1]!.days);
+  const span = offered.find((r) => r.key === picked) ?? offered[offered.length - 1]!;
+  return { offered, span };
+}
+
+export interface RevenueSeriesAccount {
+  /** null for the grouped tail ("Everything else"). */
+  accountId: string | null;
+  name: string;
+  total: number;
+}
+
+export interface RevenueSeriesDay {
+  date: string;
+  total: number;
+  /** Amounts in minor units, matching the order of `accounts`. */
+  values: number[];
+}
+
+/**
+ * Slice a daily revenue report to its last `days` calendar days and group sub-accounts into at most
+ * `limit` green-shaded series (largest first, with any overflow folded into "Everything else").
+ */
+export function revenueSlice(
+  report: DailyRevenue,
+  days: number,
+  limit = 6,
+): { accounts: RevenueSeriesAccount[]; days: RevenueSeriesDay[]; total: number } {
+  const windowDays = report.days.slice(-days);
+  const indexed = report.accounts
+    .map((acc, idx) => {
+      let sum = 0;
+      let active = false;
+      for (const d of windowDays) {
+        const v = d.byAccount[idx] ?? 0;
+        sum += v;
+        if (v !== 0) active = true;
+      }
+      return { idx, accountId: acc.accountId, name: acc.name, total: sum, active };
+    })
+    .filter((a) => a.active)
+    .sort((a, b) => b.total - a.total);
+
+  const keep = indexed.length > limit ? limit - 1 : indexed.length;
+  const top = indexed.slice(0, keep);
+  const rest = indexed.slice(keep);
+
+  const accounts: RevenueSeriesAccount[] = top.map((a) => ({ accountId: a.accountId, name: a.name, total: a.total }));
+  if (rest.length > 0) {
+    accounts.push({ accountId: null, name: 'Everything else', total: rest.reduce((s, a) => s + a.total, 0) });
+  }
+
+  const outDays: RevenueSeriesDay[] = windowDays.map((d) => {
+    const values = top.map((a) => d.byAccount[a.idx] ?? 0);
+    if (rest.length > 0) values.push(rest.reduce((s, a) => s + (d.byAccount[a.idx] ?? 0), 0));
+    return { date: d.date, total: values.reduce((s, v) => s + v, 0), values };
+  });
+
+  const total = outDays.reduce((s, d) => s + d.total, 0);
+  return { accounts, days: outDays, total };
 }
