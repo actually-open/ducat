@@ -61,6 +61,40 @@ function trackingWhere(filter: TrackingFilter | undefined, next: number): { sql:
   return { sql: parts.map((p) => ` and ${p}`).join(''), params };
 }
 
+// ------------------------------------------------------------------ days in the company's time zone
+//
+// Every date in the books is a UTC day, and stays one. A report asked for a day means that day where the
+// company is, so the range asked for is turned into the stretch of UTC time it covers there (December 20 in
+// Los Angeles is 08:00 UTC that day to 08:00 UTC the next) and an entry is placed by the exact moment of the
+// transaction it was booked from. An entry with no such moment (a journal entry, a bank's own posting date) is
+// placed by its date as before, and so is everything when the company has no time zone.
+
+/** The company's time zone, in a query whose $1 is the company. */
+const ZONE_SQL = `(select co.settings->>'timeZone' from companies co where co.id = $1)`;
+
+/** Joined after journal_entries `e`: `m.at` is the moment of the transaction the entry came from, `m.zone` the company's zone. */
+const MOMENT_JOIN = `
+       left join lateral (
+         select min(st.occurred_at) as at, ${ZONE_SQL} as zone
+           from source_transactions st
+          where st.company_id = e.company_id and st.entry_id = e.id and st.occurred_at is not null and ${ZONE_SQL} is not null
+       ) m on true`;
+
+/**
+ * True when the entry's date is only the UTC day of its moment. A date the bank chose itself can differ from
+ * it, and some feeds give a day dressed as midnight: neither says when in the day it happened.
+ */
+const TIMED = `(m.at is not null and (m.at at time zone 'UTC')::date = e.entry_date and (m.at at time zone 'UTC')::time <> time '00:00:00')`;
+
+/** Entry `e` falls on or after the day in parameter `p`, as the company's clock has it. */
+const since = (p: string) => `(case when ${TIMED} then m.at >= (${p}::date::timestamp at time zone m.zone) else e.entry_date >= ${p}::date end)`;
+/** Entry `e` falls before the day in parameter `p`. */
+const before = (p: string) => `(case when ${TIMED} then m.at < (${p}::date::timestamp at time zone m.zone) else e.entry_date < ${p}::date end)`;
+/** Entry `e` falls on or before the day in parameter `p`. */
+const until = (p: string) => `(case when ${TIMED} then m.at < ((${p}::date + 1)::timestamp at time zone m.zone) else e.entry_date <= ${p}::date end)`;
+/** The day entry `e` falls on where the company is, for grouping. */
+const LOCAL_DAY = `(case when ${TIMED} then (m.at at time zone m.zone)::date else e.entry_date end)`;
+
 async function sums(ctx: Ctx, from: string | null, to: string, filter?: TrackingFilter): Promise<Sums[]> {
   const where = trackingWhere(filter, 4);
   return ctx.db.query<Sums>(
@@ -68,10 +102,10 @@ async function sums(ctx: Ctx, from: string | null, to: string, filter?: Tracking
             coalesce(sum(l.debit), 0) as debit, coalesce(sum(l.credit), 0) as credit
        from accounts a
        join entry_lines l on l.company_id = a.company_id and l.account_id = a.id
-       join journal_entries e on e.id = l.entry_id
+       join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
       where a.company_id = $1
-        and ($2::date is null or e.entry_date >= $2::date)
-        and e.entry_date <= $3::date${where.sql}
+        and ($2::date is null or ${since('$2')})
+        and ${until('$3')}${where.sql}
       group by a.id
       order by a.code`,
     [ctx.companyId, from, to, ...where.params],
@@ -203,10 +237,10 @@ export async function profitAndLoss(
     if (months.length > 36) fail('validation', 'A monthly report can span at most 36 months.');
     const where = trackingWhere(filter, 4);
     const monthly = await ctx.db.query<Record<string, any>>(
-      `select l.account_id, to_char(e.entry_date, 'YYYY-MM') as month,
+      `select l.account_id, to_char(${LOCAL_DAY}, 'YYYY-MM') as month,
               sum(l.debit) as debit, sum(l.credit) as credit
-         from entry_lines l join journal_entries e on e.id = l.entry_id
-        where l.company_id = $1 and e.entry_date between $2::date and $3::date${where.sql}
+         from entry_lines l join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
+        where l.company_id = $1 and ${since('$2')} and ${until('$3')}${where.sql}
         group by l.account_id, month`,
       [ctx.companyId, from, to, ...where.params],
     );
@@ -232,9 +266,9 @@ export async function profitAndLoss(
     const split = await ctx.db.query<Record<string, any>>(
       `select l.account_id, l.${column} as segment, t.name as segment_name, sum(l.debit) as debit, sum(l.credit) as credit
          from entry_lines l
-         join journal_entries e on e.id = l.entry_id
+         join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
          left join tracking_categories t on t.id = l.${column}
-        where l.company_id = $1 and e.entry_date between $2::date and $3::date${where.sql}
+        where l.company_id = $1 and ${since('$2')} and ${until('$3')}${where.sql}
         group by l.account_id, l.${column}, t.name`,
       [ctx.companyId, from, to, ...where.params],
     );
@@ -397,8 +431,8 @@ export async function generalLedger(
   const accounts = await ctx.db.query<Record<string, any>>(
     `select a.id, a.code, a.name, a.type,
             coalesce((select sum(l.debit) - sum(l.credit)
-                        from entry_lines l join journal_entries e on e.id = l.entry_id
-                       where l.company_id = a.company_id and l.account_id = a.id and e.entry_date < $2::date), 0) as opening
+                        from entry_lines l join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
+                       where l.company_id = a.company_id and l.account_id = a.id and ${before('$2')}), 0) as opening
        from accounts a
       where a.company_id = $1 and ($3::uuid is null or a.id = $3::uuid)
       order by a.code`,
@@ -408,10 +442,10 @@ export async function generalLedger(
     `select l.account_id, l.debit, l.credit, l.memo as line_memo, e.id as entry_id, e.entry_number,
             e.entry_date, e.memo, c.name as contact_name
        from entry_lines l
-       join journal_entries e on e.id = l.entry_id
+       join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
        left join contacts c0 on c0.id = l.contact_id
        left join contacts c on c.id = coalesce(c0.merged_into, c0.id)
-      where l.company_id = $1 and e.entry_date between $2::date and $3::date
+      where l.company_id = $1 and ${since('$2')} and ${until('$3')}
         and ($4::uuid is null or l.account_id = $4::uuid)
       order by e.entry_date, e.entry_number, l.line_no`,
     [ctx.companyId, from, to, opts.accountId ?? null],
@@ -729,12 +763,12 @@ export async function spendByVendor(
   const rows = await ctx.db.query<Record<string, any>>(
     `select c.id, c.name, sum(l.debit) - sum(l.credit) as total, count(distinct l.entry_id) as n
        from entry_lines l
-       join journal_entries e on e.id = l.entry_id
+       join journal_entries e on e.id = l.entry_id${MOMENT_JOIN}
        join accounts a on a.id = l.account_id
        join contacts c0 on c0.id = l.contact_id
        join contacts c on c.id = coalesce(c0.merged_into, c0.id)
       where l.company_id = $1 and a.type in ('expense', 'cogs', 'other_expense')
-        and e.entry_date between $2::date and $3::date
+        and ${since('$2')} and ${until('$3')}
       group by c.id
       order by total desc
       limit $4`,
