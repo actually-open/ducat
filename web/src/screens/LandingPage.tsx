@@ -41,7 +41,6 @@ const STEPS = [
   {
     icon: 'sparkle',
     title: 'Agents',
-    text: '',
     portal: null,
     phone: null,
     description: 'Agents answering questions about the books from the Ducat ledger',
@@ -49,7 +48,6 @@ const STEPS = [
   {
     icon: 'accounts',
     title: 'Accounts',
-    text: 'Connect your bank, cards, or Stripe account to see your cash in one place.',
     portal: portalHome,
     phone: phoneHome,
     description: 'Cash balance and three months of activity',
@@ -57,7 +55,6 @@ const STEPS = [
   {
     icon: 'transactions',
     title: 'Transactions',
-    text: 'Your AI agent categorizes expenses and flags anything that needs a second look.',
     portal: portalTransactions,
     phone: phoneTransactions,
     description: 'Recent transactions with suggested categories',
@@ -65,7 +62,6 @@ const STEPS = [
   {
     icon: 'proposals',
     title: 'Approvals',
-    text: 'Review the entries your agent drafts, then approve or reject each one.',
     portal: portalReview,
     phone: phoneReview,
     description: 'Journal entries and rules awaiting approval',
@@ -160,7 +156,6 @@ function ProductTour() {
               </button>
             ))}
           </div>
-          {step.text && <p aria-live="polite">{step.text}</p>}
         </div>
         {step.portal ? (
           <picture>

@@ -208,14 +208,9 @@
 }
 .home-window-bar {
   display: flex;
-  align-items: center;
-  gap: 18px;
+  justify-content: center;
   padding: 10px 14px;
   border-bottom: 1px solid var(--rule);
-}
-.home-window-bar p {
-  color: var(--body);
-  font-size: 14px;
 }
 .home-tabs {
   display: flex;
@@ -1007,12 +1002,6 @@
   }
   .home-split .lp-demo {
     order: 1;
-  }
-  .home-window-bar p {
-    display: none;
-  }
-  .home-window-bar {
-    justify-content: center;
   }
 }
 @media (max-width: 800px) {
