@@ -84,6 +84,13 @@ export const env = {
     off: process.env.TURNSTILE === 'off',
   },
   /**
+   * TRUST_CLOUDFLARE=on: take each caller's address from Cloudflare's CF-Connecting-IP header instead of
+   * X-Forwarded-For. For a server that is only reachable through Cloudflare (Render's own proxy is), where
+   * the last X-Forwarded-For entry may be a proxy's address shared by many callers. Anywhere else a caller
+   * could write the header itself, so leave it unset.
+   */
+  trustCloudflare: ['on', 'true', '1'].includes((process.env.TRUST_CLOUDFLARE ?? '').toLowerCase()),
+  /**
    * What customers pay for Ducat, through Ducat's own Stripe account. With a key, companies are held to their
    * plan; without one nobody can pay, so nothing is held back. Not the STRIPE_* values bank feeds use.
    */

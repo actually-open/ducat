@@ -78,6 +78,8 @@ Everything runs locally with an empty `.env`. Add keys as you enable features:
 | `SPECTRUM_PROJECT_ID` + `SPECTRUM_PROJECT_SECRET` | iMessage agent via Photon (works on `localhost`, no webhook needed). |
 | `TELEGRAM_BOT_TOKEN` | Telegram bot agent (long-polling, works on `localhost`). |
 | `INNGEST_DEV=1` | Durable background jobs and cron dispatch via the local Inngest dev server. |
+| `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | Cloudflare Turnstile on web password sign-in and sign-up. |
+| `TRUST_CLOUDFLARE=on` | Reads caller addresses from Cloudflare's `CF-Connecting-IP` header for the sign-in limits. Only behind Cloudflare; see [limits and caller addresses](./DEPLOYMENT.md#4-authentication-passkeys--bot-protection). |
 
 See [`.env.example`](./.env.example) and [`DEPLOYMENT.md`](./DEPLOYMENT.md) for the full list (OAuth, passkeys, Plaid, Stripe, Awaken, R2, Resend, KMS).
 

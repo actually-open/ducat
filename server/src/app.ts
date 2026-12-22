@@ -1,3 +1,4 @@
+import { isIP } from 'node:net';
 import express, { type Express, type Request, Router } from 'express';
 import * as core from '@florin/core';
 import { z } from 'zod';
@@ -46,6 +47,18 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   deps.jobs ??= inlineJobs({ db: deps.db, model: deps.model, research: deps.research });
   const jobs = deps.jobs;
   if (deps.production) app.set('trust proxy', 1);
+  if (deps.trustCloudflare) {
+    // every use of req.ip (the attempt limits, Turnstile) then sees the address Cloudflare saw
+    const usual = Object.getOwnPropertyDescriptor(express.request, 'ip')!.get as (this: Request) => string | undefined;
+    Object.defineProperty(app.request, 'ip', {
+      configurable: true,
+      get(this: Request) {
+        const seen = this.headers['cf-connecting-ip'];
+        const address = typeof seen === 'string' ? seen.trim() : '';
+        return isIP(address) ? address : usual.call(this);
+      },
+    });
+  }
   app.use(securityHeaders(deps.production));
 
   // The web app may call with its cookie. Any other origin (the mobile app's

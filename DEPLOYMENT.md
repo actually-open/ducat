@@ -209,6 +209,11 @@ All environment variables read by the application are listed below. Copy [.env.e
 | `TURNSTILE_SITE_KEY` | Recommended | Test keys in dev, off in prod | Cloudflare Turnstile site key for web password sign-in/sign-up bot protection. |
 | `TURNSTILE_SECRET_KEY` | Recommended | Test keys in dev, off in prod | Cloudflare Turnstile secret key (both site and secret keys must be set together). |
 | `TURNSTILE` | No (dev only) | — | Set to `off` to disable Turnstile in local development. |
+| `TRUST_CLOUDFLARE` | No | Off | Set to `on` to take each caller's address from Cloudflare's `CF-Connecting-IP` header instead of `X-Forwarded-For`. Only where every request reaches the API through Cloudflare. |
+
+**Limits on sign-in and sign-up.** Password sign-in and sign-up are limited per caller address: 20 attempts a minute, and per day 10 new accounts and 100 sign-in attempts. Sign-in is also limited to 10 attempts per email address every 15 minutes. With Turnstile set up, a request with no Turnstile token and no browser headers (the phone app, or a script) is allowed only 3 new accounts and 20 sign-in attempts per address per day. The counts are kept in the API's memory, so a restart clears them.
+
+**Caller addresses.** The limits and Turnstile depend on the API knowing each caller's address. In production it takes the last entry of `X-Forwarded-For`, which behind some proxies is the proxy's own address, shared by many callers. With `TRUST_CLOUDFLARE=on` the API uses `CF-Connecting-IP` whenever a request carries a valid one, and falls back to `X-Forwarded-For` when it does not. The header is not signed, so there is no key to set: it can be trusted only because Cloudflare overwrites whatever a caller sends. Where the API can be reached without passing through Cloudflare, a caller could write the header and pick its own address, so leave it off there. When a daily limit is reached the API logs the address it counted, which shows whether the addresses are real callers.
 
 ### 5. Email (Resend)
 

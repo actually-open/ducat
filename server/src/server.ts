@@ -99,6 +99,7 @@ const deps: Deps = {
   production: env.production,
   passkeyRpId: env.passkeyRpId,
   turnstile: humanChecks,
+  trustCloudflare: env.trustCloudflare,
   fetchIcon: createIconFetcher(),
   research: createResearcher(createPageFetcher(), models.describe),
   model,

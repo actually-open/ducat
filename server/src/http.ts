@@ -43,6 +43,11 @@ export interface Deps {
   authAttemptsPerMinute?: number;
   /** Accounts made and sign-in attempts allowed per address per day. Default 10 and 100. */
   authPerDay?: { signups: number; logins: number };
+  /**
+   * Take the caller's address from Cloudflare's CF-Connecting-IP header when it carries one, in place of
+   * what X-Forwarded-For says. Only for a server that cannot be reached except through Cloudflare.
+   */
+  trustCloudflare?: boolean;
   /** Cloudflare Turnstile, asked of browsers that sign in or sign up with a password. Unset, nothing is asked. */
   turnstile?: Turnstile;
   /**

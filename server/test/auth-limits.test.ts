@@ -69,6 +69,20 @@ describe('sign-in and sign-up limits per address per day', () => {
     expect((await post('/auth/login', { email: people[3]!.email, password: PASSWORD })).status).toBe(429);
   });
 
+  it('counts by the address Cloudflare reports when told to trust it, and not otherwise', async () => {
+    const trusting = serve({ trustCloudflare: true, authPerDay: { signups: 1, logins: 100 } });
+    expect((await trusting('/auth/signup', someone(), { 'cf-connecting-ip': '203.0.113.1' })).status).toBe(201);
+    expect((await trusting('/auth/signup', someone(), { 'cf-connecting-ip': '203.0.113.2' })).status).toBe(201);
+    expect((await trusting('/auth/signup', someone(), { 'cf-connecting-ip': '203.0.113.1' })).status).toBe(429);
+    // a header that is not an address is ignored: these two fall back to the connection's address
+    expect((await trusting('/auth/signup', someone(), { 'cf-connecting-ip': 'nonsense' })).status).toBe(201);
+    expect((await trusting('/auth/signup', someone(), { 'cf-connecting-ip': 'more nonsense' })).status).toBe(429);
+
+    const plain = serve({ authPerDay: { signups: 1, logins: 100 } });
+    expect((await plain('/auth/signup', someone(), { 'cf-connecting-ip': '203.0.113.1' })).status).toBe(201);
+    expect((await plain('/auth/signup', someone(), { 'cf-connecting-ip': '203.0.113.2' })).status).toBe(429);
+  });
+
   it('gives a caller that skips Turnstile by leaving out the browser headers only a few tries a day', async () => {
     const post = serve({
       authPerDay: { signups: 100, logins: 100 },
