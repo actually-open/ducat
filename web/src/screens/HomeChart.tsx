@@ -1,17 +1,33 @@
 import { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { balances, isoToday, type MonthRange, monthlyProfit, monthRanges, spendingByCategory, yearOfMonths, type CashSummary, type MonthProfit } from '@florin/shared';
-import { monthLabel, plural } from '../lib/format';
+import {
+  balances,
+  isoToday,
+  type MonthRange,
+  monthlyProfit,
+  monthRanges,
+  type RevenueRange,
+  revenueRanges,
+  type RevenueSeriesDay,
+  revenueSlice,
+  spendingByCategory,
+  yearOfDays,
+  yearOfMonths,
+  type CashSummary,
+  type MonthProfit,
+} from '@florin/shared';
+import { fullDay, monthLabel, plural } from '../lib/format';
 import { useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
 import { useCompany } from '../state/company';
-import { CashTrendChart, ProfitColumns } from '../ui/charts';
+import { CashTrendChart, ProfitColumns, REVENUE_COLORS, RevenueBars } from '../ui/charts';
 import { Icon } from '../ui/Icon';
 import { BigMoney, cx, Loadable } from '../ui/primitives';
 
 /** What the chart on Home can show. */
 const VIEWS = [
   { key: 'cash', label: 'Cash' },
+  { key: 'revenue', label: 'Revenue' },
   { key: 'profit', label: 'P&L' },
   { key: 'spending', label: 'Spending' },
 ] as const;
@@ -64,7 +80,7 @@ export function HomeChart({ cash }: { cash: CashSummary }) {
           </button>
         ))}
       </div>
-      {view === 'cash' ? <CashView data={cash} /> : <MonthsView view={view} />}
+      {view === 'cash' ? <CashView data={cash} /> : view === 'revenue' ? <RevenueView /> : <MonthsView view={view} />}
       <Balances data={cash} />
     </>
   );
@@ -128,6 +144,74 @@ function CashView({ data: c }: { data: CashSummary }) {
         </p>
       )}
     </div>
+  );
+}
+
+/** Daily revenue broken down by revenue sub-account in shades of green, switchable between shaded line and stacked bars. */
+function RevenueView() {
+  const { api, company, currency, money, path, versions } = useCompany();
+  const [range, setRange] = useState<RevenueRange['key']>('1M');
+  const [mode, setMode] = useState<'line' | 'bar'>('line');
+  const [pointed, setPointed] = useState<RevenueSeriesDay | null>(null);
+  const report = useQuery(...q.revenueByDay(api, versions, yearOfDays(isoToday())));
+  const waiting = company.counts.needs_review + company.counts.proposed;
+
+  return (
+    <Loadable query={report} skeleton={<div className="skeleton-block" style={{ height: 372 }} />}>
+      {(r) => {
+        const { offered, span } = revenueRanges(r.days, range);
+        const { accounts, days, total } = revenueSlice(r, span.days);
+        const at = pointed && days.some((d) => d.date === pointed.date) ? pointed : null;
+        const headline = at ? at.total : total;
+
+        return (
+          <div className="tone-up">
+            <p className="stat-label">Revenue</p>
+            <BigMoney value={headline} currency={currency} />
+            <p className="home-cash-change chart-key">
+              <span className="home-cash-span">{at ? fullDay(at.date) : span.label}</span>
+              {accounts.map((acc, i) => {
+                const amount = at ? (at.values[i] ?? 0) : acc.total;
+                return (
+                  <span key={acc.accountId ?? 'rest'}>
+                    <i style={{ background: REVENUE_COLORS[i % REVENUE_COLORS.length] }} /> {acc.name}{' '}
+                    <span className="num">{money(amount)}</span>
+                  </span>
+                );
+              })}
+            </p>
+            <RevenueBars days={days} accounts={accounts} currency={currency} height={250} mode={mode} onHover={setPointed} />
+            <div className="rev-footer">
+              {offered.length > 1 ? (
+                <RangeTabs offered={offered} value={span.key} onChange={setRange} label="How many days the revenue chart covers" />
+              ) : (
+                <span />
+              )}
+              <div className="rev-mode" role="group" aria-label="Chart style">
+                <button type="button" className={mode === 'line' ? 'on' : undefined} aria-pressed={mode === 'line'} onClick={() => setMode('line')}>
+                  Line
+                </button>
+                <button type="button" className={mode === 'bar' ? 'on' : undefined} aria-pressed={mode === 'bar'} onClick={() => setMode('bar')}>
+                  Bars
+                </button>
+              </div>
+            </div>
+            {waiting > 0 && (
+              <p className="home-cash-note">
+                <Icon name="info" size={14} />
+                <span>
+                  From what is posted to your books.{' '}
+                  <Link to={path('transactions')} className="link">
+                    {plural(waiting, 'transaction')} still in review
+                  </Link>{' '}
+                  {waiting === 1 ? 'is' : 'are'} not in it yet.
+                </span>
+              </p>
+            )}
+          </div>
+        );
+      }}
+    </Loadable>
   );
 }
 

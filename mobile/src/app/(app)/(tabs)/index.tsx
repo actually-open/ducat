@@ -1,11 +1,27 @@
-import { balances, formatMoney, type MonthRange, monthlyProfit, monthRanges, spendingByCategory, type CashSummary, type MonthProfit, type SourceTransaction } from '@florin/shared';
+import {
+  balances,
+  formatMoney,
+  type MonthRange,
+  monthlyProfit,
+  monthRanges,
+  type RevenueRange,
+  revenueRanges,
+  revenueShade,
+  type RevenueSeriesDay,
+  revenueSlice,
+  spendingByCategory,
+  type CashSummary,
+  type MonthProfit,
+  type SourceTransaction,
+} from '@florin/shared';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, Text, View } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 
-import { CashChart, type CashPoint } from '@/components/CashChart';
+import { CashChart, fullDay, type CashPoint } from '@/components/CashChart';
 import { monthOf, ProfitChart } from '@/components/ProfitChart';
+import { RevenueChart } from '@/components/RevenueChart';
 import { Bone, CardBones, LabelBone, Placeholder, RowBones } from '@/components/Skeleton';
 import { useScrollbar, useTabBarSpace } from '@/components/TabBar';
 import { TabHeader } from '@/components/TabHeader';
@@ -54,12 +70,29 @@ const useStyles = themed((t) => ({
     alignItems: 'center',
   },
   rangeText: { ...type.smallStrong, color: t.text },
-  pills: { flexDirection: 'row', gap: 6, marginBottom: space.lg },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: 6, marginBottom: space.lg },
   pill: { height: 32, paddingHorizontal: 14, borderRadius: radius.pill, borderWidth: 1, borderColor: t.hairline, justifyContent: 'center' },
   pillOn: { backgroundColor: t.primary, borderColor: t.primary },
   pillText: { ...type.smallStrong, color: t.textSecondary },
   pillTextOn: { color: t.onPrimary },
   keys: { flexDirection: 'row', gap: space.lg, marginTop: space.md, marginBottom: space.xs },
+  revKeys: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginTop: space.md, marginBottom: space.xs },
+  revKey: { minWidth: '42%', flexGrow: 1 },
+  revFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
+  revMode: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    borderRadius: 8,
+    backgroundColor: t.bg,
+    borderWidth: 1,
+    borderColor: t.hairline,
+    marginTop: space.sm,
+  },
+  revModeBtn: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 6 },
+  revModeBtnOn: { backgroundColor: t.surface },
+  revModeText: { ...type.small, color: t.textSecondary },
+  revModeTextOn: { ...type.smallStrong, color: t.text },
   key: { flex: 1 },
   keyName: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   keyMark: { width: 9, height: 9, borderRadius: 3 },
@@ -98,12 +131,13 @@ export default function Home() {
   const api = useApi();
   const live = useLive();
   const cash = useLoad(queries.cash(api), live.ledgerVersion);
-  // its chart opens from a pill; asked for here so it is there, and so pulling down reads it again
+  // its charts open from pills; asked for here so they are ready, and so pulling down reads them again
   const profit = useLoad(queries.profit(api), live.ledgerVersion);
+  const revenue = useLoad(queries.revenue(api), live.ledgerVersion);
   const recent = useLoad(queries.transactions(api), live.booksVersion);
 
   const refresh = async () => {
-    await Promise.all([cash.refresh(), profit.refresh(), recent.refresh(), live.refreshCounts()]);
+    await Promise.all([cash.refresh(), profit.refresh(), revenue.refresh(), recent.refresh(), live.refreshCounts()]);
   };
   const currency = live.currency;
   const data = cash.data;
@@ -379,6 +413,7 @@ function thin<T>(points: T[]): T[] {
 /** What the chart can show, as on the web. */
 const VIEWS = [
   { key: 'cash', label: 'Cash' },
+  { key: 'revenue', label: 'Revenue' },
   { key: 'profit', label: 'P&L' },
   { key: 'spending', label: 'Spending' },
 ] as const;
@@ -443,7 +478,13 @@ function Hero({ data, currency, wide = false }: { data: CashSummary; currency: s
           );
         })}
       </View>
-      {view === 'cash' ? <CashView data={data} currency={currency} height={height} /> : <MonthsView view={view} currency={currency} height={height} />}
+      {view === 'cash' ? (
+        <CashView data={data} currency={currency} height={height} />
+      ) : view === 'revenue' ? (
+        <RevenueView currency={currency} height={height} />
+      ) : (
+        <MonthsView view={view} currency={currency} height={height} />
+      )}
     </Card>
   );
 }
@@ -501,6 +542,102 @@ function CashView({ data, currency, height }: { data: CashSummary; currency: str
         <Text style={s.heroNote}>
           What your banks hold today. {data.cashTransactionsInReview} bank{' '}
           {data.cashTransactionsInReview === 1 ? 'transaction is' : 'transactions are'} still in review, so not in the ledger yet.
+        </Text>
+      ) : null}
+    </>
+  );
+}
+
+/** Daily revenue broken down by revenue sub-account in shades of green, switchable between shaded line and stacked bars. */
+function RevenueView({ currency, height }: { currency: string; height: number }) {
+  const s = useStyles();
+  const t = useTheme();
+  const api = useApi();
+  const live = useLive();
+  const report = useLoad(queries.revenue(api), live.ledgerVersion);
+  const [range, setRange] = useState<RevenueRange['key']>('1M');
+  const [mode, setMode] = useState<'line' | 'bar'>('line');
+  const [pointed, setPointed] = useState<RevenueSeriesDay | null>(null);
+
+  if (!report.data) {
+    return report.error ? (
+      <View style={{ minHeight: height, justifyContent: 'center' }}>
+        <Note tone="error" title="Couldn't load your revenue">
+          {report.error}
+        </Note>
+      </View>
+    ) : (
+      <Placeholder label="Loading your revenue">
+        <Bone width={64} height={10} />
+        <Bone width={210} height={34} round={8} style={{ marginTop: space.md }} />
+        <Bone width={150} style={{ marginTop: space.md, marginBottom: space.lg }} />
+        <Bone height={height} round={10} />
+      </Placeholder>
+    );
+  }
+
+  const { offered, span } = revenueRanges(report.data.days, range);
+  const { accounts, days, total } = revenueSlice(report.data, span.days);
+  const at = pointed && days.some((d) => d.date === pointed.date) ? pointed : null;
+  const headline = at ? at.total : total;
+
+  return (
+    <>
+      <Text style={s.heroLabel}>Revenue</Text>
+      <Text style={s.heroFigure} numberOfLines={1} adjustsFontSizeToFit>
+        {formatMoney(headline, currency)}
+      </Text>
+      <Text style={[s.heroDeltaSpan, { marginTop: 2 }]}>{at ? fullDay(at.date) : span.label}</Text>
+      {accounts.length > 0 ? (
+        <View style={s.revKeys}>
+          {accounts.map((acc, i) => {
+            const amount = at ? (at.values[i] ?? 0) : acc.total;
+            return (
+              <View key={acc.accountId ?? 'rest'} style={s.revKey}>
+                <View style={s.keyName}>
+                  <View style={[s.keyMark, { backgroundColor: revenueShade(i, t.dark) }]} />
+                  <Text style={s.keyText} numberOfLines={1}>
+                    {acc.name}
+                  </Text>
+                </View>
+                <Text style={s.keyFigure} numberOfLines={1} adjustsFontSizeToFit>
+                  {formatMoney(amount, currency)}
+                </Text>
+              </View>
+            );
+          })}
+        </View>
+      ) : null}
+      <RevenueChart days={days} accounts={accounts} currency={currency} height={height} mode={mode} onDay={setPointed} />
+      <View style={s.revFooter}>
+        {offered.length > 1 ? (
+          <Ranges offered={offered} value={span.key} onChange={setRange} tone={t.positive} toneSoft={t.positiveSoft} />
+        ) : (
+          <View />
+        )}
+        <View style={s.revMode}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: mode === 'line' }}
+            onPress={() => setMode('line')}
+            style={[s.revModeBtn, mode === 'line' && s.revModeBtnOn]}
+          >
+            <Text style={mode === 'line' ? s.revModeTextOn : s.revModeText}>Line</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: mode === 'bar' }}
+            onPress={() => setMode('bar')}
+            style={[s.revModeBtn, mode === 'bar' && s.revModeBtnOn]}
+          >
+            <Text style={mode === 'bar' ? s.revModeTextOn : s.revModeText}>Bars</Text>
+          </Pressable>
+        </View>
+      </View>
+      {live.reviewCount > 0 ? (
+        <Text style={s.heroNote}>
+          From what is posted to your books. {live.reviewCount} {live.reviewCount === 1 ? 'transaction' : 'transactions'} still in review{' '}
+          {live.reviewCount === 1 ? 'is' : 'are'} not in it yet.
         </Text>
       ) : null}
     </>

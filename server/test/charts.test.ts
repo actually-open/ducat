@@ -99,6 +99,31 @@ describe('chart picture', () => {
     expect(svg).toContain('>$42K</text>');
   });
 
+  it('draws a stacked daily revenue chart with shades of green per sub-account', () => {
+    const svg = renderChartSvg(
+      spec({
+        kind: 'revenue',
+        title: 'Revenue by day',
+        subtitle: 'Dec 2026',
+        source: 'revenue',
+        series: [
+          { name: 'Sales Revenue', points: [{ x: '2026-12-01', y: 3000 }, { x: '2026-12-02', y: 1500 }] },
+          { name: 'Service Revenue', points: [{ x: '2026-12-01', y: 1200 }, { x: '2026-12-02', y: 800 }] },
+          { name: 'Interest Income', points: [{ x: '2026-12-01', y: 200 }, { x: '2026-12-02', y: 100 }] },
+        ],
+      }),
+    );
+    expect(svg).toContain('>Revenue by day</text>');
+    expect(svg).toContain('>$6,800</text>');
+    expect(svg).toContain('stop-color="#0a7b32"');
+    expect(svg).toContain('stop-color="#12a347"');
+    expect(svg).toContain('stop-color="#34c46a"');
+    expect(svg).toContain('url(#rev-wash)');
+    expect(svg).toContain('Sales Revenue');
+    expect(svg).toContain('Service Revenue');
+    expect(svg).toContain('Interest Income');
+  });
+
   it('never repeats an axis label, even for nothing but zeros', () => {
     for (const ys of [[0, 0, 0], [0.5, 1, 1.5], [3, 3, 3]]) {
       const svg = renderChartSvg(spec({ kind: 'line', series: [{ name: 'A', points: ys.map((y, i) => ({ x: months[i]!, y })) }] }));

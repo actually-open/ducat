@@ -446,6 +446,34 @@ export interface CashSummary {
   trend: { date: string; cash: number }[];
 }
 
+export interface RevenueAccount {
+  accountId: string;
+  code: string;
+  name: string;
+  /** Total across the report's range, in minor units. */
+  total: number;
+}
+
+export interface RevenueDay {
+  /** YYYY-MM-DD */
+  date: string;
+  /** Total revenue on this day, in minor units. */
+  total: number;
+  /** One amount per account in `accounts`, in the same order (minor units). */
+  byAccount: number[];
+}
+
+export interface DailyRevenue {
+  from: string;
+  to: string;
+  /** Revenue sub-accounts with activity in this range, largest total first. */
+  accounts: RevenueAccount[];
+  /** Every calendar day from `from` through `to`, oldest first. */
+  days: RevenueDay[];
+  /** Sum of revenue across the range, in minor units. */
+  total: number;
+}
+
 // ---- from core/periods.ts
 
 export type PeriodStatus = 'open' | 'locked';
@@ -1347,7 +1375,7 @@ export type ViewBlock =
 
 /** A chart's figures as the app draws them: money values are in whole currency units. */
 export interface ChartData {
-  kind: 'line' | 'area' | 'column' | 'bar';
+  kind: 'line' | 'area' | 'column' | 'bar' | 'revenue';
   title: string;
   subtitle?: string;
   unit: 'money' | 'number' | 'percent';

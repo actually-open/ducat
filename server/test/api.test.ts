@@ -1159,6 +1159,16 @@ describe('charts', () => {
     expect(cash.json.chart.spec).toMatchObject({ kind: 'area', title: 'Cash on hand', unit: 'money', currency: 'USD' });
     expect(cash.json.chart.createdBy).toMatch(/^Owner \d+$/);
 
+    const revReport = await call('GET', `${a.c}/reports/revenue-by-day`, { cookie: a.cookie });
+    expect(revReport.status).toBe(200);
+    expect(revReport.json.accounts.length).toBeGreaterThan(0);
+    expect(revReport.json.days.length).toBe(365);
+    expect(revReport.json.days.reduce((s: number, d: { total: number }) => s + d.total, 0)).toBe(revReport.json.total);
+    for (const d of revReport.json.days) {
+      expect(d.byAccount.length).toBe(revReport.json.accounts.length);
+      expect(d.byAccount.reduce((s: number, v: number) => s + v, 0)).toBe(d.total);
+    }
+
     const again = await call('GET', `${a.c}/charts/${cash.json.chart.id}`, { cookie: a.cookie });
     expect(again.json.spec).toEqual(cash.json.chart.spec);
 

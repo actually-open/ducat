@@ -43,7 +43,7 @@ export type ViewBlock =
 
 /** A chart's figures as the app draws them: money values are in whole currency units. */
 export interface ChartData {
-  kind: 'line' | 'area' | 'column' | 'bar';
+  kind: 'line' | 'area' | 'column' | 'bar' | 'revenue';
   title: string;
   subtitle?: string;
   unit: 'money' | 'number' | 'percent';
