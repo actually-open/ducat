@@ -15,6 +15,7 @@ import portalReview from '../assets/landing/portal-review.webp';
 import phoneTransactions from '../assets/landing/phone-transactions.webp';
 import phoneReview from '../assets/landing/phone-approvals.webp';
 import amex from '../assets/providers/amex.svg';
+import bankOfAmerica from '../assets/providers/bankofamerica.svg';
 import brex from '../assets/providers/brex.svg';
 import chase from '../assets/providers/chase.svg';
 import coinbase from '../assets/providers/coinbase.svg';
@@ -23,7 +24,9 @@ import quickbooks from '../assets/providers/quickbooks.svg';
 import ramp from '../assets/providers/ramp.svg';
 import shopify from '../assets/providers/shopify.svg';
 import stripe from '../assets/providers/stripe.svg';
+import wellsFargo from '../assets/providers/wellsfargo.svg';
 import sunset from '../assets/paintings/florence.webp';
+import { CHAIN_LOGO } from '../lib/chainLogos';
 import { useDocumentTitle } from '../lib/hooks';
 import { GITHUB_URL, GitHubIcon } from '../site/github';
 import { QUESTIONS } from '../site/home';
@@ -77,16 +80,31 @@ const AGENTS = [
   { name: 'Gemini', logo: gemini, how: 'MCP server' },
 ] as const;
 
-const SOURCES = [
-  ['Mercury', mercury],
-  ['Chase', chase],
-  ['Brex', brex],
-  ['Ramp', ramp],
-  ['Stripe', stripe],
-  ['Shopify', shopify],
-  ['American Express', amex],
-  ['Coinbase', coinbase],
-  ['QuickBooks', quickbooks],
+const SOURCE_ROWS = [
+  [
+    ['Mercury', mercury],
+    ['Tempo', CHAIN_LOGO.tempo],
+    ['Chase', chase],
+    ['Solana', CHAIN_LOGO.solana],
+    ['Brex', brex],
+    ['Ethereum', CHAIN_LOGO.ethereum],
+    ['Stripe', stripe],
+    ['Base', CHAIN_LOGO.base],
+    ['American Express', amex],
+    ['Arbitrum', CHAIN_LOGO.arbitrum],
+  ],
+  [
+    ['Ramp', ramp],
+    ['Coinbase', coinbase],
+    ['Shopify', shopify],
+    ['Hyperliquid', CHAIN_LOGO.hyperevm],
+    ['QuickBooks', quickbooks],
+    ['Polygon', CHAIN_LOGO.polygon],
+    ['Bank of America', bankOfAmerica],
+    ['Optimism', CHAIN_LOGO.optimism],
+    ['Wells Fargo', wellsFargo],
+    ['Avalanche', CHAIN_LOGO.avalanche],
+  ],
 ] as const;
 
 function GitHubLink({ children, className }: { children: string; className?: string }) {
@@ -217,24 +235,29 @@ function ProductTour() {
 }
 
 function Sources() {
-  const row = (hidden: boolean) => (
-    <ul aria-hidden={hidden || undefined}>
-      {SOURCES.map(([name, logo]) => (
-        <li key={name}>
-          <img src={logo} width="22" height="22" alt="" loading="lazy" /> {name}
-        </li>
-      ))}
-    </ul>
-  );
   return (
     <section className="home-section" aria-labelledby="sources-title">
       <div className="lp-wrap">
         <h2 id="sources-title">Works with the accounts you already have</h2>
         <p className="home-sub">Connect banks, cards, payment processors and crypto wallets, or import a CSV.</p>
       </div>
-      <div className="home-marquee">
-        {row(false)}
-        {row(true)}
+      <div className="home-marquees">
+        {SOURCE_ROWS.map((items, rowIndex) => (
+          <div
+            key={rowIndex}
+            className={rowIndex % 2 === 1 ? 'home-marquee home-marquee-reverse' : 'home-marquee'}
+          >
+            {[false, true, true].map((hidden, copyIndex) => (
+              <ul key={copyIndex} aria-hidden={hidden || undefined}>
+                {items.map(([name, logo]) => (
+                  <li key={name}>
+                    <img src={logo} width="22" height="22" alt="" loading="lazy" /> {name}
+                  </li>
+                ))}
+              </ul>
+            ))}
+          </div>
+        ))}
       </div>
     </section>
   );
