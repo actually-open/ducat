@@ -496,10 +496,14 @@
 }
 
 /* Connections */
+.home-marquees {
+  display: grid;
+  gap: 12px;
+  margin-top: 44px;
+}
 .home-marquee {
   display: flex;
   gap: 12px;
-  margin-top: 44px;
   overflow: hidden;
   mask-image: linear-gradient(90deg, transparent, #000 8% 92%, transparent);
 }
@@ -527,6 +531,9 @@
 @media (prefers-reduced-motion: no-preference) {
   .home-marquee ul {
     animation: home-scroll 38s linear infinite;
+  }
+  .home-marquee-reverse ul {
+    animation-direction: reverse;
   }
   .home-marquee:hover ul {
     animation-play-state: paused;
