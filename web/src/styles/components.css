@@ -1880,6 +1880,105 @@ div + .picker-create {
   pointer-events: none;
   white-space: nowrap;
 }
+.rev-popover {
+  position: absolute;
+  top: 8px;
+  z-index: 4;
+  min-width: 196px;
+  max-width: 248px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+  font-size: 12px;
+}
+.rev-popover-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  padding-bottom: 6px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+.rev-popover-date {
+  color: var(--text-2);
+  font-weight: 500;
+}
+.rev-popover-total {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.rev-popover-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rev-popover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.rev-popover-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-2);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rev-popover-name i {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+}
+.rev-popover-val {
+  color: var(--text);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.rev-popover-empty {
+  color: var(--text-3);
+}
+.rev-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.rev-mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  margin-top: 8px;
+}
+.rev-mode button {
+  padding: 3px 10px;
+  border-radius: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+.rev-mode button.on {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(30, 30, 27, 0.08);
+}
 .chart-label {
   fill: var(--text-3);
   font-size: 11px;

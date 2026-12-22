@@ -19,6 +19,13 @@
   --series-2: #e09a00;
   --series-3: #7b4fe0;
   --series-4: #0b9887;
+  /* stacked daily revenue sub-accounts, deepest forest to pale mint */
+  --rev-1: #0a7b32;
+  --rev-2: #12a347;
+  --rev-3: #34c46a;
+  --rev-4: #65d98f;
+  --rev-5: #9be9b6;
+  --rev-6: #c8f4d8;
   --bg: #f5f4f1;
   --surface: #fcfcfb;
   --surface-2: #f7f6f3;
@@ -76,6 +83,12 @@
   --series-2: #c9920f;
   --series-3: #9b7df0;
   --series-4: #14b3a0;
+  --rev-1: #149642;
+  --rev-2: #22c55e;
+  --rev-3: #4ade80;
+  --rev-4: #86efac;
+  --rev-5: #bbf7d0;
+  --rev-6: #dcfce7;
   --bg: #121210;
   --surface: #1a1a17;
   --surface-2: #20201c;

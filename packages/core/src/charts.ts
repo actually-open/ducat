@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { getCompany } from './auth';
 import { type Ctx, fail, requireRead } from './ctx';
-import { addMonths, assertDate, isoDate, startOfMonth } from './money';
-import { cashSummary, profitAndLoss, spendByVendor } from './reports';
+import { addDays, addMonths, assertDate, isoDate, startOfMonth } from './money';
+import { cashSummary, profitAndLoss, revenueByDay, spendByVendor } from './reports';
 
 /**
  * Charts made on request. A chart is a small description of what to draw (a
@@ -16,13 +16,13 @@ import { cashSummary, profitAndLoss, spendByVendor } from './reports';
  * custom chart takes its figures from whoever made it, and says so.
  */
 
-export const CHART_KINDS = ['line', 'area', 'column', 'bar'] as const;
+export const CHART_KINDS = ['line', 'area', 'column', 'bar', 'revenue'] as const;
 export type ChartKind = (typeof CHART_KINDS)[number];
 
 export const chartPoint = z.object({
   /** A label: a day (YYYY-MM-DD), a month (YYYY-MM), or a name such as a vendor. */
   x: z.string().trim().min(1).max(48),
-  y: z.number().finite(),
+  y: z.number().finite().min(-1e15).max(1e15),
 });
 export const chartSeries = z.object({
   name: z.string().trim().min(1).max(60),
@@ -36,7 +36,7 @@ export const chartSpec = z
     /** money values are in whole units of the currency, such as 1234.56 dollars. */
     unit: z.enum(['money', 'number', 'percent']).default('money'),
     currency: z.string().length(3).optional(),
-    series: z.array(chartSeries).min(1).max(4),
+    series: z.array(chartSeries).min(1).max(6),
     /** Where the figures came from: a named ledger source, or "custom". */
     source: z.string().max(40).default('custom'),
   })
@@ -70,6 +70,7 @@ export const CHART_SOURCES = [
   'spend_by_vendor',
   'expenses_by_account',
   'merchant_by_month',
+  'revenue',
 ] as const;
 export type ChartSource = (typeof CHART_SOURCES)[number];
 
@@ -109,9 +110,11 @@ async function specFromSource(ctx: Ctx, input: ChartSourceInput): Promise<ChartS
   const company = await getCompany(ctx);
   const currency = company.baseCurrency;
   const to = assertDate(input.to ?? isoDate(), 'to');
-  // one merchant over time reads best across a year; the others default to six months
-  const back = input.source === 'merchant_by_month' ? -11 : -5;
-  const from = assertDate(input.from ?? startOfMonth(addMonths(to, back)), 'from');
+  // one merchant over time reads best across a year; daily revenue defaults to 30 days; the others default to six months
+  const from = assertDate(
+    input.from ?? (input.source === 'revenue' ? addDays(to, -29) : startOfMonth(addMonths(to, input.source === 'merchant_by_month' ? -11 : -5))),
+    'from',
+  );
   if (from > to) fail('validation', 'from must be on or before to.');
   const top = Math.max(1, Math.min(input.top ?? 8, 15));
   const base = { unit: 'money' as const, currency, source: input.source };
@@ -226,6 +229,34 @@ async function specFromSource(ctx: Ctx, input: ChartSourceInput): Promise<ChartS
         title: input.title ?? 'Expenses by category',
         subtitle: `Top ${rows.length}, ${span(from, to)}`,
         series: [{ name: 'Expenses', points: rows.map((row) => ({ x: row.name.slice(0, 48), y: major(row.amount) })) }],
+      });
+    }
+    case 'revenue': {
+      const spanDays = Math.round((Date.parse(to) - Date.parse(from)) / 86400000) + 1;
+      if (spanDays > 400) fail('validation', 'A daily revenue chart can span at most 400 days. Narrow the date range.');
+      const r = await revenueByDay(ctx, { from, to });
+      if (!r.accounts.length) fail('not_found', `No revenue posted between ${from} and ${to}.`);
+      const maxSeries = Math.min(top, 6);
+      const keep = r.accounts.length > maxSeries ? maxSeries - 1 : r.accounts.length;
+      const series = r.accounts.slice(0, keep).map((acc, idx) => ({
+        name: acc.name.slice(0, 60),
+        points: r.days.map((d) => ({ x: d.date, y: major(d.byAccount[idx] ?? 0) })),
+      }));
+      if (r.accounts.length > keep) {
+        series.push({
+          name: 'Everything else',
+          points: r.days.map((d) => ({
+            x: d.date,
+            y: major(d.byAccount.slice(keep).reduce((s, v) => s + v, 0)),
+          })),
+        });
+      }
+      return chartSpec.parse({
+        ...base,
+        kind: 'revenue',
+        title: input.title ?? 'Revenue by day',
+        subtitle: span(from, to),
+        series,
       });
     }
   }
