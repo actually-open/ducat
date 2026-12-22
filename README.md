@@ -4,6 +4,8 @@ An accounting product with a real double-entry ledger at the centre, built so th
 
 The product spec is the PRD: https://claude.ai/artifact/DWF6jK38LGJqsFaMXnjVqy
 
+For production deployment (Docker, Render, full environment variable reference, and third-party API keys), see **[DEPLOYMENT.md](DEPLOYMENT.md)**.
+
 ## Run the whole thing
 
 Needs **Node 22+** and **pnpm**. With no `DATABASE_URL`, the API runs on an embedded Postgres (PGlite) stored in `./.data` and automatically runs migrations and seeds a demo company on first start.
@@ -211,7 +213,11 @@ Ducat uses PlanetScale Postgres (not Vitess), because the ledger's guarantees ar
 
 No statement in the codebase runs an `UPDATE` or `DELETE` without a `WHERE`, so PlanetScale's strict mode can stay on.
 
-## Deploy on Render
+## Deploy
+
+See **[DEPLOYMENT.md](DEPLOYMENT.md)** for full production deployment instructions — including Docker ([Dockerfile](Dockerfile) and [compose.prod.yaml](compose.prod.yaml)), Render, the complete environment variable reference, and every third-party service that requires API keys.
+
+### Deploy on Render
 
 [render.yaml](render.yaml) describes two services that are linked to each other:
 
