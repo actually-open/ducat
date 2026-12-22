@@ -92,7 +92,7 @@ function generate(origin: string, through: string): Generated[] {
     if (dom === 10) add('checking', day, n++, -between(r, 540000, 690000), 'Amazon Web Services', 'AWS');
     if (dom === 20) add('checking', day, n++, -185000, 'Pilot Legal LLP', 'ACH PILOT LEGAL LLP');
     if (dom === 22) add('checking', day, n++, -64000, 'Vouch Insurance', 'VOUCH INSURANCE PREMIUM');
-    if (weekday === 2) add('checking', day, n++, between(r, 820000, 1680000), 'Stripe', 'STRIPE TRANSFER');
+    if (weekday === 2) add('checking', day, n++, between(r, 2600000, 3800000), 'Stripe', 'STRIPE TRANSFER');
     if (dom === 12 && r() < 0.8) add('checking', day, n++, between(r, 1500000, 4200000), 'Acme Corp', 'INCOMING WIRE ACME CORP INV');
     if (dom === 25) {
       add('checking', day, n++, -5000000, 'Transfer to Savings', 'ONLINE TRANSFER TO SAVINGS');

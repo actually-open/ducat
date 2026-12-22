@@ -239,11 +239,9 @@ The API can also serve the web app itself, as one service: build the web app bef
 
 ## Public pages and SEO
 
-The pages around the front page (product, services, industries, integrations, guides, calculators, glossary, pricing) are data in [web/src/site/content](web/src/site/content), drawn by [SitePage.tsx](web/src/site/SitePage.tsx). The tabs are in [nav.ts](web/src/site/nav.ts).
+The public site is one page: [LandingPage.tsx](web/src/screens/LandingPage.tsx), with pricing and common questions on it. Its header and footer are in [SiteFrame.tsx](web/src/site/SiteFrame.tsx), shared with the privacy and terms pages.
 
-`pnpm --filter @florin/web build` also writes each one as a plain HTML file in `web/dist/pages`, with its own title, description, canonical address and structured data, and makes `sitemap.xml`, `robots.txt` and `llms.txt`. The web host serves those files, so search engines and AI assistants can read them without running the app. In `pnpm dev:web` the app draws the same pages.
-
-To add a page, add an entry to one of the content files. It joins the sitemap and its section's list by itself; add it to `nav.ts` to put it in the tabs. The build fails if two pages share a title or description, a title or description is too long, or a link leads nowhere. Say only what Ducat does today.
+`pnpm --filter @florin/web build` also writes the front page, sign-up, sign-in and the legal pages into `web/dist/pages`, each with its own title, description and canonical address, and makes `sitemap.xml`, `robots.txt` and `llms.txt` ([prerender.tsx](web/src/site/prerender.tsx)). The web host serves those files, so search engines and AI assistants can read them without running the app.
 
 ## Tests
 

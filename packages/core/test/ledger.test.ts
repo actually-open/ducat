@@ -431,8 +431,10 @@ describe('feeds, categorization and reports', () => {
     const wire = (await listTransactions(owner, { text: 'seed financing', limit: 1 })).transactions[0]!;
     expect(wire.suggestion).toMatchObject({ method: 'merchant' });
     expect(wire.suggestion!.accountName).toBe('Additional Paid-in Capital');
-    expect(cash.averageMonthlyNet).toBeLessThan(0);
-    expect(cash.runwayMonths).toBeGreaterThan(0);
+    // the demo company earns more than it spends, so there is no runway to count down
+    expect(cash.averageMonthlyNet).toBeGreaterThan(0);
+    expect(cash.averageMonthlyNet).toBeLessThan(85000000);
+    expect(cash.runwayMonths).toBeNull();
     // moving money to savings is not spending: it is in neither figure
     const toSavings = (await listTransactions(owner, { text: 'transfer to savings', from: '2026-03-01', to: '2026-03-31' })).transactions[0]!;
     const others = (await listTransactions(owner, { from: '2026-03-01', to: '2026-03-31', limit: 500 })).transactions.filter(

@@ -453,6 +453,67 @@
   from { height: 0; }
 }
 
+/* The conversation sits in a phone: a dark body, the screen inside it and the island over the status bar. */
+.lp-phone {
+  position: relative;
+  padding: 10px;
+  border-radius: 52px;
+  background: #1d1c19;
+  box-shadow: inset 0 0 0 1.5px #6b665c, inset 0 0 0 4px #0c0b0a, 0 3px 8px rgb(56 47 30 / 0.12), 0 30px 60px -14px rgb(46 35 15 / 0.38);
+}
+/* Volume on the left, power on the right */
+.lp-phone::before,
+.lp-phone::after {
+  content: '';
+  position: absolute;
+  width: 3px;
+  border-radius: 2px;
+  background: #2b2925;
+}
+.lp-phone::before {
+  left: -3px;
+  top: 128px;
+  height: 44px;
+  box-shadow: 0 58px 0 #2b2925;
+}
+.lp-phone::after {
+  right: -3px;
+  top: 158px;
+  height: 72px;
+}
+.lp-screen {
+  overflow: hidden;
+  border-radius: 42px;
+  background: white;
+}
+.lp-screen[data-channel='Telegram'] {
+  background: #f9fcf9;
+}
+.lp-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 46px;
+  padding: 4px 26px 0 32px;
+  color: #101012;
+  font: 600 15px/1 -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif;
+  letter-spacing: -0.01em;
+}
+.lp-status i {
+  position: absolute;
+  top: 21px;
+  left: 50%;
+  width: 92px;
+  height: 27px;
+  translate: -50%;
+  border-radius: 999px;
+  background: #0c0b0a;
+}
+.lp-screen .lp-chat {
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* Telegram's iOS conversation layout */
 .lp-chat[data-channel='Telegram'] {
   --chat-blue: #118bdf;
