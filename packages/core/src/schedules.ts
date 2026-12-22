@@ -1,6 +1,6 @@
 import { audit } from './audit';
 import { getCompany } from './auth';
-import { nextCronRun, validateCron } from './cron';
+import { cronOnScheduleTick, nextCronRun, validateCron } from './cron';
 import { type Ctx, fail, requirePropose, requireRead } from './ctx';
 import type { Db } from './db';
 import { isTimeZone } from './messaging';
@@ -74,12 +74,22 @@ const toRun = (r: Record<string, any>): ScheduleRun => ({
   error: r.error ?? null,
 });
 
-function checkedCron(expression: string, timeZone: string, now: Date): { cron: string; nextRunAt: Date } {
+/**
+ * `onTick` holds a newly given expression to the quarter hours the dispatcher runs on; a schedule saved before
+ * that rule keeps its expression and runs at the first quarter hour after each of its times.
+ */
+function checkedCron(expression: string, timeZone: string, now: Date, onTick: boolean): { cron: string; nextRunAt: Date } {
   let normalized: string;
   try {
     normalized = validateCron(expression);
   } catch (err) {
     fail('validation', (err as Error).message);
+  }
+  if (onTick && !cronOnScheduleTick(normalized)) {
+    fail(
+      'validation',
+      'Schedules run on the quarter hour: the minute field must only use 0, 15, 30 or 45 (e.g. "0 9 * * 1", "30 17 * * *" or "*/15 * * * *").',
+    );
   }
   const next = nextCronRun(normalized, timeZone, now);
   if (!next) fail('validation', `Cron expression "${expression}" never matches a calendar date.`);
@@ -131,7 +141,7 @@ export async function createSchedule(ctx: Ctx, input: CreateScheduleInput, now =
   if (!SCHEDULE_CHANNELS.includes(channel)) fail('validation', `Unknown delivery channel "${channel}".`);
 
   const enabled = input.enabled ?? true;
-  const { cron, nextRunAt } = checkedCron(input.cron, timeZone, now);
+  const { cron, nextRunAt } = checkedCron(input.cron, timeZone, now, true);
 
   const row = await ctx.db.tx(async (tx) => {
     await tx.query(`select id from companies where id = $1 for update`, [ctx.companyId]);
@@ -182,7 +192,7 @@ export async function updateSchedule(ctx: Ctx, id: string, patch: UpdateSchedule
 
   const enabled = patch.enabled ?? current.enabled;
   const cronChanged = patch.cron !== undefined || patch.timeZone !== undefined || (enabled && !current.enabled);
-  const { cron, nextRunAt } = checkedCron(patch.cron ?? current.cron, timeZone, now);
+  const { cron, nextRunAt } = checkedCron(patch.cron ?? current.cron, timeZone, now, patch.cron !== undefined && patch.cron.trim() !== current.cron);
   const nextAt = !enabled ? null : cronChanged || !current.nextRunAt ? nextRunAt.toISOString() : current.nextRunAt;
 
   const [row] = await ctx.db.query<Record<string, any>>(

@@ -121,6 +121,15 @@ export function validateCron(expression: string): string {
   return parseCron(expression).raw;
 }
 
+/** How often due schedules are looked for: every quarter hour, on the quarter hour. */
+export const SCHEDULE_TICK_MINUTES = 15;
+
+/** True when every minute the expression fires on is one the dispatcher looks at (0, 15, 30, 45). */
+export function cronOnScheduleTick(expression: string): boolean {
+  for (const m of parseCron(expression).minutes) if (m % SCHEDULE_TICK_MINUTES !== 0) return false;
+  return true;
+}
+
 interface LocalParts {
   year: number;
   month: number;
