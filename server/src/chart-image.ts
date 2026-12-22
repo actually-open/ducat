@@ -7,26 +7,26 @@ import type { ChartSpec } from '@florin/core';
 function revenueTrendPoints(totals: number[]): { index: number; value: number }[] {
   const n = totals.length;
   if (n < 2) return [];
-  const max = Math.max(0, ...totals);
-  if (max <= 0) return [];
-  const positive = totals.map((value, index) => ({ index, value })).filter((p) => p.value > 0);
-  if (positive.length < 2) return [];
-  if (positive.length >= n * 0.5) {
-    if (n <= 14) return totals.map((value, index) => ({ index, value: Math.max(0, value) }));
+  const maxAbs = Math.max(0, ...totals.map((v) => Math.abs(v)));
+  if (maxAbs <= 0) return [];
+  const active = totals.map((value, index) => ({ index, value })).filter((p) => p.value !== 0);
+  if (active.length < 2) return [];
+  if (active.length >= n * 0.5) {
+    if (n <= 14) return totals.map((value, index) => ({ index, value }));
     const r = Math.min(3, Math.floor(n / 15));
     return totals.map((_, i) => {
       let sum = 0;
       let w = 0;
       for (let j = Math.max(0, i - r); j <= Math.min(n - 1, i + r); j++) {
         const weight = r + 1 - Math.abs(i - j);
-        sum += Math.max(0, totals[j]!) * weight;
+        sum += totals[j]! * weight;
         w += weight;
       }
       return { index: i, value: sum / w };
     });
   }
-  const substantive = positive.filter((p) => p.value >= max * 0.05);
-  return substantive.length >= 2 ? substantive : positive;
+  const substantive = active.filter((p) => Math.abs(p.value) >= maxAbs * 0.05);
+  return substantive.length >= 2 ? substantive : active;
 }
 
 function monotonePath(pts: [number, number][]): string {
@@ -415,8 +415,8 @@ export function renderChartSvg(spec: ChartSpec): string {
     } else if (isRevenue) {
       const bw = Math.min(slot, Math.max(Math.min(slot * 0.78, 34), Math.min(slot, 1)));
       const zero = y(Math.max(lo, Math.min(hi, 0)));
-      const posTotals = first.points.map((_, i) => spec.series.reduce((s, sr) => s + Math.max(0, sr.points[i]!.y), 0));
-      const trendPts: [number, number][] = revenueTrendPoints(posTotals).map((p) => [left + slot * (p.index + 0.5), y(p.value)]);
+      const netTotals = first.points.map((_, i) => spec.series.reduce((s, sr) => s + sr.points[i]!.y, 0));
+      const trendPts: [number, number][] = revenueTrendPoints(netTotals).map((p) => [left + slot * (p.index + 0.5), y(p.value)]);
       const trendLine = trendPts.length >= 2 ? monotonePath(trendPts) : '';
       const trendArea =
         trendLine && trendPts.length >= 2

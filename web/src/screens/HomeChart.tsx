@@ -147,10 +147,11 @@ function CashView({ data: c }: { data: CashSummary }) {
   );
 }
 
-/** Daily revenue stacked by revenue sub-account in shades of green. */
+/** Daily revenue broken down by revenue sub-account in shades of green, switchable between shaded line and stacked bars. */
 function RevenueView() {
   const { api, company, currency, money, path, versions } = useCompany();
   const [range, setRange] = useState<RevenueRange['key']>('1M');
+  const [mode, setMode] = useState<'line' | 'bar'>('line');
   const [pointed, setPointed] = useState<RevenueSeriesDay | null>(null);
   const report = useQuery(...q.revenueByDay(api, versions, yearOfDays(isoToday())));
   const waiting = company.counts.needs_review + company.counts.proposed;
@@ -179,8 +180,22 @@ function RevenueView() {
                 );
               })}
             </p>
-            <RevenueBars days={days} accounts={accounts} currency={currency} height={250} onHover={setPointed} />
-            {offered.length > 1 && <RangeTabs offered={offered} value={span.key} onChange={setRange} label="How many days the revenue chart covers" />}
+            <RevenueBars days={days} accounts={accounts} currency={currency} height={250} mode={mode} onHover={setPointed} />
+            <div className="rev-footer">
+              {offered.length > 1 ? (
+                <RangeTabs offered={offered} value={span.key} onChange={setRange} label="How many days the revenue chart covers" />
+              ) : (
+                <span />
+              )}
+              <div className="rev-mode" role="group" aria-label="Chart style">
+                <button type="button" className={mode === 'line' ? 'on' : undefined} aria-pressed={mode === 'line'} onClick={() => setMode('line')}>
+                  Line
+                </button>
+                <button type="button" className={mode === 'bar' ? 'on' : undefined} aria-pressed={mode === 'bar'} onClick={() => setMode('bar')}>
+                  Bars
+                </button>
+              </div>
+            </div>
             {waiting > 0 && (
               <p className="home-cash-note">
                 <Icon name="info" size={14} />
