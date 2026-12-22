@@ -351,7 +351,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'search_transactions',
     title: 'Search bank and card transactions',
     description:
-      'Source transactions from connected accounts, newest first. Filter by status (needs_review, proposed, posted, pending, excluded), text or text_any (any of several keywords, e.g. ["USDC", "USDT", "PYUSD"]), direction ("in" for deposits/receives, "out" for spend), dates, account or amount. Amounts are signed from the account: negative is money out.',
+      'Source transactions from connected accounts, newest first. Filter by status (needs_review, proposed, posted, pending, excluded), text or text_any (any of several keywords, e.g. ["USDC", "USDT", "PYUSD"]), direction ("in" for deposits/receives, "out" for spend), dates (days in the company time zone), account or amount. Amounts are signed from the account: negative is money out.',
     scope: 'read',
     input: {
       status: z.enum(['needs_review', 'proposed', 'posted', 'pending', 'excluded']).optional(),
@@ -451,7 +451,7 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'run_report',
     title: 'Run a financial report',
     description:
-      'Live reports computed from the ledger. profit_and_loss and general_ledger take from/to; balance_sheet and trial_balance take as_of; spend_by_vendor takes from/to. Dates default to the current month or today.',
+      'Live reports computed from the ledger. profit_and_loss and general_ledger take from/to; balance_sheet and trial_balance take as_of; spend_by_vendor takes from/to. Dates default to the current month or today. A date is a day in the company time zone: a sale is counted on the day it happened there.',
     scope: 'read',
     input: {
       report: z.enum(['profit_and_loss', 'balance_sheet', 'trial_balance', 'general_ledger', 'spend_by_vendor']),
@@ -463,7 +463,9 @@ export const TOOLS: ToolDef<any>[] = [
       account_id: uuid('Limit general_ledger to one account.').optional(),
     },
     run: async (ctx, i, env) => {
-      const today = isoDate();
+      // "today" is the company's day, not the server's
+      const zone = (await getCompany(ctx)).timeZone;
+      const today = zone ? new Intl.DateTimeFormat('sv-SE', { timeZone: zone }).format(new Date()) : isoDate();
       const from = i.from ?? startOfMonth(today);
       const to = i.to ?? today;
       const section = (s: { title: string; total: number; rows: { code: string; name: string; amount: number; columns?: number[] }[]; columns?: number[] }) => ({

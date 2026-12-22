@@ -352,6 +352,16 @@ export interface TxnSearch {
   offset?: number;
 }
 
+/** The company's time zone, in a query whose $1 is the company. */
+const ZONE_SQL = `(select co.settings->>'timeZone' from companies co where co.id = $1)`;
+/**
+ * True when transaction `t` can be placed by its exact moment: the company has a time zone, and the stored date
+ * is only that moment's UTC day (not a date the bank chose itself, nor a day dressed as midnight). A day asked
+ * for is then the stretch of UTC time it covers where the company is; stored dates stay UTC.
+ */
+const TXN_TIMED = `(t.occurred_at is not null and ${ZONE_SQL} is not null
+       and (t.occurred_at at time zone 'UTC')::date = t.posted_date and (t.occurred_at at time zone 'UTC')::time <> time '00:00:00')`;
+
 const escapeLike = (s: string) => s.replace(/[\\%_]/g, '\\$&');
 
 export async function listTransactions(
@@ -367,8 +377,8 @@ export async function listTransactions(
      t.company_id = $1
      and ($2::text[] is null or t.status = any($2::text[]))
      and ($3::uuid is null or t.source_account_id = $3::uuid)
-     and ($4::date is null or t.posted_date >= $4::date)
-     and ($5::date is null or t.posted_date <= $5::date)
+     and ($4::date is null or case when ${TXN_TIMED} then t.occurred_at >= ($4::date::timestamp at time zone ${ZONE_SQL}) else t.posted_date >= $4::date end)
+     and ($5::date is null or case when ${TXN_TIMED} then t.occurred_at < (($5::date + 1)::timestamp at time zone ${ZONE_SQL}) else t.posted_date <= $5::date end)
      and ($6::text is null or t.description ilike $6 or t.merchant_name ilike $6 or ${QUICKBOOKS_PAYEE} ilike $6
           or exists (select 1 from crypto_transactions ct where ct.id = t.crypto_transaction_id and t.external_id not like '%:fee' and ct.title ilike $6))
      and ($7::bigint is null or abs(t.amount) >= $7::bigint)
