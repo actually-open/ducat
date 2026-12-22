@@ -376,8 +376,17 @@ export function inlineJobs(deps: JobDeps): Jobs {
           checkingSchedules = false;
         }
       };
-      const schedulesTimer = setInterval(() => void runDueSchedules(), 60_000);
-      schedulesTimer.unref?.();
+      // on the quarter hour, as the Inngest function is: schedules only fall due then
+      const tickMs = core.SCHEDULE_TICK_MINUTES * 60_000;
+      let schedulesTimer: NodeJS.Timeout | undefined;
+      const scheduleTick = (): void => {
+        schedulesTimer = setTimeout(() => {
+          void runDueSchedules();
+          scheduleTick();
+        }, tickMs - (Date.now() % tickMs) + 1000);
+        schedulesTimer.unref?.();
+      };
+      scheduleTick();
       let daily: NodeJS.Timeout | undefined;
       const scheduleDaily = (): void => {
         daily = setTimeout(() => {
@@ -392,7 +401,7 @@ export function inlineJobs(deps: JobDeps): Jobs {
       return () => {
         clearInterval(poll);
         clearInterval(balances);
-        clearInterval(schedulesTimer);
+        if (schedulesTimer) clearTimeout(schedulesTimer);
         if (daily) clearTimeout(daily);
       };
     },
@@ -700,7 +709,8 @@ export function inngestJobs(
     {
       id: 'scheduled-prompts',
       name: 'Dispatch due cron schedules',
-      triggers: [{ cron: '* * * * *' }],
+      // every quarter hour: a schedule's minute is held to 0, 15, 30 or 45, so nothing is due in between
+      triggers: [{ cron: '*/15 * * * *' }],
       singleton: { mode: 'skip' },
       retries: 0,
     },

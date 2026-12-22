@@ -1965,12 +1965,12 @@ export const TOOLS: ToolDef<any>[] = [
     name: 'create_schedule',
     title: 'Create a cron schedule',
     description:
-      'Create a recurring cron schedule that runs a prompt against the books on a 5-field cron expression (minute hour day-of-month month day-of-week, e.g. "0 9 * * 1" for Mondays at 9am) and delivers the result to the user’s linked messaging channel if configured. Defaults to the company time zone.',
+      'Create a recurring cron schedule that runs a prompt against the books on a 5-field cron expression (minute hour day-of-month month day-of-week, e.g. "0 9 * * 1" for Mondays at 9am) and delivers the result to the user’s linked messaging channel if configured. Schedules run on the quarter hour, so the minute must be 0, 15, 30 or 45; the most frequent is every 15 minutes. Defaults to the company time zone.',
     scope: 'propose',
     input: {
       name: z.string().min(1).max(120).describe('Short label for the schedule, e.g. "Monday cash & runway check".'),
       prompt: z.string().min(1).max(4000).describe('What Ducat should check, compute, or summarize each time the schedule fires.'),
-      cron: z.string().min(1).max(100).describe('5-field cron expression (minute hour dom month dow) or @hourly/@daily/@weekly/@monthly.'),
+      cron: z.string().min(1).max(100).describe('5-field cron expression (minute hour dom month dow) or @hourly/@daily/@weekly/@monthly. The minute must be 0, 15, 30 or 45.'),
       time_zone: z.string().max(100).optional().describe('IANA time zone (e.g. America/Los_Angeles). Defaults to the company time zone, or UTC.'),
       channel: z.enum(SCHEDULE_CHANNELS as [string, ...string[]]).optional().describe('Delivery channel: auto (default), imessage, telegram, or none.'),
       enabled: z.boolean().optional().describe('Whether the schedule is active immediately (default true).'),
@@ -2004,7 +2004,7 @@ export const TOOLS: ToolDef<any>[] = [
       id: z.string().uuid(),
       name: z.string().min(1).max(120).optional(),
       prompt: z.string().min(1).max(4000).optional(),
-      cron: z.string().min(1).max(100).optional(),
+      cron: z.string().min(1).max(100).optional().describe('5-field cron expression; the minute must be 0, 15, 30 or 45.'),
       time_zone: z.string().max(100).optional(),
       channel: z.enum(SCHEDULE_CHANNELS as [string, ...string[]]).optional(),
       enabled: z.boolean().optional(),

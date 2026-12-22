@@ -135,7 +135,7 @@ export function SchedulesSection() {
                       <Field label="Name">
                         <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="Monday cash & runway check" maxLength={120} />
                       </Field>
-                      <Field label="Cron expression" hint={`5-field cron (minute hour dom month dow) in ${company.timeZone ?? 'UTC'}, e.g. "0 9 * * 1" for Mondays at 9:00 AM.`}>
+                      <Field label="Cron expression" hint={`5-field cron (minute hour dom month dow) in ${company.timeZone ?? 'UTC'}, e.g. "0 9 * * 1" for Mondays at 9:00 AM. Schedules run on the quarter hour, so the minute must be 0, 15, 30 or 45.`}>
                         <Input value={cron} onChange={(e) => setCron(e.target.value)} placeholder="0 9 * * 1" maxLength={100} />
                       </Field>
                       <Field label="Prompt" hint="What Ducat should check, calculate, or summarize when the schedule fires.">

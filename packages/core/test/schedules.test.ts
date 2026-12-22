@@ -152,6 +152,23 @@ describe('company timezone & schedules', () => {
     expect((await listSchedules(ctx)).some((s) => s.id === created.id)).toBe(false);
   });
 
+  it('holds a schedule to the quarter hours the dispatcher runs on', async () => {
+    const input = { name: 'Off the quarter hour', prompt: 'Summarize cash.' };
+    await expect(createSchedule(ctx, { ...input, cron: '5 9 * * *' })).rejects.toThrow(/quarter hour/);
+    await expect(createSchedule(ctx, { ...input, cron: '* * * * *' })).rejects.toThrow(/quarter hour/);
+    await expect(createSchedule(ctx, { ...input, cron: '*/10 * * * *' })).rejects.toThrow(/quarter hour/);
+
+    const created = await createSchedule(ctx, { ...input, cron: '*/15 9-17 * * 1-5' });
+    await expect(updateSchedule(ctx, created.id, { cron: '20 9 * * *' })).rejects.toThrow(/quarter hour/);
+    expect((await updateSchedule(ctx, created.id, { cron: '45 9 * * *' })).cron).toBe('45 9 * * *');
+
+    // one saved before the rule can still be paused, resumed and renamed
+    await db.query(`update schedules set cron = '5 9 * * *' where id = $1`, [created.id]);
+    expect((await updateSchedule(ctx, created.id, { enabled: false })).enabled).toBe(false);
+    expect((await updateSchedule(ctx, created.id, { enabled: true, name: 'Renamed' })).nextRunAt).toBeTruthy();
+    await deleteSchedule(ctx, created.id);
+  });
+
   it('exposes schedule CRUD and company timeZone through agent tools', async () => {
     const byName = new Map(TOOLS.map((t) => [t.name, t]));
     const env = { webUrl: 'http://localhost:5173' };
