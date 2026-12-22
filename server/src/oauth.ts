@@ -289,7 +289,8 @@ export function oauthRouter(deps: Deps): Router {
     oauthError(res, 400, 'unsupported_grant_type', 'Use authorization_code or refresh_token.');
   });
 
-  r.post('/oauth/revoke', tokenLimit, async (req, res) => {
+  const revokeLimit = rateLimit(60, 60_000);
+  r.post('/oauth/revoke', revokeLimit, async (req, res) => {
     const token = str((req.body ?? {}).token);
     if (token) await core.revokeTokenValue(deps.db, token);
     res.status(200).end();
