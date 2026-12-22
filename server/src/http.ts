@@ -41,6 +41,8 @@ export interface Deps {
   production: boolean;
   /** Sign-in and sign-up attempts allowed per address per minute. Default 20. */
   authAttemptsPerMinute?: number;
+  /** Accounts made and sign-in attempts allowed per address per day. Default 10 and 100. */
+  authPerDay?: { signups: number; logins: number };
   /** Cloudflare Turnstile, asked of browsers that sign in or sign up with a password. Unset, nothing is asked. */
   turnstile?: Turnstile;
   /**
@@ -176,9 +178,15 @@ export const withParams = (url: string, params: Record<string, string>): string 
 
 /**
  * A small fixed-window limiter. In-memory: one process. Keyed by the caller's address unless `keyOf` says
- * otherwise; a request `keyOf` gives no key for is let through.
+ * otherwise; a request `keyOf` gives no key for is let through. `opts.message` replaces what the caller is
+ * told; a limiter with `opts.name` writes one log line per key each time it is reached.
  */
-export function rateLimit(max: number, windowMs: number, keyOf: (req: Request) => string | null = (req) => req.ip ?? 'unknown'): RequestHandler {
+export function rateLimit(
+  max: number,
+  windowMs: number,
+  keyOf: (req: Request) => string | null = (req) => req.ip ?? 'unknown',
+  opts: { message?: string; name?: string } = {},
+): RequestHandler {
   const hits = new Map<string, { n: number; reset: number }>();
   return (req, _res, next) => {
     const key = keyOf(req);
@@ -189,7 +197,8 @@ export function rateLimit(max: number, windowMs: number, keyOf: (req: Request) =
       hits.set(key, { n: 1, reset: now + windowMs });
       if (hits.size > 10_000) for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
     } else if (++hit.n > max) {
-      throw new FlorinError('rate_limited', 'Too many attempts. Wait a minute and try again.');
+      if (opts.name && hit.n === max + 1) console.warn(`${opts.name} limit reached for ${key}`);
+      throw new FlorinError('rate_limited', opts.message ?? 'Too many attempts. Wait a minute and try again.');
     }
     next();
   };

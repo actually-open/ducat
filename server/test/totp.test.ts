@@ -76,6 +76,7 @@ beforeAll(async () => {
     apiUrl: 'http://api.test',
     production: false,
     authAttemptsPerMinute: 10_000,
+    authPerDay: { signups: 10_000, logins: 10_000 },
     model: null,
     ask: null,
     messaging: { configured: false, lineNumber: null, assign: async () => null },

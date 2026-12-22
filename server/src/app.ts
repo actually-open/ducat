@@ -110,12 +110,20 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
   const perAccount = rateLimit(10, 15 * 60_000, (req) =>
     typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : null,
   );
-  // browsers prove a person is there before a password is looked at; see turnstile.ts
-  const human = humanCheck(deps.turnstile);
+  // and per day, so a patient script at one address runs out too. In memory like the rest: a restart starts the day over.
+  const DAY = 24 * 60 * 60_000;
+  const perDay = (name: string, max: number) =>
+    rateLimit(max, DAY, undefined, { name, message: 'Too many attempts from this network today. Try again tomorrow.' });
+  const signupsPerDay = perDay('daily sign-up', deps.authPerDay?.signups ?? 10);
+  const loginsPerDay = perDay('daily sign-in', deps.authPerDay?.logins ?? 100);
+  // browsers prove a person is there before a password is looked at; see turnstile.ts. What comes with no
+  // token and no browser headers (the phone app, or a script posing as it) gets a much smaller day.
+  const humanSignup = humanCheck(deps.turnstile, perDay('daily unchecked sign-up', 3));
+  const humanLogin = humanCheck(deps.turnstile, perDay('daily unchecked sign-in', 20));
   api.get('/auth/settings', (_req, res) => {
     res.json({ turnstileSiteKey: deps.turnstile?.siteKey ?? null });
   });
-  api.post('/auth/signup', attempts, human, async (req, res) => {
+  api.post('/auth/signup', attempts, signupsPerDay, humanSignup, async (req, res) => {
     const input = body(
       req,
       z.object({
@@ -161,7 +169,7 @@ export function createApp(deps: Deps, mounts: Mounts = {}): Express {
     const user = await core.resetPassword(deps.db, input.token, input.password);
     res.json({ email: user.email });
   });
-  api.post('/auth/login', attempts, perAccount, human, async (req, res) => {
+  api.post('/auth/login', attempts, perAccount, loginsPerDay, humanLogin, async (req, res) => {
     const input = body(req, z.object({ email: z.string().email(), password: z.string().min(1) }));
     const user = await core.logIn(deps.db, input.email, input.password);
     // an account with a security key is not signed in by its password alone
