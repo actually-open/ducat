@@ -4,6 +4,63 @@ import { fileURLToPath } from 'node:url';
 import { Resvg } from '@resvg/resvg-js';
 import type { ChartSpec } from '@florin/core';
 
+function revenueTrendPoints(totals: number[]): { index: number; value: number }[] {
+  const n = totals.length;
+  if (n < 2) return [];
+  const max = Math.max(0, ...totals);
+  if (max <= 0) return [];
+  const positive = totals.map((value, index) => ({ index, value })).filter((p) => p.value > 0);
+  if (positive.length < 2) return [];
+  if (positive.length >= n * 0.5) {
+    if (n <= 14) return totals.map((value, index) => ({ index, value: Math.max(0, value) }));
+    const r = Math.min(3, Math.floor(n / 15));
+    return totals.map((_, i) => {
+      let sum = 0;
+      let w = 0;
+      for (let j = Math.max(0, i - r); j <= Math.min(n - 1, i + r); j++) {
+        const weight = r + 1 - Math.abs(i - j);
+        sum += Math.max(0, totals[j]!) * weight;
+        w += weight;
+      }
+      return { index: i, value: sum / w };
+    });
+  }
+  const substantive = positive.filter((p) => p.value >= max * 0.05);
+  return substantive.length >= 2 ? substantive : positive;
+}
+
+function monotonePath(pts: [number, number][]): string {
+  const n = pts.length;
+  if (n === 0) return '';
+  if (n === 1) return `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}`;
+  if (n === 2) return `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}L${pts[1]![0].toFixed(1)},${pts[1]![1].toFixed(1)}`;
+  const dx: number[] = [];
+  const dy: number[] = [];
+  const m: number[] = [];
+  for (let i = 0; i < n - 1; i++) {
+    dx.push(pts[i + 1]![0] - pts[i]![0]);
+    dy.push(pts[i + 1]![1] - pts[i]![1]);
+    m.push(dx[i]! === 0 ? 0 : dy[i]! / dx[i]!);
+  }
+  const t: number[] = new Array(n).fill(0);
+  t[0] = m[0]!;
+  t[n - 1] = m[n - 2]!;
+  for (let i = 1; i < n - 1; i++) {
+    if (m[i - 1]! * m[i]! <= 0) t[i] = 0;
+    else {
+      const w1 = 2 * dx[i]! + dx[i - 1]!;
+      const w2 = dx[i]! + 2 * dx[i - 1]!;
+      t[i] = (w1 + w2) / (w1 / m[i - 1]! + w2 / m[i]!);
+    }
+  }
+  let d = `M${pts[0]![0].toFixed(1)},${pts[0]![1].toFixed(1)}`;
+  for (let i = 0; i < n - 1; i++) {
+    const h = dx[i]! / 3;
+    d += `C${(pts[i]![0] + h).toFixed(1)},${(pts[i]![1] + h * t[i]!).toFixed(1)} ${(pts[i + 1]![0] - h).toFixed(1)},${(pts[i + 1]![1] - h * t[i + 1]!).toFixed(1)} ${pts[i + 1]![0].toFixed(1)},${pts[i + 1]![1].toFixed(1)}`;
+  }
+  return d;
+}
+
 /**
  * A chart as a picture: SVG drawn here, then turned into a PNG for iMessage and
  * for anyone who asks for the image. Uses the Ducat editorial palette: a warm
@@ -45,7 +102,7 @@ const C = {
 const MULTI_SERIES = ['#2a6ff0', '#e09a00', '#7b4fe0', '#0b9887'];
 
 /** Shades of green for stacked daily revenue sub-accounts, deepest at the base of the stack. */
-const REVENUE_GREENS = ['#0a6628', '#0a9c35', '#26b84c', '#52cc6e', '#86df98', '#b8efc2'];
+const REVENUE_GREENS = ['#0a7b32', '#12a347', '#34c46a', '#65d98f', '#9be9b6', '#c8f4d8'];
 
 /** Charts whose figures are money going out, though they are drawn as positive amounts. */
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
@@ -67,6 +124,7 @@ const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replac
 const r1 = (n: number) => Math.round(n * 10) / 10;
 
 function niceScale(min: number, max: number, ticks = 3): { lo: number; hi: number; step: number } {
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return { lo: 0, hi: 1, step: 0.25 };
   if (min === 0 && max === 0) return { lo: 0, hi: 1, step: 0.25 };
   if (min === max) {
     const pad = Math.abs(min) * 0.1 || 1;
@@ -74,8 +132,10 @@ function niceScale(min: number, max: number, ticks = 3): { lo: number; hi: numbe
     max += pad;
   }
   const raw = (max - min) / ticks;
+  if (!Number.isFinite(raw) || raw <= 0) return { lo: 0, hi: 1, step: 0.25 };
   const mag = 10 ** Math.floor(Math.log10(raw));
   const step = ([1, 2, 2.5, 3, 5, 10].find((m) => m * mag >= raw) ?? 10) * mag;
+  if (!Number.isFinite(step) || step <= 0) return { lo: 0, hi: 1, step: 0.25 };
   return { lo: Math.floor(min / step) * step, hi: Math.ceil(max / step) * step, step };
 }
 
@@ -320,7 +380,8 @@ export function renderChartSvg(spec: ChartSpec): string {
     const { lo, hi, step } = niceScale(minVal * (minVal < 0 ? pad : 1), maxVal * (maxVal > 0 ? pad : 1), showGroupDeltas ? 4 : 3);
 
     const y = (v: number) => top + (1 - (v - lo) / (hi - lo || 1)) * (bottom - top);
-    for (let v = lo; v <= hi + step / 2; v += step) {
+    let ticksDrawn = 0;
+    for (let v = lo; v <= hi + step / 2 && ticksDrawn < 16; v += step, ticksDrawn++) {
       const yy = y(v);
       const isZero = Math.abs(v) < step * 1e-6;
       out.push(
@@ -352,8 +413,22 @@ export function renderChartSvg(spec: ChartSpec): string {
         out.push(`<circle cx="${r1(x(n - 1))}" cy="${r1(y(end.y))}" r="4.5" fill="${color}" stroke="${C.surface}" stroke-width="2"/>`);
       }
     } else if (isRevenue) {
-      const bw = Math.max(2, Math.min(34, slot * 0.72));
+      const bw = Math.min(slot, Math.max(Math.min(slot * 0.78, 34), Math.min(slot, 1)));
       const zero = y(Math.max(lo, Math.min(hi, 0)));
+      const posTotals = first.points.map((_, i) => spec.series.reduce((s, sr) => s + Math.max(0, sr.points[i]!.y), 0));
+      const trendPts: [number, number][] = revenueTrendPoints(posTotals).map((p) => [left + slot * (p.index + 0.5), y(p.value)]);
+      const trendLine = trendPts.length >= 2 ? monotonePath(trendPts) : '';
+      const trendArea =
+        trendLine && trendPts.length >= 2
+          ? `${trendLine}L${trendPts[trendPts.length - 1]![0].toFixed(1)},${r1(zero)}L${trendPts[0]![0].toFixed(1)},${r1(zero)}Z`
+          : '';
+      out.push(
+        `<defs><linearGradient id="rev-wash" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${REVENUE_GREENS[1]}" stop-opacity="0.18"/><stop offset="1" stop-color="${REVENUE_GREENS[1]}" stop-opacity="0.01"/></linearGradient>${REVENUE_GREENS.map(
+          (c, idx) =>
+            `<linearGradient id="rev-bar-${idx}" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="${c}" stop-opacity="0.95"/><stop offset="1" stop-color="${c}" stop-opacity="0.72"/></linearGradient>`,
+        ).join('')}</defs>`,
+      );
+      if (trendArea) out.push(`<path d="${trendArea}" fill="url(#rev-wash)"/>`);
       for (let i = 0; i < n; i++) {
         const bx = left + slot * i + (slot - bw) / 2;
         let posAcc = 0;
@@ -368,7 +443,7 @@ export function renderChartSvg(spec: ChartSpec): string {
         for (let si = 0; si < spec.series.length; si++) {
           const v = spec.series[si]!.points[i]!.y;
           if (v === 0) continue;
-          const fill = seriesColor(spec, si);
+          const fill = `url(#rev-bar-${si % REVENUE_GREENS.length})`;
           if (v > 0) {
             const yBot = y(posAcc);
             const yTop = y(posAcc + v);
@@ -391,6 +466,11 @@ export function renderChartSvg(spec: ChartSpec): string {
             }
           }
         }
+      }
+      if (trendLine) {
+        out.push(
+          `<path d="${trendLine}" fill="none" stroke="${REVENUE_GREENS[0]}" stroke-width="1.75" stroke-opacity="0.65" stroke-linecap="round" stroke-linejoin="round"/>`,
+        );
       }
       out.push(`<line x1="${left}" x2="${right}" y1="${r1(zero)}" y2="${r1(zero)}" stroke="${C.base}"/>`);
       for (const l of xLabels(labels, right - left)) {

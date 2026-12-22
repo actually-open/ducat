@@ -1,7 +1,16 @@
-import { formatMoney, revenueShade, type RevenueSeriesAccount, type RevenueSeriesDay } from '@florin/shared';
+import {
+  formatMoney,
+  monotonePath,
+  REVENUE_GREENS_DARK,
+  REVENUE_GREENS_LIGHT,
+  revenueShade,
+  revenueTrendPoints,
+  type RevenueSeriesAccount,
+  type RevenueSeriesDay,
+} from '@florin/shared';
 import { useMemo, useState } from 'react';
 import { Text, View, type GestureResponderEvent } from 'react-native';
-import Svg, { G, Line, Path, Rect, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, G, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
 import { fullDay, MONTHS, niceScale, shortMoney } from '@/components/CashChart';
 import { font, tabular, useTheme } from '@/lib/theme';
@@ -16,7 +25,8 @@ function segmentPath(x: number, w: number, base: number, end: number): string {
 }
 
 /**
- * Stacked daily revenue bars broken down by revenue sub-account in shades of green, as on the web.
+ * Stacked daily revenue bars broken down by revenue sub-account in shades of green, paired with a
+ * smooth trend line and soft green area wash as on the web.
  * Press and drag to read a day: `onDay` hears which one, and null when the finger lifts.
  */
 export function RevenueChart({
@@ -41,11 +51,13 @@ export function RevenueChart({
   const innerH = height - pad.top - pad.bottom;
 
   const hasActivity = accounts.length > 0 && days.some((d) => d.values.some((v) => v !== 0));
+  const palette = t.dark ? REVENUE_GREENS_DARK : REVENUE_GREENS_LIGHT;
 
   const model = useMemo(() => {
     if (!hasActivity || days.length === 0 || innerW <= 0) return null;
     let maxPos = 0;
     let minNeg = 0;
+    const posTotals: number[] = [];
     for (const d of days) {
       let pos = 0;
       let neg = 0;
@@ -53,15 +65,25 @@ export function RevenueChart({
         if (v >= 0) pos += v;
         else neg += v;
       }
+      posTotals.push(pos);
       if (pos > maxPos) maxPos = pos;
       if (neg < minNeg) minNeg = neg;
     }
     const { lo, hi, step } = niceScale(minNeg, maxPos);
     const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
     const grid: number[] = [];
-    for (let v = lo; v <= hi + step / 2; v += step) grid.push(v);
+    for (let v = lo; v <= hi + step / 2 && grid.length < 16; v += step) grid.push(v);
     const slot = innerW / days.length;
-    const barW = Math.max(1.5, Math.min(22, slot * 0.72));
+    const barW = Math.min(slot, Math.max(Math.min(slot * 0.78, 24), Math.min(slot, 0.8)));
+    const cx = (i: number) => pad.left + slot * (i + 0.5);
+    const zeroY = y(Math.max(lo, Math.min(hi, 0)));
+
+    const trendPts: [number, number][] = revenueTrendPoints(posTotals).map((p) => [cx(p.index), y(p.value)]);
+    const trendLine = trendPts.length >= 2 ? monotonePath(trendPts) : '';
+    const trendArea =
+      trendLine && trendPts.length >= 2
+        ? `${trendLine}L${trendPts[trendPts.length - 1]![0].toFixed(1)},${zeroY.toFixed(1)}L${trendPts[0]![0].toFixed(1)},${zeroY.toFixed(1)}Z`
+        : '';
 
     const labels: { i: number; label: string }[] = [];
     if (days.length > 45) {
@@ -83,7 +105,7 @@ export function RevenueChart({
         labels.push({ i, label: `${MONTHS[(m ?? 1) - 1]} ${d}` });
       }
     }
-    return { lo, y, grid, slot, barW, labels };
+    return { lo, y, cx, zeroY, grid, slot, barW, labels, trendLine, trendArea, posTotals };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [days, hasActivity, innerW, innerH]);
 
@@ -112,6 +134,8 @@ export function RevenueChart({
   }
 
   const shown = active != null ? days[active] : null;
+  const accentDark = revenueShade(0, t.dark);
+  const accentMid = revenueShade(1, t.dark);
 
   return (
     <View
@@ -133,6 +157,18 @@ export function RevenueChart({
     >
       {model && innerW > 0 ? (
         <Svg width={width} height={height}>
+          <Defs>
+            <LinearGradient id="rev-wash" x1="0" x2="0" y1="0" y2="1">
+              <Stop offset="0%" stopColor={accentMid} stopOpacity="0.2" />
+              <Stop offset="100%" stopColor={accentMid} stopOpacity="0.01" />
+            </LinearGradient>
+            {palette.map((color, idx) => (
+              <LinearGradient key={idx} id={`rev-bar-${idx}`} x1="0" x2="0" y1="0" y2="1">
+                <Stop offset="0%" stopColor={color} stopOpacity="0.95" />
+                <Stop offset="100%" stopColor={color} stopOpacity="0.72" />
+              </LinearGradient>
+            ))}
+          </Defs>
           {model.grid.map((v) => (
             <G key={v}>
               <Line
@@ -148,6 +184,18 @@ export function RevenueChart({
               </SvgText>
             </G>
           ))}
+          {model.trendArea ? <Path d={model.trendArea} fill="url(#rev-wash)" /> : null}
+          {active != null ? (
+            <Rect
+              x={pad.left + model.slot * active}
+              y={pad.top}
+              width={model.slot}
+              height={innerH}
+              rx={4}
+              fill={accentMid}
+              fillOpacity={0.08}
+            />
+          ) : null}
           {days.map((d, i) => {
             const bx = pad.left + model.slot * i + (model.slot - model.barW) / 2;
             let posAcc = 0;
@@ -160,10 +208,10 @@ export function RevenueChart({
               else if (v < 0) lastNeg = si;
             }
             return (
-              <G key={d.date} opacity={active === null || active === i ? 1 : 0.35}>
+              <G key={d.date} opacity={active === null || active === i ? 1 : 0.42}>
                 {d.values.map((v, si) => {
                   if (v === 0) return null;
-                  const fill = revenueShade(si, t.dark);
+                  const fill = `url(#rev-bar-${si % palette.length})`;
                   if (v > 0) {
                     const yBot = model.y(posAcc);
                     const yTop = model.y(posAcc + v);
@@ -186,10 +234,31 @@ export function RevenueChart({
               </G>
             );
           })}
+          {model.trendLine ? (
+            <Path
+              d={model.trendLine}
+              fill="none"
+              stroke={accentDark}
+              strokeWidth={1.75}
+              strokeOpacity={0.65}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+          ) : null}
+          {active != null && model.posTotals[active]! > 0 ? (
+            <Circle
+              cx={model.cx(active)}
+              cy={model.y(model.posTotals[active]!)}
+              r={4}
+              fill={accentDark}
+              stroke={t.surface}
+              strokeWidth={2}
+            />
+          ) : null}
           {model.labels.map((m) => (
             <SvgText
               key={m.i}
-              x={pad.left + model.slot * (m.i + 0.5)}
+              x={model.cx(m.i)}
               y={height - 5}
               textAnchor={m.i === days.length - 1 ? 'end' : m.i === 0 ? 'start' : 'middle'}
               fill={active === m.i ? t.text : t.textTertiary}
@@ -205,7 +274,7 @@ export function RevenueChart({
           style={{
             position: 'absolute',
             top: 0,
-            left: Math.max(pad.left, Math.min(width - 100, pad.left + model.slot * (active + 0.5) - 50)),
+            left: Math.max(pad.left, Math.min(width - 100, model.cx(active) - 50)),
             width: 100,
             textAlign: 'center',
             ...font('medium', 12, 16),
