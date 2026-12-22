@@ -27,6 +27,7 @@ import type {
   BalanceCheck,
   BalanceSheet,
   CashSummary,
+  DailyRevenue,
   CategorizeResult,
   SimilarWaiting,
   RuleOffer,
@@ -719,6 +720,8 @@ export function createClient(options: ClientOptions = {}) {
               `${c}/reports/spend-by-vendor`,
               query,
             ),
+          revenueByDay: (query: { from?: string; to?: string } = {}) =>
+            get<DailyRevenue>(`${c}/reports/revenue-by-day`, query),
         },
 
         periods: () => get<Period[]>(`${c}/periods`),

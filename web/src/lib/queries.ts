@@ -2,7 +2,7 @@ import type { CompanyClient } from '@florin/shared';
 import { type QueryClient, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
 import type { Topic } from '../state/company';
-import { isoToday, yearOfMonths } from '@florin/shared';
+import { isoToday, yearOfDays, yearOfMonths } from '@florin/shared';
 import { startOfFiscalYear } from './dates';
 import { prefetch, type Version } from './query';
 
@@ -77,6 +77,10 @@ export const q = {
       () => api.reports.profitAndLoss(f),
       [api, f.from, f.to, f.byMonth, f.by, f.classId, f.departmentId, f.compare, v.entries],
     ] as Def<Awaited<ReturnType<CompanyClient['reports']['profitAndLoss']>>>,
+  revenueByDay: (api: CompanyClient, v: Versions, f: { from: string; to: string }) =>
+    [() => api.reports.revenueByDay(f), [api, f.from, f.to, v.entries]] as Def<
+      Awaited<ReturnType<CompanyClient['reports']['revenueByDay']>>
+    >,
   transaction: (api: CompanyClient, v: Versions, id: string) =>
     [() => api.transaction(id), [api, id, v.transactions]] as Def<Awaited<ReturnType<CompanyClient['transaction']>>>,
   proposal: (api: CompanyClient, v: Versions, id: string) =>
@@ -114,7 +118,8 @@ export function preloadPage(
       run(q.connections(api, v));
       run(q.checks(api, v));
       run(q.activity(api, v));
-      // Home's profit and spending charts, so their pills open at once
+      // Home's revenue, profit and spending charts, so their pills open at once
+      run(q.revenueByDay(api, v, yearOfDays(isoToday())));
       run(q.profitAndLoss(api, v, yearOfMonths(isoToday())));
       break;
     case 'transactions':

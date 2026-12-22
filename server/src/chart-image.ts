@@ -44,6 +44,9 @@ const C = {
  */
 const MULTI_SERIES = ['#2a6ff0', '#e09a00', '#7b4fe0', '#0b9887'];
 
+/** Shades of green for stacked daily revenue sub-accounts, deepest at the base of the stack. */
+const REVENUE_GREENS = ['#0a6628', '#0a9c35', '#26b84c', '#52cc6e', '#86df98', '#b8efc2'];
+
 /** Charts whose figures are money going out, though they are drawn as positive amounts. */
 const OUTGOING = new Set(['spend_by_vendor', 'expenses_by_account', 'merchant_out_by_month']);
 
@@ -53,8 +56,9 @@ const IN_OUT_SOURCES = new Set(['income_and_expenses_by_month', 'merchant_both_b
 /** A bar's colour on a one-series chart: green for money in or a gain, terracotta for money out or a loss. */
 const barFill = (spec: ChartSpec, y: number) => (y < 0 || OUTGOING.has(spec.source ?? '') ? C.down : C.up);
 
-/** A series' colour: income/expenses keep green and red; any other chart of several series takes the palette in order. */
+/** A series' colour: revenue uses shades of green; income/expenses keep green and red; others take the palette in order. */
 function seriesColor(spec: ChartSpec, i: number): string {
+  if (spec.kind === 'revenue') return REVENUE_GREENS[i % REVENUE_GREENS.length]!;
   if (IN_OUT_SOURCES.has(spec.source ?? '')) return i === 0 ? C.up : C.down;
   return MULTI_SERIES[i] ?? C.ink;
 }
@@ -172,6 +176,7 @@ export function renderChartSvg(spec: ChartSpec): string {
   const single = spec.series.length === 1;
   const first = spec.series[0]!;
   const over = spec.kind === 'line' || spec.kind === 'area';
+  const isRevenue = spec.kind === 'revenue';
   const firstY = first.points[0]!.y;
   const lastY = first.points[first.points.length - 1]!.y;
   const tone = lastY < firstY ? C.down : C.up;
@@ -186,7 +191,8 @@ export function renderChartSvg(spec: ChartSpec): string {
   const sum0 = isTwoCompare ? sumPoints(spec.series[0]!.points) : 0;
   const sum1 = isTwoCompare ? sumPoints(spec.series[1]!.points) : 0;
   const hasCompareKpi = isTwoCompare && spec.unit !== 'percent' && sum0 > 0 && sum1 >= 0;
-  const hasHeaderKpi = hasLineKpi || hasCompareKpi;
+  const revenueTotal = isRevenue ? spec.series.reduce((s, sr) => s + sumPoints(sr.points), 0) : 0;
+  const hasHeaderKpi = hasLineKpi || hasCompareKpi || isRevenue;
 
   // Header title & subtitle
   out.push(text(28, 38, clipText(spec.title, hasHeaderKpi ? 38 : 54), `font-size="16" font-weight="600" letter-spacing="-0.35" fill="${C.ink}"`));
@@ -223,6 +229,8 @@ export function renderChartSvg(spec: ChartSpec): string {
         isNeg ? C.negSoft : C.posSoft,
       ),
     );
+  } else if (isRevenue) {
+    out.push(text(W - 28, 40, fmt.full(revenueTotal), `font-size="20" font-weight="600" letter-spacing="-0.4" fill="${C.ink}" text-anchor="end"`));
   }
 
   // Inner off-white plot card
@@ -232,20 +240,28 @@ export function renderChartSvg(spec: ChartSpec): string {
   const cardH = 266;
   out.push(`<rect x="${cardX}" y="${cardY}" width="${cardW}" height="${cardH}" rx="12" fill="${C.surface}" stroke="${C.surfaceBorder}"/>`);
 
-  // Legend inside top-left of plot card (when multiple series)
+  // Legend inside top-left of plot card (when multiple series or revenue)
   let top = cardY + 26;
-  if (!single) {
+  if (!single || isRevenue) {
     let lx = cardX + 18;
-    const ly = cardY + 24;
+    let ly = cardY + 24;
+    let rows = 1;
+    const maxLx = cardX + cardW - 18;
     for (const [i, s] of spec.series.entries()) {
       const isHero = isTwoCompare && i === 1;
-      const totalSuffix = spec.unit !== 'percent' && spec.kind === 'column' ? ` (${fmt.compact(sumPoints(s.points))})` : '';
+      const totalSuffix = spec.unit !== 'percent' && (spec.kind === 'column' || isRevenue) ? ` (${fmt.compact(sumPoints(s.points))})` : '';
       const label = `${clipText(s.name, 16)}${totalSuffix}`;
+      const itemW = 15 + label.length * 6.4 + 18;
+      if (lx > cardX + 18 && lx + itemW - 18 > maxLx) {
+        lx = cardX + 18;
+        ly += 18;
+        rows += 1;
+      }
       out.push(`<rect x="${r1(lx)}" y="${ly - 9}" width="10" height="10" rx="3" fill="${seriesColor(spec, i)}"/>`);
       out.push(text(lx + 15, ly, label, `font-size="11.5" font-weight="${isHero ? '600' : '500'}" fill="${isHero ? C.ink : C.ink2}"`));
-      lx += 15 + label.length * 6.4 + 18;
+      lx += itemW;
     }
-    top = cardY + 52;
+    top = cardY + 34 + rows * 18;
   }
   const bottom = cardY + cardH - 36;
 
@@ -284,8 +300,19 @@ export function renderChartSvg(spec: ChartSpec): string {
     const showMultiValues = !single && spec.kind === 'column' && n <= 6 && slot >= 56;
     const showSingleValues = single && spec.kind === 'column' && n <= 12;
 
-    const all = spec.series.flatMap((s) => s.points.map((p) => p.y));
-    const withZero = spec.kind === 'column' ? [...all, 0] : all;
+    const all = isRevenue
+      ? first.points.flatMap((_, i) => {
+          let pos = 0;
+          let neg = 0;
+          for (const s of spec.series) {
+            const v = s.points[i]!.y;
+            if (v >= 0) pos += v;
+            else neg += v;
+          }
+          return [pos, neg];
+        })
+      : spec.series.flatMap((s) => s.points.map((p) => p.y));
+    const withZero = spec.kind === 'column' || isRevenue ? [...all, 0] : all;
     // Give bars headroom for value labels and inline per-period % pills
     const pad = showGroupDeltas ? 1.28 : showMultiValues || showSingleValues ? 1.18 : 1;
     const minVal = Math.min(...withZero);
@@ -323,6 +350,51 @@ export function renderChartSvg(spec: ChartSpec): string {
         out.push(`<path d="${d}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/>`);
         const end = s.points[n - 1]!;
         out.push(`<circle cx="${r1(x(n - 1))}" cy="${r1(y(end.y))}" r="4.5" fill="${color}" stroke="${C.surface}" stroke-width="2"/>`);
+      }
+    } else if (isRevenue) {
+      const bw = Math.max(2, Math.min(34, slot * 0.72));
+      const zero = y(Math.max(lo, Math.min(hi, 0)));
+      for (let i = 0; i < n; i++) {
+        const bx = left + slot * i + (slot - bw) / 2;
+        let posAcc = 0;
+        let negAcc = 0;
+        let lastPos = -1;
+        let lastNeg = -1;
+        for (let si = 0; si < spec.series.length; si++) {
+          const v = spec.series[si]!.points[i]!.y;
+          if (v > 0) lastPos = si;
+          else if (v < 0) lastNeg = si;
+        }
+        for (let si = 0; si < spec.series.length; si++) {
+          const v = spec.series[si]!.points[i]!.y;
+          if (v === 0) continue;
+          const fill = seriesColor(spec, si);
+          if (v > 0) {
+            const yBot = y(posAcc);
+            const yTop = y(posAcc + v);
+            posAcc += v;
+            const h = Math.max(1, yBot - yTop);
+            if (si === lastPos) {
+              out.push(`<path d="${roundedBar(bx, yBot - h, bw, h, 'top', Math.min(5, bw / 2))}" fill="${fill}"/>`);
+            } else {
+              out.push(`<rect x="${r1(bx)}" y="${r1(yBot - h)}" width="${r1(bw)}" height="${r1(h)}" fill="${fill}"/>`);
+            }
+          } else {
+            const yTop = y(negAcc);
+            const yBot = y(negAcc + v);
+            negAcc += v;
+            const h = Math.max(1, yBot - yTop);
+            if (si === lastNeg) {
+              out.push(`<path d="${roundedBar(bx, yTop, bw, h, 'bottom', Math.min(5, bw / 2))}" fill="${fill}"/>`);
+            } else {
+              out.push(`<rect x="${r1(bx)}" y="${r1(yTop)}" width="${r1(bw)}" height="${r1(h)}" fill="${fill}"/>`);
+            }
+          }
+        }
+      }
+      out.push(`<line x1="${left}" x2="${right}" y1="${r1(zero)}" y2="${r1(zero)}" stroke="${C.base}"/>`);
+      for (const l of xLabels(labels, right - left)) {
+        out.push(text(left + slot * l.i + slot / 2, bottom + 20, l.text, `font-size="11.5" font-weight="500" fill="${C.ink2}" text-anchor="middle"`));
       }
     } else {
       const k = spec.series.length;
