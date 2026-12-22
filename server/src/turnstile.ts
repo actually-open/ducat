@@ -48,16 +48,23 @@ export function turnstile(siteKey: string, secretKey: string, opts: { lenientWhe
 
 /**
  * Whether a browser sent this. Browsers put Origin on every POST a page makes and cannot be told not to, so a
- * page cannot skip the check; the phone app sends neither header and has no page to run the widget in, so it is
- * let through, as is anything else that is not a browser. Those are held back by the attempt limits instead.
+ * page cannot skip the check; the phone app sends neither header and has no page to run the widget in. A script
+ * can leave the headers out as easily, so whatever comes without them and without a token is not let through
+ * freely: it goes to `unchecked`, a far smaller allowance per address than a vouched-for caller gets.
  */
 const fromBrowser = (req: Request): boolean => Boolean(req.get('origin') || req.get('sec-fetch-site'));
 
-/** Refuse a browser's sign-in or sign-up that carries no good Turnstile token. A no-op when Turnstile is not set up. */
-export function humanCheck(check: Turnstile | undefined): RequestHandler {
-  return async (req, _res, next) => {
-    if (!check || !fromBrowser(req)) return next();
+/**
+ * Refuse a sign-in or sign-up whose Turnstile token is not good, and a browser's that carries none. Anything
+ * else with no token (the phone app, a script) is handed to `unchecked`, which decides how much of that one
+ * address may do. A no-op when Turnstile is not set up.
+ */
+export function humanCheck(check: Turnstile | undefined, unchecked?: RequestHandler): RequestHandler {
+  return async (req, res, next) => {
+    if (!check) return next();
     const token: unknown = req.body?.turnstile;
+    const sent = token !== undefined && token !== null && token !== '';
+    if (!sent && !fromBrowser(req)) return unchecked ? unchecked(req, res, next) : next();
     if (typeof token !== 'string' || !token || token.length > 2048 || !(await check.verify(token, req.ip))) {
       throw new FlorinError('validation', 'We could not confirm this is a person’s browser. Reload the page and try again.');
     }

@@ -163,6 +163,7 @@ beforeAll(async () => {
     apiUrl: 'http://api.test',
     production: false,
     authAttemptsPerMinute: 10_000,
+    authPerDay: { signups: 10_000, logins: 10_000 },
     // stands in for fetching a website: one site has an icon, the rest have none
     fetchIcon: async (website) => {
       iconsAskedFor.push(website);
