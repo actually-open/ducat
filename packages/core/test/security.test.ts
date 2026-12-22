@@ -1,12 +1,15 @@
 import { randomBytes, scryptSync } from 'node:crypto';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import {
+  addAuthenticator,
+  addCredential,
   ALL_SCOPES,
   acceptInvite,
   applyFixRun,
   claimLink,
   confirmEmail,
   connect,
+  countRecoveryCodes,
   createCompany,
   createInvite,
   createLink,
@@ -17,7 +20,9 @@ import {
   FlorinError,
   findLink,
   findLinkBySender,
+  generateRecoveryCodes,
   getProposal,
+  hasAuthenticator,
   importCsv,
   listAccounts,
   linkedPhones,
@@ -25,13 +30,18 @@ import {
   maskEmail,
   membership,
   migrate,
+  needsSecondStep,
+  newTotpSecret,
   previewInvite,
+  removeAuthenticator,
   removeMember,
   revokeInvite,
   setMemberRole,
+  signInWithIdentity,
   signUp,
   startEmailVerification,
   tokenScopes,
+  totpCounter,
   updateProposal,
   updateRule,
 } from '../src';
@@ -225,5 +235,47 @@ describe('keys and passwords', () => {
 
   it('masks an invited address', () => {
     expect(maskEmail('ada@example.com')).toBe('a•••@example.com');
+  });
+
+  it('clears an unverified account’s authenticator apps when Google vouches for its real owner', async () => {
+    n += 1;
+    const email = `squatted${n}@gmail.com`;
+    const squatter = await signUp(db, { email, name: 'Squatter', password: 'correct horse battery' });
+    await addAuthenticator(db, squatter.id, { name: 'Attacker TOTP', secret: newTotpSecret(), counter: totpCounter() });
+    await generateRecoveryCodes(db, squatter.id);
+    expect(await needsSecondStep(db, squatter.id)).toBe(true);
+
+    const signedIn = await signInWithIdentity(db, {
+      provider: 'google',
+      subject: `g-real-${n}`,
+      email,
+      emailVerified: true,
+      name: 'Real Owner',
+    });
+    expect(signedIn.user.id).toBe(squatter.id);
+    expect(await hasAuthenticator(db, squatter.id)).toBe(false);
+    expect(await needsSecondStep(db, squatter.id)).toBe(false);
+  });
+
+  it('keeps recovery codes when removing TOTP while a passkey remains', async () => {
+    n += 1;
+    const user = await signUp(db, { email: `mfa${n}@example.com`, name: 'MFA User', password: 'correct horse battery' });
+    await addCredential(db, user.id, {
+      credentialId: `cred-${n}`,
+      publicKey: randomBytes(32).toString('base64url'),
+      signCount: 0,
+      transports: ['internal'],
+      backedUp: false,
+      aaguid: null,
+      name: 'Touch ID',
+      kind: 'passkey',
+    });
+    const app = await addAuthenticator(db, user.id, { name: '1Password', secret: newTotpSecret(), counter: totpCounter() });
+    await generateRecoveryCodes(db, user.id);
+
+    const removed = await removeAuthenticator(db, user.id, app.id);
+    expect(removed.secondStepEnded).toBe(false);
+    expect(await needsSecondStep(db, user.id)).toBe(true);
+    expect(await countRecoveryCodes(db, user.id)).toBeGreaterThan(0);
   });
 });

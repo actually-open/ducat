@@ -1,4 +1,4 @@
-import { createHmac, randomBytes } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { decryptCredentials, encryptCredentials } from './connections';
 import { fail } from './ctx';
 import type { Db } from './db';
@@ -80,9 +80,10 @@ export function totpCode(secret: string, counter: number): string {
 export function matchTotp(secret: string, code: string, at: number = Date.now()): number | null {
   const typed = code.replace(/\s/g, '');
   if (!/^\d{6}$/.test(typed)) return null;
+  const typedBuf = Buffer.from(typed, 'utf8');
   const now = totpCounter(at);
   for (let step = now - DRIFT; step <= now + DRIFT; step++) {
-    if (totpCode(secret, step) === typed) return step;
+    if (timingSafeEqual(Buffer.from(totpCode(secret, step), 'utf8'), typedBuf)) return step;
   }
   return null;
 }
@@ -145,7 +146,7 @@ export async function removeAuthenticator(db: Db, userId: string, id: string): P
     if (!rows.length) fail('not_found', 'That authenticator app is not on your account.');
     const [left] = await tx.query(
       `select 1 from totp_authenticators where user_id = $1
-       union all select 1 from webauthn_credentials where user_id = $1 and kind = 'security_key' limit 1`,
+       union all select 1 from webauthn_credentials where user_id = $1 limit 1`,
       [userId],
     );
     if (!left) await tx.query(`delete from recovery_codes where user_id = $1`, [userId]);
