@@ -225,7 +225,7 @@ export function companyRoutes(deps: Deps): Router {
   r.get('/company/model', requireSession, async (req, res) => {
     res.json(await modelView(ctxOf(req)));
   });
-  r.put('/company/model', requireSession, async (req, res) => {
+  r.put('/company/model', requireSession, heavyLimit, async (req, res) => {
     const ctx = ctxOf(req);
     if (ctx.role !== 'owner') throw new core.FlorinError('forbidden', 'Only an owner can change the company’s AI integrations.');
     const input = body(
@@ -285,7 +285,7 @@ export function companyRoutes(deps: Deps): Router {
   });
 
   /** Read the company's website again and rewrite what is known about the business from it. */
-  r.post('/company/research', requireSession, async (req, res) => {
+  r.post('/company/research', requireSession, heavyLimit, async (req, res) => {
     const ctx = ctxOf(req);
     if (ctx.role !== 'owner') throw new core.FlorinError('forbidden', 'Only an owner can change company settings.');
     const company = await core.getCompany(ctx);
@@ -949,7 +949,7 @@ export function companyRoutes(deps: Deps): Router {
     const [connections, balances] = await Promise.all([core.listConnections(ctx), core.balanceCheck(ctx)]);
     res.json({ providers: core.availableProviders(), providerInfo: providerInfo(), connections, balances });
   });
-  r.post('/connections', requireSession, async (req, res) => {
+  r.post('/connections', requireSession, heavyLimit, async (req, res) => {
     const ctx = ctxOf(req);
     const input = body(
       req,
@@ -1203,6 +1203,9 @@ export function companyRoutes(deps: Deps): Router {
     if (input.scopes.includes('ledger:post') && ctx.role !== 'owner') {
       throw new core.FlorinError('forbidden', 'Only an owner can create a token that posts to the ledger.');
     }
+    if (input.scopes.includes('ledger:propose') && ctx.role === 'viewer') {
+      throw new core.FlorinError('forbidden', 'A viewer can only create read-only tokens.');
+    }
     const issued = await core.issueToken(ctx.db, {
       userId: ctx.userId!,
       kind: 'api_token',
@@ -1372,7 +1375,7 @@ export function companyRoutes(deps: Deps): Router {
       req,
       z.object({
         question: z.string().min(1).max(4000),
-        history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string() })).max(20).optional(),
+        history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) })).max(20).optional(),
         /** text: the reply as a text message would get it; markdown (the default) for an app. */
         style: z.enum(['text', 'markdown']).optional(),
       }),

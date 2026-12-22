@@ -93,7 +93,7 @@ export function pageLinkRouter(deps: Pick<Deps, 'db' | 'webUrl'>): Router {
         currency: link.currency,
       });
     }
-    res.set('Cache-Control', 'public, max-age=3600').set('X-Robots-Tag', 'noindex').type('image/png').send(png);
+    res.set('Cache-Control', 'private, no-store').set('X-Robots-Tag', 'noindex').type('image/png').send(png);
   });
 
   return r;
