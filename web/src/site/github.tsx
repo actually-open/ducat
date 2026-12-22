@@ -1,5 +1,5 @@
 /** Where the source lives. The header, the footer and the front page all link here. */
-export const GITHUB_URL = 'https://github.com/stealth-projects/ducat';
+export const GITHUB_URL = 'https://github.com/actually-open/ducat';
 
 export function GitHubIcon({ size = 18 }: { size?: number }) {
   return (
