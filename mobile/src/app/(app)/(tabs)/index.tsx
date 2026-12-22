@@ -78,6 +78,21 @@ const useStyles = themed((t) => ({
   keys: { flexDirection: 'row', gap: space.lg, marginTop: space.md, marginBottom: space.xs },
   revKeys: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md, marginTop: space.md, marginBottom: space.xs },
   revKey: { minWidth: '42%', flexGrow: 1 },
+  revFooter: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.sm, flexWrap: 'wrap' },
+  revMode: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    padding: 2,
+    borderRadius: 8,
+    backgroundColor: t.bg,
+    borderWidth: 1,
+    borderColor: t.hairline,
+    marginTop: space.sm,
+  },
+  revModeBtn: { paddingVertical: 4, paddingHorizontal: 10, borderRadius: 6 },
+  revModeBtnOn: { backgroundColor: t.surface },
+  revModeText: { ...type.small, color: t.textSecondary },
+  revModeTextOn: { ...type.smallStrong, color: t.text },
   key: { flex: 1 },
   keyName: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   keyMark: { width: 9, height: 9, borderRadius: 3 },
@@ -533,7 +548,7 @@ function CashView({ data, currency, height }: { data: CashSummary; currency: str
   );
 }
 
-/** Daily revenue stacked by revenue sub-account in shades of green. */
+/** Daily revenue broken down by revenue sub-account in shades of green, switchable between shaded line and stacked bars. */
 function RevenueView({ currency, height }: { currency: string; height: number }) {
   const s = useStyles();
   const t = useTheme();
@@ -541,6 +556,7 @@ function RevenueView({ currency, height }: { currency: string; height: number })
   const live = useLive();
   const report = useLoad(queries.revenue(api), live.ledgerVersion);
   const [range, setRange] = useState<RevenueRange['key']>('1M');
+  const [mode, setMode] = useState<'line' | 'bar'>('line');
   const [pointed, setPointed] = useState<RevenueSeriesDay | null>(null);
 
   if (!report.data) {
@@ -592,10 +608,32 @@ function RevenueView({ currency, height }: { currency: string; height: number })
           })}
         </View>
       ) : null}
-      <RevenueChart days={days} accounts={accounts} currency={currency} height={height} onDay={setPointed} />
-      {offered.length > 1 ? (
-        <Ranges offered={offered} value={span.key} onChange={setRange} tone={t.positive} toneSoft={t.positiveSoft} />
-      ) : null}
+      <RevenueChart days={days} accounts={accounts} currency={currency} height={height} mode={mode} onDay={setPointed} />
+      <View style={s.revFooter}>
+        {offered.length > 1 ? (
+          <Ranges offered={offered} value={span.key} onChange={setRange} tone={t.positive} toneSoft={t.positiveSoft} />
+        ) : (
+          <View />
+        )}
+        <View style={s.revMode}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: mode === 'line' }}
+            onPress={() => setMode('line')}
+            style={[s.revModeBtn, mode === 'line' && s.revModeBtnOn]}
+          >
+            <Text style={mode === 'line' ? s.revModeTextOn : s.revModeText}>Line</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: mode === 'bar' }}
+            onPress={() => setMode('bar')}
+            style={[s.revModeBtn, mode === 'bar' && s.revModeBtnOn]}
+          >
+            <Text style={mode === 'bar' ? s.revModeTextOn : s.revModeText}>Bars</Text>
+          </Pressable>
+        </View>
+      </View>
       {live.reviewCount > 0 ? (
         <Text style={s.heroNote}>
           From what is posted to your books. {live.reviewCount} {live.reviewCount === 1 ? 'transaction' : 'transactions'} still in review{' '}

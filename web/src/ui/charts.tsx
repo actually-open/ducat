@@ -265,12 +265,14 @@ export function RevenueBars({
   accounts,
   currency = 'USD',
   height = 250,
+  mode = 'line',
   onHover,
 }: {
   days: RevenueSeriesDay[];
   accounts: RevenueSeriesAccount[];
   currency?: string;
   height?: number;
+  mode?: 'line' | 'bar';
   onHover: (day: RevenueSeriesDay | null) => void;
 }) {
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -284,9 +286,9 @@ export function RevenueBars({
 
   const model = useMemo(() => {
     if (!hasActivity || days.length === 0 || innerW <= 0) return null;
-    let maxPos = 0;
-    let minNeg = 0;
-    const posTotals: number[] = [];
+    let maxVal = 0;
+    let minVal = 0;
+    const netTotals: number[] = [];
     for (const d of days) {
       let pos = 0;
       let neg = 0;
@@ -294,11 +296,16 @@ export function RevenueBars({
         if (v >= 0) pos += v;
         else neg += v;
       }
-      posTotals.push(pos);
-      if (pos > maxPos) maxPos = pos;
-      if (neg < minNeg) minNeg = neg;
+      netTotals.push(d.total);
+      if (mode === 'bar') {
+        if (pos > maxVal) maxVal = pos;
+        if (neg < minVal) minVal = neg;
+      } else {
+        if (d.total > maxVal) maxVal = d.total;
+        if (d.total < minVal) minVal = d.total;
+      }
     }
-    const { lo, hi, step } = niceScale(minNeg, maxPos);
+    const { lo, hi, step } = niceScale(minVal, maxVal);
     const y = (v: number) => pad.top + (1 - (v - lo) / (hi - lo || 1)) * innerH;
     const grid: number[] = [];
     for (let v = lo; v <= hi + step / 2 && grid.length < 16; v += step) grid.push(v);
@@ -307,11 +314,16 @@ export function RevenueBars({
     const cx = (i: number) => pad.left + slot * (i + 0.5);
     const zeroY = y(Math.max(lo, Math.min(hi, 0)));
 
-    const trendPts: [number, number][] = revenueTrendPoints(posTotals).map((p) => [cx(p.index), y(p.value)]);
-    const trendLine = trendPts.length >= 2 ? monotonePath(trendPts) : '';
-    const trendArea =
-      trendLine && trendPts.length >= 2
-        ? `${trendLine}L${trendPts[trendPts.length - 1]![0].toFixed(1)},${zeroY.toFixed(1)}L${trendPts[0]![0].toFixed(1)},${zeroY.toFixed(1)}Z`
+    // Line mode plots every day's net revenue smoothly so the curve matches the hovered point;
+    // bar mode draws a smooth trend curve behind the stacked sub-account bars.
+    const linePts: [number, number][] =
+      mode === 'line'
+        ? days.map((d, i) => [cx(i), y(d.total)])
+        : revenueTrendPoints(netTotals).map((p) => [cx(p.index), y(p.value)]);
+    const linePath = linePts.length >= 2 ? monotonePath(linePts) : '';
+    const areaPath =
+      linePath && linePts.length >= 2
+        ? `${linePath}L${linePts[linePts.length - 1]![0].toFixed(1)},${zeroY.toFixed(1)}L${linePts[0]![0].toFixed(1)},${zeroY.toFixed(1)}Z`
         : '';
 
     const labels: { i: number; label: string }[] = [];
@@ -335,9 +347,9 @@ export function RevenueBars({
         });
       }
     }
-    return { lo, y, cx, zeroY, grid, slot, barW, labels, trendLine, trendArea, posTotals };
+    return { lo, y, cx, zeroY, grid, slot, barW, labels, linePath, areaPath, netTotals };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [days, hasActivity, innerW, innerH]);
+  }, [days, hasActivity, innerW, innerH, mode]);
 
   function point(index: number | null) {
     if (index === hover) return;
@@ -346,6 +358,19 @@ export function RevenueBars({
   }
 
   const active = hover != null ? days[hover] : null;
+  const activeBreakdown =
+    active != null
+      ? accounts
+          .map((acc, i) => ({ acc, i, value: active.values[i] ?? 0 }))
+          .filter((item) => item.value !== 0)
+      : [];
+  const popoverOnLeft = model && hover != null ? model.cx(hover) > pad.left + innerW * 0.55 : false;
+  const popoverLeft =
+    model && hover != null
+      ? popoverOnLeft
+        ? Math.max(pad.left + 8, model.cx(hover) - 224)
+        : Math.min(width - 216, model.cx(hover) + 14)
+      : 0;
 
   return (
     <div
@@ -367,7 +392,7 @@ export function RevenueBars({
             <svg width={width} height={height} role="group" aria-label="Revenue by day">
               <defs>
                 <linearGradient id={`${uid}-wash`} x1="0" x2="0" y1="0" y2="1">
-                  <stop offset="0%" stopColor="var(--rev-2)" stopOpacity="0.18" />
+                  <stop offset="0%" stopColor="var(--rev-2)" stopOpacity={mode === 'line' ? '0.24' : '0.16'} />
                   <stop offset="100%" stopColor="var(--rev-2)" stopOpacity="0.01" />
                 </linearGradient>
                 {REVENUE_COLORS.map((color, idx) => (
@@ -385,100 +410,151 @@ export function RevenueBars({
                   </text>
                 </g>
               ))}
-              {model.trendArea && <path d={model.trendArea} fill={`url(#${uid}-wash)`} />}
-              {hover != null && (
-                <rect
-                  x={pad.left + model.slot * hover}
-                  y={pad.top}
-                  width={model.slot}
-                  height={innerH}
-                  rx={4}
-                  fill="var(--rev-2)"
-                  fillOpacity={0.07}
-                />
-              )}
-              {days.map((d, i) => {
-                const bx = pad.left + model.slot * i + (model.slot - model.barW) / 2;
-                let posAcc = 0;
-                let negAcc = 0;
-                let lastPos = -1;
-                let lastNeg = -1;
-                for (let si = 0; si < d.values.length; si++) {
-                  const v = d.values[si]!;
-                  if (v > 0) lastPos = si;
-                  else if (v < 0) lastNeg = si;
-                }
-                return (
-                  <g
-                    key={d.date}
-                    role="img"
-                    aria-label={`${fullDay(d.date)}: revenue ${formatMoney(d.total, currency)}`}
-                    opacity={hover == null || hover === i ? 1 : 0.42}
-                  >
-                    {d.values.map((v, si) => {
-                      if (v === 0) return null;
-                      const fill = `url(#${uid}-bar-${si % REVENUE_COLORS.length})`;
-                      if (v > 0) {
-                        const yBot = model.y(posAcc);
-                        const yTop = model.y(posAcc + v);
-                        posAcc += v;
-                        if (si === lastPos) {
-                          return (
-                            <path
-                              key={si}
-                              d={columnPath(bx, model.barW, yBot, yTop)}
-                              fill={fill}
-                              stroke="var(--surface)"
-                              strokeWidth={model.barW >= 4 ? 0.6 : 0}
-                            />
-                          );
-                        }
-                        const h = Math.max(0.5, yBot - yTop);
-                        return (
-                          <rect
-                            key={si}
-                            x={bx}
-                            y={yBot - h}
-                            width={model.barW}
-                            height={h}
-                            fill={fill}
-                            stroke="var(--surface)"
-                            strokeWidth={model.barW >= 4 ? 0.6 : 0}
-                          />
-                        );
-                      }
-                      const yTop = model.y(negAcc);
-                      const yBot = model.y(negAcc + v);
-                      negAcc += v;
-                      if (si === lastNeg) {
-                        return <path key={si} d={columnPath(bx, model.barW, yTop, yBot)} fill={fill} />;
-                      }
-                      const h = Math.max(0.5, yBot - yTop);
-                      return <rect key={si} x={bx} y={yTop} width={model.barW} height={h} fill={fill} />;
-                    })}
-                  </g>
-                );
-              })}
-              {model.trendLine && (
-                <path
-                  d={model.trendLine}
-                  fill="none"
-                  stroke="var(--rev-1)"
-                  strokeWidth={1.75}
-                  strokeOpacity={0.65}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              )}
-              {hover != null && model.posTotals[hover]! > 0 && (
-                <circle
-                  cx={model.cx(hover)}
-                  cy={model.y(model.posTotals[hover]!)}
-                  r={4}
-                  fill="var(--rev-1)"
-                  stroke="var(--surface)"
-                  strokeWidth={2}
-                />
+              {model.areaPath && <path d={model.areaPath} fill={`url(#${uid}-wash)`} />}
+              {mode === 'line' ? (
+                <>
+                  {model.linePath && (
+                    <path
+                      d={model.linePath}
+                      fill="none"
+                      stroke="var(--rev-1)"
+                      strokeWidth={2.25}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {days.length <= 45 &&
+                    days.map((d, i) =>
+                      d.total !== 0 ? (
+                        <circle
+                          key={d.date}
+                          cx={model.cx(i)}
+                          cy={model.y(d.total)}
+                          r={hover === i ? 4.5 : 2.75}
+                          fill="var(--rev-1)"
+                          stroke="var(--surface)"
+                          strokeWidth={hover === i ? 2 : 1.5}
+                        />
+                      ) : null,
+                    )}
+                  {hover != null && (
+                    <>
+                      <line
+                        x1={model.cx(hover)}
+                        x2={model.cx(hover)}
+                        y1={pad.top}
+                        y2={pad.top + innerH}
+                        className="chart-crosshair"
+                      />
+                      <circle
+                        cx={model.cx(hover)}
+                        cy={model.y(days[hover]!.total)}
+                        r={4.5}
+                        fill="var(--rev-1)"
+                        stroke="var(--surface)"
+                        strokeWidth={2}
+                      />
+                    </>
+                  )}
+                </>
+              ) : (
+                <>
+                  {hover != null && (
+                    <rect
+                      x={pad.left + model.slot * hover}
+                      y={pad.top}
+                      width={model.slot}
+                      height={innerH}
+                      rx={4}
+                      fill="var(--rev-2)"
+                      fillOpacity={0.07}
+                    />
+                  )}
+                  {days.map((d, i) => {
+                    const bx = pad.left + model.slot * i + (model.slot - model.barW) / 2;
+                    let posAcc = 0;
+                    let negAcc = 0;
+                    let lastPos = -1;
+                    let lastNeg = -1;
+                    for (let si = 0; si < d.values.length; si++) {
+                      const v = d.values[si]!;
+                      if (v > 0) lastPos = si;
+                      else if (v < 0) lastNeg = si;
+                    }
+                    return (
+                      <g
+                        key={d.date}
+                        role="img"
+                        aria-label={`${fullDay(d.date)}: revenue ${formatMoney(d.total, currency)}`}
+                        opacity={hover == null || hover === i ? 1 : 0.42}
+                      >
+                        {d.values.map((v, si) => {
+                          if (v === 0) return null;
+                          const fill = `url(#${uid}-bar-${si % REVENUE_COLORS.length})`;
+                          if (v > 0) {
+                            const yBot = model.y(posAcc);
+                            const yTop = model.y(posAcc + v);
+                            posAcc += v;
+                            const h = Math.max(0.5, yBot - yTop);
+                            const strokeW = model.barW >= 4 && h >= 3 ? 0.6 : 0;
+                            if (si === lastPos) {
+                              return (
+                                <path
+                                  key={si}
+                                  d={columnPath(bx, model.barW, yBot, yTop)}
+                                  fill={fill}
+                                  stroke="var(--surface)"
+                                  strokeWidth={strokeW}
+                                />
+                              );
+                            }
+                            return (
+                              <rect
+                                key={si}
+                                x={bx}
+                                y={yBot - h}
+                                width={model.barW}
+                                height={h}
+                                fill={fill}
+                                stroke="var(--surface)"
+                                strokeWidth={strokeW}
+                              />
+                            );
+                          }
+                          const yTop = model.y(negAcc);
+                          const yBot = model.y(negAcc + v);
+                          negAcc += v;
+                          if (si === lastNeg) {
+                            return <path key={si} d={columnPath(bx, model.barW, yTop, yBot)} fill={fill} />;
+                          }
+                          const h = Math.max(0.5, yBot - yTop);
+                          return <rect key={si} x={bx} y={yTop} width={model.barW} height={h} fill={fill} />;
+                        })}
+                      </g>
+                    );
+                  })}
+                  {model.linePath && (
+                    <path
+                      d={model.linePath}
+                      fill="none"
+                      stroke="var(--rev-1)"
+                      strokeWidth={1.75}
+                      strokeOpacity={0.6}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  )}
+                  {hover != null && model.netTotals[hover]! !== 0 && (
+                    <circle
+                      cx={model.cx(hover)}
+                      cy={model.y(model.netTotals[hover]!)}
+                      r={4}
+                      fill="var(--rev-1)"
+                      stroke="var(--surface)"
+                      strokeWidth={2}
+                    />
+                  )}
+                </>
               )}
               {model.labels.map((m) => (
                 <text
@@ -495,12 +571,27 @@ export function RevenueBars({
             </svg>
           )}
           {model && active && hover != null && (
-            <span
-              className="chart-date"
-              style={{ left: Math.max(pad.left + 46, Math.min(width - 46, model.cx(hover))) }}
-            >
-              {fullDay(active.date)}
-            </span>
+            <div className="rev-popover" style={{ left: popoverLeft }} role="status">
+              <div className="rev-popover-head">
+                <span className="rev-popover-date">{fullDay(active.date)}</span>
+                <span className="rev-popover-total">{formatMoney(active.total, currency)}</span>
+              </div>
+              {activeBreakdown.length > 0 ? (
+                <div className="rev-popover-list">
+                  {activeBreakdown.map(({ acc, i, value }) => (
+                    <div key={acc.accountId ?? 'rest'} className="rev-popover-row">
+                      <span className="rev-popover-name">
+                        <i style={{ background: REVENUE_COLORS[i % REVENUE_COLORS.length] }} />
+                        {acc.name}
+                      </span>
+                      <span className="rev-popover-val">{formatMoney(value, currency)}</span>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <span className="rev-popover-empty">No revenue posted</span>
+              )}
+            </div>
           )}
         </>
       )}
@@ -709,10 +800,10 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
   const barW = stacked ? Math.min(slot, Math.max(Math.min(slot * 0.78, 28), Math.min(slot, 1))) : (groupW - 2 * (spec.series.length - 1)) / spec.series.length;
   const zero = y(Math.max(lo, Math.min(hi, 0)));
   const active = hover != null ? hover : null;
-  const revPosTotals = stacked
-    ? first.points.map((_, i) => spec.series.reduce((s, sr) => s + Math.max(0, sr.points[i]!.y), 0))
+  const revNetTotals = stacked
+    ? first.points.map((_, i) => spec.series.reduce((s, sr) => s + sr.points[i]!.y, 0))
     : [];
-  const revTrendPts: [number, number][] = stacked ? revenueTrendPoints(revPosTotals).map((p) => [x(p.index), y(p.value)]) : [];
+  const revTrendPts: [number, number][] = stacked ? revenueTrendPoints(revNetTotals).map((p) => [x(p.index), y(p.value)]) : [];
   const revTrendLine = revTrendPts.length >= 2 ? monotonePath(revTrendPts) : '';
   const revTrendArea =
     revTrendLine && revTrendPts.length >= 2
@@ -795,11 +886,12 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
                             const yBot = y(posAcc);
                             const yTop = y(posAcc + v);
                             posAcc += v;
-                            if (si === lastPos) {
-                              return <path key={s.name} d={columnPath(bx, barW, yBot, yTop)} fill={fill} stroke="var(--surface)" strokeWidth={barW >= 4 ? 0.6 : 0} />;
-                            }
                             const h = Math.max(0.5, yBot - yTop);
-                            return <rect key={s.name} x={bx} y={yBot - h} width={barW} height={h} fill={fill} stroke="var(--surface)" strokeWidth={barW >= 4 ? 0.6 : 0} />;
+                            const strokeW = barW >= 4 && h >= 3 ? 0.6 : 0;
+                            if (si === lastPos) {
+                              return <path key={s.name} d={columnPath(bx, barW, yBot, yTop)} fill={fill} stroke="var(--surface)" strokeWidth={strokeW} />;
+                            }
+                            return <rect key={s.name} x={bx} y={yBot - h} width={barW} height={h} fill={fill} stroke="var(--surface)" strokeWidth={strokeW} />;
                           }
                           const yTop = y(negAcc);
                           const yBot = y(negAcc + v);
@@ -814,8 +906,8 @@ export function FiguresChart({ spec, height = 260 }: { spec: ChartFigures; heigh
                   {revTrendLine && (
                     <path d={revTrendLine} fill="none" stroke="var(--rev-1)" strokeWidth={1.75} strokeOpacity={0.65} strokeLinecap="round" strokeLinejoin="round" />
                   )}
-                  {active != null && revPosTotals[active]! > 0 && (
-                    <circle cx={x(active)} cy={y(revPosTotals[active]!)} r={4} fill="var(--rev-1)" stroke="var(--surface)" strokeWidth={2} />
+                  {active != null && revNetTotals[active]! !== 0 && (
+                    <circle cx={x(active)} cy={y(revNetTotals[active]!)} r={4} fill="var(--rev-1)" stroke="var(--surface)" strokeWidth={2} />
                   )}
                 </>
               )
