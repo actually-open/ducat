@@ -1,4 +1,7 @@
-import type { Faq } from './types';
+export interface Faq {
+  question: string;
+  answer: string;
+}
 
 /** The front page's questions, kept here so its structured data says the same thing (see prerender.tsx). */
 export const FILING: Faq = {

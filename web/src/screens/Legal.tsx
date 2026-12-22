@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { NavLink, useLocation } from 'react-router-dom';
+import { NavLink } from 'react-router-dom';
 import { useDocumentTitle } from '../lib/hooks';
 import { SiteFrame } from '../site/SiteFrame';
 import { PrivacyPolicy } from './legal/PrivacyPolicy';
@@ -7,9 +7,8 @@ import { TermsOfService } from './legal/TermsOfService';
 import '../styles/legal.css';
 
 function LegalPage({ children }: { children: ReactNode }) {
-  const { pathname } = useLocation();
   return (
-    <SiteFrame path={pathname}>
+    <SiteFrame>
       <div className="legal-page lp-wrap">
         <nav className="legal-nav" aria-label="Legal">
           <NavLink to="/privacy">Privacy Policy</NavLink>

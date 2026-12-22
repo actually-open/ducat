@@ -2,7 +2,7 @@ import arno from '../assets/landing/landscape-5.jpg';
 import { PLANS } from '../lib/plans';
 import { Icon } from '../ui/Icon';
 
-/** The three plans and the filing service, shared by the front page and pricing. */
+/** The three plans and the filing service. */
 export function Plans({ heading: Heading }: { heading: 'h2' | 'h3' }) {
   return (
     <>
@@ -27,14 +27,13 @@ export function Plans({ heading: Heading }: { heading: 'h2' | 'h3' }) {
           </article>
         ))}
       </div>
-      <a className="lp-filing" href="/services/business-taxes">
+      <div className="lp-filing">
         <img src={arno} width="78" height="78" alt="" loading="lazy" />
         <div>
           <Heading>Business tax filing</Heading>
           <p>We prepare your return from your books. An enrolled tax professional reviews it and files it for you.</p>
         </div>
-        <span>How filing works <Icon name="arrowRight" size={18} /></span>
-      </a>
+      </div>
     </>
   );
 }
