@@ -378,4 +378,22 @@ describe('an account with a security key', () => {
     expect(session.status).toBe(201);
     expect((await json(session)).user.email).toBe('grace@example.test');
   });
+
+  it('refuses a tampered or unsigned florin_oauth cookie', async () => {
+    const forged = Buffer.from(
+      JSON.stringify({
+        provider: 'google',
+        state: 'forged-state',
+        nonce: 'forged-nonce',
+        verifier: 'forged-verifier',
+        client: 'mobile',
+        next: 'https://evil.test/steal',
+        redirect: 'https://evil.test/steal',
+        challenge: 'x'.repeat(43),
+      }),
+    ).toString('base64url');
+    const res = await get('/api/auth/google/callback?code=abc&state=forged-state', `florin_oauth=${forged}`);
+    expect(res.status).toBe(303);
+    expect(res.headers.get('location')).toBe('http://web.test/login?error=expired&provider=google');
+  });
 });
