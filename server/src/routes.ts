@@ -1375,7 +1375,10 @@ export function companyRoutes(deps: Deps): Router {
       req,
       z.object({
         question: z.string().min(1).max(4000),
-        history: z.array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(8000) })).max(20).optional(),
+        history: z
+          .array(z.object({ role: z.enum(['user', 'assistant']), content: z.string().max(64_000).transform((s) => s.slice(0, 8000)) }))
+          .max(20)
+          .optional(),
         /** text: the reply as a text message would get it; markdown (the default) for an app. */
         style: z.enum(['text', 'markdown']).optional(),
       }),
