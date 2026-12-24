@@ -453,16 +453,21 @@ export async function searchEntries(ctx: Ctx, f: EntrySearch = {}): Promise<{ en
 /** Find or create a customer or vendor by name. A name merged into another vendor finds the vendor kept. */
 export async function ensureContact(db: Db, companyId: string, name: string, kind = 'vendor'): Promise<string> {
   const trimmed = name.trim();
-  const [existing] = await db.query<{ id: string }>(
-    `select coalesce(merged_into, id) as id from contacts where company_id = $1 and lower(name) = lower($2)`,
-    [companyId, trimmed],
-  );
-  if (existing) return existing.id;
+  const find = async () => {
+    const [existing] = await db.query<{ id: string }>(
+      `select coalesce(merged_into, id) as id from contacts where company_id = $1 and lower(name) = lower($2)`,
+      [companyId, trimmed],
+    );
+    return existing?.id;
+  };
+  const found = await find();
+  if (found) return found;
   const [row] = await db.query<{ id: string }>(
-    `insert into contacts (company_id, name, kind) values ($1, $2, $3) returning id`,
+    `insert into contacts (company_id, name, kind) values ($1, $2, $3) on conflict do nothing returning id`,
     [companyId, trimmed, kind],
   );
-  return row!.id;
+  if (row) return row.id;
+  return (await find())!;
 }
 
 export async function listContacts(ctx: Ctx): Promise<{ id: string; name: string; kind: string; entryCount: number }[]> {

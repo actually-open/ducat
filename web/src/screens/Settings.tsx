@@ -1185,10 +1185,11 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     (c) => c.status !== 'disconnected' && c.provider !== 'csv' && !c.paused,
   );
   const readyToSync = syncable.filter((c) => !busy[c.id] && !firstSyncRunning(c));
+  const anyBusy = Object.keys(busy).length > 0;
 
   const syncAll = async () => {
     const targets = readyToSync;
-    if (targets.length === 0 || syncingAll) return;
+    if (targets.length === 0 || syncingAll || anyBusy) return;
     setSyncingAll(true);
     setBusy((b) => {
       const next = { ...b };
@@ -1422,7 +1423,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
       <>
         <PageHeader title="Accounts" actions={<>
           {canPost && syncable.length > 0 && (
-            <Button icon="refresh" busy={syncingAll} disabled={readyToSync.length === 0} onClick={() => void syncAll()}>
+            <Button icon="refresh" busy={syncingAll} disabled={readyToSync.length === 0 || anyBusy} onClick={() => void syncAll()}>
               Sync all
             </Button>
           )}

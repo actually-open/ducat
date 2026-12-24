@@ -690,9 +690,10 @@ export async function syncConnection(
 }
 
 const SYNC_ALL_CONCURRENCY = 4;
+const MAX_SYNC_ALL = 25;
 
 /**
- * Pull every syncable connection for the company, store what is new, and categorize it.
+ * Pull syncable connections for the company (stalest first, capped per call), store what is new, and categorize it.
  * Skips CSV imports, connections paused past the plan, and connections whose initial sync is still running.
  */
 export async function syncAllConnections(
@@ -701,9 +702,10 @@ export async function syncAllConnections(
 ): Promise<SyncAllOutcome> {
   requirePropose(ctx);
   const all = await listConnections(ctx);
-  const targets = all.filter(
-    (c) => c.provider !== 'csv' && !c.paused && !(c.status === 'active' && !c.lastSyncedAt),
-  );
+  const targets = all
+    .filter((c) => c.provider !== 'csv' && !c.paused && !(c.status === 'active' && !c.lastSyncedAt))
+    .sort((a, b) => (a.lastSyncedAt ?? '').localeCompare(b.lastSyncedAt ?? ''))
+    .slice(0, MAX_SYNC_ALL);
   const out: SyncAllOutcome = {
     synced: 0,
     failed: [],
