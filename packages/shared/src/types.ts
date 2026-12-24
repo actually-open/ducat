@@ -930,6 +930,16 @@ export interface SyncOutcome extends CategorizeResult {
   arriving?: boolean;
 }
 
+export interface SyncAllOutcome extends CategorizeResult {
+  /** Number of connections that synced without error. */
+  synced: number;
+  /** Connections that could not be synced. */
+  failed: { connectionId: string; displayName: string }[];
+  newTransactions: number;
+  /** True if at least one wallet is still being read in the background. */
+  arriving?: boolean;
+}
+
 // ---- from core/categorizer.ts
 
 export interface CategorizeResult {

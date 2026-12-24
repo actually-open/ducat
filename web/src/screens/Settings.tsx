@@ -1146,6 +1146,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   const forQuickBooks = page && params.get('for') === 'quickbooks';
   const query = useQuery(...queries.connections(api, versions));
   const [busy, setBusy] = useState<Record<string, 'sync' | 'disconnect'>>({});
+  const [syncingAll, setSyncingAll] = useState(false);
   // links such as "Import a statement" on the home page arrive with ?import and open the pop-up straight away
   const [importing, setImporting] = useState(() => !!params.get('import'));
   const [adding, setAdding] = useState(forQuickBooks && canPost && !params.get('import'));
@@ -1178,6 +1179,68 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
   const done = (title: string, outcome: Outcome) => {
     report(title, outcome);
     if (forQuickBooks) navigate(path('transactions/quickbooks'));
+  };
+
+  const syncable = (query.data?.connections ?? []).filter(
+    (c) => c.status !== 'disconnected' && c.provider !== 'csv' && !c.paused,
+  );
+  const readyToSync = syncable.filter((c) => !busy[c.id] && !firstSyncRunning(c));
+
+  const syncAll = async () => {
+    const targets = readyToSync;
+    if (targets.length === 0 || syncingAll) return;
+    setSyncingAll(true);
+    setBusy((b) => {
+      const next = { ...b };
+      for (const c of targets) next[c.id] = 'sync';
+      return next;
+    });
+    quietInbox();
+    try {
+      const outcome = await api.syncAll();
+      invalidate('connections', 'transactions', 'entries', 'accounts');
+      if (outcome.failed.length === 0) {
+        toast({
+          tone: 'success',
+          title:
+            outcome.synced === 0
+              ? 'Nothing ready to sync'
+              : outcome.synced === 1
+                ? '1 account synced'
+                : `All ${outcome.synced} accounts synced`,
+          body: outcome.synced === 0 ? 'Your accounts are already syncing.' : describeOutcome(outcome),
+          action: outcome.queued.length ? { label: 'Review', to: path('transactions') } : undefined,
+        });
+      } else if (outcome.synced > 0) {
+        const failedNames = outcome.failed.map((f) => f.displayName).join(', ');
+        toast({
+          tone: 'error',
+          title: `${outcome.synced} of ${outcome.synced + outcome.failed.length} accounts synced`,
+          body: `Could not sync ${failedNames}. ${describeOutcome(outcome)}`,
+          action: outcome.queued.length ? { label: 'Review', to: path('transactions') } : undefined,
+        });
+      } else {
+        toast({
+          tone: 'error',
+          title: 'Accounts could not sync',
+          body: `Could not sync ${outcome.failed.map((f) => f.displayName).join(', ')}.`,
+        });
+      }
+    } catch (err) {
+      invalidate('connections');
+      toast({
+        tone: 'error',
+        title: 'Accounts could not sync',
+        body: errorMessage(err),
+      });
+    } finally {
+      setSyncingAll(false);
+      setBusy((b) => {
+        const next = { ...b };
+        for (const c of targets) if (next[c.id] === 'sync') delete next[c.id];
+        return next;
+      });
+    }
   };
 
   const sync = async (c: Connection) => {
@@ -1358,6 +1421,11 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     return (
       <>
         <PageHeader title="Accounts" actions={<>
+          {canPost && syncable.length > 0 && (
+            <Button icon="refresh" busy={syncingAll} disabled={readyToSync.length === 0} onClick={() => void syncAll()}>
+              Sync all
+            </Button>
+          )}
           {canPost && <LinkButton to={path('transactions/quickbooks')} icon="upload">Import from QuickBooks</LinkButton>}
           {addButton}
         </>} />

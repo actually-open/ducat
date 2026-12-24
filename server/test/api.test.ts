@@ -699,10 +699,15 @@ describe('API tokens and the MCP server', () => {
     // read-only: cannot start a sync, which can post and spend on the model; a propose key can
     const conn = (await call('GET', `${a.c}/connections`, { cookie: a.cookie })).json.connections[0];
     expect((await call('POST', `${a.c}/connections/${conn.id}/sync`, { token })).status).toBe(403);
+    expect((await call('POST', `${a.c}/connections/sync`, { token })).status).toBe(403);
     const proposer = (
       await call('POST', `${a.c}/tokens`, { cookie: a.cookie, body: { name: 'Agent', scopes: ['ledger:read', 'ledger:propose'] } })
     ).json.token as string;
     expect((await call('POST', `${a.c}/connections/${conn.id}/sync`, { token: proposer })).status).toBe(200);
+    const syncedAll = await call('POST', `${a.c}/connections/sync`, { token: proposer });
+    expect(syncedAll.status).toBe(200);
+    expect(syncedAll.json.synced).toBe(1);
+    expect(syncedAll.json.failed).toEqual([]);
     // a business's icon, found once and served from then on; only a bare host is accepted
     const icon = await call('GET', `${a.c}/logos/acme.test`, { cookie: a.cookie });
     expect(icon.status).toBe(200);

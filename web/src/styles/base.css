@@ -588,15 +588,14 @@ td.num {
   color: var(--text);
   border-radius: 6px;
   opacity: 0;
+  pointer-events: none;
   cursor: grab;
   transition: opacity 0.12s var(--ease);
 }
 /* the dots take the place of the count while the row is pointed at */
-.shell:not(.is-collapsed) .nav-row:hover .nav-count,
 .shell:not(.is-collapsed) .nav-row.is-menu-open .nav-count {
   display: none;
 }
-.shell:not(.is-collapsed) .nav-row:hover .nav-item,
 .shell:not(.is-collapsed) .nav-row.is-menu-open .nav-item {
   padding-right: 38px;
 }
@@ -604,10 +603,22 @@ td.num {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.nav-row:hover .nav-handle,
 .nav-row.is-menu-open .nav-handle,
 .nav-handle:focus-visible {
   opacity: 1;
+  pointer-events: auto;
+}
+@media (any-hover: hover) {
+  .shell:not(.is-collapsed) .nav-row:hover .nav-count {
+    display: none;
+  }
+  .shell:not(.is-collapsed) .nav-row:hover .nav-item {
+    padding-right: 38px;
+  }
+  .nav-row:hover .nav-handle {
+    opacity: 1;
+    pointer-events: auto;
+  }
 }
 .nav-handle:hover,
 .nav-row.is-menu-open .nav-handle {
@@ -615,8 +626,10 @@ td.num {
   background: var(--active);
 }
 /* while a row is being dragged the others keep still: only the line that says where it will land moves */
-.is-sorting .nav-handle {
+.is-sorting .nav-handle,
+.is-sorting .nav-row:hover .nav-handle {
   opacity: 0;
+  pointer-events: none;
 }
 .nav-row.is-dragging {
   opacity: 0.4;
@@ -658,18 +671,6 @@ td.num {
 }
 .nav-hidden .nav-sub .nav-item:not(.is-active):not(:hover) {
   color: var(--text-3);
-}
-@media (hover: none) {
-  .nav-handle {
-    opacity: 0.6;
-  }
-  /* with no pointer to wait for, the dots are always there and the count sits beside them */
-  .shell:not(.is-collapsed) .nav-row .nav-item {
-    padding-right: 38px;
-  }
-  .shell:not(.is-collapsed) .nav-row .nav-count {
-    display: inline-block !important;
-  }
 }
 
 /* the number to text Ducat, at the foot of the sidebar */

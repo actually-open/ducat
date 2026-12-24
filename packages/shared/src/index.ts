@@ -73,6 +73,7 @@ import type {
   ModelSettings,
   PlanStatus,
   SupportCompany,
+  SyncAllOutcome,
   SyncOutcome,
   WalletDeletion,
   TransferCandidate,
@@ -778,6 +779,7 @@ export function createClient(options: ClientOptions = {}) {
         connect: (provider: ProviderId, credentials: Record<string, string> = {}, displayName?: string) =>
           post<SyncOutcome>(`${c}/connections`, { provider, credentials, displayName }),
         sync: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/sync`),
+        syncAll: () => post<SyncAllOutcome>(`${c}/connections/sync`),
         /** A crypto wallet's Sync ledger: every transaction read again from Awaken, in batches, and booked to match. */
         syncLedger: (connectionId: string) => post<SyncOutcome>(`${c}/connections/${connectionId}/ledger-sync`),
         disconnect: (connectionId: string) => del(`${c}/connections/${connectionId}`),
