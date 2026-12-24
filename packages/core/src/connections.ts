@@ -702,10 +702,23 @@ export async function syncAllConnections(
 ): Promise<SyncAllOutcome> {
   requirePropose(ctx);
   const all = await listConnections(ctx);
-  const targets = all
-    .filter((c) => c.provider !== 'csv' && !c.paused && !(c.status === 'active' && !c.lastSyncedAt))
-    .sort((a, b) => (a.lastSyncedAt ?? '').localeCompare(b.lastSyncedAt ?? ''))
-    .slice(0, MAX_SYNC_ALL);
+  const eligible = all.filter((c) => c.provider !== 'csv' && !c.paused && !(c.status === 'active' && !c.lastSyncedAt));
+  const attempted = new Map<string, string>();
+  if (eligible.length > MAX_SYNC_ALL) {
+    const rows = await ctx.db.query<{ id: string; last_attempted_at: Date | string | null }>(
+      `select id, last_attempted_at from connections where company_id = $1`,
+      [ctx.companyId],
+    );
+    for (const r of rows) {
+      if (r.last_attempted_at) attempted.set(r.id, new Date(r.last_attempted_at).toISOString());
+    }
+  }
+  const lastTouch = (c: Connection): string => {
+    const a = attempted.get(c.id) ?? '';
+    const s = c.lastSyncedAt ?? '';
+    return a > s ? a : s;
+  };
+  const targets = eligible.sort((a, b) => lastTouch(a).localeCompare(lastTouch(b))).slice(0, MAX_SYNC_ALL);
   const out: SyncAllOutcome = {
     synced: 0,
     failed: [],
