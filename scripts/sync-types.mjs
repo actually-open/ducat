@@ -28,7 +28,7 @@ const WANTED = {
   'quickbooks-suggest.ts': ['QbSuggestions'],
   'crypto-ledger.ts': ['CryptoLedgerAccount', 'CryptoTransactionView', 'LedgerResync'],
   'delete-wallet.ts': ['WalletDeletion'],
-  'connections.ts': ['ProviderId', 'SourceKind', 'Holding', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome'],
+  'connections.ts': ['ProviderId', 'SourceKind', 'Holding', 'SourceAccount', 'Connection', 'BalanceCheck', 'SyncOutcome', 'SyncAllOutcome'],
   'categorizer.ts': ['CategorizeResult', 'RuleOffer', 'ReviewGroup', 'SimilarWaiting'],
   'auth.ts': ['User', 'CompanySummary', 'CompanySettings', 'CompanyAbout', 'SupportCompany'],
   'files.ts': ['StoredFile'],

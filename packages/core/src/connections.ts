@@ -664,6 +664,16 @@ export interface SyncOutcome extends CategorizeResult {
   arriving?: boolean;
 }
 
+export interface SyncAllOutcome extends CategorizeResult {
+  /** Number of connections that synced without error. */
+  synced: number;
+  /** Connections that could not be synced. */
+  failed: { connectionId: string; displayName: string }[];
+  newTransactions: number;
+  /** True if at least one wallet is still being read in the background. */
+  arriving?: boolean;
+}
+
 /**
  * Pull a connection, store what is new, and categorize it. Safe to call from a
  * webhook, a schedule or a button: ingestion is idempotent.
@@ -677,6 +687,51 @@ export async function syncConnection(
   const categorized = await categorizeTransactions(ctx, fetched.fresh, { model: opts.model, quiet: fetched.quiet || undefined });
   await finishSync(ctx, fetched, categorized.posted.length);
   return { connectionId, newTransactions: fetched.count, ...categorized, ...(fetched.ledger ? { ledger: fetched.ledger } : {}), ...(fetched.arriving ? { arriving: true } : {}) };
+}
+
+const SYNC_ALL_CONCURRENCY = 4;
+
+/**
+ * Pull every syncable connection for the company, store what is new, and categorize it.
+ * Skips CSV imports, connections paused past the plan, and connections whose initial sync is still running.
+ */
+export async function syncAllConnections(
+  ctx: Ctx,
+  opts: { model?: ModelSuggester | null } = {},
+): Promise<SyncAllOutcome> {
+  requirePropose(ctx);
+  const all = await listConnections(ctx);
+  const targets = all.filter(
+    (c) => c.provider !== 'csv' && !c.paused && !(c.status === 'active' && !c.lastSyncedAt),
+  );
+  const out: SyncAllOutcome = {
+    synced: 0,
+    failed: [],
+    newTransactions: 0,
+    posted: [],
+    queued: [],
+    needsInput: [],
+  };
+  let next = 0;
+  const worker = async () => {
+    while (next < targets.length) {
+      const c = targets[next++]!;
+      try {
+        const res = await syncConnection(ctx, c.id, opts);
+        out.synced += 1;
+        out.newTransactions += res.newTransactions;
+        out.posted.push(...res.posted);
+        out.queued.push(...res.queued);
+        out.needsInput.push(...res.needsInput);
+        if (res.arriving) out.arriving = true;
+      } catch {
+        // syncConnection has already recorded the error on the connection
+        out.failed.push({ connectionId: c.id, displayName: c.displayName });
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(SYNC_ALL_CONCURRENCY, targets.length) }, worker));
+  return out;
 }
 
 /** What a sync brought in, before it is categorized: small enough to hand from one job step to the next. */
