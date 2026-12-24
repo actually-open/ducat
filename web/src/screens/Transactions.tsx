@@ -35,7 +35,6 @@ import {
   IconButton,
   Input,
   Kbd,
-  LinkButton,
   Money,
   Notice,
   PageHeader,
@@ -207,7 +206,7 @@ export function Transactions() {
   const confirm = useConfirm();
   const [params, setParams] = useQueryParams();
 
-  const tab: Tab = isTab(params.get('tab')) ? (params.get('tab') as Tab) : 'review';
+  const tab: Tab = isTab(params.get('tab')) ? (params.get('tab') as Tab) : 'posted';
   const q = params.get('q') ?? '';
   const from = isIsoDay(params.get('from')) ? params.get('from')! : '';
   const to = isIsoDay(params.get('to')) ? params.get('to')! : '';
@@ -594,23 +593,20 @@ export function Transactions() {
         title="Transactions"
         actions={
           canPost && (
-            <>
-              <LinkButton to={path('transactions/quickbooks')} icon="upload">Import from QuickBooks</LinkButton>
-              <Button icon="sparkle" onClick={() => void runCategorizer()} busy={categorizing} title="Re-run rules, history and the model over everything waiting for review">
-                Run categorizer
-              </Button>
-            </>
+            <Button icon="sparkle" onClick={() => void runCategorizer()} busy={categorizing} title="Re-run rules, history and the model over everything waiting for review">
+              Run categorizer
+            </Button>
           )
         }
       />
 
       <Tabs<Tab>
         value={tab}
-        onChange={(key) => setParams({ tab: key === 'review' ? null : key, page: null, txn: null }, false)}
+        onChange={(key) => setParams({ tab: key === 'posted' ? null : key, page: null, txn: null }, false)}
         items={[
-          { key: 'review', label: 'Needs review', count: counts.needs_review },
-          { key: 'proposed', label: 'Proposed', count: counts.proposed },
           { key: 'posted', label: 'Posted' },
+          { key: 'review', label: 'Needs review', count: counts.needs_review, alert: counts.needs_review > 0 },
+          { key: 'proposed', label: 'Proposed', count: counts.proposed },
           { key: 'excluded', label: 'Excluded' },
           { key: 'all', label: 'All' },
         ]}
@@ -743,7 +739,7 @@ export function Transactions() {
         ) : list.error !== undefined ? (
           <ErrorState error={list.error} onRetry={() => void list.reload()} />
         ) : rows.length === 0 ? (
-          <TransactionsEmpty tab={tab} filtered={filtered} connectTo={path('accounts')} />
+          <TransactionsEmpty tab={tab} filtered={filtered} waiting={counts.needs_review} reviewAt={path('transactions?tab=review')} connectTo={path('accounts')} />
         ) : (
           <div className={cx('table-scroll', list.refreshing && 'is-refreshing')}>
             <table className={cx('table txn-table', !rows.some((t) => t.status === 'needs_review' || t.status === 'proposed') && 'is-settled')}>
@@ -900,7 +896,7 @@ export function Transactions() {
   );
 }
 
-function TransactionsEmpty({ tab, filtered, connectTo }: { tab: Tab; filtered: boolean; connectTo: string }) {
+function TransactionsEmpty({ tab, filtered, waiting, reviewAt, connectTo }: { tab: Tab; filtered: boolean; waiting: number; reviewAt: string; connectTo: string }) {
   const columns = ['Description', 'Account', tab === 'review' ? 'Suggested category' : 'Category', 'Amount', 'Date'];
   if (filtered) {
     return (
@@ -927,6 +923,22 @@ function TransactionsEmpty({ tab, filtered, connectTo }: { tab: Tab; filtered: b
     return (
       <EmptyState columns={columns} icon="eyeOff" title="Nothing is excluded">
         Excluded transactions are kept out of the books, for example duplicates or personal charges.
+      </EmptyState>
+    );
+  }
+  if (tab === 'posted' && waiting > 0) {
+    return (
+      <EmptyState
+        columns={columns}
+        icon="transactions"
+        title="Nothing has been posted yet"
+        action={
+          <Link className="btn btn-primary" to={reviewAt}>
+            <span>Review transactions</span>
+          </Link>
+        }
+      >
+        {plural(waiting, 'transaction')} {waiting === 1 ? 'needs' : 'need'} a category first.
       </EmptyState>
     );
   }

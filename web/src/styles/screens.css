@@ -599,13 +599,14 @@ a.activity-item:hover {
   font-weight: 600;
 }
 
-/* the offer on Home to move from QuickBooks: the one place in the app that wears its green */
+/* the offer on Home and Accounts to move from QuickBooks: the one place in the app that wears its green */
 .from-qb {
   display: flex;
   align-items: center;
   gap: 14px;
   padding: 14px 16px 14px 20px;
 }
+.from-qb-banner { margin-bottom: 16px; }
 .from-qb > img { flex: none; }
 .from-qb-text {
   flex: 1;

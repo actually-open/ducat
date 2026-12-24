@@ -8,6 +8,7 @@ import { q } from '../lib/queries';
 import { quickBooksStarted, setQuickBooksStarted } from '../lib/quickbooks-start';
 import quickBooksLogo from '../assets/providers/quickbooks.svg';
 import { useCompany } from '../state/company';
+import { useCanImportQuickBooks } from './QuickBooksBanner';
 import { useSession } from '../state/session';
 import { HomeChart } from './HomeChart';
 import { Icon, type IconName } from '../ui/Icon';
@@ -75,7 +76,7 @@ export function Home() {
       tone: 'accent',
       title: `${plural(counts.needs_review, 'transaction')} ${counts.needs_review === 1 ? 'needs' : 'need'} a category`,
       detail: 'Review suggestions or pick a category.',
-      to: path('transactions'),
+      to: path('transactions?tab=review'),
     });
   }
   if (counts.openProposals > 0) {
@@ -330,12 +331,6 @@ export function Home() {
     </>
   );
 }
-
-/** The import takes an owner or accountant, and US dollar books. */
-const useCanImportQuickBooks = () => {
-  const { canPost, currency } = useCompany();
-  return canPost && currency === 'USD';
-};
 
 /**
  * For a company moving from QuickBooks. A new company always sees it; once a bank is connected it stays only for

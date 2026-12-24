@@ -136,7 +136,7 @@ function CashView({ data: c }: { data: CashSummary }) {
           <Icon name="info" size={14} />
           <span>
             This is what your banks hold today. It counts{' '}
-            <Link to={path('transactions')} className="link">
+            <Link to={path('transactions?tab=review')} className="link">
               {plural(c.cashTransactionsInReview, 'transaction')} still in review
             </Link>{' '}
             ({money(c.cashNotYetPosted, { sign: true })} net).
@@ -201,7 +201,7 @@ function RevenueView() {
                 <Icon name="info" size={14} />
                 <span>
                   From what is posted to your books.{' '}
-                  <Link to={path('transactions')} className="link">
+                  <Link to={path('transactions?tab=review')} className="link">
                     {plural(waiting, 'transaction')} still in review
                   </Link>{' '}
                   {waiting === 1 ? 'is' : 'are'} not in it yet.
@@ -235,7 +235,7 @@ function MonthsView({ view }: { view: 'profit' | 'spending' }) {
             <Icon name="info" size={14} />
             <span>
               From what is posted to your books.{' '}
-              <Link to={path('transactions')} className="link">
+              <Link to={path('transactions?tab=review')} className="link">
                 {plural(waiting, 'transaction')} still in review
               </Link>{' '}
               {waiting === 1 ? 'is' : 'are'} not in it yet.

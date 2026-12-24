@@ -312,7 +312,7 @@ function RuleModal({ rule, sourceAccounts, onClose }: { rule?: Rule; sourceAccou
                 ]
                   .filter(Boolean)
                   .join(' '),
-        action: suggested ? { label: 'Open inbox', to: path('transactions') } : undefined,
+        action: suggested ? { label: 'Open inbox', to: path('transactions?tab=review') } : undefined,
       });
       onClose();
     });

@@ -24,7 +24,7 @@ const STATUS_TONE: Record<PeriodStatus, Tone> = { open: 'neutral', locked: 'pos'
 /** Where a step with nothing per account is worked on, and what the link says. */
 const STEP_LINK: Record<string, { to: (p: Period) => string; label: (step: CloseStep) => string }> = {
   feeds: { to: () => 'accounts', label: () => 'Fix connections' },
-  review_queue: { to: (p) => `transactions?to=${p.end}`, label: (s) => (s.count ? `Categorize ${plural(s.count, 'transaction')}` : 'Open the inbox') },
+  review_queue: { to: (p) => `transactions?tab=review&to=${p.end}`, label: (s) => (s.count ? `Categorize ${plural(s.count, 'transaction')}` : 'Open the inbox') },
   proposals: { to: () => 'proposals', label: (s) => (s.count ? `Decide ${plural(s.count, 'proposal')}` : 'Open proposals') },
 };
 

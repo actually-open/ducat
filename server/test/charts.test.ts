@@ -209,7 +209,7 @@ describe('links the assistant sends', () => {
     expect(core.linkPath(id, { page: 'transactions', title: 'Stripe', text: 'stripe', from: '2026-01-01' })).toBe(
       `/c/${id}/transactions?tab=all&q=stripe&from=2026-01-01`,
     );
-    expect(core.linkPath(id, { page: 'transactions', title: 'Waiting', tab: 'review' })).toBe(`/c/${id}/transactions`);
+    expect(core.linkPath(id, { page: 'transactions', title: 'Waiting', tab: 'review' })).toBe(`/c/${id}/transactions?tab=review`);
     expect(core.linkPath(id, { page: 'transactions', title: 'Big', minAmount: 10000, from: '2026-12-01' })).toBe(
       `/c/${id}/transactions?tab=all&from=2026-12-01&min=10000`,
     );
@@ -269,7 +269,7 @@ describe('links the assistant sends', () => {
       '# Title\nSome **text**.\n\n<Stat label="Cash" value="$1" />\n<Transactions min="25,000" tab="review" />\nMore text\n<Link page="cash" as_of="2026-12-01">Cash</Link>',
     );
     expect(blocks.map((b) => b.type)).toEqual(['text', 'stat', 'transactions', 'text', 'link']);
-    expect(blocks[2]).toMatchObject({ minAmount: 25000, tab: 'review', limit: 10, path: `/c/${id}/transactions?min=25000` });
+    expect(blocks[2]).toMatchObject({ minAmount: 25000, tab: 'review', limit: 10, path: `/c/${id}/transactions?tab=review&min=25000` });
     expect(blocks[4]).toEqual({ type: 'link', label: 'Cash', path: `/c/${id}/reports/cash?asOf=2026-12-01` });
     expect(() => core.parseViewMarkup(id, 'ok\n<Stat label="x" />')).toThrow(/Line 2: <Stat> needs a label and a value/);
     expect(() => core.parseViewMarkup(id, '<div>hi</div>')).toThrow(/Line 1: write a component/);

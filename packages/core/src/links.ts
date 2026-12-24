@@ -80,8 +80,8 @@ export function linkPath(companyId: string, input: PageLinkInput): string {
   switch (input.page) {
     case 'transactions':
       sub = 'transactions';
-      // a search reads best across every status; the review queue is the page's own default
-      set('tab', input.tab && input.tab !== 'review' ? input.tab : input.tab === 'review' ? null : 'all');
+      // a search reads best across every status; without a tab the page opens on Posted
+      set('tab', input.tab ?? 'all');
       set('q', input.text?.trim().slice(0, 100));
       set('from', day(input.from, 'from'));
       set('to', day(input.to, 'to'));

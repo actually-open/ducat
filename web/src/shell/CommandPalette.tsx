@@ -71,14 +71,15 @@ export function CommandPalette({ onClose }: { onClose: () => void }) {
     };
     const nav: Item[] = [
       { id: 'home', group: 'Go to', icon: 'home', label: 'Home', keywords: 'dashboard cash overview', run: go(path()) },
-      { id: 'inbox', group: 'Go to', icon: 'transactions', label: 'Review inbox', keywords: 'transactions needs review categorize', run: go(path('transactions')) },
-      { id: 'posted', group: 'Go to', icon: 'transactions', label: 'Posted transactions', keywords: 'transactions categorized', run: go(path('transactions?tab=posted')) },
+      { id: 'inbox', group: 'Go to', icon: 'transactions', label: 'Review inbox', keywords: 'transactions needs review categorize', run: go(path('transactions?tab=review')) },
+      { id: 'posted', group: 'Go to', icon: 'transactions', label: 'Posted transactions', keywords: 'transactions categorized', run: go(path('transactions')) },
       { id: 'all-txn', group: 'Go to', icon: 'transactions', label: 'All transactions', keywords: 'bank card feed', run: go(path('transactions?tab=all')) },
       { id: 'proposals', group: 'Go to', icon: 'proposals', label: 'Proposals', keywords: 'agents claude approve review', run: go(path('proposals')) },
       { id: 'ledger', group: 'Go to', icon: 'ledger', label: 'Ledger', keywords: 'journal entries', run: go(path('ledger')) },
       { id: 'history', group: 'Go to', icon: 'history', label: 'History', keywords: 'undo restore rollback revert versions save point go back', run: go(path('history')) },
       { id: 'new-entry', group: 'Go to', icon: 'plus', label: 'New journal entry', keywords: 'post manual debit credit', run: go(path('ledger/new')) },
       { id: 'accounts', group: 'Go to', icon: 'accounts', label: 'Accounts', keywords: 'bank card link connect connections plaid mercury brex stripe csv import sync', run: go(path('accounts')) },
+      { id: 'quickbooks', group: 'Go to', icon: 'upload', label: 'Import from QuickBooks', keywords: 'qbo migrate move categories', run: go(path('transactions/quickbooks')) },
       { id: 'chart', group: 'Go to', icon: 'chart', label: 'Chart of accounts', keywords: 'accounts balances general ledger categories', run: go(path('chart')) },
       { id: 'pnl', group: 'Go to', icon: 'reports', label: 'Profit and loss', keywords: 'report income statement p&l', run: go(path('reports/profit-and-loss')) },
       { id: 'bs', group: 'Go to', icon: 'reports', label: 'Balance sheet', keywords: 'report assets liabilities equity', run: go(path('reports/balance-sheet')) },

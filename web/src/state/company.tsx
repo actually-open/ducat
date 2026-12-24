@@ -158,7 +158,7 @@ export function CompanyProvider({ companyId, children }: { companyId: string; ch
         show({
           key: 'needs-input',
           title: needsInput === 1 ? 'A new transaction needs a category' : `${plural(needsInput, 'new transaction')} need a category`,
-          action: { label: 'Open inbox', to: to('transactions') },
+          action: { label: 'Open inbox', to: to('transactions?tab=review') },
         });
       }
       needsInput = 0;

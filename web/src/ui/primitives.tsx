@@ -512,6 +512,8 @@ export interface TabItem<K extends string> {
   key: K;
   label: string;
   count?: number;
+  /** A red dot: something here is waiting on someone. */
+  alert?: boolean;
 }
 
 export function Tabs<K extends string>({
@@ -534,6 +536,7 @@ export function Tabs<K extends string>({
           className={cx('tab', item.key === value && 'is-active')}
           onClick={() => onChange(item.key)}
         >
+          {item.alert && <span className="tab-dot" aria-hidden="true" />}
           {item.label}
           {item.count !== undefined && item.count > 0 && <span className="tab-count">{item.count.toLocaleString('en-US')}</span>}
         </button>

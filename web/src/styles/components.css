@@ -797,6 +797,13 @@
   color: var(--text);
   font-weight: 600;
 }
+.tab-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #e5342b;
+}
 .tab-count {
   padding: 1px 6px;
   border-radius: 999px;
@@ -2083,9 +2090,17 @@ div + .picker-create {
   .page-actions {
     flex-wrap: wrap;
   }
+  /* sideways only: the line is drawn inside, as a tab hanging over a border would make the row scroll up and down too */
   .tabs {
     overflow-x: auto;
+    overflow-y: hidden;
+    border-bottom: 0;
+    box-shadow: inset 0 -1px var(--line);
     scrollbar-width: none;
+  }
+  .tab {
+    flex: none;
+    margin-bottom: 0;
   }
   /* a table keeps its columns and scrolls sideways inside its card */
   .card-flush {

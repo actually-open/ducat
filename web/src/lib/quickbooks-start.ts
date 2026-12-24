@@ -17,6 +17,25 @@ export const setQuickBooksStarted = (companyId: string, started: boolean): void 
     if (started) localStorage.setItem(key(companyId), '1');
     else localStorage.removeItem(key(companyId));
   } catch {
-    // private browsing: the import is still under Transactions and Accounts
+    // private browsing: the import is still offered on Accounts
+  }
+};
+
+/** Whether the offer at the top of Accounts was put away on this device. */
+const dismissedKey = (companyId: string) => `ducat.quickbooks.dismissed.${companyId}`;
+
+export const quickBooksDismissed = (companyId: string): boolean => {
+  try {
+    return localStorage.getItem(dismissedKey(companyId)) === '1';
+  } catch {
+    return false;
+  }
+};
+
+export const dismissQuickBooks = (companyId: string): void => {
+  try {
+    localStorage.setItem(dismissedKey(companyId), '1');
+  } catch {
+    // private browsing: it stays away until the page is opened again
   }
 };

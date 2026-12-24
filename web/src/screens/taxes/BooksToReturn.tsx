@@ -86,7 +86,7 @@ export function BooksToReturn() {
                       <td className="num">{usd(m.amount)}</td>
                       <td>
                         {m.status === 'holding' ? (
-                          <Link to={path('transactions')}>Give these a category first</Link>
+                          <Link to={path('transactions?tab=review')}>Give these a category first</Link>
                         ) : v.can.decide ? (
                           <Select
                             className="tax-line-select"

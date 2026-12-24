@@ -123,7 +123,7 @@ export function preloadPage(
       run(q.profitAndLoss(api, v, yearOfMonths(isoToday())));
       break;
     case 'transactions':
-      run(q.transactions(api, v, { status: 'needs_review', page: 1 }));
+      run(q.transactions(api, v, { status: 'posted', page: 1 }));
       run(q.connections(api, v));
       if (ctx.canPost) run(q.transferCandidates(api, v));
       break;
@@ -147,7 +147,7 @@ export function preloadPage(
       void import('../screens/View');
       break;
     case 'taxes':
-      void import('../screens/taxes/Taxes');
+      void import('../screens/TaxesSoon');
       break;
     case 'api-keys':
       void import('../screens/ApiKeys');

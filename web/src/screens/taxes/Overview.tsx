@@ -20,7 +20,7 @@ export function Overview() {
   const WHERE: Record<string, { to: string; label: string }> = {
     closed: { to: path('close'), label: 'Close months' },
     reconciled: { to: path(`close/${v.year}-12`), label: 'Reconcile' },
-    sorted: { to: path('transactions'), label: 'Open transactions' },
+    sorted: { to: path('transactions?tab=review'), label: 'Open transactions' },
     opening: { to: to('details'), label: 'Enter last year’s figures' },
     preparer: { to: v.preparer ? path('settings/members') : to('details'), label: v.preparer ? 'Invite them' : 'Choose one' },
     returns: { to: to(`returns/${v.returns.find((r) => !r.confirmed || r.missing.length)?.key ?? 'US'}`), label: 'Check the returns' },

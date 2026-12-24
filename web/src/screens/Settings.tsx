@@ -1,6 +1,8 @@
 import { type ReactElement, type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DeleteWalletDialog } from './CryptoLedger';
 import { Popover } from '../ui/AccountPicker';
+import { QuickBooksBanner } from './QuickBooksBanner';
+import { Bank, TemplePage } from './Temple';
 import { TrackingBlock } from './Tracking';
 import { Link, Navigate, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { parseMoney } from '@florin/shared';
@@ -26,7 +28,6 @@ import {
   IconButton,
   FormError,
   Input,
-  LinkButton,
   Loadable,
   Money,
   Notice,
@@ -1173,7 +1174,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
       tone: 'success',
       title,
       body: describeOutcome(outcome),
-      action: outcome.queued?.length ? { label: 'Review', to: path('transactions') } : undefined,
+      action: outcome.queued?.length ? { label: 'Review', to: path('transactions?tab=review') } : undefined,
     });
   };
   const done = (title: string, outcome: Outcome) => {
@@ -1209,7 +1210,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
                 ? '1 account synced'
                 : `All ${outcome.synced} accounts synced`,
           body: outcome.synced === 0 ? 'Your accounts are already syncing.' : describeOutcome(outcome),
-          action: outcome.queued.length ? { label: 'Review', to: path('transactions') } : undefined,
+          action: outcome.queued.length ? { label: 'Review', to: path('transactions?tab=review') } : undefined,
         });
       } else if (outcome.synced > 0) {
         const failedNames = outcome.failed.map((f) => f.displayName).join(', ');
@@ -1217,7 +1218,7 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
           tone: 'error',
           title: `${outcome.synced} of ${outcome.synced + outcome.failed.length} accounts synced`,
           body: `Could not sync ${failedNames}. ${describeOutcome(outcome)}`,
-          action: outcome.queued.length ? { label: 'Review', to: path('transactions') } : undefined,
+          action: outcome.queued.length ? { label: 'Review', to: path('transactions?tab=review') } : undefined,
         });
       } else {
         toast({
@@ -1405,6 +1406,8 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
       ]);
 
   if (page) {
+    // with nothing linked, the page is one picture and one button, which has the page's heading
+    const empty = !!query.data && query.data.connections.every((c) => c.status === 'disconnected');
     const addButton = (
       <Button
         variant="primary"
@@ -1420,15 +1423,15 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
     );
     return (
       <>
-        <PageHeader title="Accounts" actions={<>
+        {!empty && <PageHeader title="Accounts" actions={<>
           {canPost && syncable.length > 0 && (
             <Button icon="refresh" busy={syncingAll} disabled={readyToSync.length === 0} onClick={() => void syncAll()}>
               Sync all
             </Button>
           )}
-          {canPost && <LinkButton to={path('transactions/quickbooks')} icon="upload">Import from QuickBooks</LinkButton>}
           {addButton}
-        </>} />
+        </>} />}
+        <QuickBooksBanner />
         <Loadable query={query} skeleton={<Card flush><SkeletonRows rows={5} /></Card>}>
           {(data) => {
             const active = data.connections.filter((c) => c.status !== 'disconnected');
@@ -1453,11 +1456,9 @@ export function ConnectionsSection({ setup = false, page = false }: { setup?: bo
               <>
                 {!banks && <ConnectionLimitNotice paused={active.filter((c) => c.paused).length} />}
                 {active.length === 0 ? (
-                  <Card>
-                    <EmptyState icon="bank" title="No accounts linked yet" action={addButton}>
-                      Link a bank, card or processor and Ducat brings in its transactions and keeps its balance up to date.
-                    </EmptyState>
-                  </Card>
+                  <TemplePage picture={<Bank />} title="Add your first account" action={addButton}>
+                    Link a bank, card or processor and Ducat brings in its transactions.
+                  </TemplePage>
                 ) : (
                   <div className={cx('connections-split', picked && 'is-picked')}>
                     <Card flush className="connections-list">

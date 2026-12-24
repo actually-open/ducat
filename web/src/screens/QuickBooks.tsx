@@ -173,7 +173,7 @@ export function QuickBooks() {
   }[period];
   const [file, setFile] = useState<File>();
   const [method, setMethod] = useState<'file' | 'online' | null>(null);
-  const heading = <PageHeader title="Import from QuickBooks" back={{ to: path('transactions'), label: 'Transactions' }}
+  const heading = <PageHeader title="Import from QuickBooks" back={{ to: path('accounts'), label: 'Accounts' }}
     subtitle={`${company.name} · Update existing transactions`} />;
   if (!canPost || currency !== 'USD') return <>{heading}<Notice>Imports require an owner or accountant and USD books.</Notice></>;
   if (!data.data) return <>{heading}{data.error ? <ErrorState error={data.error} onRetry={data.reload} /> : <SkeletonRows />}</>;
