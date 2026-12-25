@@ -3,6 +3,7 @@ import { betaZodOutputFormat } from '@anthropic-ai/sdk/helpers/beta/zod';
 import * as core from '@florin/core';
 import { z } from 'zod';
 import { MAX_ATTACHMENT } from './files';
+import { HeicTooLarge, heicToJpeg } from './heic';
 import type { Models } from './model';
 import type { Inbound } from './spectrum';
 import { sniff } from './storage';
@@ -101,21 +102,25 @@ export function mediaReader(models: Models, serverKey: string | null, fetcher: t
 
 export class MediaError extends Error {}
 
-/** No external URLs or shell arguments. iMessage can deliver Apple CAF voice notes and HEIC pictures. */
-async function convert(bytes: Buffer, audio: boolean): Promise<Buffer> {
-  const args = audio
-    ? ['-f', 'caf', '-i', 'pipe:0', '-ac', '1', '-ar', '16000', '-f', 'wav']
-    : ['-f', 'mov', '-i', 'pipe:0', '-frames:v', '1', '-vf', 'scale=min(2000\\,iw):-2', '-f', 'mjpeg'];
+async function openHeic(bytes: Buffer): Promise<Buffer> {
+  try {
+    return await heicToJpeg(bytes);
+  } catch (err) {
+    if (err instanceof HeicTooLarge) throw new MediaError('That photo’s resolution is too high for me to open. Please send a screenshot of it.');
+    console.error('[media] could not decode a HEIC photo:', err instanceof Error ? err.message : err);
+    throw new MediaError('I couldn’t open this HEIC photo. Please send a JPEG or screenshot.');
+  }
+}
+
+/** Apple CAF voice notes, which iMessage can deliver, to WAV. No external URLs or shell arguments. */
+async function cafToWav(bytes: Buffer): Promise<Buffer> {
+  const args = ['-f', 'caf', '-i', 'pipe:0', '-ac', '1', '-ar', '16000', '-f', 'wav'];
   const child = spawn(process.env.FFMPEG_PATH || 'ffmpeg', ['-v', 'error', '-nostdin', '-protocol_whitelist', 'pipe', ...args, 'pipe:1'], {
     stdio: ['pipe', 'pipe', 'ignore'],
     timeout: 15000,
     killSignal: 'SIGKILL',
   });
-  const failed = new MediaError(
-    audio
-      ? 'I couldn’t read this audio format. Try an M4A voice note or type the question.'
-      : 'I couldn’t open this HEIC photo. Please send a JPEG or screenshot.',
-  );
+  const failed = new MediaError('I couldn’t read this audio format. Try an M4A voice note or type the question.');
   const chunks: Buffer[] = [];
   const done = new Promise<void>((resolve, reject) => {
     let size = 0;
@@ -153,13 +158,13 @@ export async function readMedia(media: NonNullable<Inbound['media']>) {
   const bytes = Buffer.concat(chunks);
   const type = sniff(bytes);
   if (type?.startsWith('image/')) {
-    const image = type === 'image/heic' ? await convert(bytes, false) : bytes;
+    const image = type === 'image/heic' ? await openHeic(bytes) : bytes;
     if (image.length > 5 * 1024 * 1024) throw new MediaError('Please send a smaller receipt photo, up to 5 MB.');
     return { kind: 'photo' as const, bytes: image, type: (type === 'image/heic' ? 'image/jpeg' : type) as ImageType };
   }
   if (media.type === 'voice' || media.mimeType.startsWith('audio/')) {
     const header = bytes.toString('ascii', 0, 12);
-    if (header.startsWith('caff')) return { kind: 'voice' as const, bytes: await convert(bytes, true), format: 'wav' };
+    if (header.startsWith('caff')) return { kind: 'voice' as const, bytes: await cafToWav(bytes), format: 'wav' };
     const format =
       header.slice(4, 8) === 'ftyp'
         ? 'm4a'

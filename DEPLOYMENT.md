@@ -25,7 +25,7 @@ You can deploy it in either of two topologies:
 
 Two Docker setups live in this repository:
 
-- **Production:** [Dockerfile](Dockerfile) + [compose.prod.yaml](compose.prod.yaml) — multi-stage build, compiles `web/dist`, installs production dependencies only, includes `ffmpeg` for iMessage audio/HEIC conversion, runs as non-root `node`, exposes `/health` healthcheck, and uses a 120s graceful shutdown window so in-flight iMessage replies finish draining.
+- **Production:** [Dockerfile](Dockerfile) + [compose.prod.yaml](compose.prod.yaml) — multi-stage build, compiles `web/dist`, installs production dependencies only, includes `ffmpeg` for iMessage audio conversion, runs as non-root `node`, exposes `/health` healthcheck, and uses a 120s graceful shutdown window so in-flight iMessage replies finish draining.
 - **Local development:** [Dockerfile.dev](Dockerfile.dev) + [compose.yaml](compose.yaml) — mounts source code for hot reload (`pnpm dev:docker`). Do not use in production.
 
 ### Option A: Single-host Docker Compose (bundled Postgres)
@@ -256,7 +256,7 @@ All four values (`R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET`, and ei
 | `SPECTRUM_PROJECT_ID` | No | — | Photon Stable (Spectrum) project ID for iMessage. **Use a separate project per environment.** |
 | `SPECTRUM_PROJECT_SECRET` | No | — | Photon Stable (Spectrum) project secret. |
 | `SPECTRUM_LINE_NUMBER` | No | — | Dedicated phone number shown in Settings (Photon Business plan only). |
-| `FFMPEG_PATH` | No | `ffmpeg` on `PATH` | Path to `ffmpeg` binary for converting iPhone CAF voice notes and HEIC photos (preinstalled in [Dockerfile](Dockerfile)). |
+| `FFMPEG_PATH` | No | `ffmpeg` on `PATH` | Path to `ffmpeg` binary for converting iPhone CAF voice notes (preinstalled in [Dockerfile](Dockerfile)). |
 | `TELEGRAM_BOT_TOKEN` | No | — | Bot token from `@BotFather` for the Telegram agent. **Use a separate bot per environment.** |
 | `TELEGRAM_BOT_USERNAME` | No | Fetched from Telegram | Fallback bot username (without `@`) if Telegram cannot be reached at boot. |
 
