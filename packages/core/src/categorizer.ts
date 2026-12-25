@@ -9,12 +9,14 @@ import {
   postCategorization,
   recategorizeIn,
   findPostedCounterparts,
+  findSplitTransfers,
   findTransferCandidates,
   getTransaction,
   matchTransferIn,
   ownTransferIds,
   setSuggestion,
   type SourceTransaction,
+  type SplitTransfer,
   type Suggestion,
 } from './transactions';
 
@@ -211,6 +213,40 @@ export async function categorizeTransactions(
   }
 }
 
+const splitTransferReason = (pair: SplitTransfer) => {
+  const posted = [pair.out, pair.in].filter((t) => t.status === 'posted').map((t) => `${t.sourceAccountName} (${t.category[0]?.accountName ?? 'no category'})`);
+  return `The same money leaving ${pair.out.sourceAccountName} and arriving in ${pair.in.sourceAccountName}. Booked on its own before the two were matched: ${posted.join(' and ')}.`;
+};
+
+/** Book the two sides as one transfer, reversing what either was posted to. False when something else holds one of them. */
+async function mergeSplitTransfer(ctx: Ctx, pair: SplitTransfer): Promise<boolean> {
+  const system = { ...ctx, actor: { kind: 'system' as const, label: 'Ducat transfer detection', channel: 'system' as const } };
+  try {
+    await ctx.db.tx((tx) => matchTransferIn(system, tx, pair.out.id, pair.in.id, splitTransferReason(pair), { rebookPosted: true }));
+    return true;
+  } catch (err) {
+    // amortized, or changed under us: left as it is
+    if (!(err instanceof FlorinError)) throw err;
+    return false;
+  }
+}
+
+/** How far back self-correction looks for transfers that came apart. */
+const SPLIT_TRANSFER_DAYS = 90;
+
+/** Merge transfers whose two sides were both posted on their own. Under review_all nothing is posted without a person. */
+async function healSplitTransfers(ctx: Ctx): Promise<string[]> {
+  const [company] = await ctx.db.query<{ posting_policy: string }>(`select posting_policy from companies where id = $1`, [ctx.companyId]);
+  if (!company || company.posting_policy === 'review_all') return [];
+  const since = new Date(Date.now() - SPLIT_TRANSFER_DAYS * 86_400_000).toISOString().slice(0, 10);
+  const merged: string[] = [];
+  for (const pair of await findSplitTransfers(ctx, { since })) {
+    if (await mergeSplitTransfer(ctx, pair)) merged.push(pair.out.id, pair.in.id);
+  }
+  if (merged.length) await audit(ctx, 'categorizer.transfers_merged', 'company', ctx.companyId, { transfers: merged.length / 2 });
+  return merged;
+}
+
 async function categorizeAll(
   ctx: Ctx,
   txnIds: string[],
@@ -255,6 +291,30 @@ async function categorizeAll(
     });
     result.queued.push(pair.ownId);
     transferred.add(pair.ownId);
+  }
+
+  // 0b. The other side of a transfer that was already posted to a guess, because it arrived in an earlier sync.
+  for (const pair of await findSplitTransfers(ctx, { ids: [...wanted] })) {
+    if (transferred.has(pair.out.id) || transferred.has(pair.in.id)) continue;
+    if (policy !== 'review_all') {
+      if (!(await mergeSplitTransfer(ctx, pair))) continue;
+      for (const t of [pair.out, pair.in]) if (wanted.has(t.id)) result.posted.push(t.id);
+    } else {
+      // offered on whichever side still waits for a decision
+      for (const [t, other] of [[pair.out, pair.in], [pair.in, pair.out]] as const) {
+        if (t.status === 'posted') continue;
+        await setSuggestion(ctx.db, t.id, {
+          method: 'transfer',
+          confidence: 0.95,
+          reason: splitTransferReason(pair),
+          counterpartTransactionId: other.id,
+          rebooksCounterpart: true,
+        });
+        if (wanted.has(t.id)) result.queued.push(t.id);
+      }
+    }
+    transferred.add(pair.out.id);
+    transferred.add(pair.in.id);
   }
 
   // 1. Transfers between the company's own accounts are one entry, not two.
@@ -568,7 +628,8 @@ const AUTOMATIC = `e.channel = 'system' and (e.actor_kind in ('system', 'rule') 
  * A rule added or a decision made today corrects last month's guesses; a guess never overrides a person.
  *
  * Each line is checked once, and again only after something new has been learned (a rule, a person's decision), a
- * batch at a time. Closed months, transfers, split entries and amortized lines are left as they are.
+ * batch at a time. Two lines that turn out to be one transfer between own accounts are merged first, so a side a
+ * person puts in Transfers in Transit finds its other half. Closed months, matched transfers, split entries and amortized lines are left as they are.
  */
 export async function healAutomaticPostings(ctx: Ctx, limit = 400): Promise<{ checked: number; corrected: string[] }> {
   const [learned] = await ctx.db.query<{ at: string | null }>(
@@ -579,6 +640,8 @@ export async function healAutomaticPostings(ctx: Ctx, limit = 400): Promise<{ ch
     [ctx.companyId],
   );
   const closedTo = await closedThrough(ctx);
+  const corrected: string[] = [];
+  const merged = await healSplitTransfers(ctx);
   const rows = await ctx.db.query<{ id: string }>(
     `select t.id from source_transactions t
        join journal_entries e on e.id = t.entry_id
@@ -590,8 +653,7 @@ export async function healAutomaticPostings(ctx: Ctx, limit = 400): Promise<{ ch
       limit $4`,
     [ctx.companyId, learned?.at ?? null, closedTo ?? null, limit],
   );
-  const corrected: string[] = [];
-  if (rows.length === 0) return { checked: 0, corrected };
+  if (rows.length === 0) return { checked: 0, corrected: merged };
 
   const rules = await listRules(ctx);
   const people = await loadHistory(ctx, { peopleOnly: true });
@@ -640,7 +702,7 @@ export async function healAutomaticPostings(ctx: Ctx, limit = 400): Promise<{ ch
     rows.map((r) => r.id),
   ]);
   if (corrected.length) await audit(ctx, 'categorizer.self_corrected', 'company', ctx.companyId, { transactions: corrected.length });
-  return { checked: rows.length, corrected };
+  return { checked: rows.length, corrected: [...merged, ...corrected] };
 }
 
 /**

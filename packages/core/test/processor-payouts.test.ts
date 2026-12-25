@@ -28,6 +28,8 @@ import {
   closeThrough,
   knownMerchant,
   listRules,
+  recategorizeTransaction,
+  reverseEntry,
   reviewCounts,
   reviewGroups,
   ruleOfferFor,
@@ -472,5 +474,133 @@ describe('history read over several syncs', () => {
     // last history sync it would still be 900,000 and the books 50,000 apart from the bank.
     const check = (await balanceCheck(owner))[0]!;
     expect(check.ledger).toBe(950_000);
+  });
+});
+
+describe('a transfer between own accounts whose sides arrive apart', () => {
+  const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+  type Row = { externalId: string; ago: number; amount: number; description: string; merchantName?: string };
+  const load = (accountExternalId: string, name: string, rows: Row[]) => ({
+    accounts: [{ externalId: accountExternalId, name, kind: 'checking' as const, balance: rows.reduce((s, r) => s + r.amount, 0) }],
+    lines: rows.map(({ ago, ...t }) => ({ accountExternalId, transaction: { ...t, postedDate: day(ago) } })),
+  });
+  const sent: Row = { externalId: 'out', ago: 1, amount: -7_500_000, description: 'Send Money transaction initiated on Mercury', merchantName: 'Meow' };
+  const landed: Row = { externalId: 'in', ago: 0, amount: 7_500_000, description: 'ACCRUE FINANCE - PAYMENT', merchantName: 'ACCRUE FINANCE' };
+
+  /** Two banks: Mercury, which banks the company under its legal name, and Meow. */
+  async function twoBanks(policy: 'auto_all' | 'review_all') {
+    for (const [id, displayName] of [['mercury', 'Mercury (Accrue Finance Inc)'], ['meow', 'Meow']] as const) {
+      registerProvider({
+        id,
+        connect: async () => ({ displayName }),
+        sync: async () => ({ accounts: banks[id].accounts, transactions: banks[id].lines, cursor: 'c' }),
+      });
+    }
+    const c = await newCompany(policy);
+    const mercury = (await createConnection(c.owner, { provider: 'mercury' })).id;
+    const meow = (await createConnection(c.owner, { provider: 'meow' })).id;
+    const sync = async (id: 'mercury' | 'meow', rows: Row[]) => {
+      banks[id] = id === 'mercury' ? load('m-chk', 'Mercury Checking ••3199', rows) : load('w-chk', 'Meow Business Checking', rows);
+      await syncConnection(c.owner, id === 'mercury' ? mercury : meow, { model: guess });
+    };
+    return { ...c, sync };
+  }
+  const banks: Record<'mercury' | 'meow', { accounts: ProviderAccount[]; lines: Line[] }> = {
+    mercury: { accounts: [], lines: [] },
+    meow: { accounts: [], lines: [] },
+  };
+  /** A model that cannot tell: everything goes to Uncategorized. */
+  const guess = {
+    suggest: async (input: { accounts: { id: string; code: string }[]; transactions: { id: string; direction: string }[] }) =>
+      input.transactions.map((t) => ({
+        transactionId: t.id,
+        accountId: input.accounts.find((a) => a.code === (t.direction === 'money in' ? '4990' : '6990'))!.id,
+        confidence: 0.35,
+        reason: 'a guess',
+      })),
+  };
+  const merged = async (owner: Ctx) => {
+    const [o, i] = [await byExternal(owner, 'out'), await byExternal(owner, 'in')];
+    return !!o.entryId && o.entryId === i.entryId;
+  };
+
+  it('merges the second side with the first, already posted to a guess, whichever came first', async () => {
+    for (const order of [['mercury', 'meow'], ['meow', 'mercury']] as const) {
+      const { owner, acct, sync } = await twoBanks('auto_all');
+      await sync(order[0], [order[0] === 'mercury' ? sent : landed]);
+      expect((await byExternal(owner, order[0] === 'mercury' ? 'out' : 'in')).status).toBe('posted');
+      await sync(order[1], [order[1] === 'mercury' ? sent : landed]);
+      expect(await merged(owner)).toBe(true);
+      expect(await credited(owner, acct('6990'))).toBe(0);
+      expect(await credited(owner, acct('4990'))).toBe(0);
+      expect((await balanceCheck(owner)).map((b) => b.difference)).toEqual([0, 0]);
+    }
+  });
+
+  it('merges with a side that names nobody', async () => {
+    const { owner, sync } = await twoBanks('auto_all');
+    await sync('mercury', [sent]);
+    await sync('meow', [{ ...landed, description: 'Incoming wire', merchantName: undefined }]);
+    expect(await merged(owner)).toBe(true);
+  });
+
+  it('merges two sides already posted once a person puts one in Transfers in Transit', async () => {
+    const { owner, acct, sync } = await twoBanks('auto_all');
+    await sync('mercury', [sent]);
+    await sync('meow', [{ ...landed, description: 'AWKN OPS 88', merchantName: undefined }]);
+    await healAutomaticPostings(systemCtx(db, owner.companyId));
+    expect(await merged(owner)).toBe(false);
+    await recategorizeTransaction(owner, (await byExternal(owner, 'in')).id, { accountId: acct('1290') });
+    expect(await companiesToHeal(db)).toContain(owner.companyId);
+    expect((await healAutomaticPostings(systemCtx(db, owner.companyId))).corrected).toHaveLength(2);
+    expect(await merged(owner)).toBe(true);
+    for (const code of ['1290', '6990', '4990']) expect(await credited(owner, acct(code))).toBe(0);
+    expect(await companiesToHeal(db)).not.toContain(owner.companyId);
+  });
+
+  it('leaves alone a customer who happens to pay the same amount, and what a person or a rule decided', async () => {
+    const customer = await twoBanks('auto_all');
+    await customer.sync('mercury', [sent]);
+    // the customer's deposit names the company too, as who was paid
+    await customer.sync('meow', [{ ...landed, description: 'GLOBEX; PAYMENT; ACCRUE FINANCE INC', merchantName: undefined }]);
+    await healAutomaticPostings(systemCtx(db, customer.owner.companyId));
+    expect(await merged(customer.owner)).toBe(false);
+
+    const person = await twoBanks('auto_all');
+    await person.sync('mercury', [sent]);
+    await recategorizeTransaction(person.owner, (await byExternal(person.owner, 'out')).id, { accountId: person.acct('6600') });
+    await person.sync('meow', [landed]);
+    expect(await merged(person.owner)).toBe(false);
+    expect((await byExternal(person.owner, 'out')).category.map((c) => c.accountId)).toEqual([person.acct('6600')]);
+
+    const rule = await twoBanks('auto_all');
+    await createRule(rule.owner, { name: 'Meow fees', conditions: { textContains: 'meow' }, actions: { accountId: rule.acct('6800') } });
+    await rule.sync('mercury', [sent]);
+    await rule.sync('meow', [landed]);
+    expect(await merged(rule.owner)).toBe(false);
+  });
+
+  it('does not match again a pair someone took apart', async () => {
+    const { owner, acct, sync } = await twoBanks('auto_all');
+    await sync('mercury', [sent]);
+    await sync('meow', [landed]);
+    await reverseEntry(owner, (await byExternal(owner, 'out')).entryId!);
+    await categorizeTransaction(owner, (await byExternal(owner, 'out')).id, { accountId: acct('6990') });
+    await categorizeTransaction(owner, (await byExternal(owner, 'in')).id, { accountId: acct('4990') });
+    await healAutomaticPostings(systemCtx(db, owner.companyId));
+    expect(await merged(owner)).toBe(false);
+  });
+
+  it('only offers the match when everything is reviewed', async () => {
+    const { owner, acct, sync } = await twoBanks('review_all');
+    await sync('mercury', [sent]);
+    const out = await byExternal(owner, 'out');
+    await categorizeTransaction(owner, out.id, { accountId: acct('6990') });
+    await sync('meow', [landed]);
+    expect(await byExternal(owner, 'in')).toMatchObject({
+      status: 'needs_review',
+      suggestion: { method: 'transfer', counterpartTransactionId: out.id, rebooksCounterpart: true },
+    });
+    expect((await getTransaction(owner, out.id)).category.map((c) => c.accountId)).toEqual([acct('6990')]);
   });
 });

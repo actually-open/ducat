@@ -1,4 +1,5 @@
 import { audit, emit, emitMany } from './audit';
+import { SYSTEM } from './accounts';
 import { type Ctx, fail, requirePost, requireRead } from './ctx';
 import type { Db } from './db';
 import { categorizeCryptoIn } from './crypto-ledger';
@@ -885,6 +886,124 @@ export async function findPostedCounterparts(
     pairs.push({ ownId: r.own_id, counterpartId: r.other_id, counterpartAccountName: r.account_name, categoryName: r.category_name, daysApart: Number(r.days) });
   }
   return pairs;
+}
+
+export interface SplitTransfer {
+  out: SourceTransaction;
+  in: SourceTransaction;
+  daysApart: number;
+}
+
+/** Lower case words only, padded so a name can be looked for as whole words. */
+const words = (text: string | null | undefined) => ` ${(text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim()} `;
+/** A name without what every company or account name has: "Accrue Finance Inc" is " accrue finance ". */
+const bareName = (text: string | null | undefined) =>
+  words(words(text).replace(/ (?:(?:inc|llc|ltd|corp|co|corporation|company|limited|the|business|bank|checking|savings|account|card|credit|debit|balance|usd|\d+) )+/g, ' '));
+
+/** What a bank writes when it does not say who the money is from or to: "Deposit: posted", "Incoming wire". */
+const NAMELESS = /^(?: (?:incoming|outgoing|domestic|online|mobile|bank|ach|wire|book|internal|external|account|transfer|xfer|deposit|withdrawal|payment|credit|debit|money|funds|sent|received|send|posted|transaction|from|to|in|out|of|\d+))* $/;
+
+/**
+ * How far one side's own words say it is a transfer with the other side's account. 2: it names that account or its
+ * bank, names the company itself, or was put in Transfers in Transit. 1: it names nobody. 0: it names someone else.
+ */
+function transferSign(r: { text: string; clearing: boolean }, otherNames: string[], ownNames: string[]): 0 | 1 | 2 {
+  if (r.clearing) return 2;
+  const text = words(r.text);
+  const named = (n: string) => n.trim().length >= 3;
+  if (otherNames.some((n) => named(n) && text.includes(n))) return 2;
+  // the company has to be who the money is from or to: a customer's deposit often names it further on, as the payee
+  if (ownNames.some((n) => named(n) && text.startsWith(n))) return 2;
+  return NAMELESS.test(text) ? 1 : 0;
+}
+
+/**
+ * Transfers between own accounts that came apart: the two sides arrived in different syncs, so at least one was
+ * posted to a category before the other was there to match. Pass ids for pairs with one of those lines in them, or
+ * a date for every pair since.
+ *
+ * Undoing a posting takes more than an equal and opposite amount, since a customer can pay what a vendor was paid:
+ * one side has to say it is a transfer, and the other must not name someone else (transferSign). Only a guess of Ducat's own is undone, or a line left in
+ * Uncategorized or Transfers in Transit; never a category a person or a rule chose. A pair that was matched
+ * before and taken apart again stays apart.
+ */
+export async function findSplitTransfers(ctx: Ctx, which: { ids: string[] } | { since: string }, db: Db = ctx.db): Promise<SplitTransfer[]> {
+  requireRead(ctx);
+  const ids = 'ids' in which ? which.ids : null;
+  if (ids && ids.length === 0) return [];
+  const rows = await db.query<Record<string, any>>(
+    `with span as (
+       select coalesce($3::date, min(posted_date) - 5) as first, case when $3::date is null then max(posted_date) + 5 end as last
+         from source_transactions where company_id = $1 and ($2::uuid[] is null or id = any($2::uuid[]))
+     ), side as (
+       select t.id, t.source_account_id, t.amount, t.currency, t.posted_date, t.status, sa.ledger_account_id, sa.connection_id,
+              coalesce(nullif(btrim(t.merchant_name), ''), t.description) as text,
+              sa.name as account_name, c.display_name, c.provider,
+              coalesce(a.subtype = 'clearing', false) as clearing
+         from source_transactions t
+         join span on t.posted_date >= span.first and (span.last is null or t.posted_date <= span.last)
+         join source_accounts sa on sa.id = t.source_account_id
+         join connections c on c.id = sa.connection_id
+         left join journal_entries e on e.id = t.entry_id
+         left join entry_lines l on l.entry_id = e.id and l.account_id <> sa.ledger_account_id
+         left join accounts a on a.id = l.account_id
+        where t.company_id = $1 and t.crypto_transaction_id is null
+          -- a processor's payouts are marked by the processor, and matched by findPostedCounterparts
+          and sa.kind not in ('processor', 'wallet')
+          -- a closed month is final
+          and t.posted_date > coalesce((select max(end_date) from periods p where p.company_id = $1 and p.status = 'locked'), '0001-01-01'::date)
+          and (t.status in ('needs_review', 'proposed') or (
+            t.status = 'posted' and e.source_type = 'bank'
+            -- a plain categorization: two lines, booked for this one bank line alone
+            and (select count(*) from entry_lines x where x.entry_id = e.id) = 2
+            and not exists (select 1 from source_transactions s where s.company_id = $1 and s.entry_id = e.id and s.id <> t.id)
+            and coalesce(a.subtype, '') not in ('bank', 'credit_card', 'processor')
+            and (a.subtype = 'clearing' or a.code in ('${SYSTEM.uncategorizedExpense}', '${SYSTEM.uncategorizedIncome}')
+              or (e.channel = 'system' and (e.actor_kind = 'system' or e.actor_label = 'Claude categorizer')))))
+     )
+     select o.id as out_id, i.id as in_id, abs(i.posted_date - o.posted_date) as days, o.connection_id = i.connection_id as same_connection,
+            o.text as out_text, o.clearing as out_clearing,
+            o.account_name as out_account, o.display_name as out_connection, o.provider as out_provider,
+            i.text as in_text, i.clearing as in_clearing,
+            i.account_name as in_account, i.display_name as in_connection, i.provider as in_provider,
+            (select name from companies where id = $1) as company_name
+       from side o
+       join side i on i.amount = -o.amount and i.currency = o.currency and i.source_account_id <> o.source_account_id
+        and i.ledger_account_id <> o.ledger_account_id and abs(i.posted_date - o.posted_date) <= 5
+      where o.amount < 0 and (o.status = 'posted' or i.status = 'posted')
+        and ($2::uuid[] is null or o.id = any($2::uuid[]) or i.id = any($2::uuid[]))
+        and not exists (
+          select 1 from journal_entries was
+           where was.company_id = $1 and was.source_type = 'bank' and was.source_id = o.id
+             and exists (select 1 from journal_entries r where r.company_id = $1 and r.reverses_entry_id = was.id)
+             and exists (select 1 from entry_lines l where l.entry_id = was.id and l.account_id = i.ledger_account_id))
+      order by days, o.posted_date desc, o.id, i.id`,
+    [ctx.companyId, ids, 'since' in which ? which.since : null],
+  );
+  // "Mercury (Accrue Finance Inc)": the bank, and the name the company banks under
+  const legalName = (connection: string | null) => /\(([^)]+)\)/.exec(connection ?? '')?.[1];
+  const signed = rows
+    .map((r) => {
+      const own = [r.company_name, legalName(r.out_connection), legalName(r.in_connection)].map(bareName);
+      const names = (side: 'out' | 'in') =>
+        [r[`${side}_account`], ...(r.same_connection ? [] : [String(r[`${side}_connection`] ?? '').replace(/\([^)]*\)/g, ' '), r[`${side}_provider`]])].map(bareName);
+      const out = transferSign({ text: r.out_text, clearing: r.out_clearing }, names('in'), own);
+      const inn = transferSign({ text: r.in_text, clearing: r.in_clearing }, names('out'), own);
+      return { outId: r.out_id as string, inId: r.in_id as string, days: Number(r.days), sure: out && inn ? out + inn : 0 };
+    })
+    .filter((p) => p.sure >= 3)
+    // the surest first, then the closest in time; the sort keeps the query's order for the rest
+    .sort((a, b) => b.sure - a.sure || a.days - b.days);
+  const used = new Set<string>();
+  const pairs = signed.filter((p) => {
+    if (used.has(p.outId) || used.has(p.inId)) return false;
+    used.add(p.outId).add(p.inId);
+    return true;
+  });
+  const byId = new Map((await getTransactions(ctx, [...used], db)).map((t) => [t.id, t]));
+  return pairs
+    .filter((p) => byId.has(p.outId) && byId.has(p.inId))
+    .map((p) => ({ out: byId.get(p.outId)!, in: byId.get(p.inId)!, daysApart: p.days }));
 }
 
 /** Of these ids, the lines a provider marked as moves between the company's own accounts. */
