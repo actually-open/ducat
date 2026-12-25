@@ -20,7 +20,6 @@ export const q = {
   cash: (api: CompanyClient, v: Versions) => [() => api.reports.cash(), [api, v.entries, v.transactions, v.connections]] as Def<Awaited<ReturnType<CompanyClient['reports']['cash']>>>,
   connections: (api: CompanyClient, v: Versions) =>
     [() => api.connections(), [api, v.connections, v.transactions, v.entries]] as Def<Awaited<ReturnType<CompanyClient['connections']>>>,
-  checks: (api: CompanyClient, v: Versions) => [() => api.checks(), [api, v.connections, v.transactions, v.entries]] as Def<Awaited<ReturnType<CompanyClient['checks']>>>,
   activity: (api: CompanyClient, v: Versions) =>
     [() => api.audit({ limit: 6 }), [api, v.entries, v.proposals, v.rules, v.periods, v.accounts]] as Def<Awaited<ReturnType<CompanyClient['audit']>>>,
   transactions: (
@@ -116,7 +115,6 @@ export function preloadPage(
     case '':
       run(q.cash(api, v));
       run(q.connections(api, v));
-      run(q.checks(api, v));
       run(q.activity(api, v));
       // Home's revenue, profit and spending charts, so their pills open at once
       run(q.revenueByDay(api, v, yearOfDays(isoToday())));

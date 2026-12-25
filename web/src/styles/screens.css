@@ -469,30 +469,6 @@ a.spend-row:hover {
   text-align: right;
 }
 
-.attention,
-.activity {
-  display: flex;
-  flex-direction: column;
-}
-.attention-item,
-.activity-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 12px 20px;
-  border-bottom: 1px solid var(--line);
-  transition: background 0.1s var(--ease);
-}
-.attention li:last-child .attention-item,
-.activity li:last-child .activity-item {
-  border-bottom: 0;
-}
-a.attention-item:hover,
-a.activity-item:hover {
-  background: var(--hover);
-}
-.attention-icon,
-.activity-icon,
 .start-icon,
 .provider-icon {
   display: grid;
@@ -504,49 +480,9 @@ a.activity-item:hover {
   background: var(--active);
   color: var(--text-2);
 }
-.activity-icon {
-  width: 26px;
-  height: 26px;
-  border-radius: 50%;
-}
-.tone-accent {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-.tone-warn {
-  background: var(--warn-soft);
-  color: var(--warn);
-}
 .tone-neg {
   background: var(--neg-soft);
   color: var(--neg);
-}
-.attention-text,
-.activity-text {
-  display: flex;
-  flex-direction: column;
-  flex: 1;
-  min-width: 0;
-}
-.attention-title,
-.activity-title {
-  font-weight: 520;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.attention-detail,
-.activity-detail {
-  color: var(--text-3);
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.activity-time {
-  flex: none;
-  color: var(--text-3);
-  font-size: 12.5px;
 }
 
 .start-card {

@@ -1,8 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { isoToday } from '@florin/shared';
-import type { AuditEvent } from '@florin/shared';
-import { actorName, auditActionLabel, channelLabel, monthLabel, plural, splitAccountName, timeAgo } from '../lib/format';
+import { monthLabel, plural, splitAccountName } from '../lib/format';
 import { useDocumentTitle, useQuery } from '../lib/hooks';
 import { q } from '../lib/queries';
 import { quickBooksStarted, setQuickBooksStarted } from '../lib/quickbooks-start';
@@ -11,8 +10,8 @@ import { useCompany } from '../state/company';
 import { useCanImportQuickBooks } from './QuickBooksBanner';
 import { useSession } from '../state/session';
 import { HomeChart } from './HomeChart';
-import { Icon, type IconName } from '../ui/Icon';
-import { Card, cx, EmptyState, IconButton, LinkButton, Loadable, Money, PageHeader, SkeletonRows } from '../ui/primitives';
+import { Icon } from '../ui/Icon';
+import { Card, EmptyState, IconButton, LinkButton, Loadable, Money, PageHeader } from '../ui/primitives';
 
 function greeting(): string {
   const hour = new Date().getHours();
@@ -22,37 +21,14 @@ function greeting(): string {
   return 'Good evening';
 }
 
-const ACTOR_ICON: Record<string, IconName> = { user: 'check', agent: 'sparkle', rule: 'rules', system: 'refresh' };
-
-function activityLine(event: AuditEvent, money: (n: number) => string): { title: string; to: string | null } {
-  const detail = (event.detail ?? {}) as Record<string, unknown>;
-  let title = auditActionLabel(event.action);
-  if (event.action === 'entry.posted' && typeof detail.entryNumber === 'number') {
-    title = `Posted entry #${detail.entryNumber}${typeof detail.total === 'number' ? ` for ${money(detail.total)}` : ''}`;
-  } else if (typeof detail.summary === 'string') title = `${title}: ${detail.summary}`;
-  else if (typeof detail.name === 'string') title = `${title}: ${detail.name}`;
-  const to =
-    event.objectId && event.objectType === 'entry'
-      ? `ledger/${event.objectId}`
-      : event.objectId && event.objectType === 'proposal'
-        ? `proposals/${event.objectId}`
-        : event.objectType === 'rule'
-          ? 'rules'
-          : event.objectType === 'period'
-            ? 'close'
-            : null;
-  return { title, to };
-}
-
 export function Home() {
-  const { api, company, currency, money, path, versions, canPost } = useCompany();
+  const { api, company, currency, money, path, versions } = useCompany();
   const { session } = useSession();
   useDocumentTitle(company.name);
   const [showEmpty, setShowEmpty] = useState(false);
 
   const cash = useQuery(...q.cash(api, versions));
   const connections = useQuery(...q.connections(api, versions));
-  const checks = useQuery(...q.checks(api, versions));
   const activity = useQuery(...q.activity(api, versions));
 
   const counts = company.counts;
@@ -67,60 +43,6 @@ export function Home() {
   const firstName = session?.user.name.split(/\s+/)[0] ?? '';
 
   if (untouched) return <GetStarted />;
-
-  const attention: { key: string; icon: IconName; tone: 'accent' | 'warn' | 'neg'; title: string; detail?: string; to: string }[] = [];
-  if (counts.needs_review > 0) {
-    attention.push({
-      key: 'review',
-      icon: 'inbox',
-      tone: 'accent',
-      title: `${plural(counts.needs_review, 'transaction')} ${counts.needs_review === 1 ? 'needs' : 'need'} a category`,
-      detail: 'Review suggestions or pick a category.',
-      to: path('transactions?tab=review'),
-    });
-  }
-  if (counts.openProposals > 0) {
-    attention.push({
-      key: 'proposals',
-      icon: 'proposals',
-      tone: 'accent',
-      title: `${plural(counts.openProposals, 'proposal')} waiting for your review`,
-      detail: 'Changes your agents would like to make.',
-      to: path('proposals'),
-    });
-  }
-  for (const c of connections.data?.connections ?? []) {
-    if (c.status === 'error') {
-      attention.push({
-        key: `conn-${c.id}`,
-        icon: 'alert',
-        tone: 'neg',
-        title: `${c.displayName} stopped syncing`,
-        detail: c.lastError ?? undefined,
-        to: path('accounts'),
-      });
-    }
-  }
-  for (const b of connections.data?.balances ?? []) {
-    if (b.difference != null && b.difference !== 0) {
-      attention.push({
-        key: `bal-${b.sourceAccountId}`,
-        icon: 'bank',
-        tone: 'warn',
-        title: `${b.name} is off by ${money(Math.abs(b.difference))}`,
-        detail: `The bank reports ${money(b.reported ?? 0)}; the ledger plus unposted activity comes to ${money(b.ledger + b.unposted)}.`,
-        to: path('accounts'),
-      });
-    }
-  }
-
-  // what the checks find beyond the review queue and the bank balances, which are listed above already
-  for (const p of checks.data?.problems ?? []) {
-    if (p.code === 'bank_mismatch' || p.code === 'old_review') continue;
-    // what is dated in a closed month is for a person, on the transactions it is about
-    const to = p.code === 'after_close' ? path('transactions?tab=all') : path('fix');
-    attention.push({ key: `chk-${p.code}-${p.title}`, icon: 'alert', tone: p.severity === 'high' ? 'neg' : 'warn', title: p.title, detail: p.detail, to });
-  }
 
   return (
     <>
@@ -244,90 +166,6 @@ export function Home() {
           );
         }}
       </Loadable>
-
-      <div className="grid grid-2">
-        <Card
-          title="Needs your attention"
-          flush
-          actions={
-            canPost && (checks.data?.problems.length ?? 0) > 0 ? (
-              <LinkButton to={path('fix')} size="sm" variant="primary" icon="sparkle">
-                Fix it
-              </LinkButton>
-            ) : undefined
-          }
-        >
-          {connections.loading ? (
-            <SkeletonRows rows={3} />
-          ) : attention.length === 0 ? (
-            <EmptyState icon="check" title="You are all caught up">
-              Nothing is waiting for review and every connection agrees with the books.
-            </EmptyState>
-          ) : (
-            <ul className="attention">
-              {attention.map((item) => (
-                <li key={item.key}>
-                  <Link to={item.to} className="attention-item">
-                    <span className={cx('attention-icon', `tone-${item.tone}`)}>
-                      <Icon name={item.icon} size={16} />
-                    </span>
-                    <span className="attention-text">
-                      <span className="attention-title">{item.title}</span>
-                      {item.detail && <span className="attention-detail">{item.detail}</span>}
-                    </span>
-                    <Icon name="chevronRight" size={15} className="faint" />
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
-        </Card>
-
-        <Card title="Recent activity" flush actions={<Link to={path('ledger')} className="card-link">Open ledger</Link>}>
-          <Loadable query={activity} rows={5}>
-            {(events) =>
-              events.length === 0 ? (
-                <EmptyState icon="history" title="No activity yet">
-                  Entries, approvals and rule changes will show up here as they happen.
-                </EmptyState>
-              ) : (
-                <ul className="activity">
-                  {events.map((event) => {
-                    const line = activityLine(event, (n) => money(n));
-                    const body = (
-                      <>
-                        <span className="activity-icon">
-                          <Icon name={ACTOR_ICON[event.actorKind] ?? 'dot'} size={14} />
-                        </span>
-                        <span className="activity-text">
-                          <span className="activity-title">{line.title}</span>
-                          <span className="activity-detail">
-                            {actorName(event.actorLabel)} · {channelLabel(event.channel)}
-                          </span>
-                        </span>
-                        <time className="activity-time" dateTime={event.createdAt}>
-                          {timeAgo(event.createdAt)}
-                        </time>
-                      </>
-                    );
-                    return (
-                      <li key={event.id}>
-                        {line.to ? (
-                          <Link to={path(line.to)} className="activity-item">
-                            {body}
-                          </Link>
-                        ) : (
-                          <div className="activity-item">{body}</div>
-                        )}
-                      </li>
-                    );
-                  })}
-                </ul>
-              )
-            }
-          </Loadable>
-        </Card>
-      </div>
     </>
   );
 }
