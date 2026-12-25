@@ -130,6 +130,7 @@ export function companyRoutes(deps: Deps): Router {
   const byPerson = (req: Request): string => req.auth?.user.id ?? req.ip ?? 'unknown';
   const askLimit = rateLimit(30, 60_000, byPerson);
   const heavyLimit = rateLimit(10, 60_000, byPerson);
+  const syncAllLimit = rateLimit(2, 60_000, byPerson);
   const logoLimit = rateLimit(300, 60_000, byPerson);
 
   // ------------------------------------------------------------ company
@@ -981,7 +982,7 @@ export function companyRoutes(deps: Deps): Router {
     await deps.jobs!.sync({ companyId: ctx.companyId, connectionId, reason: 'First sync' });
     res.status(201).json({ connectionId, newTransactions: 0, posted: [], queued: [], needsInput: [], syncing: true });
   });
-  r.post('/connections/sync', heavyLimit, async (req, res) => {
+  r.post('/connections/sync', syncAllLimit, async (req, res) => {
     res.json(await core.syncAllConnections(ctxOf(req), { model: deps.model }));
   });
   r.post('/connections/:id/sync', heavyLimit, async (req, res) => {
